@@ -103,6 +103,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.general.moduleAutoNotDetected` | Auto (not detected) |
 | `settings.general.moduleOn` | On |
 | `settings.general.moduleOff` | Off |
+| `settings.general.followCursorMonitor` | Follow the pointer across screens |
+| `settings.general.followCursorMonitorDesc` | The notch and dock move to the screen the pointer rests on |
 
 ## Settings → Appearance
 

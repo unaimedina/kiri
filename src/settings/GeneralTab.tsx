@@ -10,7 +10,8 @@ import {
 	LogOut,
 	Compass,
 	BatteryFull,
-	Sun
+	Sun,
+	MonitorSmartphone
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import {
@@ -65,6 +66,8 @@ interface GeneralTabProps {
 	showUpdateIndicator: boolean;
 	toggleUpdateIndicator: () => void;
 	hardware: HardwareState;
+	followCursorMonitor: boolean;
+	toggleFollowCursorMonitor: () => void;
 	setModuleMode: (module: HardwareModule, mode: ModuleMode) => void;
 	lowBatteryThreshold: number;
 	handleThresholdChange: (val: number) => void;
@@ -84,6 +87,8 @@ export function GeneralTab({
 	showUpdateIndicator,
 	toggleUpdateIndicator,
 	hardware,
+	followCursorMonitor,
+	toggleFollowCursorMonitor,
 	setModuleMode,
 	lowBatteryThreshold,
 	handleThresholdChange,
@@ -178,6 +183,21 @@ export function GeneralTab({
 
 			<div className="setting-group-label">{t("settings.groups.hardware")}</div>
 			<div className="setting-group">
+				<SettingRow
+					previewId="follow-cursor-monitor"
+					icon={MonitorSmartphone}
+					label={t("settings.general.followCursorMonitor")}
+					desc={t("settings.general.followCursorMonitorDesc")}
+				>
+					<label className="toggle-switch">
+						<input
+							type="checkbox"
+							checked={followCursorMonitor}
+							onChange={toggleFollowCursorMonitor}
+						/>
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
 				<SettingRow
 					previewId="battery-module"
 					icon={BatteryFull}

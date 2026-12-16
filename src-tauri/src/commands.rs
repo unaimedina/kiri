@@ -1,3 +1,4 @@
+use crate::monitor::ActiveMonitor;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, Window};
 use windows::core::Interface;
@@ -282,7 +283,7 @@ pub async fn init_dock(app: AppHandle, mode: String) {
                         .outer_size()
                         .map(|s| s.height as i32)
                         .unwrap_or(0);
-                    let monitor_info = dock_clone.primary_monitor().ok().flatten().map(|m| {
+                    let monitor_info = dock_clone.active_monitor().ok().flatten().map(|m| {
                         let s = m.size();
                         let p = m.position();
                         (
@@ -445,7 +446,7 @@ pub async fn change_dock_mode(app: AppHandle, mode: String) {
                             .outer_size()
                             .map(|s| s.height as i32)
                             .unwrap_or(0);
-                        let monitor_info = dock_clone.primary_monitor().ok().flatten().map(|m| {
+                        let monitor_info = dock_clone.active_monitor().ok().flatten().map(|m| {
                             let s = m.size();
                             let p = m.position();
                             (
@@ -562,7 +563,7 @@ pub async fn change_notch_mode(app: AppHandle, mode: String) {
             });
         }
         // Reposition window to span the full primary monitor so CSS justify-content:center works
-        if let Ok(Some(monitor)) = main_win.primary_monitor() {
+        if let Ok(Some(monitor)) = main_win.active_monitor() {
             let m_pos = monitor.position();
             let m_size = monitor.size();
             let scale = monitor.scale_factor();
@@ -2478,7 +2479,7 @@ pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
     if let Some(win) = app.get_webview_window("overlay") {
         if fullscreen {
             let _ = win.hide();
-            if let Ok(Some(monitor)) = win.primary_monitor() {
+            if let Ok(Some(monitor)) = win.active_monitor() {
                 let size = monitor.size();
                 let pos = monitor.position();
                 let _ = win.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
@@ -2608,6 +2609,7 @@ pub fn open_system_tray() {
                     );
                 }
             }
+            crate::state::TASKBAR_SHOWN_FOR_TRAY.store(true, Ordering::Relaxed);
             let _ = ShowWindow(hwnd, SW_SHOW);
             crate::state::NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
 
@@ -2741,6 +2743,7 @@ pub fn open_system_tray() {
                 }
 
                 // Once closed, hide the taskbar only if the dock is still enabled.
+                crate::state::TASKBAR_SHOWN_FOR_TRAY.store(false, Ordering::Relaxed);
                 if dock_enabled() {
                     let hidden = crate::utils::set_taskbar_visibility(false, false);
                     crate::state::NATIVE_TASKBAR_HIDDEN.store(hidden, Ordering::Relaxed);
@@ -2766,6 +2769,7 @@ pub fn open_system_tray() {
             });
         } else {
             // If already toggled on manually, toggle off
+            crate::state::TASKBAR_SHOWN_FOR_TRAY.store(false, Ordering::Relaxed);
             let hidden = crate::utils::set_taskbar_visibility(false, false);
             crate::state::NATIVE_TASKBAR_HIDDEN.store(hidden, Ordering::Relaxed);
 

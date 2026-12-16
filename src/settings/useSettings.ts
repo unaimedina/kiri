@@ -363,6 +363,22 @@ export function useSettings() {
 		return operation;
 	};
 
+	// Notch and dock move to the monitor the pointer rests on.
+	const [followCursorMonitor, setFollowCursorMonitor] = useState(
+		() => localStorage.getItem("bloom-follow-cursor-monitor") !== "false"
+	);
+	useSettingsSync({
+		"bloom-follow-cursor-monitor": {
+			set: (v) => setFollowCursorMonitor(v !== false && v !== "false"),
+			defaultValue: "true"
+		}
+	});
+	const toggleFollowCursorMonitor = () => {
+		const next = !followCursorMonitor;
+		setFollowCursorMonitor(next);
+		void saveSetting("bloom-follow-cursor-monitor", String(next));
+	};
+
 	// Laptop-only modules (battery, brightness): auto / forced on / off.
 	const hardware = useHardwareModules();
 	const setModuleMode = (module: HardwareModule, mode: ModuleMode) => {
@@ -1075,6 +1091,8 @@ export function useSettings() {
 	};
 
 	return {
+		followCursorMonitor,
+		toggleFollowCursorMonitor,
 		hardware,
 		setModuleMode,
 		agentAlertsEnabled,

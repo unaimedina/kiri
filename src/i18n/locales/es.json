@@ -70,7 +70,9 @@
 			"moduleAutoDetected": "Auto (detectado)",
 			"moduleAutoNotDetected": "Auto (no detectado)",
 			"moduleOn": "Activado",
-			"moduleOff": "Desactivado"
+			"moduleOff": "Desactivado",
+			"followCursorMonitor": "Seguir al ratón entre pantallas",
+			"followCursorMonitorDesc": "La notch y el dock se mueven a la pantalla donde está el ratón"
 		},
 		"appearance": {
 			"themeMode": "Modo de tema",

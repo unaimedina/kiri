@@ -230,6 +230,8 @@ function SettingsApp() {
 							showUpdateIndicator={settings.showUpdateIndicator}
 							toggleUpdateIndicator={settings.toggleUpdateIndicator}
 							hardware={settings.hardware}
+							followCursorMonitor={settings.followCursorMonitor}
+							toggleFollowCursorMonitor={settings.toggleFollowCursorMonitor}
 							setModuleMode={settings.setModuleMode}
 							lowBatteryThreshold={settings.lowBatteryThreshold}
 							handleThresholdChange={settings.handleThresholdChange}

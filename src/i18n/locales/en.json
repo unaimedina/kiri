@@ -70,7 +70,9 @@
 			"moduleAutoDetected": "Auto (detected)",
 			"moduleAutoNotDetected": "Auto (not detected)",
 			"moduleOn": "On",
-			"moduleOff": "Off"
+			"moduleOff": "Off",
+			"followCursorMonitor": "Follow the pointer across screens",
+			"followCursorMonitorDesc": "The notch and dock move to the screen the pointer rests on"
 		},
 		"appearance": {
 			"themeMode": "Theme Mode",

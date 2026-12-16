@@ -1,3 +1,4 @@
+use crate::monitor::ActiveMonitor;
 use std::path::Path;
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{
@@ -1399,7 +1400,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             unsafe {
                 let now = Instant::now();
                 if now.duration_since(last_monitor_update) > Duration::from_millis(1000) {
-                    if let Some(m) = handle_visibility.primary_monitor().ok().flatten() {
+                    if let Some(m) = handle_visibility.active_monitor().ok().flatten() {
                         cached_scale = m.scale_factor();
                         last_monitor_update = now;
                     }
@@ -1582,7 +1583,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
 
                                 if GetMonitorInfoA(h_monitor, &mut mi).as_bool() {
                                     let screen_rect = mi.rcMonitor;
-                                    let is_primary = is_primary_monitor(mi.dwFlags);
+                                    // Overlap only matters on the monitor Bloom is on.
+                                    let is_primary = crate::monitor::origin_is_active((
+                                        mi.rcMonitor.left,
+                                        mi.rcMonitor.top,
+                                    ))
+                                    .unwrap_or_else(|| is_primary_monitor(mi.dwFlags));
                                     let is_maximized =
                                         IsZoomed(hwnd).as_bool() || (style & WS_MAXIMIZE.0) != 0;
                                     let is_maximized_standard =
@@ -1731,11 +1737,21 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     sync_native_osd(&handle_visibility);
                 }
 
-                // Enforce native taskbar hiding (periodic check)
-                if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                // Enforce native taskbar hiding (periodic check). Also covers a
+                // session whose first hide failed (Explorer or a previous
+                // session's watchdog restoring it at the same moment), which
+                // would otherwise leave Windows' taskbar up for good.
+                let should_hide = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                    || (crate::utils::dock_enabled()
+                        && !crate::state::TASKBAR_SHOWN_FOR_TRAY.load(Ordering::Relaxed)
+                        && handle_visibility
+                            .get_webview_window("dock")
+                            .is_some_and(|w| w.is_visible().unwrap_or(false)));
+                if should_hide
                     && (refresh_taskbar_owner() || any_native_taskbar_visible())
+                    && set_taskbar_visibility(false, false)
                 {
-                    set_taskbar_visibility(false, false);
+                    NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
                 }
             }
 
@@ -2187,7 +2203,7 @@ static MH_DOCK_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 fn volume_mixer_physical_rect_for(app: &AppHandle) -> Option<(i32, i32, i32, i32)> {
     let (x, y, width, height) = (*crate::state::VOLUME_MIXER_RECT.lock().ok()?)?;
     let ov_win = app.get_webview_window("overlay")?;
-    let monitor = ov_win.primary_monitor().ok().flatten()?;
+    let monitor = ov_win.active_monitor().ok().flatten()?;
     let scale = crate::state::webview_scale("overlay", monitor.scale_factor());
     let pos = monitor.position();
     Some((
@@ -2218,15 +2234,11 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
         if inside {
             continue;
         }
-        let at_left_edge = app_handle
-            .primary_monitor()
-            .ok()
-            .flatten()
-            .is_some_and(|m| {
-                let pos = m.position();
-                let size = m.size();
-                pt.x <= pos.x + 8 && pt.y >= pos.y && pt.y <= pos.y + size.height as i32
-            });
+        let at_left_edge = app_handle.active_monitor().ok().flatten().is_some_and(|m| {
+            let pos = m.position();
+            let size = m.size();
+            pt.x <= pos.x + 8 && pt.y >= pos.y && pt.y <= pos.y + size.height as i32
+        });
         if !at_left_edge && MH_LAST_LEFT_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
             MH_LEFT_EXPIRY_MS.store(0, Ordering::Relaxed);
             let _ = app_handle.emit("volume-edge-hover", false);
@@ -3121,7 +3133,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
 
         // Refresh cached monitor info every 1s
         if now - MH_LAST_MONITOR_UPDATE_MS.load(Ordering::Relaxed) > 1000 {
-            if let Ok(Some(monitor)) = app_handle.primary_monitor() {
+            if let Ok(Some(monitor)) = app_handle.active_monitor() {
                 let pos = *monitor.position();
                 let size = *monitor.size();
                 *MH_CACHED_MON_POS.lock().unwrap() = Some((pos.x, pos.y));
@@ -3164,25 +3176,17 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let over_card = !at_left_edge
                 && !in_mixer
                 && MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
-                && app_handle
-                    .primary_monitor()
-                    .ok()
-                    .flatten()
-                    .is_some_and(|m| {
-                        let bloom_scale = crate::utils::get_bloom_scale(app_handle);
-                        let ms = m.size();
-                        let mp = m.position();
-                        let sc =
-                            crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
-                        let nw = (42.0 * sc) as i32;
-                        let nh = (196.0 * sc) as i32;
-                        let nx = mp.x;
-                        let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
-                        cursor.x >= nx
-                            && cursor.x <= nx + nw
-                            && cursor.y >= ny
-                            && cursor.y <= ny + nh
-                    });
+                && app_handle.active_monitor().ok().flatten().is_some_and(|m| {
+                    let bloom_scale = crate::utils::get_bloom_scale(app_handle);
+                    let ms = m.size();
+                    let mp = m.position();
+                    let sc = crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
+                    let nw = (42.0 * sc) as i32;
+                    let nh = (196.0 * sc) as i32;
+                    let nx = mp.x;
+                    let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
+                    cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
+                });
 
             if at_left_edge || in_mixer || over_card {
                 MH_LEFT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
@@ -3250,7 +3254,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 // are larger than 42x196 CSS px for non-default scales.
                 let bloom_scale = crate::utils::get_bloom_scale(app_handle);
                 let over_left = in_mixer
-                    || if let Ok(Some(m)) = ov_win.primary_monitor() {
+                    || if let Ok(Some(m)) = ov_win.active_monitor() {
                         let ms = m.size();
                         let mp = m.position();
                         let sc =
@@ -3267,7 +3271,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                         false
                     };
 
-                let over_right = if let Ok(Some(m)) = ov_win.primary_monitor() {
+                let over_right = if let Ok(Some(m)) = ov_win.active_monitor() {
                     let ms = m.size();
                     let mp = m.position();
                     let sc = crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
@@ -3631,7 +3635,7 @@ pub fn sync_overlays(app: &AppHandle) {
     // Full-screen overlay — notches render at left/right edges via CSS
     // The window covers the entire primary monitor so it never needs repositioning
     if let Some(ov_win) = app.get_webview_window("overlay") {
-        if let Ok(Some(monitor)) = ov_win.primary_monitor() {
+        if let Ok(Some(monitor)) = ov_win.active_monitor() {
             let size = monitor.size();
             let pos = monitor.position();
             let _ = ov_win.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
@@ -3646,7 +3650,7 @@ pub fn sync_overlays(app: &AppHandle) {
 }
 
 pub fn register_appbar(window: tauri::WebviewWindow) {
-    if let Ok(Some(monitor)) = window.app_handle().primary_monitor() {
+    if let Ok(Some(monitor)) = window.app_handle().active_monitor() {
         let m_size = monitor.size();
         let m_pos = monitor.position();
         let hwnd = window.hwnd().unwrap();
@@ -3744,7 +3748,7 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
         tauri::async_runtime::spawn(async move {
             for _ in 0..10 {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                if let Ok(Some(_monitor)) = w.app_handle().primary_monitor() {
+                if let Ok(Some(_monitor)) = w.app_handle().active_monitor() {
                     // Reconcile rather than register directly: the notch mode
                     // may have changed while waiting for the monitor.
                     reconcile_main_appbar(w.app_handle());
@@ -3835,7 +3839,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
     if !crate::utils::dock_enabled() {
         return;
     }
-    if let Ok(Some(monitor)) = window.app_handle().primary_monitor() {
+    if let Ok(Some(monitor)) = window.app_handle().active_monitor() {
         let m_size = monitor.size();
         let m_pos = monitor.position();
         let Ok(hwnd) = window.hwnd() else {
@@ -3979,7 +3983,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
         tauri::async_runtime::spawn(async move {
             for _ in 0..10 {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                if let Ok(Some(_monitor)) = w.app_handle().primary_monitor() {
+                if let Ok(Some(_monitor)) = w.app_handle().active_monitor() {
                     register_dock_appbar(w);
                     break;
                 }
@@ -4327,10 +4331,36 @@ pub fn unregister_appbar_native(hwnd: HWND) {
     }
 }
 
+/// Bloom moved to another monitor: forget the cached geometry and lay every
+/// window out again there.
+pub fn on_active_monitor_changed(app_handle: &AppHandle) {
+    MH_LAST_MONITOR_UPDATE_MS.store(0, Ordering::Relaxed);
+    reposition_all_windows(app_handle);
+    // Without an AppBar (smart/peek) nothing above moves the notch window, so
+    // span it across the new monitor's top edge like change_notch_mode does.
+    if !MAIN_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+        if let (Some(main_win), Ok(Some(monitor))) = (
+            app_handle.get_webview_window("main"),
+            app_handle.active_monitor(),
+        ) {
+            let m_pos = monitor.position();
+            let m_size = monitor.size();
+            let bloom_scale = crate::utils::get_bloom_scale(app_handle);
+            let height = (420.0 * bloom_scale * monitor.scale_factor()) as u32;
+            let _ = main_win.set_position(tauri::PhysicalPosition::new(m_pos.x, m_pos.y));
+            let _ = main_win.set_size(tauri::PhysicalSize::new(m_size.width, height));
+            if let Ok(hwnd) = main_win.hwnd() {
+                re_assert_topmost(hwnd);
+            }
+        }
+    }
+}
+
 fn reposition_all_windows(app_handle: &AppHandle) {
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return;
     }
+    crate::monitor::refresh(app_handle);
     reconcile_main_appbar(app_handle);
     // Only reposition the dock if it's enabled in settings.
     // Without this guard, power events (plug/unplug, wake) would re-show
@@ -4382,7 +4412,7 @@ fn reposition_autohide_dock(app_handle: &AppHandle, dock_win: tauri::WebviewWind
             if ph <= 10 {
                 continue;
             }
-            let monitor_info = dock_clone.primary_monitor().ok().flatten().map(|m| {
+            let monitor_info = dock_clone.active_monitor().ok().flatten().map(|m| {
                 let s = m.size();
                 let p = m.position();
                 (s.width as i32, s.height as i32, p.x, p.y)
