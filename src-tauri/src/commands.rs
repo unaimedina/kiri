@@ -3472,6 +3472,11 @@ pub async fn capture_window_thumbnail(
 // Replaces PowerShell -ExecutionPolicy Bypass scripts for WiFi/Bluetooth state.
 
 fn get_radio_state_sync(kind: windows::Devices::Radios::RadioKind) -> Result<bool, String> {
+    Ok(find_radio_state(kind)?.unwrap_or(false))
+}
+
+/// The radio's on/off state, or `None` when the machine has no such radio.
+fn find_radio_state(kind: windows::Devices::Radios::RadioKind) -> Result<Option<bool>, String> {
     use windows::Devices::Radios::{Radio, RadioState};
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(
@@ -3485,11 +3490,11 @@ fn get_radio_state_sync(kind: windows::Devices::Radios::RadioKind) -> Result<boo
     for i in 0..radios.Size().unwrap_or(0) {
         if let Ok(radio) = radios.GetAt(i) {
             if radio.Kind().ok() == Some(kind) {
-                return Ok(radio.State().ok() == Some(RadioState::On));
+                return Ok(Some(radio.State().ok() == Some(RadioState::On)));
             }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn set_radio_state_sync(
@@ -3576,13 +3581,48 @@ pub fn get_brightness() -> u32 {
     crate::state::CURRENT_BRIGHTNESS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether a physical Ethernet adapter (one with a real connector, so not
+/// Hyper-V, VPN or other virtual adapters) is up with its cable connected.
+fn ethernet_connected() -> bool {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
+    };
+    use windows::Win32::NetworkManagement::Ndis::{IfOperStatusUp, MediaConnectStateConnected};
+    const IF_TYPE_ETHERNET_CSMACD: u32 = 6;
+    // InterfaceAndOperStatusFlags: bit 0 HardwareInterface, bit 2 ConnectorPresent.
+    const PHYSICAL: u8 = 0b101;
+    unsafe {
+        let mut out = std::mem::MaybeUninit::<*mut MIB_IF_TABLE2>::uninit();
+        if GetIfTable2(out.as_mut_ptr()).is_err() {
+            return false;
+        }
+        let Some(table) = std::ptr::NonNull::new(out.assume_init()) else {
+            return false;
+        };
+        let table_ptr = table.as_ptr();
+        let rows = std::slice::from_raw_parts(
+            std::ptr::addr_of!((*table_ptr).Table).cast::<MIB_IF_ROW2>(),
+            table.as_ref().NumEntries as usize,
+        );
+        let found = rows.iter().any(|row| {
+            row.Type == IF_TYPE_ETHERNET_CSMACD
+                && row.InterfaceAndOperStatusFlags._bitfield & PHYSICAL == PHYSICAL
+                && row.OperStatus == IfOperStatusUp
+                && row.MediaConnectState == MediaConnectStateConnected
+        });
+        FreeMibTable(table_ptr as *const _);
+        found
+    }
+}
+
 /// Wi-Fi radio and association state, so the notch quick settings tile can show
 /// Off / On / the connected network. The radio state alone only says Wi-Fi is
 /// on, so the WLAN API supplies the association.
 #[tauri::command]
 pub async fn get_wifi_status() -> Result<WifiStatus, String> {
     tauri::async_runtime::spawn_blocking(|| -> Result<WifiStatus, String> {
-        let enabled = get_radio_state_sync(windows::Devices::Radios::RadioKind::WiFi)?;
+        let radio = find_radio_state(windows::Devices::Radios::RadioKind::WiFi)?;
+        let enabled = radio.unwrap_or(false);
         let ssid = if enabled {
             crate::wifi::connected_ssid()
         } else {
@@ -3592,6 +3632,8 @@ pub async fn get_wifi_status() -> Result<WifiStatus, String> {
             enabled,
             connected: ssid.is_some(),
             ssid,
+            available: radio.is_some(),
+            ethernet: ethernet_connected(),
         })
     })
     .await

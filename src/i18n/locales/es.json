@@ -279,7 +279,17 @@
 			"bloomSettings": "Configuración de Bloom",
 			"restartBloom": "Reiniciar Bloom",
 			"volume": "Volumen",
-			"brightness": "Brillo"
+			"brightness": "Brillo",
+			"ethernet": "Ethernet",
+			"ethernetAndWifi": "Ethernet + Wi-Fi",
+			"openEthernetSettings": "Abrir la configuración de Ethernet"
+		},
+		"tabs": {
+			"nowPlaying": "Reproduciendo",
+			"calendar": "Calendario",
+			"controls": "Controles",
+			"system": "Sistema",
+			"devices": "Dispositivos"
 		}
 	},
 	"weather": {

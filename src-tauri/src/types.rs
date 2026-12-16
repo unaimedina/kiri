@@ -82,6 +82,10 @@ pub struct WifiStatus {
     pub connected: bool,
     /// The connected network's name, for the controls tile.
     pub ssid: Option<String>,
+    /// The machine has a Wi-Fi radio at all.
+    pub available: bool,
+    /// A physical Ethernet port has a live link (desktops are often wired).
+    pub ethernet: bool,
 }
 
 #[derive(Clone, Serialize)]

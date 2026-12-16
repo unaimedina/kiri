@@ -56,6 +56,9 @@ pub fn setup_keyboard_hook(app_handle: AppHandle) {
     });
 }
 
+/// Height the expanded dock takes at scale 1 (44px icons plus padding),
+/// reserved as an AppBar in fixed mode.
+const DOCK_RESERVED_HEIGHT: f64 = 66.0;
 fn set_keyboard_hook(enabled: bool) {
     use windows::Win32::UI::WindowsAndMessaging::{UnhookWindowsHookEx, HHOOK, WH_KEYBOARD_LL};
     let current = KEYBOARD_HOOK.load(Ordering::Relaxed);
@@ -1629,7 +1632,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                             should_overlap = window_reaches_dock(
                                                 span,
                                                 (rect.left, rect.right, rect.bottom),
-                                                screen_rect.bottom - (56.0 * cached_scale) as i32,
+                                                screen_rect.bottom
+                                                    - (DOCK_RESERVED_HEIGHT * cached_scale) as i32,
                                             );
                                         }
 
@@ -3854,7 +3858,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
             return;
         }
 
-        let pr = ((56.0 * bloom_scale) * scale) as i32;
+        let pr = ((DOCK_RESERVED_HEIGHT * bloom_scale) * scale) as i32;
 
         // Serialize with disable_dock_appbar, then check the setting again.
         // A pending registration must not outlive a dock-disable request.

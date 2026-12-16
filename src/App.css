@@ -1497,6 +1497,9 @@ img {
 	pointer-events: none;
 	z-index: 0;
 	border-radius: 0 0 18px 18px;
+	/* overflow + border-radius does not clip a composited, blurred child in
+	   WebView2, so its glow leaked past the rounded corners; clip-path does. */
+	clip-path: inset(0 round 0 0 18px 18px);
 }
 
 .notch-ambient-glow img {
@@ -1554,7 +1557,7 @@ img {
 	height: calc(100% - 36px);
 	box-sizing: border-box;
 	z-index: 2;
-	padding: 12px 14px 12px 14px;
+	padding: 14px 20px 18px;
 	display: flex;
 	flex-direction: column;
 	justify-content: space-between;
@@ -1992,7 +1995,7 @@ img {
 	grid-template-columns: 1fr 1fr;
 	gap: 10px;
 	width: 100%;
-	height: 78px;
+	height: 82px;
 }
 
 .cc-pill-tile {
@@ -2006,7 +2009,8 @@ img {
 	cursor: pointer;
 	transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
 	user-select: none;
-	height: 34px;
+	height: 36px;
+	padding: 6px 10px 6px 8px;
 	box-sizing: border-box;
 }
 
@@ -2123,8 +2127,8 @@ img {
 }
 
 .cc-circular-btn {
-	width: 32px;
-	height: 32px;
+	width: 34px;
+	height: 34px;
 	border-radius: 50%;
 	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.04));
 	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.02));
@@ -2161,7 +2165,7 @@ img {
 .cc-classic-sliders-area {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 10px;
 	width: 100%;
 }
 
@@ -2170,7 +2174,7 @@ img {
 	align-items: center;
 	gap: 10px;
 	width: 100%;
-	height: 18px;
+	height: 20px;
 	position: relative;
 }
 
@@ -2193,8 +2197,8 @@ img {
 
 .cc-classic-slider-track {
 	flex: 1;
-	height: 6px;
-	border-radius: 3px;
+	height: 8px;
+	border-radius: 4px;
 	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.08));
 	position: relative;
 	display: flex;
@@ -2208,7 +2212,7 @@ img {
 
 .cc-classic-fill {
 	background: var(--bloom-text, rgba(255, 255, 255, 0.9));
-	border-radius: 3px;
+	border-radius: 4px;
 	height: 100%;
 	position: absolute;
 	left: 0;
@@ -2625,4 +2629,126 @@ img {
 .cmp-output-check {
 	font-size: 11px;
 	opacity: 0.6;
+}
+
+/* ── Liquid Glass controls ───────────────────────────────────────────────
+   Glass is faked with static layers only (gradient body, specular top
+   highlight, soft inner shade), never backdrop-filter or SVG filters, so
+   the notch stays as cheap to composite as before. Colours derive from the
+   theme text colour, so light and custom themes keep working. */
+.cc-pill-tile,
+.cc-circular-btn {
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--bloom-text, white) 13%, transparent),
+		color-mix(in srgb, var(--bloom-text, white) 5%, transparent)
+	);
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 10%, transparent);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.16),
+		inset 0 -1px 0 rgb(0 0 0 / 0.18),
+		0 4px 14px rgb(0 0 0 / 0.16);
+}
+
+.cc-pill-tile:hover,
+.cc-circular-btn:hover {
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--bloom-text, white) 19%, transparent),
+		color-mix(in srgb, var(--bloom-text, white) 8%, transparent)
+	);
+}
+
+.cc-pill-tile.active,
+.cc-circular-btn.active {
+	background: linear-gradient(
+		180deg,
+		var(--bloom-text, white),
+		color-mix(in srgb, var(--bloom-text, white) 84%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--bloom-text, white) 60%, transparent);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.7),
+		inset 0 -1px 1px rgb(0 0 0 / 0.12),
+		0 4px 16px rgb(0 0 0 / 0.22);
+}
+
+.cc-pill-icon-wrapper {
+	width: 22px;
+	height: 22px;
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
+}
+
+.cc-classic-slider-track {
+	background: color-mix(in srgb, var(--bloom-text, white) 10%, transparent);
+	box-shadow:
+		inset 0 1px 2px rgb(0 0 0 / 0.3),
+		0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.cc-classic-fill {
+	background: linear-gradient(
+		180deg,
+		var(--bloom-text, white),
+		color-mix(in srgb, var(--bloom-text, white) 80%, transparent)
+	);
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5);
+}
+
+/* Now Playing tab bar: page dots between the tab arrows. */
+.expanded-music-container.with-tabs {
+	padding-top: 22px;
+}
+
+.notch-tab-bar {
+	position: absolute;
+	top: 3px;
+	left: 50%;
+	transform: translateX(-50%);
+	height: 16px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	z-index: 3;
+}
+
+.notch-tab-dot {
+	width: 6px;
+	height: 6px;
+	padding: 0;
+	border: none;
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--bloom-text, white) 30%, transparent);
+	cursor: pointer;
+	transition:
+		width 0.25s cubic-bezier(0.32, 0.72, 0, 1),
+		background 0.2s ease;
+}
+
+.notch-tab-dot:hover {
+	background: color-mix(in srgb, var(--bloom-text, white) 55%, transparent);
+}
+
+.notch-tab-dot.active {
+	width: 16px;
+	background: var(--bloom-text, white);
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5);
+}
+
+.notch-tab-arrow {
+	width: 16px;
+	height: 16px;
+	padding: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 50%;
+	background: transparent;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	cursor: pointer;
+}
+
+.notch-tab-arrow:hover {
+	color: var(--bloom-text, white);
 }

@@ -269,7 +269,7 @@ const Dock = memo(function Dock() {
 	const dockRef = useRef<HTMLDivElement>(null);
 	const trayButtonRef = useRef<HTMLButtonElement>(null);
 	const [trayPopupLayout, setTrayPopupLayout] = useState({ left: 0, width: 0 });
-	const [popupBottom, setPopupBottom] = useState(56);
+	const [popupBottom, setPopupBottom] = useState(66);
 	const pinnedItemsRef = useRef<AppInfo[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
 	const [scale, setScale] = useState(() =>
@@ -1645,8 +1645,8 @@ const Dock = memo(function Dock() {
 						width:
 							isExpanded && !isHidden && isVisible ? (isAdaptive ? adaptiveWidth : "auto") : 34,
 						height: isExpanded && !isHidden && isVisible ? "auto" : 34,
-						borderTopLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
-						borderTopRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
+						borderTopLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 22 : 17,
+						borderTopRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 22 : 17,
 						borderBottomLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
 						borderBottomRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
 						opacity: isVisible ? 1 : 0,

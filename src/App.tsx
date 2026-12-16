@@ -91,7 +91,9 @@ const asNotchPanel = (value: unknown): NotchPanel | null =>
 
 // The Connected devices panel grows with its list between these heights;
 // the maximum is the size the panel had before it grew to fit.
-const COMMAND_CENTER_WIDTH = 375;
+const COMMAND_CENTER_WIDTH = 395;
+// The Now Playing tab's dots and arrows above the player.
+const MUSIC_TAB_BAR_HEIGHT = 22;
 const SYSTEM_PANEL_WIDTH = 360;
 const SYSTEM_PANEL_HEIGHT = 236;
 const DEVICES_MIN_HEIGHT = 150;
@@ -201,6 +203,25 @@ function WifiIcon({ enabled, connected }: { enabled: boolean; connected: boolean
 			<path d="M1.42 9a16 16 0 0 1 21.16 0" />
 			<path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
 			<line x1="12" y1="20" x2="12.01" y2="20" />
+		</svg>
+	);
+}
+
+function EthernetIcon() {
+	return (
+		<svg
+			width="18"
+			height="18"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="2.2"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<rect x="4" y="4" width="16" height="12" rx="2.5" />
+			<path d="M8 16v4h8v-4" />
+			<path d="M8.5 8v3M11 8v3M13.5 8v3M16 8v3" />
 		</svg>
 	);
 }
@@ -432,6 +453,10 @@ interface WifiStatus {
 	enabled: boolean;
 	connected: boolean;
 	ssid: string | null;
+	/** The machine has a Wi-Fi radio at all. */
+	available: boolean;
+	/** A physical Ethernet port has a live link. */
+	ethernet: boolean;
 }
 
 // A shelf file's preview from the backend: a picture when one can be made,
@@ -756,6 +781,11 @@ function App() {
 	const [wifiStatus, setWifiStatus] = useState<WifiStatus | null>(null);
 	const wifiEnabled = wifiStatus?.enabled ?? false;
 	const wifiConnected = wifiStatus?.connected ?? false;
+	const wifiAvailable = wifiStatus?.available ?? true;
+	const ethernetConnected = wifiStatus?.ethernet ?? false;
+	const openEthernetSettings = useCallback(() => {
+		invoke("open_app", { appName: "ms-settings:network-ethernet" }).catch(console.error);
+	}, []);
 	const [bluetoothEnabled, setBluetoothEnabled] = useState(true);
 	// Names of connected Bluetooth devices, for the controls tile.
 	const [btConnectedNames, setBtConnectedNames] = useState<string[]>([]);
@@ -2021,16 +2051,23 @@ function App() {
 		return panelEnabled(panel);
 	}
 
-	// Wheel and swipe navigate panels, even from a collapsed live activity.
-	// Music and shelf remain entry points through their activity affordances.
+	// The open notch's tabs: Now Playing (while a player has a session) and
+	// the enabled tool panels, in that order.
+	function notchTabs(): (NotchPanel | "music")[] {
+		const panels = NOTCH_PANELS.filter(panelAvailable);
+		return settingsMusicModeEnabled && mediaInfo.has_media ? ["music", ...panels] : panels;
+	}
+
+	// Wheel and swipe navigate tabs, even from a collapsed live activity.
+	// The shelf remains an entry point through its activity affordance.
 	const cycleBloomMode = (direction: 1 | -1) => {
 		if (bloomMode === "announcement") return false;
-		const panels = NOTCH_PANELS.filter(panelAvailable);
-		const currentIndex = panels.indexOf(bloomMode as NotchPanel);
+		const tabs = notchTabs();
+		const currentIndex = isOpen ? tabs.indexOf(bloomMode as NotchPanel | "music") : -1;
 		const nextMode =
 			currentIndex === -1
 				? openingPanel()
-				: panels[(currentIndex + direction + panels.length) % panels.length];
+				: tabs[(currentIndex + direction + tabs.length) % tabs.length];
 		// A wheel may be the first interaction with a live activity whose hover
 		// handler intentionally stays quiet. Opening a panel still needs the
 		// hovered status strip, the same as a click-opened panel.
@@ -2040,12 +2077,12 @@ function App() {
 		return true;
 	};
 
-	// Arrows and wheel both stay within panels once one is open.
+	// Arrows and wheel both stay within the tabs once one is open.
 	const cyclePanel = (direction: 1 | -1) => {
-		const panels = NOTCH_PANELS.filter(panelAvailable);
-		const index = panels.indexOf(bloomMode as NotchPanel);
-		if (index === -1 || panels.length < 2) return;
-		setBloomMode(panels[(index + direction + panels.length) % panels.length]);
+		const tabs = notchTabs();
+		const index = tabs.indexOf(bloomMode as NotchPanel | "music");
+		if (index === -1 || tabs.length < 2) return;
+		setBloomMode(tabs[(index + direction + tabs.length) % tabs.length]);
 	};
 
 	// Timer state
@@ -2850,7 +2887,9 @@ function App() {
 		setWifiStatus({
 			enabled: newState,
 			connected: newState ? (previous?.connected ?? false) : false,
-			ssid: newState ? (previous?.ssid ?? null) : null
+			ssid: newState ? (previous?.ssid ?? null) : null,
+			available: previous?.available ?? true,
+			ethernet: previous?.ethernet ?? false
 		});
 		try {
 			await invoke("set_wifi_state", { enabled: newState });
@@ -3215,6 +3254,12 @@ function App() {
 
 	// Music mode shows any time we have media info (playing or paused) and music mode setting is enabled
 	const isMusicMode = mediaInfo.has_media && bloomMode === "music" && settingsMusicModeEnabled;
+	// Arrows switch between the open notch's tabs; wheel/swipe can also open
+	// one directly from the collapsed pill or a live activity.
+	const showPanelArrows =
+		isOpen && asNotchPanel(bloomMode) !== null && notchTabs().length > 1;
+	// Now Playing has no clock header, so it gets its own slim tab bar.
+	const showMusicTabBar = isOpen && isMusicMode && notchTabs().length > 1;
 	// A media session remains reachable on hover after its activity fades, or
 	// whenever the compact music display is disabled.
 	const showMusicOnStatusHover =
@@ -3287,8 +3332,8 @@ function App() {
 			if (shelfItems.length === 0) return 130;
 			return shelfOverflowing ? 190 : 176;
 		}
-		// Without the brightness slider the panel loses one row (18px + 8px gap).
-		if (bloomMode === "command-center") return isOpen ? (brightnessModule ? 230 : 204) : 36;
+		// Without the brightness slider the panel loses one row (20px + 10px gap).
+		if (bloomMode === "command-center") return isOpen ? (brightnessModule ? 256 : 226) : 36;
 		if (bloomMode === "system") return SYSTEM_PANEL_HEIGHT;
 		if (bloomMode === "devices") {
 			return devicesPanelHeight;
@@ -3301,16 +3346,13 @@ function App() {
 			if (mediaLayout === "compact") {
 				if (compactVolumeExpanded) h += 36;
 			}
+			if (showMusicTabBar) h += MUSIC_TAB_BAR_HEIGHT;
 			return h;
 		}
 		return 36;
 	};
 
 	const isCalendarMode = bloomMode === "calendar";
-	// Arrows switch between the two tool panels; wheel/swipe can also open one
-	// directly from the collapsed pill or a live activity.
-	const showPanelArrows =
-		isOpen && asNotchPanel(bloomMode) !== null && NOTCH_PANELS.filter(panelAvailable).length > 1;
 
 	// Close compact media player expansions when notch is unhovered or mode changes
 	useEffect(() => {
@@ -3489,12 +3531,52 @@ function App() {
 									{isOpen && isMusicMode && !isCalendarMode ? (
 										<motion.div
 											key="expanded-music"
-											className="expanded-music-container"
+											className={`expanded-music-container${showMusicTabBar ? " with-tabs" : ""}`}
 											initial={{ opacity: 0, scale: 0.98 }}
 											animate={{ opacity: 1, scale: 1 }}
 											exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }}
 											transition={{ type: "spring", stiffness: 500, damping: 30 }}
 										>
+											{showMusicTabBar && (
+												<div className="notch-tab-bar" onClick={(e) => e.stopPropagation()}>
+													<button
+														type="button"
+														className="notch-tab-arrow"
+														aria-label={t("ui.app.previousPanel")}
+														onClick={() => cyclePanel(-1)}
+													>
+														<ChevronLeft size={12} strokeWidth={2.5} />
+													</button>
+													{notchTabs().map((tab) => (
+														<button
+															key={tab}
+															type="button"
+															className={`notch-tab-dot${tab === bloomMode ? " active" : ""}`}
+															aria-label={
+																tab === "music"
+																	? t("notch.tabs.nowPlaying")
+																	: tab === "calendar"
+																		? t("notch.tabs.calendar")
+																		: tab === "command-center"
+																			? t("notch.tabs.controls")
+																			: tab === "system"
+																				? t("notch.tabs.system")
+																				: t("notch.tabs.devices")
+															}
+															aria-current={tab === bloomMode}
+															onClick={() => setBloomMode(tab)}
+														/>
+													))}
+													<button
+														type="button"
+														className="notch-tab-arrow"
+														aria-label={t("ui.app.nextPanel")}
+														onClick={() => cyclePanel(1)}
+													>
+														<ChevronRight size={12} strokeWidth={2.5} />
+													</button>
+												</div>
+											)}
 											{mediaLayout === "compact" ? (
 												<CompactMediaPlayer
 													mediaInfo={mediaInfo}
@@ -4115,43 +4197,84 @@ function App() {
 										>
 											{/* Pills Grid */}
 											<div className="cc-pills-grid">
-												{/* Wi-Fi Pill */}
-												<div
-													className={`cc-pill-tile ${wifiEnabled ? "active" : ""}`}
-													onClick={(e) => {
-														e.stopPropagation();
-														toggleWifi();
-													}}
-													onContextMenu={handleWifiRightClick}
-													title={t("ui.app.leftClickToToggleRightClickForNetworks")}
-												>
-													<div className="cc-pill-icon-wrapper">
-														<WifiIcon enabled={wifiEnabled} connected={wifiConnected} />
-													</div>
-													<div className="cc-pill-info">
-														<span className="cc-pill-title">Wi-Fi</span>
-														<span className="cc-pill-status">
-															{wifiStatus === null
-																? "…"
-																: !wifiEnabled
-																	? t("notch.commandCenter.off")
-																	: wifiConnected
-																		? (wifiStatus?.ssid ?? t("notch.commandCenter.connected"))
-																		: t("notch.commandCenter.notConnected")}
-														</span>
-													</div>
-													<button
-														className="cc-pill-more"
-														aria-label={t("ui.app.wiFiNetworks")}
-														title={t("ui.app.wiFiNetworks")}
+												{/* Network Pill: Wi-Fi, or Ethernet when a cable is plugged in */}
+												{ethernetConnected ? (
+													<div
+														className="cc-pill-tile active"
 														onClick={(e) => {
 															e.stopPropagation();
-															setBloomMode("wifi");
+															openEthernetSettings();
 														}}
+														onContextMenu={wifiAvailable ? handleWifiRightClick : undefined}
+														title={t("notch.commandCenter.openEthernetSettings")}
 													>
-														<ChevronRight />
-													</button>
-												</div>
+														<div className="cc-pill-icon-wrapper">
+															<EthernetIcon />
+														</div>
+														<div className="cc-pill-info">
+															<span className="cc-pill-title">
+																{wifiConnected
+																	? t("notch.commandCenter.ethernetAndWifi")
+																	: t("notch.commandCenter.ethernet")}
+															</span>
+															<span className="cc-pill-status">
+																{wifiConnected
+																	? (wifiStatus?.ssid ?? t("notch.commandCenter.connected"))
+																	: t("notch.commandCenter.connected")}
+															</span>
+														</div>
+														{wifiAvailable && (
+															<button
+																className="cc-pill-more"
+																aria-label={t("ui.app.wiFiNetworks")}
+																title={t("ui.app.wiFiNetworks")}
+																onClick={(e) => {
+																	e.stopPropagation();
+																	setBloomMode("wifi");
+																}}
+															>
+																<ChevronRight />
+															</button>
+														)}
+													</div>
+												) : (
+													<div
+														className={`cc-pill-tile ${wifiEnabled ? "active" : ""}`}
+														onClick={(e) => {
+															e.stopPropagation();
+															toggleWifi();
+														}}
+														onContextMenu={handleWifiRightClick}
+														title={t("ui.app.leftClickToToggleRightClickForNetworks")}
+													>
+														<div className="cc-pill-icon-wrapper">
+															<WifiIcon enabled={wifiEnabled} connected={wifiConnected} />
+														</div>
+														<div className="cc-pill-info">
+															<span className="cc-pill-title">Wi-Fi</span>
+															<span className="cc-pill-status">
+																{wifiStatus === null
+																	? "…"
+																	: !wifiEnabled
+																		? t("notch.commandCenter.off")
+																		: wifiConnected
+																			? (wifiStatus?.ssid ?? t("notch.commandCenter.connected"))
+																			: t("notch.commandCenter.notConnected")}
+															</span>
+														</div>
+														<button
+															className="cc-pill-more"
+															aria-label={t("ui.app.wiFiNetworks")}
+															title={t("ui.app.wiFiNetworks")}
+															onClick={(e) => {
+																e.stopPropagation();
+																setBloomMode("wifi");
+															}}
+														>
+															<ChevronRight />
+														</button>
+													</div>
+												)}
 
 												{/* Dock Mode Pill */}
 												<div

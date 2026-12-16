@@ -290,7 +290,10 @@
 			"bloomSettings": "Bloom Settings",
 			"restartBloom": "Restart Bloom",
 			"volume": "Volume",
-			"brightness": "Brightness"
+			"brightness": "Brightness",
+			"ethernet": "Ethernet",
+			"ethernetAndWifi": "Ethernet + Wi-Fi",
+			"openEthernetSettings": "Open Ethernet settings"
 		},
 		"system": {
 			"title": "System",
@@ -308,6 +311,13 @@
 			"quiet": "Quiet",
 			"active": "Active",
 			"busy": "Busy"
+		},
+		"tabs": {
+			"nowPlaying": "Now Playing",
+			"calendar": "Calendar",
+			"controls": "Controls",
+			"system": "System",
+			"devices": "Devices"
 		}
 	},
 	"weather": {

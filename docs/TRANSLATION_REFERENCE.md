@@ -373,6 +373,9 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.restartBloom` | Restart Bloom |
 | `notch.commandCenter.volume` | Volume |
 | `notch.commandCenter.brightness` | Brightness |
+| `notch.commandCenter.ethernet` | Ethernet |
+| `notch.commandCenter.ethernetAndWifi` | Ethernet + Wi-Fi |
+| `notch.commandCenter.openEthernetSettings` | Open Ethernet settings |
 
 ## Notch → System
 
@@ -393,6 +396,16 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.system.quiet` | Quiet |
 | `notch.system.active` | Active |
 | `notch.system.busy` | Busy |
+
+## Notch → Tabs
+
+| Reference key | English text |
+| --- | --- |
+| `notch.tabs.nowPlaying` | Now Playing |
+| `notch.tabs.calendar` | Calendar |
+| `notch.tabs.controls` | Controls |
+| `notch.tabs.system` | System |
+| `notch.tabs.devices` | Devices |
 
 ## Weather → Conditions
 
