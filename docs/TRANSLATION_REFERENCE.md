@@ -397,16 +397,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.system.active` | Active |
 | `notch.system.busy` | Busy |
 
-## Notch → Tabs
-
-| Reference key | English text |
-| --- | --- |
-| `notch.tabs.nowPlaying` | Now Playing |
-| `notch.tabs.calendar` | Calendar |
-| `notch.tabs.controls` | Controls |
-| `notch.tabs.system` | System |
-| `notch.tabs.devices` | Devices |
-
 ## Weather → Conditions
 
 | Reference key | English text |

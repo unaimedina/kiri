@@ -283,13 +283,6 @@
 			"ethernet": "Ethernet",
 			"ethernetAndWifi": "Ethernet + Wi-Fi",
 			"openEthernetSettings": "Abrir la configuración de Ethernet"
-		},
-		"tabs": {
-			"nowPlaying": "Reproduciendo",
-			"calendar": "Calendario",
-			"controls": "Controles",
-			"system": "Sistema",
-			"devices": "Dispositivos"
 		}
 	},
 	"weather": {

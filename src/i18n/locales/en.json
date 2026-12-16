@@ -311,13 +311,6 @@
 			"quiet": "Quiet",
 			"active": "Active",
 			"busy": "Busy"
-		},
-		"tabs": {
-			"nowPlaying": "Now Playing",
-			"calendar": "Calendar",
-			"controls": "Controls",
-			"system": "System",
-			"devices": "Devices"
 		}
 	},
 	"weather": {

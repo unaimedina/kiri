@@ -92,8 +92,8 @@ const asNotchPanel = (value: unknown): NotchPanel | null =>
 // The Connected devices panel grows with its list between these heights;
 // the maximum is the size the panel had before it grew to fit.
 const COMMAND_CENTER_WIDTH = 395;
-// The Now Playing tab's dots and arrows above the player.
-const MUSIC_TAB_BAR_HEIGHT = 22;
+// The Now Playing tab's clock header (36px) plus its panel padding (8 + 18).
+const MUSIC_PANEL_CHROME = 62;
 const SYSTEM_PANEL_WIDTH = 360;
 const SYSTEM_PANEL_HEIGHT = 236;
 const DEVICES_MIN_HEIGHT = 150;
@@ -3257,9 +3257,7 @@ function App() {
 	// Arrows switch between the open notch's tabs; wheel/swipe can also open
 	// one directly from the collapsed pill or a live activity.
 	const showPanelArrows =
-		isOpen && asNotchPanel(bloomMode) !== null && notchTabs().length > 1;
-	// Now Playing has no clock header, so it gets its own slim tab bar.
-	const showMusicTabBar = isOpen && isMusicMode && notchTabs().length > 1;
+		isOpen && (asNotchPanel(bloomMode) !== null || isMusicMode) && notchTabs().length > 1;
 	// A media session remains reachable on hover after its activity fades, or
 	// whenever the compact music display is disabled.
 	const showMusicOnStatusHover =
@@ -3269,7 +3267,8 @@ function App() {
 		settingsMusicModeEnabled &&
 		mediaInfo.has_media &&
 		(!musicActivityVisible || !settingsMusicCompactNotch);
-	const showCompactMusicIcons = isMusicMode || showMusicOnStatusHover;
+	// The open Now Playing tab uses the shared clock header like any panel.
+	const showCompactMusicIcons = (isMusicMode && !isOpen) || showMusicOnStatusHover;
 
 	// The 24-hour clock is ~16px narrower than the 12-hour one.
 	const clock24hTrim = timeFormat24h ? 16 : 0;
@@ -3297,7 +3296,7 @@ function App() {
 			const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
 			return Math.max(Math.min(200 + totalWidgets * 50, 380) - clock24hTrim, statusFitWidth);
 		}
-		if (isMusicMode && isOpen) return mediaLayout === "compact" ? 300 : 340;
+		if (isMusicMode && isOpen) return COMMAND_CENTER_WIDTH;
 		if ((showPowerPulse || showLowBatteryPulse || showUpdatePulse) && !isHovered) return 200;
 
 		let w = 140 - clock24hTrim;
@@ -3342,11 +3341,9 @@ function App() {
 		if (bloomMode === "status") return 36;
 		if (isMusicMode && isOpen) {
 			const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
-			let h = mediaLayout === "compact" ? (hasProgressBar ? 132 : 116) : 120;
-			if (mediaLayout === "compact") {
-				if (compactVolumeExpanded) h += 36;
-			}
-			if (showMusicTabBar) h += MUSIC_TAB_BAR_HEIGHT;
+			// Clock header, then the player inside the panel padding.
+			let h = MUSIC_PANEL_CHROME + (mediaLayout === "compact" ? (hasProgressBar ? 126 : 110) : 104);
+			if (mediaLayout === "compact" && compactVolumeExpanded) h += 36;
 			return h;
 		}
 		return 36;
@@ -3528,308 +3525,6 @@ function App() {
 							>
 								{/* Faster Waiting Transition Area */}
 								<AnimatePresence mode="wait">
-									{isOpen && isMusicMode && !isCalendarMode ? (
-										<motion.div
-											key="expanded-music"
-											className={`expanded-music-container${showMusicTabBar ? " with-tabs" : ""}`}
-											initial={{ opacity: 0, scale: 0.98 }}
-											animate={{ opacity: 1, scale: 1 }}
-											exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }}
-											transition={{ type: "spring", stiffness: 500, damping: 30 }}
-										>
-											{showMusicTabBar && (
-												<div className="notch-tab-bar" onClick={(e) => e.stopPropagation()}>
-													<button
-														type="button"
-														className="notch-tab-arrow"
-														aria-label={t("ui.app.previousPanel")}
-														onClick={() => cyclePanel(-1)}
-													>
-														<ChevronLeft size={12} strokeWidth={2.5} />
-													</button>
-													{notchTabs().map((tab) => (
-														<button
-															key={tab}
-															type="button"
-															className={`notch-tab-dot${tab === bloomMode ? " active" : ""}`}
-															aria-label={
-																tab === "music"
-																	? t("notch.tabs.nowPlaying")
-																	: tab === "calendar"
-																		? t("notch.tabs.calendar")
-																		: tab === "command-center"
-																			? t("notch.tabs.controls")
-																			: tab === "system"
-																				? t("notch.tabs.system")
-																				: t("notch.tabs.devices")
-															}
-															aria-current={tab === bloomMode}
-															onClick={() => setBloomMode(tab)}
-														/>
-													))}
-													<button
-														type="button"
-														className="notch-tab-arrow"
-														aria-label={t("ui.app.nextPanel")}
-														onClick={() => cyclePanel(1)}
-													>
-														<ChevronRight size={12} strokeWidth={2.5} />
-													</button>
-												</div>
-											)}
-											{mediaLayout === "compact" ? (
-												<CompactMediaPlayer
-													mediaInfo={mediaInfo}
-													albumArtUrl={albumArtUrl}
-													albumArtKey={albumArtKey}
-													isPlaying={isPlaying}
-													volume={displayVolume}
-													volumeExpanded={compactVolumeExpanded}
-													onVolumeExpandedChange={setCompactVolumeExpanded}
-													onTogglePlayPause={togglePlayPause}
-													onVolumeChange={handleVolumeChange}
-													prevFront={prevFront}
-													prevBack={prevBack}
-													nextFront={nextFront}
-													nextBack={nextBack}
-													onAnimatePrev={animatePrev}
-													onAnimateNext={animateNext}
-													onLayoutChange={(layout) => {
-														setMediaLayout(layout);
-														localStorage.setItem("bloom-media-layout", layout);
-														invoke("save_setting", {
-															key: "bloom-media-layout",
-															value: layout
-														}).catch(console.error);
-														window.dispatchEvent(
-															new CustomEvent("settings-changed", {
-																detail: { key: "media-layout", value: layout }
-															})
-														);
-													}}
-												/>
-											) : (
-												<div className="compact-premium-layout">
-													<div className="album-art-section">
-														<motion.div
-															className="premium-album-art"
-															whileHover={{ scale: 1.05 }}
-															whileTap={{ scale: 0.95 }}
-															onClick={(e) => {
-																e.stopPropagation();
-																setMediaLayout("compact");
-																localStorage.setItem("bloom-media-layout", "compact");
-																invoke("save_setting", {
-																	key: "bloom-media-layout",
-																	value: "compact"
-																}).catch(console.error);
-																window.dispatchEvent(
-																	new CustomEvent("settings-changed", {
-																		detail: { key: "media-layout", value: "compact" }
-																	})
-																);
-															}}
-															style={{ cursor: "pointer" }}
-														>
-															<AnimatePresence mode="wait" initial={false}>
-																{albumArtUrl ? (
-																	<motion.img
-																		key={`art-${albumArtKey}`}
-																		src={albumArtUrl}
-																		alt={t("notch.music.artAlt")}
-																		initial={{ rotateY: 90, opacity: 0 }}
-																		animate={{ rotateY: 0, opacity: 1 }}
-																		exit={{ rotateY: -90, opacity: 0 }}
-																		transition={{ duration: 0.3, ease: "easeInOut" }}
-																		style={{ width: "100%", height: "100%", objectFit: "cover" }}
-																	/>
-																) : (
-																	<motion.div
-																		key="placeholder"
-																		className="art-placeholder-mini"
-																		initial={{ rotateY: 90, opacity: 0 }}
-																		animate={{ rotateY: 0, opacity: 1 }}
-																		exit={{ rotateY: -90, opacity: 0 }}
-																		transition={{ duration: 0.3, ease: "easeInOut" }}
-																	>
-																		<MusicNoteIcon size={32} className="music-placeholder-svg" />
-																	</motion.div>
-																)}
-															</AnimatePresence>
-														</motion.div>
-													</div>
-
-													<div className="metadata-controls-section-middle">
-														<div className="track-header-row">
-															<div className="track-info-middle">
-																<TitleMarquee title={mediaInfo.title} />
-																<span className="premium-artist">{mediaInfo.artist}</span>
-															</div>
-															<div className="header-visualizer-wrap">
-																<div className="header-visualizer">
-																	<Visualizer isPlaying={isPlaying} bars={5} height={18} />
-																</div>
-																<motion.button
-																	className="classic-audio-output-btn"
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		invoke("open_sound_settings").catch(() => {});
-																	}}
-																	whileTap={{ scale: 0.9 }}
-																	title={t("notch.music.audioOutput")}
-																>
-																	<HeadphonesIcon size={20} style={{ opacity: 0.5 }} />
-																</motion.button>
-															</div>
-														</div>
-
-														<div className="controls-row-sleek">
-															<motion.button
-																className="sleek-btn previous-btn"
-																onClick={(e) => {
-																	e.stopPropagation();
-																	animatePrev();
-																}}
-																whileHover={{ scale: 1.2 }}
-																whileTap={{ scale: 0.9 }}
-																transition={{ type: "spring", stiffness: 400, damping: 25 }}
-															>
-																<div
-																	style={{
-																		position: "relative",
-																		width: 32,
-																		height: 16,
-																		overflow: "hidden"
-																	}}
-																>
-																	<motion.div
-																		animate={prevBack}
-																		style={{
-																			position: "absolute",
-																			inset: 0,
-																			display: "flex",
-																			alignItems: "center",
-																			justifyContent: "center"
-																		}}
-																	>
-																		<SkipBackIcon size={32} />
-																	</motion.div>
-																	<motion.div
-																		animate={prevFront}
-																		style={{
-																			position: "absolute",
-																			inset: 0,
-																			display: "flex",
-																			alignItems: "center",
-																			justifyContent: "center"
-																		}}
-																	>
-																		<SkipBackIcon size={32} />
-																	</motion.div>
-																</div>
-															</motion.button>
-
-															<motion.button
-																className="sleek-btn play-pause-btn-floating"
-																onClick={(e) => {
-																	e.stopPropagation();
-																	togglePlayPause();
-																}}
-																whileHover={{ scale: 1.2 }}
-																whileTap={{ scale: 0.95 }}
-																transition={{ type: "spring", stiffness: 400, damping: 25 }}
-															>
-																<AnimatePresence mode="wait" initial={false}>
-																	<motion.div
-																		key={isPlaying ? "pause" : "play"}
-																		initial={{ opacity: 0, scale: 0.8 }}
-																		animate={{ opacity: 1, scale: 1 }}
-																		exit={{ opacity: 0, scale: 0.8 }}
-																		transition={{ duration: 0.15 }}
-																		style={{
-																			display: "flex",
-																			alignItems: "center",
-																			justifyContent: "center"
-																		}}
-																	>
-																		{isPlaying ? <PauseIcon size={26} /> : <PlayIcon size={26} />}
-																	</motion.div>
-																</AnimatePresence>
-															</motion.button>
-
-															<motion.button
-																className="sleek-btn next-btn"
-																onClick={(e) => {
-																	e.stopPropagation();
-																	animateNext();
-																}}
-																whileHover={{ scale: 1.2 }}
-																whileTap={{ scale: 0.9 }}
-																transition={{ type: "spring", stiffness: 400, damping: 25 }}
-															>
-																<div
-																	style={{
-																		position: "relative",
-																		width: 32,
-																		height: 16,
-																		overflow: "hidden"
-																	}}
-																>
-																	<motion.div
-																		animate={nextBack}
-																		style={{
-																			position: "absolute",
-																			inset: 0,
-																			display: "flex",
-																			alignItems: "center",
-																			justifyContent: "center"
-																		}}
-																	>
-																		<SkipForwardIcon size={32} />
-																	</motion.div>
-																	<motion.div
-																		animate={nextFront}
-																		style={{
-																			position: "absolute",
-																			inset: 0,
-																			display: "flex",
-																			alignItems: "center",
-																			justifyContent: "center"
-																		}}
-																	>
-																		<SkipForwardIcon size={32} />
-																	</motion.div>
-																</div>
-															</motion.button>
-														</div>
-
-														<div className="volume-slider-container">
-															<VolumeLowIcon size={12} style={{ opacity: 0.5 }} />
-															<div className="slider-track-premium">
-																<input
-																	type="range"
-																	min="0"
-																	max="1"
-																	step="0.01"
-																	aria-label={t("notch.music.volume")}
-																	value={displayVolume}
-																	onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
-																	onPointerDown={(e) => e.stopPropagation()}
-																	onClick={(e) => e.stopPropagation()}
-																	className="premium-slider"
-																/>
-																<div
-																	className="slider-progress-fill"
-																	style={{ width: `${displayVolume * 100}%` }}
-																/>
-															</div>
-															<VolumeHighIcon size={14} style={{ opacity: 0.5 }} />
-														</div>
-													</div>
-												</div>
-											)}
-										</motion.div>
-									) : (
 										<motion.div
 											key="standard-view-group"
 											initial={{ opacity: 0, y: -5 }}
@@ -4105,7 +3800,6 @@ function App() {
 												</AnimatePresence>
 											</div>
 										</motion.div>
-									)}
 								</AnimatePresence>
 
 								{/* Wi-Fi networks, opened from the controls panel's Wi-Fi tile */}
@@ -4186,6 +3880,273 @@ function App() {
 
 								{/* Command Center Panel */}
 								<AnimatePresence>
+									{/* Now Playing tab: the player under the shared clock header */}
+									<AnimatePresence>
+										{isOpen && isMusicMode && (
+												<motion.div
+													key="music-panel"
+													className="music-panel-content"
+													onClick={(e) => e.stopPropagation()}
+													initial={{ opacity: 0, scale: 0.98 }}
+													animate={{ opacity: 1, scale: 1 }}
+													exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }}
+													transition={{ type: "spring", stiffness: 500, damping: 30 }}
+												>
+													{mediaLayout === "compact" ? (
+														<CompactMediaPlayer
+															mediaInfo={mediaInfo}
+															albumArtUrl={albumArtUrl}
+															albumArtKey={albumArtKey}
+															isPlaying={isPlaying}
+															volume={displayVolume}
+															volumeExpanded={compactVolumeExpanded}
+															onVolumeExpandedChange={setCompactVolumeExpanded}
+															onTogglePlayPause={togglePlayPause}
+															onVolumeChange={handleVolumeChange}
+															prevFront={prevFront}
+															prevBack={prevBack}
+															nextFront={nextFront}
+															nextBack={nextBack}
+															onAnimatePrev={animatePrev}
+															onAnimateNext={animateNext}
+															onLayoutChange={(layout) => {
+																setMediaLayout(layout);
+																localStorage.setItem("bloom-media-layout", layout);
+																invoke("save_setting", {
+																	key: "bloom-media-layout",
+																	value: layout
+																}).catch(console.error);
+																window.dispatchEvent(
+																	new CustomEvent("settings-changed", {
+																		detail: { key: "media-layout", value: layout }
+																	})
+																);
+															}}
+														/>
+													) : (
+														<div className="compact-premium-layout">
+															<div className="album-art-section">
+																<motion.div
+																	className="premium-album-art"
+																	whileHover={{ scale: 1.05 }}
+																	whileTap={{ scale: 0.95 }}
+																	onClick={(e) => {
+																		e.stopPropagation();
+																		setMediaLayout("compact");
+																		localStorage.setItem("bloom-media-layout", "compact");
+																		invoke("save_setting", {
+																			key: "bloom-media-layout",
+																			value: "compact"
+																		}).catch(console.error);
+																		window.dispatchEvent(
+																			new CustomEvent("settings-changed", {
+																				detail: { key: "media-layout", value: "compact" }
+																			})
+																		);
+																	}}
+																	style={{ cursor: "pointer" }}
+																>
+																	<AnimatePresence mode="wait" initial={false}>
+																		{albumArtUrl ? (
+																			<motion.img
+																				key={`art-${albumArtKey}`}
+																				src={albumArtUrl}
+																				alt={t("notch.music.artAlt")}
+																				initial={{ rotateY: 90, opacity: 0 }}
+																				animate={{ rotateY: 0, opacity: 1 }}
+																				exit={{ rotateY: -90, opacity: 0 }}
+																				transition={{ duration: 0.3, ease: "easeInOut" }}
+																				style={{ width: "100%", height: "100%", objectFit: "cover" }}
+																			/>
+																		) : (
+																			<motion.div
+																				key="placeholder"
+																				className="art-placeholder-mini"
+																				initial={{ rotateY: 90, opacity: 0 }}
+																				animate={{ rotateY: 0, opacity: 1 }}
+																				exit={{ rotateY: -90, opacity: 0 }}
+																				transition={{ duration: 0.3, ease: "easeInOut" }}
+																			>
+																				<MusicNoteIcon size={32} className="music-placeholder-svg" />
+																			</motion.div>
+																		)}
+																	</AnimatePresence>
+																</motion.div>
+															</div>
+
+															<div className="metadata-controls-section-middle">
+																<div className="track-header-row">
+																	<div className="track-info-middle">
+																		<TitleMarquee title={mediaInfo.title} />
+																		<span className="premium-artist">{mediaInfo.artist}</span>
+																	</div>
+																	<div className="header-visualizer-wrap">
+																		<div className="header-visualizer">
+																			<Visualizer isPlaying={isPlaying} bars={5} height={18} />
+																		</div>
+																		<motion.button
+																			className="classic-audio-output-btn"
+																			onClick={(e) => {
+																				e.stopPropagation();
+																				invoke("open_sound_settings").catch(() => {});
+																			}}
+																			whileTap={{ scale: 0.9 }}
+																			title={t("notch.music.audioOutput")}
+																		>
+																			<HeadphonesIcon size={20} style={{ opacity: 0.5 }} />
+																		</motion.button>
+																	</div>
+																</div>
+
+																<div className="controls-row-sleek">
+																	<motion.button
+																		className="sleek-btn previous-btn"
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			animatePrev();
+																		}}
+																		whileHover={{ scale: 1.2 }}
+																		whileTap={{ scale: 0.9 }}
+																		transition={{ type: "spring", stiffness: 400, damping: 25 }}
+																	>
+																		<div
+																			style={{
+																				position: "relative",
+																				width: 32,
+																				height: 16,
+																				overflow: "hidden"
+																			}}
+																		>
+																			<motion.div
+																				animate={prevBack}
+																				style={{
+																					position: "absolute",
+																					inset: 0,
+																					display: "flex",
+																					alignItems: "center",
+																					justifyContent: "center"
+																				}}
+																			>
+																				<SkipBackIcon size={32} />
+																			</motion.div>
+																			<motion.div
+																				animate={prevFront}
+																				style={{
+																					position: "absolute",
+																					inset: 0,
+																					display: "flex",
+																					alignItems: "center",
+																					justifyContent: "center"
+																				}}
+																			>
+																				<SkipBackIcon size={32} />
+																			</motion.div>
+																		</div>
+																	</motion.button>
+
+																	<motion.button
+																		className="sleek-btn play-pause-btn-floating"
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			togglePlayPause();
+																		}}
+																		whileHover={{ scale: 1.2 }}
+																		whileTap={{ scale: 0.95 }}
+																		transition={{ type: "spring", stiffness: 400, damping: 25 }}
+																	>
+																		<AnimatePresence mode="wait" initial={false}>
+																			<motion.div
+																				key={isPlaying ? "pause" : "play"}
+																				initial={{ opacity: 0, scale: 0.8 }}
+																				animate={{ opacity: 1, scale: 1 }}
+																				exit={{ opacity: 0, scale: 0.8 }}
+																				transition={{ duration: 0.15 }}
+																				style={{
+																					display: "flex",
+																					alignItems: "center",
+																					justifyContent: "center"
+																				}}
+																			>
+																				{isPlaying ? <PauseIcon size={26} /> : <PlayIcon size={26} />}
+																			</motion.div>
+																		</AnimatePresence>
+																	</motion.button>
+
+																	<motion.button
+																		className="sleek-btn next-btn"
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			animateNext();
+																		}}
+																		whileHover={{ scale: 1.2 }}
+																		whileTap={{ scale: 0.9 }}
+																		transition={{ type: "spring", stiffness: 400, damping: 25 }}
+																	>
+																		<div
+																			style={{
+																				position: "relative",
+																				width: 32,
+																				height: 16,
+																				overflow: "hidden"
+																			}}
+																		>
+																			<motion.div
+																				animate={nextBack}
+																				style={{
+																					position: "absolute",
+																					inset: 0,
+																					display: "flex",
+																					alignItems: "center",
+																					justifyContent: "center"
+																				}}
+																			>
+																				<SkipForwardIcon size={32} />
+																			</motion.div>
+																			<motion.div
+																				animate={nextFront}
+																				style={{
+																					position: "absolute",
+																					inset: 0,
+																					display: "flex",
+																					alignItems: "center",
+																					justifyContent: "center"
+																				}}
+																			>
+																				<SkipForwardIcon size={32} />
+																			</motion.div>
+																		</div>
+																	</motion.button>
+																</div>
+
+																<div className="volume-slider-container">
+																	<VolumeLowIcon size={12} style={{ opacity: 0.5 }} />
+																	<div className="slider-track-premium">
+																		<input
+																			type="range"
+																			min="0"
+																			max="1"
+																			step="0.01"
+																			aria-label={t("notch.music.volume")}
+																			value={displayVolume}
+																			onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
+																			onPointerDown={(e) => e.stopPropagation()}
+																			onClick={(e) => e.stopPropagation()}
+																			className="premium-slider"
+																		/>
+																		<div
+																			className="slider-progress-fill"
+																			style={{ width: `${displayVolume * 100}%` }}
+																		/>
+																	</div>
+																	<VolumeHighIcon size={14} style={{ opacity: 0.5 }} />
+																</div>
+															</div>
+														</div>
+													)}
+												</motion.div>
+										)}
+									</AnimatePresence>
+
 									{bloomMode === "command-center" && (
 										<motion.div
 											className="command-center-content-minimal"
