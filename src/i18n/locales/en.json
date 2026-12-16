@@ -41,7 +41,8 @@
 			"widgets": "Widgets",
 			"overlays": "Overlays",
 			"updates": "Software Updates",
-			"data": "Data"
+			"data": "Data",
+			"hardware": "Hardware"
 		},
 		"general": {
 			"language": "Language",
@@ -61,7 +62,15 @@
 			"restartDesc": "Reinitialize all components",
 			"quit": "Quit Bloom",
 			"quitDesc": "Exit application completely",
-			"languageFallbackDesc": "Untranslated text uses English. Community translations may be incomplete."
+			"languageFallbackDesc": "Untranslated text uses English. Community translations may be incomplete.",
+			"batteryModule": "Battery",
+			"batteryModuleDesc": "Battery widget, charging and low-battery alerts, Energy Saver button",
+			"brightnessModule": "Brightness",
+			"brightnessModuleDesc": "Brightness slider, HUD and right-edge hover",
+			"moduleAutoDetected": "Auto (detected)",
+			"moduleAutoNotDetected": "Auto (not detected)",
+			"moduleOn": "On",
+			"moduleOff": "Off"
 		},
 		"appearance": {
 			"themeMode": "Theme Mode",

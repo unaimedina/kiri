@@ -71,6 +71,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.groups.overlays` | Overlays |
 | `settings.groups.updates` | Software Updates |
 | `settings.groups.data` | Data |
+| `settings.groups.hardware` | Hardware |
 
 ## Settings → General
 
@@ -94,6 +95,14 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.general.quit` | Quit Bloom |
 | `settings.general.quitDesc` | Exit application completely |
 | `settings.general.languageFallbackDesc` | Untranslated text uses English. Community translations may be incomplete. |
+| `settings.general.batteryModule` | Battery |
+| `settings.general.batteryModuleDesc` | Battery widget, charging and low-battery alerts, Energy Saver button |
+| `settings.general.brightnessModule` | Brightness |
+| `settings.general.brightnessModuleDesc` | Brightness slider, HUD and right-edge hover |
+| `settings.general.moduleAutoDetected` | Auto (detected) |
+| `settings.general.moduleAutoNotDetected` | Auto (not detected) |
+| `settings.general.moduleOn` | On |
+| `settings.general.moduleOff` | Off |
 
 ## Settings → Appearance
 

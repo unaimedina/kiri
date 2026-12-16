@@ -566,7 +566,12 @@ function previewDescription(feature: Feature, settings: Settings, fallback: stri
 
 export function FeaturePreview({ tab, settings, focus }: FeaturePreviewProps) {
 	useTranslation();
-	const choices = getFEATURES()[tab];
+	// Previews of laptop-only modules are dropped while the module is off.
+	const choices = getFEATURES()[tab]?.filter(
+		(c) =>
+			(c.id !== "battery" || settings.hardware.battery) &&
+			(c.id !== "brightness" || settings.hardware.brightness)
+	);
 	const [feature, setFeature] = useState<Feature>("clock");
 	const [replay, setReplay] = useState(0);
 	const [expanded, setExpanded] = useState(false);

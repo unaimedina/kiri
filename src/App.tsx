@@ -6,6 +6,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getVersion } from "@tauri-apps/api/app";
 import type { UpdateCheckResult } from "./updater";
 import { batteryTooltip, type BatteryDetails } from "./batteryTooltip";
+import { useHardwareModules } from "./hooks/useHardwareModules";
 import { createRegionSender, measureElements, notchPillBox, type RegionRect } from "./windowRegion";
 import "./App.css";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
@@ -646,6 +647,10 @@ function App() {
 		() => localStorage.getItem("bloom-time-format-24h") === "true"
 	);
 
+	// Laptop-only modules (battery, brightness); off on desktops unless forced.
+	const hardware = useHardwareModules();
+	const batteryModule = hardware.battery;
+	const brightnessModule = hardware.brightness;
 	const [batteryLevel, setBatteryLevel] = useState(100);
 	const [isCharging, setIsCharging] = useState(false);
 	// Fetched when the pointer reaches the battery widget, for its tooltip.
@@ -685,7 +690,12 @@ function App() {
 	});
 
 	useEffect(() => {
-		if (isReady && prevChargingRef.current !== null && prevChargingRef.current !== isCharging) {
+		if (
+			batteryModule &&
+			isReady &&
+			prevChargingRef.current !== null &&
+			prevChargingRef.current !== isCharging
+		) {
 			setShowPowerPulse(true);
 			if (notchMode === "peek") triggerEventPeek(4000);
 			if (powerPulseTimeoutRef.current) clearTimeout(powerPulseTimeoutRef.current);
@@ -694,11 +704,12 @@ function App() {
 			}, 4000);
 		}
 		prevChargingRef.current = isCharging;
-	}, [isCharging, isReady, notchMode, triggerEventPeek]);
+	}, [batteryModule, isCharging, isReady, notchMode, triggerEventPeek]);
 
 	useEffect(() => {
 		// Trigger pulse when dropping below threshold while discharging
 		if (
+			batteryModule &&
 			isReady &&
 			batteryLevel <= lowBatteryThreshold &&
 			!isCharging &&
@@ -714,7 +725,15 @@ function App() {
 		if (isCharging || batteryLevel > lowBatteryThreshold) {
 			lowBatteryPulseShownRef.current = false;
 		}
-	}, [batteryLevel, isCharging, lowBatteryThreshold, isReady, notchMode, triggerEventPeek]);
+	}, [
+		batteryModule,
+		batteryLevel,
+		isCharging,
+		lowBatteryThreshold,
+		isReady,
+		notchMode,
+		triggerEventPeek
+	]);
 
 	// Weather state (managed by useWeather hook)
 
@@ -2626,9 +2645,6 @@ function App() {
 		invoke<boolean>("get_bluetooth_state")
 			.then(setBluetoothEnabled)
 			.catch(() => {});
-		invoke<boolean>("get_battery_saver_state")
-			.then(setBatterySaverEnabled)
-			.catch(() => {});
 		invoke<{ volume: number; is_muted: boolean }>("get_volume_state")
 			.then((state) => {
 				setVolume(state.volume);
@@ -2638,15 +2654,23 @@ function App() {
 		invoke<number>("get_brightness")
 			.then(setCurrentBrightness)
 			.catch(() => {});
+	}, []);
 
-		// Poll battery saver state every 5s (since we can't listen for changes)
-		const interval = setInterval(() => {
+	// Poll battery saver state every 5s (since we can't listen for changes),
+	// only while the battery module is on.
+	useEffect(() => {
+		if (!batteryModule) {
+			setBatterySaverEnabled(false);
+			return;
+		}
+		const poll = () =>
 			invoke<boolean>("get_battery_saver_state")
 				.then(setBatterySaverEnabled)
 				.catch(() => {});
-		}, 5000);
+		poll();
+		const interval = setInterval(poll, 5000);
 		return () => clearInterval(interval);
-	}, []);
+	}, [batteryModule]);
 
 	// Refresh Wi-Fi status while the command center is open so changes made
 	// outside Bloom (keyboard toggle, Windows quick settings) show up.
@@ -3114,6 +3138,7 @@ function App() {
 					</>
 				);
 			case "battery":
+				if (!batteryModule) return null;
 				return statusWidget(
 					"battery",
 					batteryTooltip(
@@ -3262,7 +3287,8 @@ function App() {
 			if (shelfItems.length === 0) return 130;
 			return shelfOverflowing ? 190 : 176;
 		}
-		if (bloomMode === "command-center") return isOpen ? 230 : 36;
+		// Without the brightness slider the panel loses one row (18px + 8px gap).
+		if (bloomMode === "command-center") return isOpen ? (brightnessModule ? 230 : 204) : 36;
 		if (bloomMode === "system") return SYSTEM_PANEL_HEIGHT;
 		if (bloomMode === "devices") {
 			return devicesPanelHeight;
@@ -4234,6 +4260,7 @@ function App() {
 												>
 													<MoonIcon />
 												</button>
+												{batteryModule && (
 												<button
 													className={`cc-circular-btn ${batterySaverEnabled ? "active" : ""}`}
 													onClick={(e) => {
@@ -4248,6 +4275,7 @@ function App() {
 												>
 													<BatterySaverIcon />
 												</button>
+												)}
 												<button
 													className="cc-circular-btn"
 													onClick={(e) => {
@@ -4339,6 +4367,7 @@ function App() {
 												</div>
 
 												{/* Brightness Slider */}
+												{brightnessModule && (
 												<div className="cc-classic-slider-row">
 													<div className="cc-classic-slider-label">
 														<button
@@ -4381,6 +4410,7 @@ function App() {
 													</div>
 													<span className="cc-classic-percentage">{currentBrightness}%</span>
 												</div>
+												)}
 											</div>
 										</motion.div>
 									)}

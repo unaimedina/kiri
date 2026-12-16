@@ -25,6 +25,12 @@ import {
 	DEFAULT_ENABLED_FOLDERS
 } from "../dockExtras";
 import type { WidgetConfig } from "./types";
+import {
+	MODULE_KEYS,
+	useHardwareModules,
+	type HardwareModule,
+	type ModuleMode
+} from "../hooks/useHardwareModules";
 
 function readBool(val: string | null): boolean {
 	return val === "true";
@@ -355,6 +361,12 @@ export function useSettings() {
 		});
 		saveQueue.current = operation.then(() => {});
 		return operation;
+	};
+
+	// Laptop-only modules (battery, brightness): auto / forced on / off.
+	const hardware = useHardwareModules();
+	const setModuleMode = (module: HardwareModule, mode: ModuleMode) => {
+		void saveSetting(MODULE_KEYS[module], mode);
 	};
 
 	// Coordinates only need the backend settings file. Keep them out of the
@@ -1063,6 +1075,8 @@ export function useSettings() {
 	};
 
 	return {
+		hardware,
+		setModuleMode,
 		agentAlertsEnabled,
 		toggleAgentAlerts: () => { void saveSetting("bloom-agent-alerts-enabled", String(!agentAlertsEnabled)); },
 		isLoaded,

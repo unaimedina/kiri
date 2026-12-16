@@ -8,9 +8,52 @@ import {
 	RefreshCw,
 	RotateCcw,
 	LogOut,
-	Compass
+	Compass,
+	BatteryFull,
+	Sun
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import {
+	asModuleMode,
+	type HardwareCaps,
+	type HardwareModule,
+	type ModuleMode
+} from "../hooks/useHardwareModules";
+
+interface HardwareState {
+	caps: HardwareCaps | null;
+	batteryMode: ModuleMode;
+	brightnessMode: ModuleMode;
+	battery: boolean;
+	brightness: boolean;
+}
+
+/** Auto / On / Off picker for one hardware module. */
+function ModuleSelect({
+	mode,
+	detected,
+	onChange
+}: {
+	mode: ModuleMode;
+	detected: boolean | undefined;
+	onChange: (mode: ModuleMode) => void;
+}) {
+	return (
+		<select
+			className="settings-select"
+			value={mode}
+			onChange={(e) => onChange(asModuleMode(e.target.value))}
+		>
+			<option value="auto">
+				{detected
+					? t("settings.general.moduleAutoDetected")
+					: t("settings.general.moduleAutoNotDetected")}
+			</option>
+			<option value="true">{t("settings.general.moduleOn")}</option>
+			<option value="false">{t("settings.general.moduleOff")}</option>
+		</select>
+	);
+}
 
 interface GeneralTabProps {
 	language: LanguageSetting;
@@ -21,6 +64,8 @@ interface GeneralTabProps {
 	toggleTimeFormat24h: () => void;
 	showUpdateIndicator: boolean;
 	toggleUpdateIndicator: () => void;
+	hardware: HardwareState;
+	setModuleMode: (module: HardwareModule, mode: ModuleMode) => void;
 	lowBatteryThreshold: number;
 	handleThresholdChange: (val: number) => void;
 	restartBloom: () => void;
@@ -38,6 +83,8 @@ export function GeneralTab({
 	toggleTimeFormat24h,
 	showUpdateIndicator,
 	toggleUpdateIndicator,
+	hardware,
+	setModuleMode,
 	lowBatteryThreshold,
 	handleThresholdChange,
 	restartBloom,
@@ -100,6 +147,7 @@ export function GeneralTab({
 					icon={Clock}
 					label={t("settings.general.time24h")}
 					desc={t("settings.general.time24hDesc")}
+					divider={hardware.battery}
 				>
 					<label className="toggle-switch">
 						<input type="checkbox" checked={timeFormat24h} onChange={toggleTimeFormat24h} />
@@ -107,21 +155,52 @@ export function GeneralTab({
 					</label>
 				</SettingRow>
 
+				{hardware.battery && (
+					<SettingRow
+						previewId="low-battery-alert"
+						icon={BatteryWarning}
+						label={t("settings.general.lowBattery")}
+						desc={t("settings.general.lowBatteryDesc", { percent: lowBatteryThreshold })}
+						divider={false}
+					>
+						<input
+							type="range"
+							min="5"
+							max="50"
+							step="5"
+							value={lowBatteryThreshold}
+							onChange={(e) => handleThresholdChange(parseInt(e.target.value))}
+							className="settings-slider"
+						/>
+					</SettingRow>
+				)}
+			</div>
+
+			<div className="setting-group-label">{t("settings.groups.hardware")}</div>
+			<div className="setting-group">
 				<SettingRow
-					previewId="low-battery-alert"
-					icon={BatteryWarning}
-					label={t("settings.general.lowBattery")}
-					desc={t("settings.general.lowBatteryDesc", { percent: lowBatteryThreshold })}
+					previewId="battery-module"
+					icon={BatteryFull}
+					label={t("settings.general.batteryModule")}
+					desc={t("settings.general.batteryModuleDesc")}
+				>
+					<ModuleSelect
+						mode={hardware.batteryMode}
+						detected={hardware.caps?.battery}
+						onChange={(mode) => setModuleMode("battery", mode)}
+					/>
+				</SettingRow>
+				<SettingRow
+					previewId="brightness-module"
+					icon={Sun}
+					label={t("settings.general.brightnessModule")}
+					desc={t("settings.general.brightnessModuleDesc")}
 					divider={false}
 				>
-					<input
-						type="range"
-						min="5"
-						max="50"
-						step="5"
-						value={lowBatteryThreshold}
-						onChange={(e) => handleThresholdChange(parseInt(e.target.value))}
-						className="settings-slider"
+					<ModuleSelect
+						mode={hardware.brightnessMode}
+						detected={hardware.caps?.brightness}
+						onChange={(mode) => setModuleMode("brightness", mode)}
 					/>
 				</SettingRow>
 			</div>

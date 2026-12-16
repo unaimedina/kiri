@@ -1295,18 +1295,27 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
     std::thread::spawn(move || {
         let com_lib = match COMLibrary::new() {
             Ok(lib) => lib,
-            Err(_) => return,
+            Err(_) => {
+                crate::modules::set_brightness_detected(false);
+                return;
+            }
         };
         let wmi_con = match WMIConnection::with_namespace_path("root\\WMI", com_lib) {
             Ok(con) => con,
-            Err(_) => return,
+            Err(_) => {
+                crate::modules::set_brightness_detected(false);
+                return;
+            }
         };
-        let mut last_brightness = match wmi_con.query::<WmiMonitorBrightness>() {
-            Ok(res) => res
-                .first()
-                .map(|b| b.current_brightness as u32)
-                .unwrap_or(50),
-            Err(_) => 50,
+        let initial = wmi_con
+            .query::<WmiMonitorBrightness>()
+            .ok()
+            .and_then(|res| res.first().map(|b| b.current_brightness as u32));
+        crate::modules::set_brightness_detected(initial.is_some());
+        // Desktops have no WMI-dimmable panel, so there is nothing to watch
+        // (DDC/CI monitors, if the module is forced on, only take writes).
+        let Some(mut last_brightness) = initial else {
+            return;
         };
         CURRENT_BRIGHTNESS.store(last_brightness, Ordering::Relaxed);
         // Brightness keys are handled by Windows or the firmware, so follow the
@@ -1320,6 +1329,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 let brightness = event.brightness as u32;
                 if get_now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000
                     || brightness == last_brightness
+                    || !crate::modules::brightness_enabled()
                 {
                     continue;
                 }
@@ -1333,6 +1343,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         loop {
             if get_now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000 {
                 std::thread::sleep(std::time::Duration::from_millis(500));
+                continue;
+            }
+            if !crate::modules::brightness_enabled() {
+                std::thread::sleep(std::time::Duration::from_millis(3000));
                 continue;
             }
             if let Ok(results) = wmi_con.query::<WmiMonitorBrightness>() {
@@ -1907,9 +1921,10 @@ fn sync_native_osd(app_handle: &AppHandle) {
             .map(|v| v != "false")
             .unwrap_or(true)
     };
-    set_native_osd_suppressed(
-        enabled("bloom-brightness-overlay-enabled") && enabled("bloom-volume-overlay-enabled"),
-    );
+    // Without the brightness module there is no brightness flyout to keep.
+    let brightness_replaced =
+        !crate::modules::brightness_enabled() || enabled("bloom-brightness-overlay-enabled");
+    set_native_osd_suppressed(brightness_replaced && enabled("bloom-volume-overlay-enabled"));
 }
 
 pub fn setup_brightness_worker() {
@@ -3185,7 +3200,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
         }
 
         // --- Right Edge (Brightness) ---
-        if !fg_fs {
+        if !fg_fs && crate::modules::brightness_enabled() {
             let at_right_edge =
                 cursor.x >= (mon_x + mon_w - 8) && cursor.y >= mon_y && cursor.y <= (mon_y + mon_h);
 

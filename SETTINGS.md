@@ -116,6 +116,15 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 | `bloom-brightness-overlay-enabled` | `"true"` / `"false"` | `"true"` | Show Bloom brightness HUD when brightness changes.                       |
 | `bloom-brightness-edge-enabled`    | `"true"` / `"false"` | `"true"` | Trigger brightness HUD by hovering the right screen edge.                |
 
+### Hardware modules
+
+Laptop-only features are grouped into modules. Change them with **General → Hardware**.
+
+| Key                       | Type                             | Default  | Description                                                                                                                                              |
+| ------------------------- | -------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bloom-module-battery`    | `"auto"` / `"true"` / `"false"` | `"auto"` | Battery status widget, plug/unplug and low-battery pulses, Energy Saver button and its polling. `"auto"` enables it only when Windows reports a system battery. |
+| `bloom-module-brightness` | `"auto"` / `"true"` / `"false"` | `"auto"` | Brightness slider, brightness HUD, right-edge hover and the brightness watcher. `"auto"` enables it only for a WMI-dimmable panel (laptops); `"true"` forces it on for DDC/CI monitors. |
+
 ### Appearance
 
 `bloom-edge-shine-enabled` (`"true"` / `"false"`, default `"true"`) controls the reflective hairline around both the dock and notch. Change it with **Appearance → Display → Edge shine**; it applies immediately to both windows.

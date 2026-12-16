@@ -41,7 +41,8 @@
 			"widgets": "Widgets",
 			"overlays": "Superposiciones",
 			"updates": "Actualizaciones",
-			"data": "Datos"
+			"data": "Datos",
+			"hardware": "Hardware"
 		},
 		"general": {
 			"language": "Idioma",
@@ -61,7 +62,15 @@
 			"restartDesc": "Reiniciar todos los componentes",
 			"quit": "Salir de Bloom",
 			"quitDesc": "Cerrar la aplicación por completo",
-			"languageFallbackDesc": "El texto sin traducir se muestra en inglés. Las traducciones de la comunidad pueden estar incompletas."
+			"languageFallbackDesc": "El texto sin traducir se muestra en inglés. Las traducciones de la comunidad pueden estar incompletas.",
+			"batteryModule": "Batería",
+			"batteryModuleDesc": "Widget de batería, avisos de carga y batería baja, botón de Ahorro de energía",
+			"brightnessModule": "Brillo",
+			"brightnessModuleDesc": "Control de brillo, HUD y activación desde el borde derecho",
+			"moduleAutoDetected": "Auto (detectado)",
+			"moduleAutoNotDetected": "Auto (no detectado)",
+			"moduleOn": "Activado",
+			"moduleOff": "Desactivado"
 		},
 		"appearance": {
 			"themeMode": "Modo de tema",

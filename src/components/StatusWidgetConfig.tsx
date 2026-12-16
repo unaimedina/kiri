@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
 import { t, useTranslation } from "../i18n";
+import { useHardwareModules } from "../hooks/useHardwareModules";
 
 export interface WidgetConfig {
 	left: string[];
@@ -214,7 +215,11 @@ export function StatusWidgetConfig({ value, onChange }: StatusWidgetConfigProps)
 	const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
 	const allPlaced = new Set([...config.left, ...config.right]);
-	const pool = WIDGET_DEFS.filter((w) => !allPlaced.has(w.id)).map((w) => w.id);
+	// The battery widget is only offered while the battery module is on.
+	const { battery: batteryModule } = useHardwareModules();
+	const pool = WIDGET_DEFS.filter(
+		(w) => !allPlaced.has(w.id) && (batteryModule || w.id !== "battery")
+	).map((w) => w.id);
 
 	const emit = (next: WidgetConfig) => {
 		setConfig(next);

@@ -9,6 +9,7 @@ mod diagnostics;
 mod dock_extras;
 mod i18n;
 mod jack;
+mod modules;
 mod onboarding;
 mod services;
 mod settings_window;
@@ -209,6 +210,7 @@ fn main() {
             get_battery_saver_state,
             open_battery_saver_settings,
             battery::get_battery_details,
+            modules::get_hardware_caps,
             get_system_accent_color,
             get_cpu_usage,
             get_ram_usage,

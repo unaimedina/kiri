@@ -11,6 +11,7 @@ interface OverlaysTabProps {
 	toggleBrightnessOverlay: () => void;
 	brightnessEdgeEnabled: boolean;
 	toggleBrightnessEdge: () => void;
+	brightnessModule: boolean;
 }
 
 export function OverlaysTab({
@@ -21,7 +22,8 @@ export function OverlaysTab({
 	brightnessOverlayEnabled,
 	toggleBrightnessOverlay,
 	brightnessEdgeEnabled,
-	toggleBrightnessEdge
+	toggleBrightnessEdge,
+	brightnessModule
 }: OverlaysTabProps) {
 	useTranslation();
 
@@ -34,6 +36,7 @@ export function OverlaysTab({
 					icon={Volume2}
 					label={t("settings.overlays.volume")}
 					desc={t("settings.overlays.volumeDesc")}
+					divider={volumeOverlayEnabled || brightnessModule}
 				>
 					<label className="toggle-switch">
 						<input type="checkbox" checked={volumeOverlayEnabled} onChange={toggleVolumeOverlay} />
@@ -47,6 +50,7 @@ export function OverlaysTab({
 						icon={ArrowLeftToLine}
 						label={t("settings.overlays.volumeEdge")}
 						desc={t("settings.overlays.volumeEdgeDesc")}
+						divider={brightnessModule}
 					>
 						<label className="toggle-switch">
 							<input type="checkbox" checked={volumeEdgeEnabled} onChange={toggleVolumeEdge} />
@@ -55,39 +59,44 @@ export function OverlaysTab({
 					</SettingRow>
 				)}
 
-				<SettingRow
-					previewId="brightness-hud"
-					icon={Sun}
-					label={t("settings.overlays.brightness")}
-					desc={t("settings.overlays.brightnessDesc")}
-				>
-					<label className="toggle-switch">
-						<input
-							type="checkbox"
-							checked={brightnessOverlayEnabled}
-							onChange={toggleBrightnessOverlay}
-						/>
-						<span className="slider"></span>
-					</label>
-				</SettingRow>
+				{/* Hidden while the brightness module is off (General → Hardware). */}
+				{brightnessModule && (
+					<>
+						<SettingRow
+							previewId="brightness-hud"
+							icon={Sun}
+							label={t("settings.overlays.brightness")}
+							desc={t("settings.overlays.brightnessDesc")}
+						>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									checked={brightnessOverlayEnabled}
+									onChange={toggleBrightnessOverlay}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
 
-				{brightnessOverlayEnabled && (
-					<SettingRow
-						previewId="brightness-edge-hover"
-						icon={ArrowRightToLine}
-						label={t("settings.overlays.brightnessEdge")}
-						desc={t("settings.overlays.brightnessEdgeDesc")}
-						divider={false}
-					>
-						<label className="toggle-switch">
-							<input
-								type="checkbox"
-								checked={brightnessEdgeEnabled}
-								onChange={toggleBrightnessEdge}
-							/>
-							<span className="slider"></span>
-						</label>
-					</SettingRow>
+						{brightnessOverlayEnabled && (
+							<SettingRow
+								previewId="brightness-edge-hover"
+								icon={ArrowRightToLine}
+								label={t("settings.overlays.brightnessEdge")}
+								desc={t("settings.overlays.brightnessEdgeDesc")}
+								divider={false}
+							>
+								<label className="toggle-switch">
+									<input
+										type="checkbox"
+										checked={brightnessEdgeEnabled}
+										onChange={toggleBrightnessEdge}
+									/>
+									<span className="slider"></span>
+								</label>
+							</SettingRow>
+						)}
+					</>
 				)}
 			</div>
 		</>

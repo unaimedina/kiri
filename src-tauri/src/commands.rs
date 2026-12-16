@@ -3661,6 +3661,9 @@ pub fn open_airplane_mode_settings() {
 
 #[tauri::command]
 pub fn set_brightness(app: AppHandle, brightness: u32) {
+    if !crate::modules::brightness_enabled() {
+        return;
+    }
     let val = brightness.min(100);
     crate::state::CURRENT_BRIGHTNESS.store(val, Ordering::Relaxed);
     crate::state::LAST_BRIGHTNESS_CHANGE.store(crate::utils::get_now_ms(), Ordering::Relaxed);
@@ -3675,6 +3678,9 @@ pub fn set_brightness(app: AppHandle, brightness: u32) {
 
 #[tauri::command]
 pub async fn get_battery_saver_state() -> Result<bool, String> {
+    if !crate::modules::battery_enabled() {
+        return Ok(false);
+    }
     // Uses Windows Runtime PowerManager — no PowerShell required.
     tauri::async_runtime::spawn_blocking(|| {
         unsafe {
