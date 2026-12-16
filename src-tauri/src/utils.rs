@@ -345,6 +345,23 @@ fn is_placed_rect(rect: &windows::Win32::Foundation::RECT) -> bool {
     rect.right > rect.left && rect.bottom > rect.top && rect.left > -9000 && rect.top > -9000
 }
 
+/// Whether a process with this id is still alive.
+fn process_is_running(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut code = 0u32;
+        let alive = GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+        let _ = CloseHandle(handle);
+        alive
+    }
+}
+
 pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) -> bool {
     // Delayed AppBar and tray callbacks cannot hide Windows' taskbar after the
     // dock has been disabled or while its tray is in use.
@@ -443,9 +460,14 @@ pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) -> bool {
                 .unwrap_or_default();
             let contents = marker_contents(original, std::process::id(), primary, &secondaries);
             let existing = std::fs::read_to_string(p).ok();
-            // Never take over a marker that another Bloom process owns.
+            // Never take over a marker that another running Bloom process owns.
+            // One left by a process that is gone (force-killed while its restore
+            // could not finish) is inherited, or no later session could ever
+            // hide the taskbar again.
+            let owner = existing.as_deref().and_then(parse_marker_pid);
             if (existing.is_some() || p.exists())
-                && existing.as_deref().and_then(parse_marker_pid) != Some(std::process::id())
+                && owner != Some(std::process::id())
+                && owner.is_none_or(process_is_running)
             {
                 return false;
             }
