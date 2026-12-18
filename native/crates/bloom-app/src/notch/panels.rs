@@ -1,0 +1,178 @@
+//! The notch's plug-in points (see ARCHITECTURE.md, "Notch panels"). Other modules fill the
+//! notch without editing it:
+//!
+//! * **Panels** — the expanded views (`PanelId`): Now Playing, Calendar, Command Center,
+//!   System, Devices, Wi-Fi, Bluetooth, Tray, Shelf. A registered view is drawn below the
+//!   notch's 36px header row (clock, arrows, status widgets) while its mode is active; an
+//!   unregistered panel shows a placeholder at the TSX's size.
+//! * **Clock override** — a view that replaces the clock text (the timer). While set, a
+//!   music activity moves to its bubble beside the pill.
+//! * **Live activity** — a view that takes the whole collapsed pill at its own size (agent
+//!   alerts); it hides the header row and wins over everything but an open notch.
+//! * **Bubbles** — small rounded squares beside the collapsed pill (shelf count, agent
+//!   unread count).
+//!
+//! And requests to the notch: [`open`], [`show`], [`close`], [`set_pinned`], [`peek`],
+//! [`refresh`].
+//!
+//! Units: inside the notch window `rems(1.)` is one CSS pixel times `bloom-scale`, so size
+//! everything with `rems(..)` (text too: set `text_size(rems(13.))`).
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use gpui::{AnyView, App, BorrowAppContext, Global, WeakEntity};
+
+pub use super::mode::PanelId;
+use super::Notch;
+
+/// The open size `(width, height)` in CSS px (the notch scales it).
+/// A bubble's click handler.
+pub type ClickFn = Rc<dyn Fn(&mut App)>;
+pub type SizeFn = Rc<dyn Fn(&App) -> (f32, f32)>;
+
+/// A registered panel.
+#[derive(Clone)]
+pub struct PanelSlot {
+    pub view: AnyView,
+    /// Overrides the default size (`mode::default_panel_size`).
+    pub size: Option<SizeFn>,
+}
+
+/// A view replacing the clock text in the header row (timer).
+#[derive(Clone)]
+pub struct ClockOverride {
+    pub view: AnyView,
+}
+
+/// A view holding the collapsed pill at its own size (agent alerts).
+#[derive(Clone)]
+pub struct LiveActivity {
+    pub view: AnyView,
+    pub size: SizeFn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BubbleSide {
+    /// Left of the pill (shelf, agents), nearest first.
+    Left,
+    /// Right of the pill (music).
+    Right,
+}
+
+/// A bubble beside the collapsed pill. The notch draws its rounded square background
+/// (`.activity-bubble`); `view` is the content, `width` its total width (min 30).
+#[derive(Clone)]
+pub struct Bubble {
+    pub id: &'static str,
+    pub side: BubbleSide,
+    pub width: f32,
+    pub view: AnyView,
+    pub on_click: Option<ClickFn>,
+}
+
+/// GPUI global holding the slots.
+#[derive(Default, Clone)]
+pub struct NotchSlots {
+    pub panels: BTreeMap<PanelId, PanelSlot>,
+    pub clock: Option<ClockOverride>,
+    pub live: Option<LiveActivity>,
+    pub bubbles: Vec<Bubble>,
+    pub(super) notch: Option<WeakEntity<Notch>>,
+}
+
+impl Global for NotchSlots {}
+
+impl NotchSlots {
+    pub fn global(cx: &App) -> &Self {
+        cx.global::<Self>()
+    }
+}
+
+/// Installs the slots. Idempotent; the notch calls it when it opens.
+pub fn init(cx: &mut App) {
+    cx.default_global::<NotchSlots>();
+}
+
+fn with_notch(cx: &mut App, f: impl FnOnce(&mut Notch, &mut gpui::Context<Notch>)) {
+    let notch = cx.try_global::<NotchSlots>().and_then(|s| s.notch.clone());
+    if let Some(notch) = notch {
+        let _ = notch.update(cx, f);
+    }
+}
+
+fn update(cx: &mut App, f: impl FnOnce(&mut NotchSlots)) {
+    init(cx);
+    cx.update_global::<NotchSlots, _>(|s, _| f(s));
+    refresh(cx);
+}
+
+/// Registers (or replaces) the view of a panel.
+pub fn register_panel(cx: &mut App, id: PanelId, view: impl Into<AnyView>, size: Option<SizeFn>) {
+    let view = view.into();
+    update(cx, |s| {
+        s.panels.insert(id, PanelSlot { view, size });
+    });
+}
+
+pub fn unregister_panel(cx: &mut App, id: PanelId) {
+    update(cx, |s| {
+        s.panels.remove(&id);
+    });
+}
+
+pub fn set_clock_override(cx: &mut App, clock: Option<ClockOverride>) {
+    update(cx, |s| s.clock = clock);
+}
+
+pub fn set_live_activity(cx: &mut App, live: Option<LiveActivity>) {
+    update(cx, |s| s.live = live);
+}
+
+/// Adds or replaces the bubble with `bubble.id`.
+pub fn set_bubble(cx: &mut App, bubble: Bubble) {
+    update(cx, |s| {
+        s.bubbles.retain(|b| b.id != bubble.id);
+        s.bubbles.push(bubble);
+    });
+}
+
+pub fn remove_bubble(cx: &mut App, id: &'static str) {
+    update(cx, |s| s.bubbles.retain(|b| b.id != id));
+}
+
+/// The notch re-reads sizes and slots (call after a panel's size changed).
+pub fn refresh(cx: &mut App) {
+    with_notch(cx, |_, cx| cx.notify());
+}
+
+/// Opens the notch on `panel` (like clicking it open).
+pub fn open(cx: &mut App, panel: PanelId) {
+    with_notch(cx, |n, cx| n.open_view(panel.mode(), cx));
+}
+
+/// Switches the open notch to `panel` without changing its open state (a "back" button).
+pub fn show(cx: &mut App, panel: PanelId) {
+    with_notch(cx, |n, cx| n.set_mode(panel.mode(), cx));
+}
+
+/// Closes the notch back to its resting view.
+pub fn close(cx: &mut App) {
+    with_notch(cx, |n, cx| n.close(cx));
+}
+
+/// A view taking typed input keeps the notch open while pinned (`setNotchPinned`).
+pub fn set_pinned(cx: &mut App, pinned: bool) {
+    with_notch(cx, |n, cx| n.set_pinned(pinned, cx));
+}
+
+/// In peek mode, shows the notch for `ms` (`triggerEventPeek`).
+pub fn peek(cx: &mut App, ms: u64) {
+    with_notch(cx, |n, cx| n.event_peek(ms, cx));
+}
+
+/// Whether the notch is open (expanded by a click).
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global::<NotchSlots>()
+        .and_then(|s| s.notch.as_ref()?.upgrade())
+        .is_some_and(|n| n.read(cx).is_open())
+}
