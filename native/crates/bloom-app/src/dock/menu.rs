@@ -2,16 +2,18 @@
 //! submenu, placement above the cursor, and the actions.
 use bloom_logic::dock_apps::AppInfo;
 use bloom_logic::window_region::RegionRect;
-use gpui::{div, prelude::*, px, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Window};
+use gpui::{
+    div, prelude::*, px, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Window,
+};
 
 use super::layout;
 use super::render::{text_width, Frame};
 use super::{items, Dock, Extra, MenuTarget};
+use crate::i18n;
 use crate::platform::system::SystemAction;
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Settings};
 use crate::ui::glass;
-use crate::i18n;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
@@ -75,9 +77,15 @@ const START_ACTIONS: [(&str, SystemAction); 8] = [
     ("ui.dock.installedApps", SystemAction::InstalledApps),
     ("ui.dock.powerOptions", SystemAction::PowerOptions),
     ("ui.dock.deviceManager", SystemAction::DeviceManager),
-    ("ui.dock.networkConnections", SystemAction::NetworkConnections),
+    (
+        "ui.dock.networkConnections",
+        SystemAction::NetworkConnections,
+    ),
     ("ui.dock.diskManagement", SystemAction::DiskManagement),
-    ("ui.dock.computerManagement", SystemAction::ComputerManagement),
+    (
+        "ui.dock.computerManagement",
+        SystemAction::ComputerManagement,
+    ),
     ("ui.dock.taskManager", SystemAction::TaskManager),
     ("settings.title", SystemAction::Settings),
 ];
@@ -169,9 +177,7 @@ pub(super) fn rows(target: &MenuTarget, ctx: &MenuCtx) -> Vec<Row> {
             let tray_ids = app.tray_ids.clone().unwrap_or_default();
             if !pinned && app.is_running && !ctx.show_hidden_icons && !tray_ids.is_empty() {
                 rows.push(Row::Divider);
-                let hidden = ctx
-                    .hidden_background
-                    .contains(&app.path.to_lowercase());
+                let hidden = ctx.hidden_background.contains(&app.path.to_lowercase());
                 rows.push(item(
                     if hidden {
                         "dock.menu.showInBackground"
@@ -238,7 +244,12 @@ pub(super) struct MenuGeo {
 
 impl MenuGeo {
     pub fn input_rect(&self) -> RegionRect {
-        let menu = RegionRect::new(self.left as f64, self.top as f64, self.w as f64, self.h as f64);
+        let menu = RegionRect::new(
+            self.left as f64,
+            self.top as f64,
+            self.w as f64,
+            self.h as f64,
+        );
         let sub = self
             .sub
             .map(|(l, t, w, h)| RegionRect::new(l as f64, t as f64, w as f64, h as f64));
@@ -250,9 +261,7 @@ fn row_width(window: &Window, rows: &[Row], s: f32) -> f32 {
     rows.iter()
         .map(|r| match r {
             Row::Item { label, .. } => text_width(window, label, 13. * s, FontWeight::MEDIUM),
-            Row::Submenu(label) => {
-                text_width(window, label, 13. * s, FontWeight::MEDIUM) + 18. * s
-            }
+            Row::Submenu(label) => text_width(window, label, 13. * s, FontWeight::MEDIUM) + 18. * s,
             Row::Divider => 0.,
         })
         .fold(0., f32::max)
@@ -264,9 +273,7 @@ fn row_width(window: &Window, rows: &[Row], s: f32) -> f32 {
 impl Dock {
     fn menu_ctx(&self, target: &MenuTarget, cx: &gpui::App) -> MenuCtx {
         let has_custom_icon = match target {
-            MenuTarget::App(app) => self
-                .custom_icons
-                .contains_key(&items::custom_icon_key(app)),
+            MenuTarget::App(app) => self.custom_icons.contains_key(&items::custom_icon_key(app)),
             _ => false,
         };
         MenuCtx {
@@ -626,7 +633,7 @@ impl Dock {
             }
             Action::OpenTaskView => self.open_task_view(cx),
             Action::HideTaskView => {
-                if let Err(e) = Settings::set("bloom-dock-task-view", Some("false")) {
+                if let Err(e) = super::set_setting("bloom-dock-task-view", Some("false")) {
                     self.action_error(Some(e), cx);
                 }
             }

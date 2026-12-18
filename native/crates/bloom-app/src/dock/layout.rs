@@ -107,7 +107,12 @@ pub fn tray_columns(icon_count: usize, width: f32) -> usize {
 }
 
 /// The tray popup's (left, width): right-aligned to the toggle, inside the bar's shoulders.
-pub fn tray_popup_place(desired: f32, button_right: f32, dock_left: f32, dock_right: f32) -> (f32, f32) {
+pub fn tray_popup_place(
+    desired: f32,
+    button_right: f32,
+    dock_left: f32,
+    dock_right: f32,
+) -> (f32, f32) {
     let inset = 12.;
     let width = desired.min((dock_right - dock_left - inset * 2.).max(1.));
     let left = (button_right - width)
