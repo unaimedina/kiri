@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::state::theme::{ColorExt, Palette};
-use crate::ui::IconName;
+use crate::ui::{kiri, IconName};
 
 /// `.qp-error`.
 pub const ERROR: u32 = crate::ui::kiri::NEGATIVE;
@@ -70,7 +70,7 @@ pub fn title(text: impl Into<SharedString>) -> gpui::Div {
         .min_w_0()
         .truncate()
         .text_size(rems(12.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .child(text.into())
 }
 
@@ -90,7 +90,7 @@ pub fn icon_button(
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(rems(8.))
+        .rounded(rems(kiri::R_CONTROL))
         .child(content);
     if disabled {
         el.opacity(0.4)
@@ -104,17 +104,22 @@ pub fn icon_button(
     }
 }
 
-/// `.qp-switch`: the radio's 30×17 on/off switch.
+/// `.qp-switch`: the radio's 30×17 on/off switch, drawn like `ui::Toggle` (an outlined
+/// track when off, the accent when on).
 pub fn switch(
     id: impl Into<ElementId>,
     p: &Palette,
     on: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Stateful<gpui::Div> {
-    let (track, knob) = if on {
-        (p.text.hsla(), p.bg_expanded.hsla())
+    let (track, edge, knob) = if on {
+        (p.accent.hsla(), p.accent.hsla(), kiri::on_accent(p))
     } else {
-        (p.group_bg.hsla(), p.text_muted.hsla())
+        (
+            p.text.with_alpha(0.04).hsla(),
+            p.text.with_alpha(0.36).hsla(),
+            p.text.with_alpha(0.72).hsla(),
+        )
     };
     div()
         .id(id)
@@ -123,15 +128,17 @@ pub fn switch(
         .ml(rems(4.))
         .w(rems(30.))
         .h(rems(17.))
-        .rounded(rems(9.))
+        .rounded_full()
         .bg(track)
+        .border_1()
+        .border_color(edge)
         .cursor_pointer()
         .child(
             div()
                 .absolute()
-                .top(rems(2.))
-                .left(rems(if on { 15. } else { 2. }))
-                .size(rems(13.))
+                .top(rems(3.))
+                .left(rems(if on { 16. } else { 3. }))
+                .size(rems(9.))
                 .rounded_full()
                 .bg(knob),
         )
@@ -157,7 +164,7 @@ pub fn row(id: impl Into<ElementId>, p: &Palette, expanded: bool) -> Stateful<gp
         .flex()
         .flex_col()
         .flex_none()
-        .rounded(rems(10.))
+        .rounded(rems(kiri::R_INSET))
         .when(expanded, |d| d.bg(p.group_bg.hsla()))
 }
 
@@ -176,15 +183,15 @@ pub fn row_main(
         .gap(rems(9.))
         .py(rems(5.))
         .px(rems(8.))
-        .rounded(rems(10.))
+        .rounded(rems(kiri::R_INSET))
         .when(enabled, |d| d.cursor_pointer())
         .when(enabled && !expanded, |d| d.hover(move |s| s.bg(hover_bg)))
 }
 
-/// `.qp-row-icon`: a 24px circle with a 13px icon; inverted when `active`.
+/// `.qp-row-icon`: a 24px tile with a 14px icon; the accent when `active` (connected).
 pub fn row_icon(p: &Palette, name: IconName, active: bool) -> gpui::Div {
     let (bg, fg) = if active {
-        (p.text.hsla(), p.bg_expanded.hsla())
+        (p.accent.hsla(), kiri::on_accent(p))
     } else {
         (p.group_bg.hsla(), p.text.hsla())
     };
@@ -194,12 +201,12 @@ pub fn row_icon(p: &Palette, name: IconName, active: bool) -> gpui::Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(rems(kiri::R_CONTROL))
         .bg(bg)
-        .child(icon(name, 13., fg))
+        .child(icon(name, 14., fg))
 }
 
-/// `.qp-row-text`: the name (semibold, one line) over the status line.
+/// `.qp-row-text`: the name (medium, one line) over the status line.
 pub fn row_text(
     p: &Palette,
     name: impl Into<SharedString>,
@@ -212,14 +219,14 @@ pub fn row_text(
         .flex_col()
         .child(
             div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .line_height(rems(13.75))
+                .font_weight(FontWeight::MEDIUM)
+                .line_height(rems(14.))
                 .truncate()
                 .child(name.into()),
         )
         .child(
             div()
-                .text_size(rems(9.5))
+                .text_size(rems(10.))
                 .line_height(rems(12.))
                 .text_color(p.text_muted.hsla())
                 .truncate()
@@ -243,7 +250,7 @@ pub fn button_row() -> gpui::Div {
     div().flex().gap(rems(6.))
 }
 
-/// `.qp-btn` (`primary` inverts it). Disabled buttons fade and ignore clicks.
+/// `.qp-btn` (`primary` takes the accent). Disabled buttons fade and ignore clicks.
 pub fn button(
     id: impl Into<ElementId>,
     p: &Palette,
@@ -254,10 +261,10 @@ pub fn button(
 ) -> Stateful<gpui::Div> {
     let (bg, border, fg, hover) = if primary {
         (
-            p.text.hsla(),
-            p.text.hsla(),
-            p.bg_expanded.hsla(),
-            p.text.with_alpha(p.text.a as f32 * 0.9).hsla(),
+            p.accent.hsla(),
+            p.accent.hsla(),
+            kiri::on_accent(p),
+            p.accent.with_alpha(0.9).hsla(),
         )
     } else {
         (
@@ -278,11 +285,11 @@ pub fn button(
         .justify_center()
         .border_1()
         .border_color(border)
-        .rounded(rems(8.))
+        .rounded(rems(kiri::R_CONTROL))
         .bg(bg)
         .text_color(fg)
-        .text_size(rems(10.5))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(rems(11.))
+        .font_weight(FontWeight::MEDIUM)
         .child(content);
     if disabled {
         el.opacity(0.45)
@@ -301,7 +308,7 @@ pub fn chips() -> gpui::Div {
     div().flex().flex_wrap().items_center().gap(rems(4.))
 }
 
-/// `.qp-chip` (`on` inverts it).
+/// `.qp-chip` (`on` takes the accent).
 pub fn chip(
     id: impl Into<ElementId>,
     p: &Palette,
@@ -310,7 +317,7 @@ pub fn chip(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Stateful<gpui::Div> {
     let (bg, border, fg) = if on {
-        (p.text.hsla(), p.text.hsla(), p.bg_expanded.hsla())
+        (p.accent.hsla(), p.accent.hsla(), kiri::on_accent(p))
     } else {
         (
             gpui::transparent_black(),
@@ -327,11 +334,11 @@ pub fn chip(
         .items_center()
         .border_1()
         .border_color(border)
-        .rounded(rems(10.))
+        .rounded(rems(kiri::R_CONTROL))
         .bg(bg)
         .text_color(fg)
         .text_size(rems(10.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .when(!on, |d| d.hover(move |s| s.text_color(hover_fg)))
         .on_click(move |e, w, cx| {
@@ -384,7 +391,7 @@ pub fn footer(
             .id(id)
             .py(rems(2.))
             .px(rems(8.))
-            .rounded(rems(6.))
+            .rounded(rems(kiri::R_CONTROL))
             .text_size(rems(10.))
             .text_color(p.text_muted.hsla())
             .cursor_pointer()
@@ -406,11 +413,11 @@ pub fn input_box(p: &Palette, input: impl IntoElement, focused: bool) -> gpui::D
         .items_center()
         .border_1()
         .border_color(if focused {
-            p.text_muted.hsla()
+            p.accent.hsla()
         } else {
             p.border.hsla()
         })
-        .rounded(rems(8.))
+        .rounded(rems(kiri::R_CONTROL))
         .bg(p.group_bg.hsla())
         .child(input)
 }

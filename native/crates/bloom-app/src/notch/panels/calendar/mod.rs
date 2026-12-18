@@ -325,7 +325,7 @@ impl CalendarPanel {
                 .h(rems(24.))
                 .min_w(rems(20.))
                 .px(rems(3.))
-                .rounded(rems(5.))
+                .rounded(rems(crate::ui::kiri::R_TAB))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -353,7 +353,7 @@ impl CalendarPanel {
                 .child(
                     div()
                         .text_size(rems(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(self.year.to_string()),
                 )
                 .child(
@@ -383,7 +383,7 @@ impl CalendarPanel {
                 .justify_start()
                 .pl_0()
                 .text_size(rems(12.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
                 .tooltip(crate::ui::tooltip(t!(
                     "ui.calendar.changeMonthOrYearScrollToBrowseShiftScrollChanges"
@@ -411,7 +411,7 @@ impl CalendarPanel {
             div()
                 .id(id)
                 .size(rems(22.))
-                .rounded_full()
+                .rounded(rems(crate::ui::kiri::R_TAB))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -425,7 +425,7 @@ impl CalendarPanel {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(rems(crate::ui::kiri::R_CONTROL))
             .border_1()
             .border_color(p.border.hsla())
             .bg(p.group_bg.hsla())
@@ -467,7 +467,7 @@ impl CalendarPanel {
                     .justify_center()
                     .pb(rems(2.))
                     .text_size(rems(9.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .opacity(0.4)
                     .child(weekday_name(index))
                     .into_any_element()
@@ -486,11 +486,11 @@ impl CalendarPanel {
                     .items_center()
                     .justify_center()
                     .text_size(rems(10.))
-                    .rounded(rems(4.))
+                    .rounded(rems(crate::ui::kiri::R_TAB))
                     .when(is_today, |d| {
-                        d.bg(p.text.hsla())
-                            .text_color(p.bg.with_alpha(1.).hsla())
-                            .font_weight(FontWeight::SEMIBOLD)
+                        d.bg(p.accent.hsla())
+                            .text_color(crate::ui::kiri::on_accent(p))
+                            .font_weight(FontWeight::MEDIUM)
                     })
                     .child(day.to_string())
                     .into_any_element(),
@@ -500,8 +500,8 @@ impl CalendarPanel {
     }
 
     fn month_grid(&self, p: &Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let active_bg = p.text.hsla();
-        let active_fg = p.bg.with_alpha(1.).hsla();
+        let active_bg = p.accent.hsla();
+        let active_fg = crate::ui::kiri::on_accent(p);
         let hover_bg = p.text.with_alpha(0.12).hsla();
         let cells = (1..=12u32)
             .map(|m| {
@@ -512,9 +512,9 @@ impl CalendarPanel {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(rems(6.))
+                    .rounded(rems(crate::ui::kiri::R_CONTROL))
                     .text_size(rems(10.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
                     .when(selected, |d| d.bg(active_bg).text_color(active_fg))
                     .when(!selected, |d| d.hover(move |st| st.bg(hover_bg)))
@@ -589,7 +589,6 @@ impl CalendarPanel {
         };
         let digit_color = if editing && !valid { RED } else { color };
         let text = p.text.hsla();
-        let on_text = p.bg.with_alpha(1.).hsla();
 
         let clock_row = div()
             .id("timer-clock-row")
@@ -627,16 +626,16 @@ impl CalendarPanel {
         let play = div()
             .id("timer-play")
             .flex_1()
-            .h(rems(44.))
-            .rounded(rems(22.))
+            .h(rems(40.))
+            .rounded(rems(crate::ui::kiri::R_INSET))
             .flex()
             .items_center()
             .justify_center()
-            .gap(rems(7.))
-            .bg(text)
-            .text_color(on_text)
+            .gap(rems(8.))
+            .bg(p.accent.hsla())
+            .text_color(crate::ui::kiri::on_accent(p))
             .text_size(rems(12.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover(|st| st.opacity(0.9))
             .tooltip(crate::ui::tooltip(primary_label.clone()))
@@ -644,14 +643,18 @@ impl CalendarPanel {
                 cx.stop_propagation();
                 this.timer.update(cx, |t, cx| t.primary(cx));
             }))
-            .child(Glyph::new(play_icon).height(12. * s).color(on_text))
+            .child(
+                Glyph::new(play_icon)
+                    .size(14. * s)
+                    .color(crate::ui::kiri::on_accent(p)),
+            )
             .child(primary_label);
         let reset_enabled = remaining > 0 || finished;
         let reset = div()
             .id("timer-reset")
             .size(rems(32.))
             .flex_none()
-            .rounded_full()
+            .rounded(rems(crate::ui::kiri::R_CONTROL))
             .flex()
             .items_center()
             .justify_center()
@@ -677,9 +680,9 @@ impl CalendarPanel {
                     .py(rems(6.))
                     .flex()
                     .justify_center()
-                    .rounded(rems(7.))
+                    .rounded(rems(crate::ui::kiri::R_CONTROL))
                     .text_size(rems(10.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(text)
                     .cursor_pointer()
                     .opacity(if active { 1. } else { 0.5 })

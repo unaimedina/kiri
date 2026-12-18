@@ -497,7 +497,7 @@ impl RollDigits {
                         .px(rems(1.))
                         .text_size(rems(32.))
                         .line_height(rems(32.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .opacity(0.3)
                         .child(":")
                         .into_any_element();
@@ -513,7 +513,7 @@ impl RollDigits {
                         .items_center()
                         .justify_center()
                         .text_size(rems(size))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(color)
                         .child(c.to_string())
                 };

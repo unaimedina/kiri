@@ -101,7 +101,7 @@ fn tile(t: Tile, compact: bool, height: f32, p: &Palette) -> gpui::Div {
         .pt(rems(if compact { 7. } else { 8. }))
         .px(rems(if compact { 9. } else { 10. }))
         .pb(rems(if compact { 6. } else { 7. }))
-        .rounded(rems(12.))
+        .rounded(rems(crate::ui::kiri::R_INSET))
         .bg(p.group_bg.hsla())
         .border_1()
         .border_color(p.border.hsla())
@@ -133,7 +133,7 @@ fn tile(t: Tile, compact: bool, height: f32, p: &Palette) -> gpui::Div {
                 .truncate()
                 .text_size(rems(if compact { 15. } else { 20. }))
                 .line_height(rems(if compact { 16.5 } else { 22. }))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .child(SharedString::from(t.value)),
         )
         .children(t.detail.map(|d| {
@@ -221,7 +221,7 @@ impl Render for SystemPanel {
                     .h(rems(20.))
                     .px(rems(2.))
                     .text_size(rems(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .child(t!("notch.system.title")),
             )
             .child(

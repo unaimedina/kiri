@@ -395,7 +395,7 @@ impl BluetoothPanel {
         let pin_text = |pin: &Option<String>| {
             div()
                 .text_color(p.text.hsla())
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .child(pin.clone().unwrap_or_default())
         };
         let note = || style::note(&p).flex().flex_wrap().items_baseline();
@@ -589,7 +589,7 @@ impl BluetoothPanel {
                     let fg = if d.connected {
                         p.text.hsla()
                     } else {
-                        p.bg_expanded.hsla()
+                        crate::ui::kiri::on_accent(&p)
                     };
                     style::spinner("bt-busy", 13., fg).into_any_element()
                 } else if d.connected {
