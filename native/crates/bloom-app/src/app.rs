@@ -21,7 +21,7 @@ use windows::Win32::System::Threading::{
 };
 
 use crate::platform::{self, bus::Event};
-use crate::{shell, state, ui};
+use crate::{settings_window, shell, state, ui};
 
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 static DEV_SUFFIX: OnceLock<Option<String>> = OnceLock::new();
@@ -150,9 +150,9 @@ pub fn run() {
                 }
                 Event::QuitRequested => shutdown(cx, false),
                 Event::RestartRequested => shutdown(cx, true),
-                // Event::OpenSettings: the settings port subscribes via state::on_event.
                 _ => {}
             });
+            settings_window::init(cx);
 
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(ev) = bus_rx.recv().await {
@@ -163,6 +163,10 @@ pub fn run() {
 
             cx.on_app_quit(|_| async { cleanup() }).detach();
             shell::open(cx, dev.is_none());
+            // Development: `BLOOM_OPEN_SETTINGS=1` opens Settings at startup (no tray in dev).
+            if dev.is_some() && std::env::var_os("BLOOM_OPEN_SETTINGS").is_some() {
+                settings_window::open(cx);
+            }
         });
 
     cleanup();
