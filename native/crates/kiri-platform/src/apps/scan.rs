@@ -185,8 +185,17 @@ pub fn trigger_app_scan() {
                 collect_shortcuts(root, &mut apps, 0);
             }
         }
+        let tools = WindowsTools::collect(&start_menu_dirs);
         unsafe {
             CoUninitialize();
+        }
+        let hidden: std::collections::HashSet<String> = apps
+            .iter()
+            .filter(|app| tools.contains(app))
+            .map(|app| app.path.to_lowercase())
+            .collect();
+        if let Ok(mut lock) = WINDOWS_TOOL_PATHS.lock() {
+            *lock = hidden;
         }
 
         if let Ok(mut lock) = INSTALLED_APPS_CACHE
@@ -202,6 +211,165 @@ pub fn trigger_app_scan() {
     });
 }
 
+/// Paths (lowercase) of the installed apps that Windows 11 keeps in its
+/// "Windows Tools" folder instead of the Start menu's app list.
+static WINDOWS_TOOL_PATHS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Whether the installed app at `path` is one of Windows' own tools (Computer
+/// Management, Command Prompt, Character Map…), which Windows 11 groups under
+/// "Windows Tools" rather than listing among the apps. From the latest scan.
+pub fn is_windows_tool(path: &str) -> bool {
+    WINDOWS_TOOL_PATHS
+        .lock()
+        .is_ok_and(|paths| paths.contains(&path.to_lowercase()))
+}
+
+/// Start menu `Programs` subfolders whose shortcuts Windows 11 shows inside
+/// "Windows Tools" instead of "All apps".
+const WINDOWS_TOOLS_FOLDERS: &[&str] = &[
+    "Administrative Tools",
+    "System Tools",
+    "Windows PowerShell",
+    "Accessories",
+    "Maintenance",
+];
+
+/// Start menu `Programs` subfolders that hold no apps at all.
+const SKIPPED_FOLDERS: &[&str] = &["Startup"];
+
+fn is_named_folder(path: &std::path::Path, names: &[&str]) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| names.iter().any(|f| f.eq_ignore_ascii_case(n)))
+}
+
+/// What identifies a Windows tool among the scanned apps: the shortcut
+/// folders themselves, the tools' names (file name and localized display
+/// name, as `shell:AppsFolder` lists them) and their targets' file names.
+#[derive(Default)]
+struct WindowsTools {
+    folders: Vec<String>,
+    names: std::collections::HashSet<String>,
+    targets: std::collections::HashSet<String>,
+}
+
+impl WindowsTools {
+    /// Reads the tool folders under each Start menu `Programs` root. Needs COM.
+    fn collect(roots: &[String]) -> Self {
+        let mut tools = Self::default();
+        for root in roots {
+            for folder in WINDOWS_TOOLS_FOLDERS {
+                let dir = std::path::Path::new(root).join(folder);
+                tools
+                    .folders
+                    .push(format!("{}\\", dir.to_string_lossy().to_lowercase()));
+                if !dir.is_dir() {
+                    continue;
+                }
+                // The folder itself can be listed as an entry too. Not under its
+                // localized name: "Administrative Tools" shows as "Windows Tools",
+                // the one entry Windows keeps.
+                tools.names.insert(folder.to_lowercase());
+                for path in shortcut_files(&dir, 0) {
+                    if !path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+                    {
+                        continue;
+                    }
+                    let path_str = path.to_string_lossy().to_string();
+                    if let Some(stem) = path.file_stem() {
+                        tools.names.insert(stem.to_string_lossy().to_lowercase());
+                    }
+                    if let Some(name) = display_name(&path_str) {
+                        tools.names.insert(name.to_lowercase());
+                    }
+                    if let Some(file) =
+                        crate::util::resolve_shortcut(&path_str).and_then(|(target, _)| {
+                            std::path::Path::new(&target)
+                                .file_name()
+                                .map(|f| f.to_string_lossy().to_lowercase())
+                        })
+                    {
+                        // Shell launchers stand for many entries, not this tool.
+                        if file != "explorer.exe" && file != "rundll32.exe" {
+                            tools.targets.insert(file);
+                        }
+                    }
+                }
+            }
+        }
+        tools
+    }
+
+    fn contains(&self, app: &AppInfo) -> bool {
+        let path = app.path.to_lowercase();
+        if self.folders.iter().any(|f| path.starts_with(f)) {
+            return true;
+        }
+        if self.names.contains(&app.name.to_lowercase()) {
+            return true;
+        }
+        // `shell:AppsFolder` lists Windows' own programs by a known-folder path
+        // (`{GUID}\comexp.msc`); only those are matched by target, so an
+        // installed app sharing a file name is never hidden.
+        let windir = std::env::var("SystemRoot")
+            .map(|w| w.to_lowercase())
+            .unwrap_or_else(|_| r"c:\windows".into());
+        (path.starts_with('{') || path.starts_with(&windir))
+            && std::path::Path::new(&path)
+                .file_name()
+                .is_some_and(|f| self.targets.contains(&*f.to_string_lossy()))
+    }
+}
+
+/// Every file under `dir`, a few levels deep ("Accessories\\System Tools").
+fn shortcut_files(dir: &std::path::Path, depth: i32) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return files;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
+        if path.is_dir() {
+            if depth < 3 {
+                files.extend(shortcut_files(&path, depth + 1));
+            }
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+/// The shell's display name of a file: localized for Windows' own shortcuts
+/// ("Computer Management.lnk" → "Administración de equipos").
+fn display_name(path: &str) -> Option<String> {
+    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_DISPLAYNAME};
+    let wide = crate::util::wide(path);
+    let mut info: SHFILEINFOW = unsafe { std::mem::zeroed() };
+    let res = unsafe {
+        SHGetFileInfoW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            Default::default(),
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_DISPLAYNAME,
+        )
+    };
+    if res == 0 {
+        return None;
+    }
+    let len = info
+        .szDisplayName
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(info.szDisplayName.len());
+    let name = String::from_utf16_lossy(&info.szDisplayName[..len]);
+    (!name.is_empty()).then_some(name)
+}
+
 /// Filters out shell entries that are not real launchable apps (web links,
 /// documents, protocol handlers, helpers) so the add-app list stays clean.
 fn is_launchable_entry(name: &str, path: &str) -> bool {
@@ -210,6 +378,9 @@ fn is_launchable_entry(name: &str, path: &str) -> bool {
     }
     let lower = path.to_lowercase();
     if lower.is_empty() {
+        return false;
+    }
+    if is_document(&lower) || is_uninstaller(&lower) {
         return false;
     }
     if lower.starts_with("http://")
@@ -222,6 +393,24 @@ fn is_launchable_entry(name: &str, path: &str) -> bool {
         return false;
     }
     true
+}
+
+/// Help files and other documents listed beside an app's shortcuts
+/// ("WinRAR Help" as `winrar.chm`), which open in a viewer instead of running.
+fn is_document(lower_path: &str) -> bool {
+    const DOCUMENTS: &[&str] = &[
+        ".chm", ".txt", ".pdf", ".htm", ".html", ".rtf", ".md", ".xps",
+    ];
+    DOCUMENTS.iter().any(|ext| lower_path.ends_with(ext))
+}
+
+/// An uninstaller by its file name (`unins000.exe`, `uninstall.exe`), whatever
+/// language its Start menu entry is named in ("Desinstalar Telegram").
+fn is_uninstaller(lower_path: &str) -> bool {
+    std::path::Path::new(lower_path)
+        .file_name()
+        .and_then(|f| f.to_str())
+        .is_some_and(|f| f.starts_with("unins") || f.starts_with("uninst"))
 }
 
 /// Companion/helper entries nobody pins: uninstallers, installers, help and
@@ -258,13 +447,16 @@ fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32)
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
+                if depth == 0 && is_named_folder(&path, SKIPPED_FOLDERS) {
+                    continue;
+                }
                 collect_shortcuts(&path, apps, depth + 1);
             } else if path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
             {
-                let name = path.file_stem().unwrap().to_string_lossy().to_string();
-                if is_helper_name(&name) || name.starts_with("Install") {
+                let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+                if is_helper_name(&stem) || stem.starts_with("Install") {
                     continue;
                 }
 
@@ -272,22 +464,37 @@ fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32)
                 // passed through when launching. The resolved target is stored as the
                 // executable name so pinned entries still match running windows.
                 let path_str = path.to_string_lossy().to_string();
-                let executable =
-                    crate::util::resolve_shortcut(&path_str).and_then(|(target, _args)| {
-                        let file = std::path::Path::new(&target)
-                            .file_name()
-                            .and_then(|n| n.to_str())?
-                            .to_string();
-                        // UWP shortcuts launch explorer.exe with a shell:AppsFolder argument;
-                        // storing that would wrongly match File Explorer windows.
-                        if file.eq_ignore_ascii_case("explorer.exe") {
-                            None
-                        } else {
-                            Some(file)
-                        }
-                    });
+                // The name Windows shows: localized for its own shortcuts, so the
+                // entry matches the same app listed by `shell:AppsFolder`.
+                let name = display_name(&path_str).unwrap_or(stem);
+                if is_helper_name(&name) {
+                    continue;
+                }
+                let target = crate::util::resolve_shortcut(&path_str);
+                if target.as_ref().is_some_and(|(target, _)| {
+                    let lower = target.to_lowercase();
+                    is_document(&lower) || is_uninstaller(&lower)
+                }) {
+                    continue;
+                }
+                let executable = target.and_then(|(target, _args)| {
+                    let file = std::path::Path::new(&target)
+                        .file_name()
+                        .and_then(|n| n.to_str())?
+                        .to_string();
+                    // UWP shortcuts launch explorer.exe with a shell:AppsFolder argument;
+                    // storing that would wrongly match File Explorer windows.
+                    if file.eq_ignore_ascii_case("explorer.exe") {
+                        None
+                    } else {
+                        Some(file)
+                    }
+                });
 
-                if !apps.iter().any(|a| a.name == name || a.path == path_str) {
+                if !apps
+                    .iter()
+                    .any(|a| a.name.eq_ignore_ascii_case(&name) || a.path == path_str)
+                {
                     apps.push(AppInfo {
                         name,
                         path: path_str,
@@ -365,6 +572,14 @@ mod tests {
         assert!(!is_helper_name("7-Zip File Manager"));
         assert!(!is_helper_name("Brave"));
         assert!(!is_launchable_entry("Docs", "https://example.com"));
+        assert!(!is_launchable_entry(
+            "Desinstalar Telegram",
+            r"C:\Users\x\AppData\Roaming\Telegram Desktop\unins000.exe"
+        ));
+        assert!(!is_launchable_entry(
+            "Ayuda WinRAR",
+            r"{6D809377-6AF0-444B-8957-A3773F02200E}\WinRAR\winrar.chm"
+        ));
         assert!(is_launchable_entry(
             "Brave",
             "C:\\Program Files\\Brave\\brave.exe"

@@ -79,6 +79,8 @@ struct ContextMenu {
 pub struct StartMenu {
     input: Entity<TextInput>,
     apps: Vec<Pin>,
+    /// `apps` without Windows' own tools: the "All apps" list.
+    listed: Vec<Pin>,
     loading: bool,
     pins: Vec<Pin>,
     /// The `kiri-start-pinned` value `pins` came from (None: seeded from the dock).
@@ -155,6 +157,7 @@ impl StartMenu {
         let mut view = Self {
             input,
             apps: Vec::new(),
+            listed: Vec::new(),
             loading: true,
             pins: Vec::new(),
             pins_raw: None,
@@ -198,8 +201,14 @@ impl StartMenu {
                 eprintln!("kiri: start menu got {} installed apps", apps.len());
             }
             let list = model::installed_list(apps.into_iter().map(|a| (a.name, a.path)));
+            let listed = list
+                .iter()
+                .filter(|app| !platform::apps::is_windows_tool(&app.path))
+                .cloned()
+                .collect();
             let _ = this.update(cx, |view, cx| {
                 view.apps = list;
+                view.listed = listed;
                 view.loading = false;
                 view.refresh_results(false);
                 cx.notify();
@@ -265,7 +274,14 @@ impl StartMenu {
     }
 
     fn refresh_results(&mut self, reset_selection: bool) {
-        self.results = model::results(&self.apps, &self.pins, self.tab, &self.query, self.filter);
+        self.results = model::results(
+            &self.apps,
+            &self.listed,
+            &self.pins,
+            self.tab,
+            &self.query,
+            self.filter,
+        );
         if reset_selection {
             self.selected = 0;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
