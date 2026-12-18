@@ -78,6 +78,12 @@ pub fn on_hidden(blurred: bool) {
 /// Physical rectangle for the window: centred over the dock on the monitor
 /// the dock is on, just above it.
 pub fn placement() -> Option<IntRect> {
+    placement_sized(WIDTH, HEIGHT)
+}
+
+/// Physical rectangle for a `width` × `height` (96-DPI px) popup placed like the Start
+/// menu: centred over the dock on its monitor, just above it (the Run window too).
+pub fn placement_sized(width: f64, height: f64) -> Option<IntRect> {
     use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
     let monitor = crate::windows::handle(Role::Dock)
         .and_then(|h| {
@@ -99,7 +105,7 @@ pub fn placement() -> Option<IntRect> {
         ),
         _ => (None, None),
     };
-    let (x, y, w, h) = place(area, scale, anchor_x, dock_top);
+    let (x, y, w, h) = place(area, scale, (width, height), anchor_x, dock_top);
     Some(IntRect::new(x, y, w as i32, h as i32))
 }
 
@@ -107,12 +113,13 @@ pub fn placement() -> Option<IntRect> {
 fn place(
     area: (i32, i32, i32, i32),
     scale: f64,
+    (width, height): (f64, f64),
     anchor_x: Option<i32>,
     dock_top: Option<i32>,
 ) -> (i32, i32, u32, u32) {
     let (ax, ay, aw, ah) = area;
-    let width = ((WIDTH * scale).round() as i32).min(aw);
-    let height = ((HEIGHT * scale).round() as i32).min(ah);
+    let width = ((width * scale).round() as i32).min(aw);
+    let height = ((height * scale).round() as i32).min(ah);
     let bottom_limit = ay + ah - (DOCK_FALLBACK * scale).round() as i32;
     // A dock slid off screen (peek mode) reports a top at the very bottom.
     let hidden_from = ay + ah - (16.0 * scale).round() as i32;
@@ -357,7 +364,7 @@ mod tests {
 
     #[test]
     fn sits_centred_on_the_dock_just_above_it() {
-        let (x, y, w, h) = place(AREA, 1.0, Some(960), Some(1010));
+        let (x, y, w, h) = place(AREA, 1.0, (WIDTH, HEIGHT), Some(960), Some(1010));
         assert_eq!((w, h), (600, 660));
         assert_eq!(x, 660);
         assert_eq!(y + h as i32, 1004);
@@ -366,23 +373,23 @@ mod tests {
     #[test]
     fn scales_and_stays_on_the_dock_monitor() {
         let area = (1920, 0, 2560, 1440);
-        let (x, _, w, _) = place(area, 1.5, Some(1920 + 50), None);
+        let (x, _, w, _) = place(area, 1.5, (WIDTH, HEIGHT), Some(1920 + 50), None);
         assert_eq!(w, 900);
         assert_eq!(x, 1920);
-        let (x, _, _, _) = place(area, 1.5, Some(1920 + 2550), None);
+        let (x, _, _, _) = place(area, 1.5, (WIDTH, HEIGHT), Some(1920 + 2550), None);
         assert_eq!(x, 1920 + 2560 - 900);
     }
 
     #[test]
     fn ignores_a_dock_that_slid_off_screen_or_an_anchor_elsewhere() {
-        let (x, y, _, h) = place(AREA, 1.0, Some(5000), Some(1075));
+        let (x, y, _, h) = place(AREA, 1.0, (WIDTH, HEIGHT), Some(5000), Some(1075));
         assert_eq!(x, 660);
         assert_eq!(y + h as i32, 1080 - 72 - 6);
     }
 
     #[test]
     fn never_leaves_the_top_of_a_short_monitor() {
-        let (_, y, _, h) = place((0, 0, 800, 600), 1.0, None, None);
+        let (_, y, _, h) = place((0, 0, 800, 600), 1.0, (WIDTH, HEIGHT), None, None);
         assert_eq!(y, 0);
         assert_eq!(h, 600);
     }

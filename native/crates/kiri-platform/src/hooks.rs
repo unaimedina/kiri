@@ -159,7 +159,7 @@ const MASK_VK: u16 = 0xE8;
 /// Raw handle of the installed keyboard hook, 0 while none is installed.
 static KEYBOARD_HOOK: AtomicIsize = AtomicIsize::new(0);
 
-/// Win+1-9 and a lone Win press opening Kiri's Start menu are the only
+/// Win+1-9, Win+R and a lone Win press opening Kiri's Start menu are the only
 /// features that need a global keyboard hook: Explorer already registers those
 /// keys, so `RegisterHotKey` can't claim them. The hook only exists while one
 /// of them is in use (the dock replaces the taskbar and the setting is on).
@@ -193,7 +193,9 @@ fn start_keyboard_hook_manager() {
             // Exiting removes the hook with the process; never touch it mid-shutdown.
             while !SHUTTING_DOWN.load(Ordering::Relaxed) {
                 let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                    && (dock_win_number_enabled() || crate::start_menu::enabled());
+                    && (dock_win_number_enabled()
+                        || crate::start_menu::enabled()
+                        || crate::run_dialog::enabled());
                 let installed = KEYBOARD_HOOK.load(Ordering::Relaxed) != 0;
                 let command = if wanted != installed {
                     Some(if wanted { HOOK_ON } else { HOOK_OFF })
@@ -386,6 +388,9 @@ impl crate::win_key::Env for HookEnv {
     fn win_number_enabled(&self) -> bool {
         dock_win_number_enabled()
     }
+    fn run_enabled(&self) -> bool {
+        crate::run_dialog::enabled()
+    }
     fn foreground_blocks_injection(&self) -> bool {
         foreground_blocks_injection()
     }
@@ -404,6 +409,9 @@ fn run_key_action(action: crate::win_key::Action) {
         }
         Action::DockWinNumber(index) => {
             std::thread::spawn(move || emit(Event::DockWinNumber(index)));
+        }
+        Action::OpenRun => {
+            std::thread::spawn(crate::run_dialog::request_open);
         }
         Action::SendMask => send_start_menu_mask(),
         Action::Lock => unsafe {

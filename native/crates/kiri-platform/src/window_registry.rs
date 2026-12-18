@@ -20,6 +20,7 @@ pub enum Role {
     Overlay,
     Settings,
     Start,
+    Run,
 }
 
 static REGISTRY: Mutex<Option<HashMap<Role, isize>>> = Mutex::new(None);

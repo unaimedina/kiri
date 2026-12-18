@@ -385,6 +385,16 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Replaces the text and selects all of it (typing replaces it, like a reopened Run box).
+    pub fn set_text_selected(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.emit(TextInputEvent::Changed(self.content.clone()));
+        cx.notify();
+    }
+
     pub fn set_placeholder(
         &mut self,
         placeholder: impl Into<SharedString>,

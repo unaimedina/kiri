@@ -25,6 +25,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("kiri-dock-task-view", "false"),
     ("kiri-dock-adaptive", "false"),
     ("kiri-start-menu-enabled", "true"),
+    ("kiri-run-dialog-enabled", "true"),
     ("kiri-dock-win-number-enabled", "true"),
     ("kiri-dock-extras-position", "off"),
     ("kiri-dock-extras-drives", "true"),

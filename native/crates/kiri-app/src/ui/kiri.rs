@@ -30,7 +30,7 @@
 //!
 //! **Motion** is in [`crate::anim::motion`]: one curve, three durations, springs critically
 //! damped so geometry settles without bouncing.
-use gpui::{div, px, BoxShadow, Div, Hsla, Styled};
+use gpui::{div, px, BoxShadow, Div, Hsla, ParentElement, Styled};
 
 use super::glass::rgba;
 use crate::state::theme::ColorExt;
@@ -195,6 +195,26 @@ pub fn edge_tab(p: &Palette, edge: Edge, length: f32) -> Div {
         }
     };
     tab_corners(el, edge, TAB_THICKNESS / 2. + 0.5)
+}
+
+/// A keyboard key, for shortcut hints: caption text in the muted role on a hairline
+/// [`R_TAB`] cap.
+pub fn keycap(p: &Palette, key: impl Into<gpui::SharedString>) -> Div {
+    div()
+        .flex_none()
+        .h(px(20.))
+        .min_w(px(20.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(R_TAB))
+        .border_1()
+        .border_color(hairline(p))
+        .bg(p.text.with_alpha(FILL_REST).hsla())
+        .text_size(px(TEXT_CAPTION))
+        .text_color(p.text_muted.hsla())
+        .child(key.into())
 }
 
 #[cfg(test)]

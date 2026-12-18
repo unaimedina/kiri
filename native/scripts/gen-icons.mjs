@@ -26,7 +26,19 @@ const iconsOut = path.join(appDir, "assets", "icons");
 const rustOut = path.join(appDir, "src", "ui", "icon_names.rs");
 
 // Icons the native UI always wants, even if the React app does not import them.
-const ALWAYS = ["x", "check", "chevron-right", "chevron-down", "search", "settings", "power", "rotate-ccw"];
+const ALWAYS = [
+  "x",
+  "check",
+  "chevron-right",
+  "chevron-down",
+  "search",
+  "settings",
+  "power",
+  "rotate-ccw",
+  // The Run window (Win+R).
+  "shield",
+  "square-terminal",
+];
 
 // Icons the React app imports that the native UI never draws (it uses its own media glyphs).
 const SKIP = new Set(["pause", "play", "sparkles"]);

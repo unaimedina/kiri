@@ -168,6 +168,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.winNumberDesc` | Open pinned apps with Win+1 through Win+9 |
 | `settings.dock.customStartMenu` | Kiri Start menu |
 | `settings.dock.customStartMenuDesc` | Open Kiri's Start menu from the Start button and the Win key |
+| `settings.dock.runDialog` | Kiri Run box |
+| `settings.dock.runDialogDesc` | Open Kiri's Run box with Win+R instead of the Windows one |
 | `settings.dock.adaptive` | Adaptive width |
 | `settings.dock.adaptiveDesc` | Stretch to full width when a window is maximized |
 | `settings.dock.startIcon` | Start button icon |
@@ -371,6 +373,22 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `startMenu.filter.all` | All |
 | `startMenu.filter.desktop` | Desktop |
 | `startMenu.filter.store` | Store |
+
+## Run Dialog
+
+| Reference key | English text |
+| --- | --- |
+| `runDialog.title` | Run |
+| `runDialog.placeholder` | Program, folder, file or address |
+| `runDialog.run` | Run |
+| `runDialog.runAsAdmin` | Run as administrator |
+| `runDialog.keyCtrl` | Ctrl |
+| `runDialog.keyShift` | Shift |
+| `runDialog.keyEnter` | Enter |
+| `runDialog.browse` | Browse… |
+| `runDialog.notFound` | Windows can't find “{{name}}”. Make sure you typed the name correctly, and then try again. |
+| `runDialog.filterPrograms` | Programs |
+| `runDialog.filterAll` | All files |
 
 ## Notch → Status
 
