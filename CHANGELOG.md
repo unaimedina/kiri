@@ -8,12 +8,11 @@ the Release workflow adds them automatically when it publishes a version.
 
 ## 0.1.0 - 2026-12-18
 
-First Kiri version. Kiri starts from the Bloom codebase (last Bloom version: 3.11.0) and
-restarts its version numbers at 0.1.0. The shell runs on the native GPUI app in `native/`.
+First Kiri version. The shell runs on the native GPUI app in `native/`.
 
 ### Features
 
-- Rebrand from Bloom to Kiri: new name and rewritten UI copy in every catalog, a new
+- New name and rewritten UI copy in every catalog, a new
   mark (a small mist cloud) and regenerated app icons, used in onboarding, the splash,
   About and the Start button.
 - New visual language shared by every surface: design tokens, a common material, glyphs
@@ -31,13 +30,11 @@ restarts its version numbers at 0.1.0. The shell runs on the native GPUI app in 
   the mark's tabs.
 - The timer's large figures use Segoe UI Variable Display.
 
-- Every Bloom name is now Kiri's: settings live in `%APPDATA%\com.unaimedina.kiri` with
-  `kiri-` keys, the binaries are `kiri.exe`, and autostart registers as `Kiri`. On first
-  start Kiri copies the newest of `%APPDATA%\com.unaimedina.bloom`, `com.sehaz.bloom` or
-  `bloom` (settings, pins, custom icons, shelf, onboarding and agent files) without
-  changing it, renames `bloom-` keys to `kiri-`, still imports Bloom exports and moves
-  agent hooks installed by Bloom over. Turn on Start with Windows once more to replace
-  Bloom's autostart entry.
+- Settings live in `%APPDATA%\com.unaimedina.kiri` with `kiri-` keys, the binary is
+  `kiri.exe` and autostart registers as `Kiri`. Data from earlier builds (settings, pins,
+  custom icons, shelf, onboarding and agent files) is copied over on first start without
+  changing the original. Turn on Start with Windows once more to refresh the autostart
+  entry.
 
 ### Fixes
 
@@ -47,4 +44,4 @@ restarts its version numbers at 0.1.0. The shell runs on the native GPUI app in 
 - Background apps in the notch open their app when clicked.
 - The Settings close button is clickable again.
 - Settings spacing sits on the 4 px grid throughout.
-- Strings that were still hardcoded are now localized.
+- Strings that were still hard-coded are now localized.
