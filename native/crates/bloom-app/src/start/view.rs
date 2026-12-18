@@ -237,6 +237,10 @@ impl StartMenu {
         self.pins_raw = Some(value.clone());
         self.refresh_results(false);
         cx.notify();
+        // Development instances share the real settings file: keep their edits in memory.
+        if crate::app::dev_instance().is_some() {
+            return;
+        }
         std::thread::spawn(move || {
             if let Err(e) = Settings::set(PINNED_KEY, Some(&value)) {
                 eprintln!("bloom: failed to save Start pins: {e}");
