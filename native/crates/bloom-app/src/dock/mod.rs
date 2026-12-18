@@ -350,7 +350,6 @@ pub struct Dock {
 
     // startup
     ready: bool,
-    impacted: bool,
     expanded: bool,
     startup_animating: bool,
     startup: Option<Task<()>>,
@@ -384,8 +383,6 @@ pub struct Dock {
     bar_y: SpringValue,
     bar_w: SpringValue,
     bar_h: SpringValue,
-    radius_top: SpringValue,
-    radius_bottom: SpringValue,
     pad: Tween,
     opacity: Tween,
     content_opacity: Tween,
@@ -459,7 +456,6 @@ impl Dock {
             drag: None,
             suppress_click: false,
             ready: false,
-            impacted: false,
             expanded: false,
             startup_animating: false,
             startup: None,
@@ -484,11 +480,9 @@ impl Dock {
             popup_geo: None,
             tray_btn_right: 0.,
             clock: FrameClock::new(),
-            bar_y: SpringValue::new(-800., SpringConfig::new(400., 36., 0.8)),
-            bar_w: SpringValue::new(layout::BALL, SpringConfig::new(250., 29., 0.8)),
-            bar_h: SpringValue::new(layout::BALL, SpringConfig::new(250., 29., 0.8)),
-            radius_top: SpringValue::new(17., SpringConfig::new(500., 45., 1.)),
-            radius_bottom: SpringValue::new(17., SpringConfig::new(500., 45., 1.)),
+            bar_y: SpringValue::new(layout::BAR_H + 8., SpringConfig::new(400., 36., 0.8)),
+            bar_w: SpringValue::new(layout::TAB_W, SpringConfig::new(250., 29., 0.8)),
+            bar_h: SpringValue::new(layout::BAR_H, SpringConfig::new(250., 29., 0.8)),
             pad: Tween::new(layout::PAD_X, Duration::from_millis(300), Easing::KIRI),
             opacity: Tween::new(1., Duration::from_millis(200), Easing::KIRI),
             content_opacity: Tween::new(0., Duration::from_millis(150), Easing::KIRI),
@@ -569,10 +563,9 @@ impl Dock {
 
     // ---- startup ---------------------------------------------------------------------------
 
-    /// The drop-in: the collapsed "drop" falls into place, lands (impacted) and expands.
+    /// The rise: the collapsed tab rises out of the bottom edge, then widens into the dock.
     fn start_sequence(&mut self, cx: &mut Context<Self>) {
         self.ready = false;
-        self.impacted = false;
         self.expanded = false;
         self.startup = Some(cx.spawn(async move |this, cx| {
             let t = |cx: &mut gpui::AsyncApp, ms| {
@@ -584,12 +577,7 @@ impl Dock {
                 this.ready = true;
                 cx.notify();
             });
-            t(cx, 280).await;
-            let _ = this.update(cx, |this, cx| {
-                this.impacted = true;
-                cx.notify();
-            });
-            t(cx, 70).await;
+            t(cx, 350).await;
             let _ = this.update(cx, |this, cx| {
                 this.expanded = true;
                 cx.notify();

@@ -275,16 +275,15 @@ impl Dock {
 
     fn popup_card(p: &Palette, s: f32) -> gpui::Div {
         div()
-            .rounded(px(18. * s))
+            .rounded(px(crate::ui::kiri::R_SCREEN * s))
             .bg(p.bg_expanded.hsla())
             .border_1()
-            .border_color(p.border.hsla())
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(-12. * s),
-                glass::rgba(0, 0, 0, if p.is_light { 0.1 } else { 0.4 }),
-            )
-            .blur_radius(px(40. * s))])
+            .border_color(crate::ui::kiri::hairline(p))
+            .shadow(crate::ui::kiri::shadow(
+                p,
+                crate::ui::kiri::Elevation::Floating,
+                0.,
+            ))
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -387,8 +386,19 @@ impl Dock {
                         .flex()
                         .items_center()
                         .gap(px(12. * s))
-                        .child(div().size(px(32. * s)).rounded(px(8. * s)).bg(group))
-                        .child(div().flex_1().h(px(12. * s)).rounded(px(6. * s)).bg(group))
+                        .child(
+                            div()
+                                .size(px(32. * s))
+                                .rounded(px(crate::ui::kiri::R_INSET * s))
+                                .bg(group),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(12. * s))
+                                .rounded(px(crate::ui::kiri::R_CONTROL * s))
+                                .bg(group),
+                        )
                         .into_any_element(),
                 );
             }
@@ -445,7 +455,7 @@ impl Dock {
                             .flex()
                             .items_center()
                             .gap(px(12. * s))
-                            .rounded(px(10. * s))
+                            .rounded(px(crate::ui::kiri::R_INSET * s))
                             .cursor_pointer()
                             .when(selected, |d| {
                                 d.bg(selected_bg).border_1().border_color(if p.is_light {
@@ -473,7 +483,7 @@ impl Dock {
                                 div()
                                     .size(px(32. * s))
                                     .flex_none()
-                                    .rounded(px(8. * s))
+                                    .rounded(px(crate::ui::kiri::R_INSET * s))
                                     .bg(group)
                                     .overflow_hidden()
                                     .flex()
@@ -486,7 +496,7 @@ impl Dock {
                                             .into_any_element(),
                                         None => div()
                                             .text_size(px(13. * s))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(muted)
                                             .child(initial)
                                             .into_any_element(),
@@ -551,7 +561,7 @@ impl Dock {
                             .mb(px(4. * s))
                             .px(px(12. * s))
                             .py(px(10. * s))
-                            .rounded(px(12. * s))
+                            .rounded(px(crate::ui::kiri::R_INSET * s))
                             .bg(group)
                             .flex()
                             .items_center()
@@ -629,7 +639,7 @@ impl Dock {
                         .h(px(36. * s))
                         .w(px(cell_w))
                         .p(px(6. * s))
-                        .rounded(px(10. * s))
+                        .rounded(px(crate::ui::kiri::R_INSET * s))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -658,7 +668,7 @@ impl Dock {
                                 .into_any_element(),
                             None => div()
                                 .text_size(px(13. * s))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text_muted.hsla())
                                 .child(
                                     app.name
@@ -736,7 +746,7 @@ impl Dock {
                         .max_w(px(f.vw - 32.))
                         .px(px(10. * s))
                         .py(px(4. * s))
-                        .rounded(px(6. * s))
+                        .rounded(px(crate::ui::kiri::R_CONTROL * s))
                         .bg(bg)
                         .text_color(fg)
                         .text_size(px(12. * s))

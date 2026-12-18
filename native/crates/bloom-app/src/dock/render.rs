@@ -215,11 +215,12 @@ impl Dock {
             return (0., 1., 1.);
         }
         if self.pressed.as_deref() == Some(key) {
-            return (0., 0.95, 1.);
+            return (0., 0.97, 1.);
         }
         let _ = pinned;
+        // Hover is a surface change (see the slot), not magnification: at most a 2 px lift.
         if self.hovered.as_deref() == Some(key) {
-            return (-5., 1.1, 1.);
+            return (-2., 1., 1.);
         }
         (0., 1., 1.)
     }
@@ -245,7 +246,7 @@ impl Dock {
             .flex_none();
         if !icon_only {
             // A flat tile one step above the dock: no gloss, no drop shadow.
-            tile = tile.rounded(px(12. * s * k));
+            tile = tile.rounded(px(crate::ui::kiri::R_INSET * s * k));
             tile = if p.is_light {
                 tile.bg(glass::rgba(0, 0, 0, 0.04))
             } else {
@@ -267,7 +268,7 @@ impl Dock {
         let fallback = |name: &str| {
             div()
                 .text_size(px(16. * s * k))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(glass::text_mix(p, 0.7))
                 .child(first_letter(name))
         };
@@ -314,6 +315,8 @@ impl Dock {
         }
     }
 
+    /// The running indicator: a short tab rising from the dock's bottom edge under the app,
+    /// like the mark's dock tab; wider for more windows (1–3), quieter for background apps.
     fn window_dots(&self, app: &AppInfo, f: &Frame, p: &Palette) -> gpui::Div {
         let background = app.is_background == Some(true);
         let count = if background {
@@ -322,28 +325,17 @@ impl Dock {
             app.all_hwnds.as_ref().map_or(1, |v| v.len()).clamp(1, 3)
         };
         let s = f.s;
-        let (color, glow) = if background {
-            (glass::rgba(136, 136, 136, 1.), None)
-        } else if p.is_light {
-            (p.text.hsla(), Some(p.text.hsla()))
+        let color = if background {
+            glass::text_mix(p, 0.30)
         } else {
-            (
-                glass::rgba(255, 255, 255, 1.),
-                Some(glass::rgba(255, 255, 255, 0.8)),
-            )
+            glass::text_mix(p, 0.70)
         };
-        div()
-            .flex()
-            .gap(px(3. * s))
-            .children((0..count).map(move |_| {
-                let mut dot = div().size(px(4. * s)).rounded_full().bg(color);
-                if let Some(g) = glow {
-                    dot = dot.shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(0.), g).blur_radius(px(4. * s))
-                    ]);
-                }
-                dot
-            }))
+        let width = (4. + 4. * count as f32) * s;
+        crate::ui::kiri::tab_corners(
+            div().w(px(width)).h(px(3. * s)).bg(color),
+            crate::ui::kiri::Edge::Bottom,
+            1.5 * s,
+        )
     }
 
     fn tooltip_el(
@@ -356,11 +348,6 @@ impl Dock {
         p: &Palette,
     ) -> gpui::Div {
         let s = f.s;
-        let (bg, fg) = if p.is_light {
-            (p.bg_expanded.hsla(), p.text.hsla())
-        } else {
-            (glass::rgba(0, 0, 0, 0.7), glass::rgba(255, 255, 255, 1.))
-        };
         div()
             .absolute()
             .left(px(center_x - 200.))
@@ -370,22 +357,11 @@ impl Dock {
             .justify_center()
             .opacity(alpha)
             .child(
-                div()
-                    .px(px(10. * s))
+                crate::ui::kiri::floating(p, crate::ui::kiri::R_TAB * s)
+                    .px(px(8. * s))
                     .py(px(4. * s))
-                    .rounded(px(6. * s))
-                    .bg(bg)
-                    .text_color(fg)
-                    .text_size(px(12. * s))
+                    .text_size(px(crate::ui::kiri::TEXT_CAPTION * s))
                     .whitespace_nowrap()
-                    .when(p.is_light, |d| {
-                        d.shadow(vec![gpui::BoxShadow::new(
-                            px(0.),
-                            px(4.),
-                            glass::rgba(0, 0, 0, 0.08),
-                        )
-                        .blur_radius(px(12.))])
-                    })
                     .child(text),
             )
     }
@@ -433,6 +409,7 @@ impl Dock {
         let preview = self.preview.as_ref()?;
         let (left, top, w, h, sizes) = self.preview_geometry(center_x, bottom, f)?;
         let s = f.s;
+        let p = &crate::state::Theme::global(cx).palette.clone();
         let t = preview.appear.value();
         let y_off = 10. * s * (1. - t);
         let shots = preview.shots.iter().zip(sizes).map(|(shot, (iw, ih))| {
@@ -508,31 +485,16 @@ impl Dock {
                         .top(px(10. * s))
                         .right(px(10. * s))
                         .size(px(24. * s))
-                        .rounded_full()
+                        .rounded(px(crate::ui::kiri::R_TAB * s))
                         .flex()
                         .items_center()
                         .justify_center()
                         .opacity(if hovered { 1. } else { 0. })
                         .bg(if close_hovered {
-                            glass::rgba(239, 68, 68, 1.)
+                            glass::danger(p)
                         } else {
-                            glass::rgba(18, 18, 18, 0.85)
+                            glass::text_mix(p, crate::ui::kiri::FILL_HOVER)
                         })
-                        .shadow(vec![
-                            gpui::BoxShadow::new(
-                                px(0.),
-                                px(0.),
-                                if close_hovered {
-                                    glass::rgba(239, 68, 68, 1.)
-                                } else {
-                                    glass::rgba(255, 255, 255, 0.3)
-                                },
-                            )
-                            .spread_radius(px(1.))
-                            .inset(),
-                            gpui::BoxShadow::new(px(0.), px(2.), glass::rgba(0, 0, 0, 0.45))
-                                .blur_radius(px(8.)),
-                        ])
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, h: &bool, _, cx| {
                             if let Some(p) = &mut this.preview {
@@ -546,8 +508,12 @@ impl Dock {
                         }))
                         .child(
                             Icon::new(IconName::X)
-                                .size(11. * s)
-                                .color(glass::rgba(255, 255, 255, 0.95)),
+                                .size(12. * s)
+                                .color(if close_hovered {
+                                    glass::rgba(255, 255, 255, 1.)
+                                } else {
+                                    p.text.hsla()
+                                }),
                         ),
                 )
         });
@@ -571,19 +537,9 @@ impl Dock {
                     cx.notify();
                 }))
                 .child(
-                    div()
+                    crate::ui::kiri::floating(p, crate::ui::kiri::R_SCREEN * s)
                         .h(px(h))
                         .w_full()
-                        .rounded(px(12. * s))
-                        .bg(glass::rgba(30, 30, 30, 0.85))
-                        .border_1()
-                        .border_color(glass::rgba(255, 255, 255, 0.15))
-                        .shadow(vec![gpui::BoxShadow::new(
-                            px(0.),
-                            px(15. * s),
-                            glass::rgba(0, 0, 0, 0.5),
-                        )
-                        .blur_radius(px(35. * s))])
                         .p(px(8. * s))
                         .flex()
                         .justify_center()
@@ -646,6 +602,8 @@ impl Dock {
             .left(px(left))
             .top(px(top))
             .size(px(layout::TILE * s))
+            .rounded(px(crate::ui::kiri::R_INSET * s))
+            .hover(|st| st.bg(glass::text_mix(p, crate::ui::kiri::FILL_REST)))
             .cursor_pointer()
             .opacity((opacity * fade).clamp(0., 1.))
             .child(
@@ -657,12 +615,13 @@ impl Dock {
         if let SlotContent::App(app) = content {
             let show_bg = Settings::global(cx).dock_show_background_apps();
             if app.is_running && (show_bg || app.is_background != Some(true)) {
+                // Sits on the bar's bottom edge (the tile is centred with 9 px below it).
                 wrapper = wrapper.child(
                     div()
                         .absolute()
                         .left_0()
                         .w_full()
-                        .top(px(44. * s))
+                        .top(px((layout::TILE + layout::PAD_Y - 3.) * s))
                         .flex()
                         .justify_center()
                         .child(self.window_dots(app, f, p)),
@@ -946,12 +905,7 @@ impl Render for Dock {
             .unwrap_or(0.);
 
         // -- bar targets --
-        let pad = if self.impacted && !self.expanded && !hidden {
-            layout::PAD_X_IMPACTED
-        } else {
-            layout::PAD_X
-        };
-        self.pad.set_target(pad);
+        self.pad.set_target(layout::PAD_X);
         let natural_w = content_w + 2. * self.pad.target();
         let bar_w_target = if shown {
             if adaptive {
@@ -960,13 +914,13 @@ impl Render for Dock {
                 natural_w
             }
         } else {
-            layout::BALL
+            layout::TAB_W
         };
         self.bar_w.set_target(bar_w_target);
-        self.bar_h
-            .set_target(if shown { layout::BAR_H } else { layout::BALL });
+        self.bar_h.set_target(layout::BAR_H);
+        // Below the bottom edge until ready, then up out of it; hiding sinks back into it.
         self.bar_y.set_target(if !self.ready {
-            -800.
+            layout::BAR_H + 8.
         } else if visible {
             if hidden {
                 100.
@@ -976,11 +930,6 @@ impl Render for Dock {
         } else {
             150.
         });
-        let rounded = (self.impacted || self.expanded) && !hidden && visible;
-        self.radius_top
-            .set_target(if rounded { layout::RADIUS } else { 17. });
-        self.radius_bottom
-            .set_target(if rounded { 0. } else { 17. });
         self.opacity.set_target(if visible { 1. } else { 0. });
         self.content_opacity
             .set_target(if self.expanded { 1. } else { 0. });
@@ -1025,8 +974,6 @@ impl Render for Dock {
             &mut self.bar_y,
             &mut self.bar_w,
             &mut self.bar_h,
-            &mut self.radius_top,
-            &mut self.radius_bottom,
             &mut self.popup_anim,
         ] {
             moving |= v.step(dt);
@@ -1158,14 +1105,8 @@ impl Render for Dock {
             }
         }
 
-        let surface = super::surface::bar_surface(
-            &p,
-            &f,
-            self.radius_top.value() * s,
-            self.radius_bottom.value() * s,
-            shown,
-            settings.edge_shine_enabled(),
-        );
+        let surface =
+            super::surface::bar_surface(&p, &f, layout::RADIUS * s, settings.edge_shine_enabled());
         let bar = div()
             .id("dock-bar")
             .absolute()
@@ -1252,23 +1193,12 @@ impl Render for Dock {
                 .justify_center()
                 .opacity(t)
                 .child(
-                    div()
+                    crate::ui::kiri::floating(&p, crate::ui::kiri::R_INSET * s)
                         .px(px(16. * s))
                         .py(px(8. * s))
-                        .rounded(px(8. * s))
-                        .bg(glass::rgba(40, 40, 40, 0.95))
-                        .border_1()
-                        .border_color(glass::rgba(255, 255, 255, 0.1))
-                        .text_color(glass::rgba(248, 113, 113, 1.))
-                        .text_size(px(12. * s))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(glass::danger(&p))
+                        .text_size(px(crate::ui::kiri::TEXT_CAPTION * s))
                         .whitespace_nowrap()
-                        .shadow(vec![gpui::BoxShadow::new(
-                            px(0.),
-                            px(4.),
-                            glass::rgba(0, 0, 0, 0.4),
-                        )
-                        .blur_radius(px(16.))])
                         .child(msg),
                 )
         });
