@@ -13,9 +13,9 @@
 //!   these gradients);
 //! - for the keyboard, add the keys from [`keyboard_keys`] into the
 //!   `<g id="da-keyboard-keys">` group (the web built them from script);
-//! - the stem/round earbud drawings are empty `<g class="dev">` shells: their
-//!   cases were drawn and animated by `caseArt.ts` (a 3D-projected lid swing)
-//!   and are not ported here;
+//! - the stem/round earbud drawings are `<g class="dev">` shells filled with
+//!   their case (`case_art`, a port of `caseArt.ts`): [`device_art_document`]
+//!   draws it open, the end of the connect motion;
 //! - animations (`.play`/`.leave` classes: arrive scale, stroke `draw`,
 //!   `pop`, `wave`, `pulse`, lid fold) are CSS/WAAPI and must be redone in
 //!   the UI if wanted; a still drawing is the end state of the connect
@@ -109,6 +109,13 @@ pub fn keyboard_keys() -> Vec<KeyRect> {
 /// substituted and the keyboard's keys filled in, ready to rasterize.
 pub fn device_art_document(key: DeviceArtKey, tokens: &DeviceArtTokens) -> String {
     let mut markup = device_art_markup(key).to_owned();
+    if let Some(kind) = super::case_kind(key) {
+        let case = super::case_markup(kind, super::CASE_OPEN, 0., "doc");
+        markup = markup.replace(
+            r#"<g class="dev"></g>"#,
+            &format!(r#"<g class="dev">{case}</g>"#),
+        );
+    }
     if key == DeviceArtKey::Keyboard {
         let keys: String = keyboard_keys()
             .iter()
