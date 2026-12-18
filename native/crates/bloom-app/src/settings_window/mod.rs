@@ -754,9 +754,18 @@ impl SettingsWindow {
                     .px(px(12.))
                     .flex()
                     .items_center()
-                    .text_size(px(16.))
+                    .gap(px(8.))
+                    .text_size(px(kiri::TEXT_TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(p.text.hsla())
+                    // The logo: the mark beside the name.
+                    .child(
+                        gpui::svg()
+                            .data(crate::ui::MARK_SVG)
+                            .size(px(20.))
+                            .flex_none()
+                            .text_color(p.text.hsla()),
+                    )
                     .child("Kiri"),
             )
             .children(Tab::ALL.into_iter().map(|tab| {
