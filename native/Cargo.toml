@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/bloom-logic", "crates/bloom-platform", "crates/bloom-app"]
 
 [workspace.package]
-version = "3.11.0"
+version = "0.1.0"
 edition = "2021"
 license = "MIT"
 

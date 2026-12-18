@@ -14,8 +14,10 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 - `bun run i18n:test` — localization fallback, interpolation, plural, and catalog validation tests; runs in CI
 - `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` in `src-tauri` — CI's Rust gates; warnings fail the build
 - `cargo test --locked` in `src-tauri` — pure-function unit tests. Runs fast on Windows and runs in CI
-- `bun run bump <x.y.z>` — bumps `package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock` together
-- `bun run release <x.y.z>` — bump + commit + tag + push, must be on `main`. The release workflow fails unless all four version files match the tag. Before/after releasing, follow `RELEASE_CHECKLIST.md` (updater manifest verification, N‑1 install smoke test)
+- Versioning: Kiri uses SemVer from `0.1.0` (inherited Bloom `v3.x` tags are history, not Kiri releases). The root `VERSION` file is the single source of truth; `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `native/Cargo.toml` (workspace) and both `Cargo.lock` files are synced from it. Never edit those version fields by hand
+- `bun run version [major|minor|patch|x.y.z]` — prints, bumps or sets the version and syncs every file (`bump` is an alias). `bun run version --check` fails if any file disagrees with `VERSION` (runs in CI); `--sync` rewrites them from `VERSION`
+- `bun run changelog` — prints unreleased changes since the last `kiri-v*` tag from conventional commits; `--release <x.y.z>` adds that section to `CHANGELOG.md` (an existing section is kept), `--print <x.y.z>` prints it (used for the GitHub release notes)
+- `bun run release <major|minor|patch|x.y.z> [--push]` — on `main` with a clean tree: sets the version, adds the changelog section, commits `chore(release): v<x.y.z>` and tags `kiri-v<x.y.z>`. Pushes only with `--push`; the Release workflow runs on `kiri-v*` tags and fails unless `VERSION` matches the tag. Before/after releasing, follow `RELEASE_CHECKLIST.md` (updater manifest verification, N‑1 install smoke test)
 - The website (https://bloom.sehaz.space) lives in `windows/` of [little-systems/bloom-web](https://github.com/little-systems/bloom-web), not in this repository
 
 ## Architecture
@@ -52,4 +54,4 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 
 - The app hides the native Windows taskbar and registers AppBars while running. Any new exit/restart path must restore the taskbar and unregister AppBars, like the tray menu in `main.rs` does. A marker file restores it after a crash
 - The `windows` crate is pinned to 0.62 with an explicit feature list in `Cargo.toml`; add features there when using new Win32 APIs
-- Commits follow conventional commits (`feat:`, `fix:`); release notes are generated from them and commits touching only `website/*`, `.github/*`, or `*.md` are filtered out
+- Commits follow conventional commits (`feat:`, `fix:`); `CHANGELOG.md` and release notes are generated from them; `chore`/`ci`/`docs`/`build`/`style`/`test` commits and commits touching only `docs/*`, `website/*`, `.github/*` or `*.md` are filtered out
