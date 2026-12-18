@@ -1,6 +1,7 @@
 //! The notch (port of src/App.tsx's `main` window): a pill hanging from the top edge of the
 //! active monitor that morphs between its collapsed live activities (clock and status
-//! widgets, compact media, power/update pulses, device alerts, the announcement card) and
+//! widgets, compact media, power/update pulses, device alerts, the announcement and update
+//! cards) and
 //! the expanded panels other modules plug in through [`panels`].
 //!
 //! The window spans the monitor's top edge; a window region cut from the pill's *target*
@@ -29,14 +30,15 @@ use gpui::{
 };
 use kiri_logic::battery_tooltip::BatteryDetails;
 use kiri_logic::notch_hover::{self, LeaveDecision, ScreenRect};
+use kiri_logic::release_notes::{self, Block};
 use kiri_logic::window_region::{notch_pill_box, pad_rect, RegionRect, RegionSender};
 
 use self::alerts::{AlertQueue, DeviceAlert};
 use self::announcement::Announcement;
 use self::media::{MediaState, Visualizer};
 use self::mode::{
-    calendar_rows, cycle, default_panel_size, target_box, KiriMode, PanelDefaults, PanelId,
-    PanelSwitches, SizeInput, StatusWidgets, ROW_HEIGHT,
+    calendar_rows, cycle, default_panel_size, target_box, update_notes_height, KiriMode,
+    PanelDefaults, PanelId, PanelSwitches, SizeInput, StatusWidgets, ROW_HEIGHT,
 };
 use self::panels::{BubbleSide, NotchSlots};
 use self::roll::RollText;
@@ -44,7 +46,8 @@ use self::status::{Battery, Metrics, WidgetInput};
 use self::surface::SurfaceFrame;
 use self::weather::{WeatherConfig, WeatherData};
 use crate::anim::{Easing, FrameClock, SpringConfig, SpringValue, Tween};
-use crate::platform::{self, bus::Edge, bus::Event, monitor::Monitor, types::IntRect};
+use crate::platform::types::{AutoUpdateStatus, IntRect, UpdateNotice, UpdateNoticeKind};
+use crate::platform::{self, bus::Edge, bus::Event, monitor::Monitor};
 use crate::state::settings::EdgeMode;
 use crate::state::theme::{ColorExt, Palette};
 use crate::state::{self, Settings, Theme};
@@ -79,6 +82,10 @@ const TOOLTIP_DELAY: Duration = Duration::from_millis(400);
 const MUSIC_LINGER: Duration = Duration::from_secs(5);
 const POLL_METRICS: Duration = Duration::from_secs(3);
 const POLL_BATTERY: Duration = Duration::from_secs(5);
+/// How long the update card keeps a peek-mode notch out (then it waits for a hover).
+const UPDATE_PEEK_MS: u64 = 20_000;
+/// Characters per line of the update card's notes, for the size estimate before layout.
+const UPDATE_NOTES_CHARS_PER_LINE: usize = 52;
 
 fn ms(d: u64) -> Duration {
     Duration::from_millis(d)
@@ -99,6 +106,16 @@ enum TooltipSide {
     Right,
 }
 
+/// The update card's install progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateCard {
+    Idle,
+    /// Downloading (percent once known).
+    Installing(Option<u8>),
+    Restarting,
+    Failed,
+}
+
 #[derive(Clone, Debug)]
 struct Tooltip {
     id: String,
@@ -114,6 +131,7 @@ struct Measured {
     right: Option<Bounds<Pixels>>,
     clock: Option<Bounds<Pixels>>,
     tooltip: Option<Bounds<Pixels>>,
+    update_notes: Option<Bounds<Pixels>>,
 }
 
 pub struct Notch {
@@ -155,6 +173,9 @@ pub struct Notch {
     weather: Option<WeatherData>,
     weather_config: Option<WeatherConfig>,
     announcement_shown: Option<String>,
+    update_notice: Option<UpdateNotice>,
+    update_blocks: Vec<Block>,
+    update_card: UpdateCard,
     alerts: AlertQueue,
     tooltip: Option<Tooltip>,
     status_fit: f32,
@@ -233,6 +254,9 @@ impl Notch {
             weather: weather::cached(&settings),
             weather_config: None,
             announcement_shown: None,
+            update_notice: None,
+            update_blocks: Vec::new(),
+            update_card: UpdateCard::Idle,
             alerts: AlertQueue::default(),
             tooltip: None,
             status_fit: 0.,
@@ -329,6 +353,16 @@ impl Notch {
             cx.background_executor().timer(POLL_BATTERY).await;
         })
         .detach();
+
+        // The update card the startup check may already have offered.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STARTUP_DELAY).await;
+            let _ = this.update(cx, |n, cx| {
+                n.apply_update_notice(platform::updater::notice(), cx)
+            });
+        })
+        .detach();
+        update_demo();
 
         // Announcement (hourly).
         cx.spawn(async move |this, cx| loop {
@@ -431,7 +465,95 @@ impl Notch {
         }
     }
 
+    /// Shows (or, with `None`, drops) the update card.
+    fn apply_update_notice(&mut self, notice: Option<UpdateNotice>, cx: &mut Context<Self>) {
+        if self.update_notice == notice {
+            return;
+        }
+        self.update_blocks = notice
+            .as_ref()
+            .map(|n| release_notes::parse(&n.notes))
+            .unwrap_or_default();
+        self.measured.borrow_mut().update_notes = None;
+        let shown = notice.is_some();
+        self.update_notice = notice;
+        if shown {
+            self.mode = KiriMode::Update;
+            self.tooltip = None;
+            self.event_peek(UPDATE_PEEK_MS, cx);
+        }
+        cx.notify();
+    }
+
+    /// "Later" / "Got it".
+    fn dismiss_update_notice(&mut self, cx: &mut Context<Self>) {
+        platform::updater::dismiss_notice();
+        self.apply_update_notice(None, cx);
+    }
+
+    /// "Install and restart": the regular install, its progress shown on the card.
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.update_card,
+            UpdateCard::Installing(_) | UpdateCard::Restarting
+        ) {
+            return;
+        }
+        self.update_card = UpdateCard::Installing(None);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = async_channel::bounded(1);
+            let spawned = std::thread::Builder::new()
+                .name("kiri-update-install".into())
+                .spawn(move || {
+                    let _ = tx.send_blocking(platform::updater::install());
+                });
+            let result = match spawned {
+                Ok(_) => rx
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Err("the install thread stopped".into())),
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = this.update(cx, |n, cx| {
+                n.update_card = match result {
+                    Ok(()) => UpdateCard::Restarting,
+                    Err(e) => {
+                        eprintln!("kiri: installing the update failed: {e}");
+                        UpdateCard::Failed
+                    }
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn on_update_status(&mut self, status: &AutoUpdateStatus, cx: &mut Context<Self>) {
+        let available = self
+            .update_notice
+            .as_ref()
+            .is_some_and(|n| n.kind == UpdateNoticeKind::Available);
+        let next = match (status.clone(), self.update_card) {
+            (AutoUpdateStatus::Downloading(p), UpdateCard::Idle | UpdateCard::Installing(_))
+                if available =>
+            {
+                UpdateCard::Installing(Some(p))
+            }
+            (AutoUpdateStatus::Installing, UpdateCard::Installing(_)) => UpdateCard::Restarting,
+            (AutoUpdateStatus::Done, UpdateCard::Installing(_)) => UpdateCard::Idle,
+            (_, card) => card,
+        };
+        if next != self.update_card {
+            self.update_card = next;
+            cx.notify();
+        }
+    }
+
     fn check_announcement(&mut self, cx: &mut Context<Self>) {
+        if self.mode == KiriMode::Update {
+            return;
+        }
         let Some(a) = announcement::visible(Settings::global(cx)) else {
             cx.notify();
             return;
@@ -528,6 +650,8 @@ impl Notch {
                 }
                 cx.notify();
             }
+            Event::UpdateNotice(notice) => self.apply_update_notice(notice.clone(), cx),
+            Event::AutoUpdateStatus(status) => self.on_update_status(status, cx),
             Event::BluetoothConnection(c) => {
                 let alert = DeviceAlert::bluetooth(c, Settings::global(cx));
                 self.offer_alert(alert, cx);
@@ -560,7 +684,7 @@ impl Notch {
 
     fn offer_alert(&mut self, alert: DeviceAlert, cx: &mut Context<Self>) {
         let now = Instant::now();
-        let blocked = self.open || matches!(self.mode, KiriMode::Announcement | KiriMode::Shelf);
+        let blocked = self.open || self.mode.is_card() || self.mode == KiriMode::Shelf;
         let duration = alert.duration();
         if self.alerts.offer(alert, blocked, now) {
             self.mode = KiriMode::Device;
@@ -655,7 +779,7 @@ impl Notch {
 
     /// Expands into a panel or an activity's own view (`openNotch`).
     pub fn open_view(&mut self, mode: KiriMode, cx: &mut Context<Self>) {
-        if self.mode == KiriMode::Announcement {
+        if self.mode.is_card() {
             return;
         }
         self.hovered = true;
@@ -791,7 +915,7 @@ impl Notch {
         } else {
             -f32::from(d.y)
         };
-        if delta.abs() < 5. || self.mode == KiriMode::Announcement {
+        if delta.abs() < 5. || self.mode.is_card() {
             return;
         }
         let dir = if delta > 0. { 1 } else { -1 };
@@ -851,7 +975,12 @@ impl Notch {
         if self.mode == KiriMode::Device && self.alerts.current.is_none() {
             self.mode = fallback(self.open, cx);
         }
-        if self.mode == KiriMode::Announcement && announcement.is_none() {
+        let card_gone = match self.mode {
+            KiriMode::Announcement => announcement.is_none(),
+            KiriMode::Update => self.update_notice.is_none(),
+            _ => false,
+        };
+        if card_gone {
             self.mode = if MediaState::global(cx).playing() {
                 KiriMode::Music
             } else {
@@ -1083,7 +1212,8 @@ impl Render for Notch {
         let pulse_low = self.low_pulse_until.is_some_and(|t| now < t);
         let pulse_update = self.update_pulse_until.is_some_and(|t| now < t);
         let pulse = (self.power_pulse_until.is_some_and(|t| now < t) || pulse_low || pulse_update)
-            && live.is_none();
+            && live.is_none()
+            && self.mode != KiriMode::Update;
         let widgets = self.widgets(cx);
         if !self.hovered || self.mode != KiriMode::Status {
             self.status_fit = 0.;
@@ -1113,6 +1243,7 @@ impl Render for Notch {
             shown,
             live: live.as_ref().map(|l| (l.size)(cx)),
             announcement: announcement.as_ref().map(|a| a.url.is_some()),
+            update_notes: self.update_notes_height(scale),
             device_alert: self.alerts.current.is_some(),
             panel: panel_size,
             widget_count: widgets.left.len() + widgets.right.len(),
@@ -1519,6 +1650,13 @@ impl Render for Notch {
             KiriMode::Announcement => announcement
                 .as_ref()
                 .map(|a| announcement_card(a, &p, cx).into_any_element()),
+            KiriMode::Update => self.update_notes_height(scale).and_then(|notes| {
+                let notice = self.update_notice.clone()?;
+                Some(
+                    self.update_card_view(&notice, &p, scale, notes, cx)
+                        .into_any_element(),
+                )
+            }),
             mode if self.open || !matches!(mode, KiriMode::Music | KiriMode::CommandCenter) => {
                 mode.panel().map(|id| {
                     let inner: AnyElement = match slots.panels.get(&id) {
@@ -1644,7 +1782,7 @@ impl Render for Notch {
                     .into_any_element(),
             );
         }
-        if bubble_shown && self.mode != KiriMode::Announcement {
+        if bubble_shown && !self.mode.is_card() {
             let mut left_edge = (win_w - target_w) / 2. - 8. * scale;
             let mut right_edge =
                 (win_w + target_w) / 2. + if music_bubble { 46. } else { 8. } * scale;
@@ -1831,6 +1969,260 @@ impl Notch {
                 .child(card),
         })
     }
+}
+
+impl Notch {
+    /// The update card's notes content height (CSS px) while it is up: measured on the last
+    /// frame, estimated before that.
+    fn update_notes_height(&self, scale: f32) -> Option<f32> {
+        if self.mode != KiriMode::Update || self.update_notice.is_none() {
+            return None;
+        }
+        if self.update_blocks.is_empty() {
+            return Some(ui::release_notes::LINE);
+        }
+        Some(
+            self.measured
+                .borrow()
+                .update_notes
+                .map(|b| f32::from(b.size.height) / scale.max(0.01))
+                .unwrap_or_else(|| {
+                    release_notes::estimated_height(
+                        &self.update_blocks,
+                        UPDATE_NOTES_CHARS_PER_LINE,
+                    )
+                }),
+        )
+    }
+
+    /// The update card under the header: title, the release notes (scrolling past
+    /// `UPDATE_NOTES_MAX`) and the actions, or the install progress.
+    fn update_card_view(
+        &self,
+        notice: &UpdateNotice,
+        p: &Palette,
+        scale: f32,
+        notes: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let text = p.text.hsla();
+        let muted = p.text_muted.hsla();
+        let version = notice.version.as_str();
+        let whats_new = notice.kind == UpdateNoticeKind::WhatsNew;
+        let failed = self.update_card == UpdateCard::Failed;
+        let title = if whats_new {
+            t!("notch.updateCard.whatsNew", version = version)
+        } else {
+            match self.update_card {
+                UpdateCard::Idle => t!("notch.updateCard.available", version = version),
+                UpdateCard::Installing(_) | UpdateCard::Restarting => {
+                    t!("notch.updateCard.installing", version = version)
+                }
+                UpdateCard::Failed => t!("notch.updateCard.failed", version = version),
+            }
+        };
+
+        let button = |id: &'static str, label: String, primary: bool| {
+            let base = div()
+                .id(id)
+                .flex_none()
+                .h(rems(28.))
+                .px(rems(12.))
+                .flex()
+                .items_center()
+                .rounded(rems(ui::kiri::R_CONTROL))
+                .cursor_pointer()
+                .text_size(rems(ui::kiri::TEXT_CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label);
+            if primary {
+                base.bg(text)
+                    .text_color(p.bg_expanded.with_alpha(1.).hsla())
+                    .hover(|s| s.opacity(0.85))
+            } else {
+                let p = *p;
+                base.bg(glass::text_mix(&p, ui::kiri::FILL_REST))
+                    .text_color(text)
+                    .hover(move |s| s.bg(glass::text_mix(&p, ui::kiri::FILL_HOVER)))
+            }
+        };
+        let url = notice.url.clone();
+        let p2 = *p;
+        let github = div()
+            .id("update-github")
+            .ml_auto()
+            .flex_none()
+            .h(rems(28.))
+            .px(rems(6.))
+            .flex()
+            .items_center()
+            .rounded(rems(ui::kiri::R_CONTROL))
+            .cursor_pointer()
+            .text_size(rems(ui::kiri::TEXT_CAPTION))
+            .text_color(muted)
+            .hover(move |s| {
+                s.text_color(p2.text.hsla())
+                    .bg(glass::text_mix(&p2, ui::kiri::FILL_REST))
+            })
+            .child(t!("notch.updateCard.viewOnGitHub"))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let url = url.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = platform::util::open_path(&url) {
+                        eprintln!("kiri: opening {url} failed: {e}");
+                    }
+                });
+            });
+        let progress = |label: String| {
+            div()
+                .flex_none()
+                .text_size(rems(ui::kiri::TEXT_CAPTION))
+                .text_color(muted)
+                .child(label)
+        };
+        let actions = div()
+            .mt(rems(10.))
+            .h(rems(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(rems(8.));
+        let actions = if whats_new {
+            actions.child(
+                button("update-got-it", t!("notch.updateCard.gotIt"), true).on_click(cx.listener(
+                    |n, _, _, cx| {
+                        cx.stop_propagation();
+                        n.dismiss_update_notice(cx);
+                    },
+                )),
+            )
+        } else {
+            match self.update_card {
+                UpdateCard::Idle | UpdateCard::Failed => actions
+                    .child(
+                        button(
+                            "update-install",
+                            if failed {
+                                t!("notch.updateCard.retry")
+                            } else {
+                                t!("notch.updateCard.install")
+                            },
+                            true,
+                        )
+                        .on_click(cx.listener(|n, _, _, cx| {
+                            cx.stop_propagation();
+                            n.install_update(cx);
+                        })),
+                    )
+                    .child(
+                        button("update-later", t!("notch.updateCard.later"), false).on_click(
+                            cx.listener(|n, _, _, cx| {
+                                cx.stop_propagation();
+                                n.dismiss_update_notice(cx);
+                            }),
+                        ),
+                    ),
+                UpdateCard::Installing(Some(percent)) => actions.child(progress(t!(
+                    "notch.updateCard.downloading",
+                    percent = percent
+                ))),
+                UpdateCard::Installing(None) => {
+                    actions.child(progress(t!("notch.updateCard.preparing")))
+                }
+                UpdateCard::Restarting => {
+                    actions.child(progress(t!("notch.updateCard.restarting")))
+                }
+            }
+        }
+        .child(github);
+
+        let notes_body: AnyElement = if self.update_blocks.is_empty() {
+            div()
+                .text_size(rems(ui::kiri::TEXT_CAPTION))
+                .line_height(rems(ui::release_notes::LINE))
+                .text_color(muted)
+                .child(t!("notch.updateCard.noNotes"))
+                .into_any_element()
+        } else {
+            div()
+                .relative()
+                .w_full()
+                .child(ui::release_notes::view(&self.update_blocks, p, scale))
+                .child(measure(&self.measured, |m| &mut m.update_notes))
+                .into_any_element()
+        };
+
+        div()
+            .id("update-card")
+            .absolute()
+            .top(rems(ROW_HEIGHT))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .px(rems(16.))
+            .pt(rems(12.))
+            .pb(rems(14.))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .text_color(text)
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .h(rems(20.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(rems(8.))
+                    .min_w_0()
+                    .child(
+                        img(ui::mark_image(ui::MarkImage::Badge))
+                            .size(rems(16.))
+                            .flex_none(),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(rems(ui::kiri::TEXT_BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .when(failed && !whats_new, |d| {
+                                d.text_color(gpui::rgb(ui::kiri::CAUTION))
+                            })
+                            .truncate()
+                            .child(title),
+                    ),
+            )
+            .child(
+                div()
+                    .id("update-notes")
+                    .mt(rems(8.))
+                    .h(rems(update_notes_height(notes)))
+                    .flex_none()
+                    .overflow_y_scroll()
+                    .child(notes_body),
+            )
+            .child(actions)
+    }
+}
+
+/// Development aid (debug builds or a `KIRI_INSTANCE`): `KIRI_UPDATE_DEMO=1` (or `available`)
+/// offers a fake update with sample notes a moment after startup, `KIRI_UPDATE_DEMO=whats-new`
+/// the "What's new" card. Nothing is downloaded or written; installing plays the progress.
+fn update_demo() {
+    if !cfg!(debug_assertions) && crate::app::dev_instance().is_none() {
+        return;
+    }
+    let Some(kind) = std::env::var("KIRI_UPDATE_DEMO")
+        .ok()
+        .filter(|k| !k.is_empty() && k != "0")
+    else {
+        return;
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2500));
+        platform::updater::start_demo(&kind);
+    });
 }
 
 /// `.announcement-content`: header (megaphone, title, close), body (3 lines), link.

@@ -215,6 +215,31 @@ ported.
   `kiri-auto-update`, outside onboarding, once the release is 24 h old and not attempted in the
   last 24 h) and `remove_previous_version`, which deletes a leftover `kiri.exe.old`/`.new`,
   retrying while the previous process exits.
+* **Release notes**: `github::select_release` fills the result's `body` with the notes of every
+  non-draft release after the running version up to the offered one (`notes_between`, newest
+  first; several versions each go under a `## Kiri <x.y.z>` heading). They are cached with the
+  check in `update-state.json` (`notes`). `kiri_logic::release_notes` parses the subset the
+  changelog writes (`#` headings, `##` = version heading, `-`/`*` bullets with wrapped lines,
+  paragraphs, `**bold**`, `` `code` ``, link text) into blocks; `ui::release_notes::view` draws
+  them for the notch card and About (Release notes, a disclosure under the update row).
+* **Update card** (`updater::notice()`, `Event::UpdateNotice`, notch `KiriMode::Update`): after
+  the startup check finds an update the notch expands into "Kiri x.y.z is available" with the
+  notes (scrolling past 240 px), *Install and restart* (the regular `install`, progress on the
+  card and the splash), *Later* and *View on GitHub*. *Later* records `dismissed_version`/
+  `dismissed_at`: that version's card stays away for 24 h, a newer version shows at once. No card
+  during onboarding. When startup auto-installs (`kiri-auto-update`) there is no card: the
+  splash shows the progress and the next start shows the notes as "What's new"; if the
+  auto-install fails, the card is offered instead.
+* **What's new**: `install` records `installed_from` and `installed_notes` with the attempt. On
+  the first start whose version equals `attempted_version` (and is not `whats_new_shown`),
+  startup offers a one-time "What's new in Kiri x.y.z" card (*Got it*, *View on GitHub*) and
+  records `whats_new_shown`. Notes missing from the state (installed by an older Kiri) are
+  fetched: every release after `installed_from` (else the `app_version` of the last check) up
+  to the running one. Release builds only.
+* **Demo**: debug builds and `KIRI_INSTANCE`s honour `KIRI_UPDATE_DEMO=1` (or `available`), which
+  offers a fake next-minor update with sample notes 2.5 s after the notch starts (also shown in
+  About), and `KIRI_UPDATE_DEMO=whats-new` for the "What's new" card. Nothing is fetched or
+  written; *Install and restart* plays the download progress and then fails on purpose.
 
 ## `shell` (`src/shell/`)
 

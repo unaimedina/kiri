@@ -248,6 +248,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.about.currentVersion` | Running v{{version}} |
 | `settings.about.autoUpdate` | Automatic updates |
 | `settings.about.autoUpdateDesc` | Install updates when Kiri starts |
+| `settings.about.releaseNotes` | Release notes |
 | `settings.about.export` | Export settings |
 | `settings.about.exporting` | Exporting… |
 | `settings.about.exported` | Exported |
@@ -503,6 +504,24 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `overlay.update.checking` | Checking for updates… |
 | `overlay.update.downloading` | Downloading update… {{percent}}% |
 | `overlay.update.installing` | Installing update… |
+
+## Overlays → Update Card
+
+| Reference key | English text |
+| --- | --- |
+| `overlay.updateCard.available` | Kiri {{version}} is available |
+| `overlay.updateCard.whatsNew` | What's new in Kiri {{version}} |
+| `overlay.updateCard.installing` | Installing Kiri {{version}}… |
+| `overlay.updateCard.failed` | Couldn't install Kiri {{version}} |
+| `overlay.updateCard.install` | Install and restart |
+| `overlay.updateCard.retry` | Try again |
+| `overlay.updateCard.later` | Later |
+| `overlay.updateCard.gotIt` | Got it |
+| `overlay.updateCard.viewOnGitHub` | View on GitHub |
+| `overlay.updateCard.preparing` | Preparing download… |
+| `overlay.updateCard.downloading` | Downloading… {{percent}}% |
+| `overlay.updateCard.restarting` | Restarting… |
+| `overlay.updateCard.noNotes` | This release has no notes. |
 
 ## Notch and system controls
 

@@ -9,6 +9,12 @@
 //! releases the AppBars. The persisted state (`update-state.json` in the
 //! config dir), caching, rollout gate and retry bookkeeping are unchanged
 //! from the Tauri app.
+//!
+//! Startup also decides the update card ([`notice`]): "Kiri x.y.z is
+//! available" with the notes of every release since the running one, unless
+//! that version was dismissed in the last day or is being auto-installed; and,
+//! on the first start after an install, a one-time "What's new" card with the
+//! notes of what was installed.
 
 mod github;
 mod replace;
@@ -22,8 +28,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::bus::{emit, Event};
-pub use crate::types::{AutoUpdateStatus, UpdateCheckResult};
-use github::Release;
+pub use crate::types::{AutoUpdateStatus, UpdateCheckResult, UpdateNotice, UpdateNoticeKind};
+use github::{GhRelease, Release};
 
 /// Minimum time between background update checks. Manual checks bypass this.
 const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
@@ -39,6 +45,8 @@ const MIN_AUTO_INSTALL_AGE_SECS: i64 = 24 * 60 * 60;
 /// install. Without it, a failed install (or a release that does not start)
 /// would re-download and restart on every startup.
 const AUTO_INSTALL_RETRY_SECS: i64 = 24 * 60 * 60;
+/// How long "Later" on the update card hides that version's card.
+const DISMISS_SECS: i64 = 24 * 60 * 60;
 const STATE_FILE: &str = "update-state.json";
 /// How long startup keeps retrying to delete the previous executable (the
 /// process that installed the update may still be exiting).
@@ -52,6 +60,10 @@ static LAST_CHECK: Mutex<Option<UpdateCheckResult>> = Mutex::new(None);
 /// The executable path an install replaced this session (for the relaunch
 /// and its rollback).
 static INSTALLED_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// The update card on offer (see [`notice`]).
+static NOTICE: Mutex<Option<UpdateNotice>> = Mutex::new(None);
+/// `KIRI_UPDATE_DEMO` is feeding a fake update: nothing touches the network or the state file.
+static DEMO: AtomicBool = AtomicBool::new(false);
 
 /// The running version (the workspace version mirrors the release version).
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -68,6 +80,23 @@ struct PersistedUpdateState {
     /// Unix seconds of the last install attempt.
     #[serde(default)]
     attempted_at: i64,
+    /// Release notes of `version` (every release since `app_version`).
+    #[serde(default)]
+    notes: String,
+    /// The version whose update card was dismissed ("Later"), and when.
+    #[serde(default)]
+    dismissed_version: String,
+    #[serde(default)]
+    dismissed_at: i64,
+    /// The version that ran when `attempted_version` was installed, and the
+    /// notes of that install (for the "What's new" card of the next start).
+    #[serde(default)]
+    installed_from: String,
+    #[serde(default)]
+    installed_notes: String,
+    /// The version whose "What's new" card was already offered.
+    #[serde(default)]
+    whats_new_shown: String,
 }
 
 fn now_secs() -> i64 {
@@ -106,7 +135,7 @@ fn result_from_state(state: &PersistedUpdateState) -> UpdateCheckResult {
         available: true,
         version: Some(state.version.clone()),
         date: (!state.date.is_empty()).then(|| state.date.clone()),
-        body: None,
+        body: (!state.notes.is_empty()).then(|| state.notes.clone()),
     }
 }
 
@@ -141,6 +170,41 @@ fn install_attempted_recently(state: &PersistedUpdateState, version: &str, now: 
     state.attempted_version == version
         && state.attempted_at > 0
         && now - state.attempted_at < AUTO_INSTALL_RETRY_SECS
+}
+
+/// "Later" on the card of `version` hides it for [`DISMISS_SECS`]; a newer
+/// version is offered again at once.
+fn notice_dismissed(state: &PersistedUpdateState, version: &str, now: i64) -> bool {
+    state.dismissed_version == version
+        && state.dismissed_at > 0
+        && (0..DISMISS_SECS).contains(&(now - state.dismissed_at))
+}
+
+/// Whether startup installs `result` without asking: `kiri-auto-update` on,
+/// outside onboarding, the release past the rollout gate and not attempted
+/// in the last day.
+fn auto_install_due(
+    auto_update: bool,
+    onboarding: bool,
+    old_enough: bool,
+    attempted_recently: bool,
+) -> bool {
+    auto_update && !onboarding && old_enough && !attempted_recently
+}
+
+/// The first start of a version Kiri installed itself, before its "What's
+/// new" card was offered.
+fn whats_new_due(state: &PersistedUpdateState, current: &str) -> bool {
+    !current.is_empty() && state.attempted_version == current && state.whats_new_shown != current
+}
+
+/// The version the update to `current` started from, when known and older.
+fn whats_new_from(state: &PersistedUpdateState, current: &str) -> Option<String> {
+    let current_v = github::Version::parse(current)?;
+    [&state.installed_from, &state.app_version]
+        .into_iter()
+        .find(|v| github::Version::parse(v).is_some_and(|v| v < current_v))
+        .cloned()
 }
 
 /// An HTTP agent for GitHub. `total` bounds a whole request; the connect and
@@ -206,17 +270,20 @@ fn get_text(url: &str, accept: &str) -> Result<String, String> {
     .map_err(|e| format!("cannot read the response: {e}"))
 }
 
-/// The newest installable release newer than the running version.
-fn fetch_release() -> Result<Option<Release>, String> {
+/// The recent releases of the feed.
+fn fetch_releases() -> Result<Vec<GhRelease>, String> {
     let result = get_text(github::RELEASES_URL, "application/vnd.github+json").and_then(|text| {
-        let releases: Vec<github::GhRelease> =
-            serde_json::from_str(&text).map_err(|e| format!("unexpected release feed: {e}"))?;
-        Ok(github::select_release(&releases, CURRENT_VERSION))
+        serde_json::from_str(&text).map_err(|e| format!("unexpected release feed: {e}"))
     });
     if let Err(error) = &result {
         crate::diagnostics::record("update_check", error);
     }
     result
+}
+
+/// The newest installable release newer than the running version.
+fn fetch_release() -> Result<Option<Release>, String> {
+    Ok(github::select_release(&fetch_releases()?, CURRENT_VERSION))
 }
 
 fn check_result(release: &Release) -> UpdateCheckResult {
@@ -238,6 +305,11 @@ fn fetch_update() -> Result<Option<UpdateCheckResult>, String> {
 /// builds skip the automatic check; a forced (manual) check always runs. Emits `Event::UpdateAvailable` with the
 /// outcome. Blocking.
 pub fn check(force: bool) -> Result<UpdateCheckResult, String> {
+    if DEMO.load(Ordering::Relaxed) {
+        let result = state();
+        emit(Event::UpdateAvailable(result.clone()));
+        return Ok(result);
+    }
     if !force {
         if let Some(cached) = cached_result() {
             return Ok(cached);
@@ -256,15 +328,13 @@ pub fn check(force: bool) -> Result<UpdateCheckResult, String> {
 
     let result = fetch_update()?.unwrap_or_default();
 
-    let previous = read_state();
-    write_state(&PersistedUpdateState {
-        last_check: now_secs(),
-        app_version: CURRENT_VERSION.to_string(),
-        version: result.version.clone().unwrap_or_default(),
-        date: result.date.clone().unwrap_or_default(),
-        attempted_version: previous.attempted_version,
-        attempted_at: previous.attempted_at,
-    });
+    let mut state = read_state();
+    state.last_check = now_secs();
+    state.app_version = CURRENT_VERSION.to_string();
+    state.version = result.version.clone().unwrap_or_default();
+    state.date = result.date.clone().unwrap_or_default();
+    state.notes = result.body.clone().unwrap_or_default();
+    write_state(&state);
     if let Ok(mut cached) = LAST_CHECK.lock() {
         *cached = Some(result.clone());
     }
@@ -280,9 +350,16 @@ pub fn install() -> Result<(), String> {
     if UPDATE_BUSY.swap(true, Ordering::SeqCst) {
         return Err("an update is already in progress".to_string());
     }
-    let result = install_inner();
+    let demo = DEMO.load(Ordering::Relaxed);
+    let result = if demo {
+        demo_install()
+    } else {
+        install_inner()
+    };
     if let Err(error) = &result {
-        crate::diagnostics::record("update_install", error);
+        if !demo {
+            crate::diagnostics::record("update_install", error);
+        }
         emit(Event::AutoUpdateStatus(AutoUpdateStatus::Done));
     }
     UPDATE_BUSY.store(false, Ordering::SeqCst);
@@ -317,7 +394,7 @@ fn install_inner() -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&dir);
     staged?;
 
-    record_install_attempt(&release.version);
+    record_install(&release);
     if let Err(error) = replace::swap_exe(&exe, &new) {
         let _ = std::fs::remove_file(&new);
         return Err(error);
@@ -407,19 +484,106 @@ pub fn remove_previous_version() {
     crate::diagnostics::record("update_cleanup", "could not delete the previous version");
 }
 
-/// Records that `version` is being installed, so a failed install is not
-/// retried on every startup.
-pub fn record_install_attempt(version: &str) {
+/// Records that `release` is being installed, so a failed install is not
+/// retried on every startup and the next start can show what it brings.
+fn record_install(release: &Release) {
     let mut state = read_state();
-    state.attempted_version = version.to_string();
+    state.attempted_version = release.version.clone();
     state.attempted_at = now_secs();
+    state.installed_from = CURRENT_VERSION.to_string();
+    state.installed_notes = release.notes.clone().unwrap_or_default();
     write_state(&state);
 }
 
-/// Startup entry point (blocking; run it on a worker thread): always checks
-/// so the UI can show an update badge, and auto-installs only when
-/// `kiri-auto-update` is on and the release has aged.
+/// The update card on offer, if any: set at startup (see the module docs),
+/// cleared by [`dismiss_notice`]. Also announced as `Event::UpdateNotice`.
+pub fn notice() -> Option<UpdateNotice> {
+    NOTICE.lock().ok().and_then(|n| n.clone())
+}
+
+fn set_notice(notice: Option<UpdateNotice>) {
+    if let Ok(mut current) = NOTICE.lock() {
+        *current = notice.clone();
+    }
+    emit(Event::UpdateNotice(notice));
+}
+
+/// Hides the update card. "Later" on an available version keeps that
+/// version's card away for a day (persisted); a "What's new" card is
+/// offered once anyway.
+pub fn dismiss_notice() {
+    let Some(notice) = NOTICE.lock().ok().and_then(|mut n| n.take()) else {
+        return;
+    };
+    if notice.kind == UpdateNoticeKind::Available && !DEMO.load(Ordering::Relaxed) {
+        let mut state = read_state();
+        state.dismissed_version = notice.version;
+        state.dismissed_at = now_secs();
+        write_state(&state);
+    }
+    emit(Event::UpdateNotice(None));
+}
+
+/// Offers the card for an available `result` unless it was dismissed lately,
+/// onboarding runs or a "What's new" card is already up.
+fn offer_available(result: &UpdateCheckResult) {
+    let Some(version) = result.version.clone().filter(|_| result.available) else {
+        return;
+    };
+    if crate::state::ONBOARDING_ACTIVE.load(Ordering::Relaxed)
+        || notice().is_some()
+        || notice_dismissed(&read_state(), &version, now_secs())
+    {
+        return;
+    }
+    set_notice(Some(UpdateNotice {
+        kind: UpdateNoticeKind::Available,
+        url: github::release_page_url(&version),
+        notes: result.body.clone().unwrap_or_default(),
+        version,
+    }));
+}
+
+/// On the first start after Kiri installed this version, offers its "What's
+/// new" card once, with the notes recorded at install time (or, when an
+/// older Kiri installed it without them, the notes fetched from the feed).
+fn offer_whats_new() {
+    let mut state = read_state();
+    if !whats_new_due(&state, CURRENT_VERSION) {
+        return;
+    }
+    state.whats_new_shown = CURRENT_VERSION.to_string();
+    write_state(&state);
+    let mut notes = state.installed_notes.clone();
+    if notes.trim().is_empty() {
+        let from = whats_new_from(&state, CURRENT_VERSION);
+        notes = fetch_releases()
+            .ok()
+            .and_then(|releases| match from {
+                Some(from) => github::notes_between(&releases, &from, CURRENT_VERSION),
+                None => github::notes_of(&releases, CURRENT_VERSION),
+            })
+            .unwrap_or_default();
+    }
+    set_notice(Some(UpdateNotice {
+        kind: UpdateNoticeKind::WhatsNew,
+        version: CURRENT_VERSION.to_string(),
+        notes,
+        url: github::release_page_url(CURRENT_VERSION),
+    }));
+}
+
+/// Startup entry point (blocking; run it on a worker thread): offers the
+/// "What's new" card after an install, always checks so the UI can show an
+/// update badge, auto-installs only when `kiri-auto-update` is on and the
+/// release has aged, and otherwise offers the update card. An auto-install
+/// shows no card: the splash shows its progress and the next start shows its
+/// notes as "What's new". Debug builds skip the "What's new" card (it may
+/// need the network) like they skip the automatic check.
 pub fn run_startup_check() {
+    if !cfg!(debug_assertions) {
+        offer_whats_new();
+    }
     let auto_update = crate::settings::get("kiri-auto-update").as_deref() == Some("true");
     let done = || {
         if auto_update {
@@ -439,17 +603,83 @@ pub fn run_startup_check() {
     }
     let version = result.version.clone().unwrap_or_default();
     let attempted_recently = install_attempted_recently(&read_state(), &version, now_secs());
-    if auto_update
-        && !crate::state::ONBOARDING_ACTIVE.load(Ordering::Relaxed)
-        && release_is_old_enough(&result)
-        && !attempted_recently
-    {
+    if auto_install_due(
+        auto_update,
+        crate::state::ONBOARDING_ACTIVE.load(Ordering::Relaxed),
+        release_is_old_enough(&result),
+        attempted_recently,
+    ) {
         if install().is_err() {
             done();
+            offer_available(&result);
         }
     } else {
         done();
+        offer_available(&result);
     }
+}
+
+/// Development aid (`KIRI_UPDATE_DEMO`): feeds a fake update so the card,
+/// the About notes and the install progress can be seen without a release.
+/// `whats-new` offers the "What's new" card instead of the update. Nothing
+/// is fetched or written, and installing only plays the progress.
+pub fn start_demo(kind: &str) {
+    DEMO.store(true, Ordering::Relaxed);
+    let version = demo_version(CURRENT_VERSION);
+    let result = UpdateCheckResult {
+        available: true,
+        version: Some(version.clone()),
+        date: Some("2026-01-01T00:00:00Z".into()),
+        body: Some(demo_notes(&version)),
+    };
+    if let Ok(mut cached) = LAST_CHECK.lock() {
+        *cached = Some(result.clone());
+    }
+    emit(Event::UpdateAvailable(result.clone()));
+    if kind == "whats-new" {
+        set_notice(Some(UpdateNotice {
+            kind: UpdateNoticeKind::WhatsNew,
+            version: CURRENT_VERSION.to_string(),
+            notes: demo_notes(CURRENT_VERSION),
+            url: github::release_page_url(CURRENT_VERSION),
+        }));
+    } else {
+        offer_available(&result);
+    }
+}
+
+/// The next minor version after `current` (`0.3.0` -> `0.4.0`).
+fn demo_version(current: &str) -> String {
+    let mut parts = current.split(['.', '-', '+']);
+    let major = parts
+        .next()
+        .and_then(|p| p.parse::<u64>().ok())
+        .unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|p| p.parse::<u64>().ok())
+        .unwrap_or(0);
+    format!("{major}.{}.0", minor + 1)
+}
+
+fn demo_notes(version: &str) -> String {
+    format!(
+        "## Kiri {version}\n\n### Features\n\n- **native:** show release notes when an update is available\n- **dock:** a longer entry to show how the notes wrap when a line is wider than the card, with `code` in it\n\n### Fixes\n\n- **notch:** keep the clock steady while the pill morphs\n\n## Kiri 0.3.0\n\n### Features\n\n- **native:** add a dock icon size setting and draw icons pixel-sharp\n\n### Fixes\n\n- **native:** extract large app icons instead of 32 px ones\n- **native:** open tray apps even when their tray icon can't be identified\n"
+    )
+}
+
+/// The demo's install: plays the download progress, then fails without
+/// touching anything.
+fn demo_install() -> Result<(), String> {
+    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Downloading(0)));
+    for percent in [15u8, 40, 70, 100] {
+        std::thread::sleep(Duration::from_millis(500));
+        emit(Event::AutoUpdateStatus(AutoUpdateStatus::Downloading(
+            percent,
+        )));
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    Err("demo mode: nothing was installed".to_string())
 }
 
 /// The last known check result for the running version.
@@ -506,9 +736,100 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        days_from_civil, install_attempted_recently, parse_rfc3339_utc, state_is_current,
-        status_error, PersistedUpdateState,
+        auto_install_due, days_from_civil, demo_version, install_attempted_recently,
+        notice_dismissed, parse_rfc3339_utc, result_from_state, state_is_current, status_error,
+        whats_new_due, whats_new_from, PersistedUpdateState, DISMISS_SECS,
     };
+
+    #[test]
+    fn later_hides_that_version_for_a_day() {
+        let state = PersistedUpdateState {
+            dismissed_version: "0.4.0".into(),
+            dismissed_at: 1_000,
+            ..Default::default()
+        };
+        assert!(notice_dismissed(&state, "0.4.0", 1_000));
+        assert!(notice_dismissed(&state, "0.4.0", 1_000 + DISMISS_SECS - 1));
+        assert!(!notice_dismissed(&state, "0.4.0", 1_000 + DISMISS_SECS));
+        // A newer version is offered at once.
+        assert!(!notice_dismissed(&state, "0.5.0", 1_000 + 60));
+        // A clock that went backwards does not hide it forever.
+        assert!(!notice_dismissed(&state, "0.4.0", 500));
+        assert!(!notice_dismissed(
+            &PersistedUpdateState::default(),
+            "0.4.0",
+            1_000
+        ));
+    }
+
+    #[test]
+    fn auto_install_rules() {
+        assert!(auto_install_due(true, false, true, false));
+        assert!(!auto_install_due(false, false, true, false));
+        assert!(!auto_install_due(true, true, true, false));
+        assert!(!auto_install_due(true, false, false, false));
+        assert!(!auto_install_due(true, false, true, true));
+    }
+
+    #[test]
+    fn whats_new_once_after_an_install() {
+        let mut state = PersistedUpdateState {
+            app_version: "0.3.0".into(),
+            attempted_version: "0.4.0".into(),
+            attempted_at: 1,
+            ..Default::default()
+        };
+        // Still on 0.3.0 (the install failed or has not restarted yet).
+        assert!(!whats_new_due(&state, "0.3.0"));
+        assert!(whats_new_due(&state, "0.4.0"));
+        state.whats_new_shown = "0.4.0".into();
+        assert!(!whats_new_due(&state, "0.4.0"));
+        // A fresh install never attempted anything.
+        assert!(!whats_new_due(&PersistedUpdateState::default(), "0.4.0"));
+        assert!(!whats_new_due(&PersistedUpdateState::default(), ""));
+    }
+
+    #[test]
+    fn whats_new_starts_from_the_previous_version() {
+        let mut state = PersistedUpdateState {
+            app_version: "0.2.0".into(),
+            installed_from: "0.3.0".into(),
+            ..Default::default()
+        };
+        assert_eq!(whats_new_from(&state, "0.4.0").as_deref(), Some("0.3.0"));
+        // Installed by a Kiri that did not record it: the version that last checked.
+        state.installed_from.clear();
+        assert_eq!(whats_new_from(&state, "0.4.0").as_deref(), Some("0.2.0"));
+        // Nothing older is known.
+        state.app_version = "0.4.0".into();
+        assert_eq!(whats_new_from(&state, "0.4.0"), None);
+        assert_eq!(whats_new_from(&state, "bad"), None);
+    }
+
+    #[test]
+    fn cached_state_keeps_the_notes() {
+        let state = PersistedUpdateState {
+            version: "0.4.0".into(),
+            notes: "### Fixes\n".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            result_from_state(&state).body.as_deref(),
+            Some("### Fixes\n")
+        );
+        let empty = PersistedUpdateState {
+            version: "0.4.0".into(),
+            ..Default::default()
+        };
+        assert_eq!(result_from_state(&empty).body, None);
+    }
+
+    #[test]
+    fn demo_offers_the_next_minor() {
+        assert_eq!(demo_version("0.3.0"), "0.4.0");
+        assert_eq!(demo_version("1.9.2-rc.1"), "1.10.0");
+        assert_eq!(demo_version("bad"), "0.1.0");
+    }
 
     #[test]
     fn describes_http_failures() {

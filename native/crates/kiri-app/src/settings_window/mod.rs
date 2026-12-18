@@ -246,6 +246,8 @@ pub struct SettingsWindow {
     caps: platform::modules::HardwareCaps,
     drives: Option<Vec<(String, String)>>,
     update: UpdateStatus,
+    /// Release notes of the available update (every version since the running one).
+    update_notes: Option<String>,
     export: FileStatus,
     import: FileStatus,
     setup_error: Option<String>,
@@ -372,6 +374,8 @@ impl SettingsWindow {
             |this: &mut Self, _, ev: &TextInputEvent, cx| this.on_search_input(ev, cx),
         ));
 
+        // A known update (startup check or cache), so About shows it and its notes at once.
+        let known_update = platform::updater::state();
         let mut this = Self {
             tab: Tab::General,
             hwnd,
@@ -390,7 +394,12 @@ impl SettingsWindow {
             autostart: platform::autostart::is_enabled().unwrap_or(false),
             caps: platform::modules::get_hardware_caps(),
             drives: None,
-            update: UpdateStatus::Idle,
+            update: known_update
+                .version
+                .clone()
+                .filter(|_| known_update.available)
+                .map_or(UpdateStatus::Idle, UpdateStatus::Available),
+            update_notes: known_update.body.clone().filter(|_| known_update.available),
             export: FileStatus::Idle,
             import: FileStatus::Idle,
             setup_error: None,
@@ -443,6 +452,7 @@ impl SettingsWindow {
                     } else {
                         UpdateStatus::UpToDate
                     };
+                    self.update_notes = result.body.clone().filter(|_| result.available);
                     cx.notify();
                 }
             }
@@ -637,6 +647,9 @@ impl SettingsWindow {
                     .await
                     .unwrap_or_else(|| Err("update check failed".into()));
                 let _ = this.update(cx, |this, cx| {
+                    if let Ok(r) = &result {
+                        this.update_notes = r.body.clone().filter(|_| r.available);
+                    }
                     this.update = match result {
                         Ok(r) if r.available => {
                             UpdateStatus::Available(r.version.unwrap_or_default())

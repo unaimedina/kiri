@@ -8,6 +8,7 @@ pub mod glass;
 pub mod glyphs;
 mod icon_names;
 pub mod kiri;
+pub mod release_notes;
 pub mod select;
 pub mod stepper;
 pub mod text_input;

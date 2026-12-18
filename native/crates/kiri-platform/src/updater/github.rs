@@ -10,6 +10,8 @@ use serde::Deserialize;
 pub const RELEASES_URL: &str = "https://api.github.com/repos/unaimedina/kiri/releases?per_page=10";
 /// Release tags look like `kiri-v0.3.1`.
 const TAG_PREFIX: &str = "kiri-v";
+/// Release pages, `<RELEASE_PAGE_PREFIX><tag>`.
+const RELEASE_PAGE_PREFIX: &str = "https://github.com/unaimedina/kiri/releases/tag/";
 
 /// One entry of the GitHub releases API (only the fields Kiri reads).
 #[derive(Clone, Debug, Deserialize)]
@@ -40,6 +42,8 @@ pub struct GhAsset {
 pub struct Release {
     pub version: String,
     pub date: Option<String>,
+    /// Notes of every release newer than the running version up to this one (see
+    /// [`notes_between`]).
     pub notes: Option<String>,
     pub zip_name: String,
     pub zip_url: String,
@@ -169,13 +173,62 @@ pub fn include_prereleases(current: &Version) -> bool {
     current.is_prerelease_channel()
 }
 
+/// The GitHub page of the release of `version`.
+pub fn release_page_url(version: &str) -> String {
+    format!("{RELEASE_PAGE_PREFIX}{TAG_PREFIX}{version}")
+}
+
+/// The notes of every published release after `from` up to and including `to`, newest first.
+/// One release gives its body as is; several are each put under a `## Kiri <x.y.z>` heading.
+/// Drafts, foreign tags, empty bodies and (per [`include_prereleases`] of `from`) prereleases
+/// are skipped; a release whose assets are incomplete still counts, its changes ship in the
+/// newer build. `None` when there is nothing to show.
+pub fn notes_between(releases: &[GhRelease], from: &str, to: &str) -> Option<String> {
+    let from = Version::parse(from)?;
+    let to = Version::parse(to)?;
+    let allow_pre = include_prereleases(&from);
+    let mut picked: Vec<(Version, &str, &str)> = releases
+        .iter()
+        .filter(|r| !r.draft && (allow_pre || !r.prerelease))
+        .filter_map(|r| {
+            let version_str = tag_version(&r.tag_name)?;
+            let version = Version::parse(version_str)?;
+            let body = r.body.as_deref().map(str::trim).filter(|b| !b.is_empty())?;
+            (version > from && version <= to).then_some((version, version_str, body))
+        })
+        .collect();
+    picked.sort_by(|a, b| b.0.cmp(&a.0));
+    picked.dedup_by(|a, b| a.0 == b.0);
+    match picked.as_slice() {
+        [] => None,
+        [(_, _, body)] => Some(format!("{body}\n")),
+        many => Some(
+            many.iter()
+                .map(|(_, version, body)| format!("## Kiri {version}\n\n{body}\n"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    }
+}
+
+/// The notes of the published release of `version` alone.
+pub fn notes_of(releases: &[GhRelease], version: &str) -> Option<String> {
+    releases
+        .iter()
+        .filter(|r| !r.draft && tag_version(&r.tag_name) == Some(version))
+        .find_map(|r| r.body.as_deref().map(str::trim).filter(|b| !b.is_empty()))
+        .map(|body| format!("{body}\n"))
+}
+
 /// The newest installable release that is newer than `current`, if any.
 /// Drafts, foreign tags, unparsable versions, releases without both assets
-/// and (per [`include_prereleases`]) prereleases are skipped.
+/// and (per [`include_prereleases`]) prereleases are skipped. Its notes cover
+/// every release between `current` and it ([`notes_between`]).
 pub fn select_release(releases: &[GhRelease], current: &str) -> Option<Release> {
+    let current_str = current;
     let current = Version::parse(current)?;
     let allow_pre = include_prereleases(&current);
-    releases
+    let mut release = releases
         .iter()
         .filter(|r| !r.draft && (allow_pre || !r.prerelease))
         .filter_map(|r| {
@@ -199,7 +252,9 @@ pub fn select_release(releases: &[GhRelease], current: &str) -> Option<Release> 
         })
         .filter(|(version, _)| *version > current)
         .max_by(|(a, _), (b, _)| a.cmp(b))
-        .map(|(_, release)| release)
+        .map(|(_, release)| release)?;
+    release.notes = notes_between(releases, current_str, &release.version).or(release.notes);
+    Some(release)
 }
 
 /// Parses a `sha256sum` line (`<hex>  <name>` or `<hex> *<name>`) and
@@ -333,6 +388,129 @@ mod tests {
 
     fn releases() -> Vec<GhRelease> {
         serde_json::from_str(FIXTURE).expect("fixture parses")
+    }
+
+    /// The first real Kiri releases (bodies as published, assets trimmed), plus a draft.
+    const REAL_FIXTURE: &str = r####"[
+      {
+        "tag_name": "kiri-v0.4.0",
+        "draft": true,
+        "prerelease": true,
+        "published_at": null,
+        "body": "### Features\n\n- **native:** unreleased draft\n",
+        "assets": []
+      },
+      {
+        "html_url": "https://github.com/unaimedina/kiri/releases/tag/kiri-v0.3.0",
+        "tag_name": "kiri-v0.3.0",
+        "name": "Kiri 0.3.0",
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-12-18T20:59:59Z",
+        "body": "### Features\n\n- **native:** add a dock icon size setting and draw icons pixel-sharp\n\n### Fixes\n\n- **native:** extract large app icons instead of 32 px ones\n- **native:** open tray apps even when their tray icon can't be identified\n",
+        "assets": [
+          {
+            "name": "kiri-0.3.0-windows-x64.zip",
+            "size": 9500000,
+            "browser_download_url": "https://github.com/unaimedina/kiri/releases/download/kiri-v0.3.0/kiri-0.3.0-windows-x64.zip"
+          },
+          {
+            "name": "kiri-0.3.0-windows-x64.zip.sha256",
+            "size": 93,
+            "browser_download_url": "https://github.com/unaimedina/kiri/releases/download/kiri-v0.3.0/kiri-0.3.0-windows-x64.zip.sha256"
+          }
+        ]
+      },
+      {
+        "tag_name": "kiri-v0.2.0",
+        "name": "Kiri 0.2.0",
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-12-18T19:38:51Z",
+        "body": "### Features\n\n- **native:** install updates from GitHub releases\n",
+        "assets": [
+          {
+            "name": "kiri-0.2.0-windows-x64.zip",
+            "size": 9400000,
+            "browser_download_url": "https://github.com/unaimedina/kiri/releases/download/kiri-v0.2.0/kiri-0.2.0-windows-x64.zip"
+          },
+          {
+            "name": "kiri-0.2.0-windows-x64.zip.sha256",
+            "size": 93,
+            "browser_download_url": "https://github.com/unaimedina/kiri/releases/download/kiri-v0.2.0/kiri-0.2.0-windows-x64.zip.sha256"
+          }
+        ]
+      },
+      {
+        "tag_name": "kiri-v0.1.0",
+        "name": "Kiri 0.1.0",
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-12-18T19:11:33Z",
+        "body": "First Kiri version. The shell runs on the native GPUI app in `native/`.\n",
+        "assets": []
+      }
+    ]"####;
+
+    fn real_releases() -> Vec<GhRelease> {
+        serde_json::from_str(REAL_FIXTURE).expect("real fixture parses")
+    }
+
+    const NOTES_030: &str = "### Features\n\n- **native:** add a dock icon size setting and draw icons pixel-sharp\n\n### Fixes\n\n- **native:** extract large app icons instead of 32 px ones\n- **native:** open tray apps even when their tray icon can't be identified\n";
+
+    #[test]
+    fn one_version_behind_gets_that_release_notes() {
+        let release = select_release(&real_releases(), "0.2.0").expect("an update");
+        assert_eq!(release.version, "0.3.0");
+        assert_eq!(release.notes.as_deref(), Some(NOTES_030));
+    }
+
+    #[test]
+    fn skipped_versions_get_every_note_newest_first() {
+        let release = select_release(&real_releases(), "0.1.0").expect("an update");
+        assert_eq!(release.version, "0.3.0");
+        let expected = format!(
+            "## Kiri 0.3.0\n\n{NOTES_030}\n## Kiri 0.2.0\n\n### Features\n\n- **native:** install updates from GitHub releases\n"
+        );
+        assert_eq!(release.notes.as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn notes_between_bounds_and_filters() {
+        let list = real_releases();
+        // The draft 0.4.0 never shows; the range is (from, to].
+        assert_eq!(
+            notes_between(&list, "0.2.0", "0.4.0").as_deref(),
+            Some(NOTES_030)
+        );
+        assert!(notes_between(&list, "0.3.0", "0.3.0").is_none());
+        assert!(notes_between(&list, "0.3.0", "0.2.0").is_none());
+        assert!(notes_between(&list, "bad", "0.3.0").is_none());
+        assert!(notes_between(&[], "0.1.0", "0.3.0").is_none());
+        // From 0.0.9 the first release's paragraph is included too.
+        let all = notes_between(&list, "0.0.9", "0.3.0").expect("notes");
+        assert!(all.starts_with("## Kiri 0.3.0\n"));
+        assert!(all.ends_with("## Kiri 0.1.0\n\nFirst Kiri version. The shell runs on the native GPUI app in `native/`.\n"));
+        // A stable version skips releases marked as prerelease.
+        assert!(notes_between(&list, "1.0.0", "2.0.0").is_none());
+        // Empty bodies are skipped (the fixture's 0.2.0 has none).
+        assert!(notes_between(&releases(), "0.1.0", "0.2.0").is_none());
+    }
+
+    #[test]
+    fn notes_of_one_release() {
+        let list = real_releases();
+        assert_eq!(notes_of(&list, "0.3.0").as_deref(), Some(NOTES_030));
+        assert!(notes_of(&list, "0.4.0").is_none(), "drafts are skipped");
+        assert!(notes_of(&list, "9.9.9").is_none());
+    }
+
+    #[test]
+    fn builds_release_page_urls() {
+        assert_eq!(
+            release_page_url("0.3.0"),
+            "https://github.com/unaimedina/kiri/releases/tag/kiri-v0.3.0"
+        );
     }
 
     fn v(s: &str) -> Version {

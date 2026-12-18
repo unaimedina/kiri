@@ -191,6 +191,7 @@
 			"currentVersion": "Running v{{version}}",
 			"autoUpdate": "Automatic updates",
 			"autoUpdateDesc": "Install updates when Kiri starts",
+			"releaseNotes": "Release notes",
 			"export": "Export settings",
 			"exporting": "Exporting…",
 			"exported": "Exported",
@@ -395,6 +396,21 @@
 			"checking": "Checking for updates…",
 			"downloading": "Downloading update… {{percent}}%",
 			"installing": "Installing update…"
+		},
+		"updateCard": {
+			"available": "Kiri {{version}} is available",
+			"whatsNew": "What's new in Kiri {{version}}",
+			"installing": "Installing Kiri {{version}}…",
+			"failed": "Couldn't install Kiri {{version}}",
+			"install": "Install and restart",
+			"retry": "Try again",
+			"later": "Later",
+			"gotIt": "Got it",
+			"viewOnGitHub": "View on GitHub",
+			"preparing": "Preparing download…",
+			"downloading": "Downloading… {{percent}}%",
+			"restarting": "Restarting…",
+			"noNotes": "This release has no notes."
 		}
 	},
 	"ui": {

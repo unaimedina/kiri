@@ -235,6 +235,26 @@ pub struct UpdateCheckResult {
     pub body: Option<String>,
 }
 
+/// What the startup update card shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateNoticeKind {
+    /// A newer version can be installed.
+    Available,
+    /// The first start of a version Kiri just installed.
+    WhatsNew,
+}
+
+/// The update card offered at startup (`updater::notice`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateNotice {
+    pub kind: UpdateNoticeKind,
+    pub version: String,
+    /// Release notes (Markdown subset, see `kiri_logic::release_notes`); may be empty.
+    pub notes: String,
+    /// The release page on GitHub.
+    pub url: String,
+}
+
 /// Progress of an automatic update (`auto-update-status`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AutoUpdateStatus {

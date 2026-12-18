@@ -525,7 +525,7 @@ impl ShelfPanel {
         }
         super::set_drag_outline(cx, true);
         let mode = super::mode(cx);
-        if matches!(mode, Some(KiriMode::Announcement | KiriMode::Shelf)) {
+        if matches!(mode, Some(KiriMode::Shelf)) || mode.is_some_and(KiriMode::is_card) {
             return;
         }
         self.drag_restore = Some((mode, super::is_open(cx)));
@@ -558,7 +558,7 @@ impl ShelfPanel {
             return;
         }
         self.add(payload, cx);
-        if super::mode(cx) != Some(KiriMode::Announcement) {
+        if !super::mode(cx).is_some_and(KiriMode::is_card) {
             super::open(cx, PanelId::Shelf);
         }
         self.collapse_soon(cx);

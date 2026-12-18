@@ -215,7 +215,9 @@ impl Agents {
             || super::is_open(cx)
             || matches!(
                 super::mode(cx),
-                Some(KiriMode::Announcement | KiriMode::Device | KiriMode::Shelf)
+                Some(
+                    KiriMode::Announcement | KiriMode::Update | KiriMode::Device | KiriMode::Shelf
+                )
             )
     }
 

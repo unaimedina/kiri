@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui::{div, img, prelude::*, px, AnyElement, AsyncApp, Context, WeakEntity, Window};
 
 use super::model::{self, FileStatus, UpdateStatus};
-use super::rows::{action_row, group, group_label};
+use super::rows::{action_row, disclosure, group, group_label, LABEL_X, ROW_X};
 use super::{dialogs, open_url, SettingsWindow};
 use crate::platform;
 use crate::state::theme::ColorExt;
@@ -201,7 +201,7 @@ impl SettingsWindow {
             ),
             _ => t!("settings.about.currentVersion", version = version),
         };
-        let updates = vec![
+        let mut updates = vec![
             self.toggle_row(
                 cx,
                 "kiri-auto-update",
@@ -223,6 +223,28 @@ impl SettingsWindow {
                 }),
             ),
         ];
+        // The notes of the available update, folded under its row.
+        if let (UpdateStatus::Available(v), Some(notes)) = (&status, &self.update_notes) {
+            let blocks = kiri_logic::release_notes::parse(notes);
+            if !blocks.is_empty() {
+                let open = self.disclosures.contains("update-notes");
+                let body = vec![div()
+                    .pl(px(LABEL_X))
+                    .pr(px(ROW_X))
+                    .py(px(12.))
+                    .child(ui::release_notes::view(&blocks, &p, 1.))
+                    .into_any_element()];
+                updates.push(disclosure(
+                    &p,
+                    "update-notes",
+                    t!("settings.about.releaseNotes"),
+                    t!("settings.about.version", version = v),
+                    open,
+                    cx.listener(|this, _, _, cx| this.toggle_disclosure("update-notes", cx)),
+                    body,
+                ));
+            }
+        }
         let data = vec![
             action_row(
                 &p,

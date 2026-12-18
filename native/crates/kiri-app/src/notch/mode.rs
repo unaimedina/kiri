@@ -8,6 +8,8 @@ pub enum KiriMode {
     Calendar,
     CommandCenter,
     Announcement,
+    /// The startup update card ("Kiri x.y.z is available" / "What's new").
+    Update,
     Status,
     Shelf,
     Wifi,
@@ -105,7 +107,7 @@ impl KiriMode {
             Self::Bluetooth => PanelId::Bluetooth,
             Self::Tray => PanelId::Tray,
             Self::Shelf => PanelId::Shelf,
-            Self::Announcement | Self::Status | Self::Device => return None,
+            Self::Announcement | Self::Update | Self::Status | Self::Device => return None,
         })
     }
 
@@ -116,7 +118,12 @@ impl KiriMode {
 
     /// Views a hover release returns from to the resting mode (`releaseNotchHover`).
     pub fn released_by_hover_end(self) -> bool {
-        !matches!(self, Self::Announcement | Self::Device)
+        !matches!(self, Self::Announcement | Self::Update | Self::Device)
+    }
+
+    /// Cards that hold the pill until dismissed: no panel opens and the wheel scrolls them.
+    pub fn is_card(self) -> bool {
+        matches!(self, Self::Announcement | Self::Update)
     }
 }
 
@@ -198,6 +205,22 @@ pub const SYSTEM_PANEL_HEIGHT: f32 = 236.;
 pub const DEVICES_MAX_HEIGHT: f32 = 300.;
 /// The collapsed row.
 pub const ROW_HEIGHT: f32 = 36.;
+pub const UPDATE_CARD_WIDTH: f32 = 420.;
+/// The update card around its notes: padding, title row, actions and gaps.
+pub const UPDATE_CARD_CHROME: f32 = 92.;
+/// The notes area of the update card scrolls past this height.
+pub const UPDATE_NOTES_MAX: f32 = 240.;
+pub const UPDATE_NOTES_MIN: f32 = 17.;
+
+/// The open update card's height for notes `notes` CSS px tall.
+pub fn update_card_height(notes: f32) -> f32 {
+    ROW_HEIGHT + UPDATE_CARD_CHROME + update_notes_height(notes)
+}
+
+/// The visible height of the update card's notes area.
+pub fn update_notes_height(notes: f32) -> f32 {
+    notes.clamp(UPDATE_NOTES_MIN, UPDATE_NOTES_MAX)
+}
 
 /// Week rows the calendar needs for a month (`calendarRows`).
 pub fn calendar_rows(year: i32, month: u32, monday_first: bool) -> u32 {
@@ -272,6 +295,8 @@ pub struct SizeInput {
     pub live: Option<(f32, f32)>,
     /// An announcement is up: whether it has a link.
     pub announcement: Option<bool>,
+    /// The update card is up: its notes' content height.
+    pub update_notes: Option<f32>,
     pub device_alert: bool,
     /// The open size of `mode` when it is a panel.
     pub panel: Option<(f32, f32)>,
@@ -295,6 +320,9 @@ pub fn target_width(i: &SizeInput) -> f32 {
     }
     if i.mode == KiriMode::Announcement && i.announcement.is_some() {
         return 380.;
+    }
+    if i.mode == KiriMode::Update && i.update_notes.is_some() {
+        return UPDATE_CARD_WIDTH;
     }
     if i.mode == KiriMode::Device && i.device_alert {
         return 330.;
@@ -338,6 +366,11 @@ pub fn target_height(i: &SizeInput) -> f32 {
     if i.mode == KiriMode::Announcement {
         if let Some(url) = i.announcement {
             return if url { 168. } else { 148. };
+        }
+    }
+    if i.mode == KiriMode::Update {
+        if let Some(notes) = i.update_notes {
+            return update_card_height(notes);
         }
     }
     if i.mode == KiriMode::Device && i.device_alert {
@@ -438,6 +471,7 @@ mod tests {
             shown: true,
             live: None,
             announcement: None,
+            update_notes: None,
             device_alert: false,
             panel: None,
             widget_count: 2,
@@ -484,6 +518,26 @@ mod tests {
         let mut i = input(KiriMode::Announcement);
         i.announcement = Some(true);
         assert_eq!((target_width(&i), target_height(&i)), (380., 168.));
+        let mut u = input(KiriMode::Update);
+        assert_eq!(target_height(&u), ROW_HEIGHT, "no card without a notice");
+        u.update_notes = Some(100.);
+        assert_eq!(
+            (target_width(&u), target_height(&u)),
+            (UPDATE_CARD_WIDTH, ROW_HEIGHT + UPDATE_CARD_CHROME + 100.)
+        );
+        // Long notes scroll; empty notes keep one line.
+        u.update_notes = Some(900.);
+        assert_eq!(
+            target_height(&u),
+            ROW_HEIGHT + UPDATE_CARD_CHROME + UPDATE_NOTES_MAX
+        );
+        u.update_notes = Some(0.);
+        assert_eq!(
+            target_height(&u),
+            ROW_HEIGHT + UPDATE_CARD_CHROME + UPDATE_NOTES_MIN
+        );
+        assert!(KiriMode::Update.is_card() && !KiriMode::Update.released_by_hover_end());
+        assert_eq!(KiriMode::Update.panel(), None);
         let mut d = input(KiriMode::Device);
         d.device_alert = true;
         assert_eq!((target_width(&d), target_height(&d)), (330., 76.));

@@ -92,6 +92,8 @@ pub enum Event {
     ShelfDrop(DragPayload),
     AgentAlert(AgentAlert),
     UpdateAvailable(UpdateCheckResult),
+    /// The startup update card changed (`updater::notice`); `None` hides it.
+    UpdateNotice(Option<UpdateNotice>),
     AutoUpdateStatus(AutoUpdateStatus),
     OpenOnboarding,
     /// A second Kiri instance started, or the tray icon/menu asked for Settings.
