@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    canvas, deferred, div, point, prelude::*, px, relative, svg, App, BoxShadow, ClickEvent,
-    Context, FocusHandle, FontWeight, Global, Hsla, KeyDownEvent, PathBuilder, Window,
+    canvas, deferred, div, point, prelude::*, px, relative, svg, App, ClickEvent, Context,
+    FocusHandle, FontWeight, Global, Hsla, KeyDownEvent, PathBuilder, Window,
 };
 
 use bloom_logic::onboarding_state::{
@@ -153,7 +153,6 @@ struct Guide {
     arrow: Hsla,
     error: Hsla,
     toggle: Hsla,
-    watermark: Hsla,
     /// The theme accent (Windows accent when known): the one coloured element.
     accent: Hsla,
 }
@@ -166,39 +165,39 @@ impl Guide {
     fn from_theme(cx: &App) -> Self {
         let p = Theme::global(cx).palette;
         let mut g = if p.is_light {
+            // Kiri's light material (Mica's raised #f9f9f9) with Windows' text tones.
             Self {
-                panel: hex(0xf5f5f5ff),
-                text: hex(0x1c1c1eff),
-                muted: hex(0x5c5c60ff),
-                border: hex(0x00000024),
-                control: hex(0xeaeaeaff),
+                panel: hex(0xf9f9f9ff),
+                text: hex(0x1a1a1aff),
+                muted: hex(0x5d5d5dff),
+                border: hex(0x0000001a),
+                control: hex(0xf0f0f0ff),
                 selected: hex(0xffffffff),
                 hover: hex(0x0000000a),
-                primary: hex(0x262626ff),
-                primary_text: hex(0xfafafaff),
-                primary_hover: hex(0x101010ff),
+                primary: p.accent.hsla(),
+                primary_text: ui::kiri::on_accent(&p),
+                primary_hover: p.accent.with_alpha(0.9).hsla(),
                 arrow: hex(0x454548ff),
                 error: hex(0xa83225ff),
                 toggle: hex(0xa0a0a0ff),
-                watermark: hex(0x0000000e),
                 accent: p.accent.hsla(),
             }
         } else {
+            // Kiri's dark material (the graphite one step above Mica).
             Self {
-                panel: hex(0x202020ff),
+                panel: hex(0x282828ff),
                 text: hex(0xf3f3f3ff),
                 muted: hex(0xb7b7b7ff),
-                border: hex(0xffffff29),
-                control: hex(0x292929ff),
+                border: hex(0xffffff1a),
+                control: hex(0x323232ff),
                 selected: hex(0xffffff17),
                 hover: hex(0xffffff0e),
-                primary: hex(0xeeeeeeff),
-                primary_text: hex(0x202020ff),
-                primary_hover: hex(0xffffffff),
+                primary: p.accent.hsla(),
+                primary_text: ui::kiri::on_accent(&p),
+                primary_hover: p.accent.with_alpha(0.9).hsla(),
                 arrow: hex(0xd3d3d3ff),
                 error: hex(0xffc4b9ff),
                 toggle: hex(0x686868ff),
-                watermark: hex(0xffffff0e),
                 accent: p.accent.hsla(),
             }
         };
@@ -608,21 +607,10 @@ impl Render for Onboarding {
             .border_1()
             .border_color(g.border)
             .bg(g.panel)
-            .shadow(vec![BoxShadow::new(px(0.), px(1.), hex(0xffffff0c)).inset()])
             .overflow_hidden()
             .text_color(g.text)
             .flex()
             .flex_col()
-            // Watermark.
-            .child(
-                svg()
-                    .data(LOGO_SVG)
-                    .absolute()
-                    .left(z(-235.))
-                    .top(z(steps::CARD_H + 124. - 430.))
-                    .size(z(430.))
-                    .text_color(g.watermark),
-            )
             .child(self.header(g, z, busy, cx))
             .child(
                 div()
@@ -671,10 +659,15 @@ impl Onboarding {
             .items_center()
             .px(z(24.))
             .py(z(16.))
+            // The logo: the mark beside the name, as in the Settings sidebar.
             .child(
                 div()
-                    .text_size(z(20.))
+                    .flex()
+                    .items_center()
+                    .gap(z(8.))
+                    .text_size(z(ui::kiri::TEXT_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .child(svg().data(LOGO_SVG).size(z(20.)).text_color(g.text))
                     .child("Kiri"),
             )
             .child(
@@ -704,6 +697,7 @@ impl Onboarding {
         col = col
             .child(center_text(
                 div()
+                    .font_family(ui::kiri::FONT_DISPLAY)
                     .text_size(z(if welcome { 32. } else { 28. }))
                     .line_height(relative(1.16))
                     .font_weight(FontWeight::MEDIUM)
@@ -825,7 +819,7 @@ impl Onboarding {
                     .child(
                         div()
                             .text_size(z(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(label),
                     )
                     .child(div().text_size(z(10.)).text_color(g.muted).child(format!(
@@ -840,8 +834,8 @@ impl Onboarding {
                     .border_1()
                     .border_color(g.border)
                     .bg(g.control)
-                    .rounded(z(11.))
-                    .p(z(3.))
+                    .rounded(z(ui::kiri::R_INSET))
+                    .p(z(2.))
                     .children(modes.into_iter().map(|(mode, key)| {
                         let selected = mode == value;
                         let choice = if island {
@@ -855,21 +849,25 @@ impl Onboarding {
                                 if island { "island" } else { "dock" },
                                 mode.as_str()
                             )))
+                            .relative()
                             .flex_1()
                             .flex()
-                            .gap(z(7.))
+                            .gap(z(8.))
                             .justify_center()
                             .items_center()
-                            .py(z(7.))
-                            .rounded(z(8.))
+                            .py(z(8.))
+                            .rounded(z(ui::kiri::R_CONTROL))
                             .text_size(z(12.))
                             .text_color(if selected { g.text } else { g.muted })
                             .when(selected, |d| {
-                                d.bg(g.selected).shadow(vec![
-                                    BoxShadow::new(px(0.), px(1.), hex(0x0000001c))
-                                        .blur_radius(px(4.)),
-                                    BoxShadow::new(px(0.), px(1.), hex(0xffffff0e)).inset(),
-                                ])
+                                // The shared selection marker: the accent tab on the edge.
+                                d.bg(g.selected).font_weight(FontWeight::MEDIUM).child(
+                                    ui::kiri::edge_tab(
+                                        &Theme::global(cx).palette,
+                                        ui::kiri::Edge::Bottom,
+                                        16. * self.fit,
+                                    ),
+                                )
                             })
                             .when(!busy, |d| {
                                 d.cursor_pointer().on_click(cx.listener(
@@ -941,13 +939,15 @@ impl Onboarding {
                     .right_0()
                     .min_w(z(160.))
                     .p(z(4.))
-                    .rounded(z(8.))
+                    .rounded(z(ui::kiri::R_INSET))
                     .border_1()
                     .border_color(g.border)
                     .bg(g.control)
-                    .shadow(vec![
-                        BoxShadow::new(px(0.), z(6.), hex(0x00000040)).blur_radius(z(16.))
-                    ])
+                    .shadow(ui::kiri::shadow(
+                        &Theme::global(cx).palette,
+                        ui::kiri::Elevation::Floating,
+                        0.,
+                    ))
                     .occlude()
                     .children(options.iter().map(|(mode, key)| {
                         let mode = *mode;
@@ -963,7 +963,7 @@ impl Onboarding {
                             .gap(z(8.))
                             .px(z(8.))
                             .py(z(6.))
-                            .rounded(z(6.))
+                            .rounded(z(ui::kiri::R_TAB))
                             .text_size(z(12.))
                             .cursor_pointer()
                             .hover(move |s| s.bg(g.hover))
@@ -1007,7 +1007,7 @@ impl Onboarding {
                                 .py(z(6.))
                                 .border_1()
                                 .border_color(g.border)
-                                .rounded(z(8.))
+                                .rounded(z(ui::kiri::R_CONTROL))
                                 .bg(g.control)
                                 .text_size(z(12.))
                                 .when(busy, |d| d.opacity(0.45))
@@ -1076,7 +1076,7 @@ impl Onboarding {
         } else {
             t!("ui.onboarding.continue")
         };
-        let mut actions = div().flex().items_center().gap(z(17.));
+        let mut actions = div().flex().items_center().gap(z(16.));
         if step > 0 {
             actions = actions.child(
                 round_button("onboarding-back", IconName::ArrowLeft, 16., g, &z, busy).when(
@@ -1114,14 +1114,14 @@ impl Onboarding {
                 .gap(z(12.))
                 .items_center()
                 .justify_center()
-                .min_w(z(114.))
-                .px(z(17.))
-                .py(z(11.))
-                .rounded(z(24.))
+                .min_w(z(112.))
+                .px(z(16.))
+                .h(z(36.))
+                .rounded(z(ui::kiri::R_CONTROL))
                 .bg(g.primary)
                 .text_color(g.primary_text)
-                .text_size(z(12.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(z(ui::kiri::TEXT_BODY))
+                .font_weight(FontWeight::MEDIUM)
                 .when(primary_disabled, |d| d.opacity(0.45))
                 .when(!primary_disabled, |d| {
                     d.cursor_pointer()
@@ -1138,7 +1138,7 @@ impl Onboarding {
                 .when(!finish, |d| {
                     d.child(
                         Icon::new(IconName::ArrowRight)
-                            .size(15. * self.fit)
+                            .size(16. * self.fit)
                             .color(g.primary_text),
                     )
                 }),
@@ -1149,8 +1149,8 @@ impl Onboarding {
             .items_center()
             .justify_between()
             .px(z(24.))
-            .py(z(19.))
-            .min_h(z(74.))
+            .py(z(20.))
+            .min_h(z(76.))
             .child(div().text_size(z(11.)).text_color(g.muted).child(format!(
                 "{} / {}",
                 step + 1,
@@ -1160,7 +1160,7 @@ impl Onboarding {
     }
 }
 
-/// `.onboarding-header button` / `.onboarding-back`: a 30px round icon button.
+/// `.onboarding-header button` / `.onboarding-back`: a 32px icon button.
 fn round_button(
     id: &'static str,
     icon: IconName,
@@ -1169,7 +1169,7 @@ fn round_button(
     z: &impl Fn(f32) -> gpui::Pixels,
     disabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let size = z(30.);
+    let size = z(32.);
     let icon_px = f32::from(z(icon_size));
     div()
         .id(id)
@@ -1177,7 +1177,7 @@ fn round_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(z(ui::kiri::R_CONTROL))
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| {
             d.cursor_pointer().hover(move |s| s.bg(g.hover))
@@ -1185,7 +1185,8 @@ fn round_button(
         .child(Icon::new(icon).size(icon_px).color(g.muted))
 }
 
-/// `.onboarding-toggle`: a 36×20 switch.
+/// `.onboarding-toggle`: a 36×20 switch, drawn like `ui::Toggle` (an outlined track when off,
+/// the accent when on).
 fn switch(
     id: &'static str,
     on: bool,
@@ -1198,21 +1199,21 @@ fn switch(
         .flex_none()
         .w(z(36.))
         .h(z(20.))
-        .p(z(2.))
+        .p(z(4.))
         .rounded_full()
         .flex()
-        .bg(if on { g.accent } else { g.toggle })
+        .items_center()
+        .border_1()
+        .border_color(if on { g.accent } else { g.toggle })
+        .bg(if on { g.accent } else { g.hover })
         .when(on, |d| d.justify_end())
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| d.cursor_pointer())
         .child(
             div()
-                .size(z(16.))
+                .size(z(10.))
                 .rounded_full()
-                .bg(hex(0xfafafaff))
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(1.), hex(0x00000055)).blur_radius(px(3.))
-                ]),
+                .bg(if on { g.primary_text } else { g.muted }),
         )
 }
 

@@ -6,7 +6,7 @@
 pub const CARD_W: f32 = 500.;
 pub const CARD_H: f32 = 400.;
 /// Card corner radius (`.onboarding-window`).
-pub const CARD_RADIUS: f32 = 24.;
+pub const CARD_RADIUS: f32 = crate::ui::kiri::R_SCREEN;
 /// Horizontal room on each side of the card inside the column window.
 pub const COLUMN_MARGIN: f32 = 24.;
 
