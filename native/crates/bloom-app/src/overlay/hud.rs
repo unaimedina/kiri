@@ -1,6 +1,7 @@
 //! Shared pieces of the edge HUDs (volume on the left screen edge, brightness on the right):
-//! geometry from src/Overlay.css, the flared edge surface (src/components/EdgeSurface.css)
-//! and the enter/exit presence animation (`motion.div` in src/Overlay.tsx).
+//! geometry from src/Overlay.css, the edge surface (a tab hanging from the side edge, like the
+//! tabs of the Kiri mark: square on the screen edge, rounded free corners, a hairline) and the
+//! enter/exit presence animation (`motion.div` in src/Overlay.tsx).
 use std::time::{Duration, Instant};
 
 use gpui::{canvas, point, px, Bounds, IntoElement, PathBuilder, Pixels, Styled};
@@ -16,10 +17,8 @@ use crate::win::{self, LogicalRect};
 /// edge hit-testing (`hooks::edge_card`) uses the same 42×196.
 pub const CARD_W: f32 = 42.;
 pub const CARD_H: f32 = 196.;
-/// Free-corner radius of a card.
-pub const RADIUS: f32 = 18.;
-/// The concave flares that bridge a card to the screen edge (EdgeSurface.css).
-pub const FLARE: f32 = 13.;
+/// Free-corner radius of a card (the mark's screen corner).
+pub const RADIUS: f32 = crate::ui::kiri::R_SCREEN;
 
 /// `.volume-mixer-list` geometry: one narrow column per app, up to four.
 pub const MIXER_COLUMN_W: f32 = 44.;
@@ -61,10 +60,11 @@ pub fn mixer_row_height(rows: usize) -> f32 {
     ((inner - (rows - 1.) * MIXER_COLUMN_GAP) / rows).max(MIXER_MIN_ROW_H)
 }
 
-/// Room for spring overshoot (the cards scale in past 1.0 before settling).
+/// Spare room beside the card (the enter spring no longer overshoots; kept so the windows and
+/// the platform's edge hit-testing keep their size).
 const OVERSHOOT_W: f32 = 14.;
-/// HUD window height (logical, before `bloom-scale`): card + flares + overshoot room.
-pub const WINDOW_H: f32 = CARD_H + 2. * FLARE + 30.;
+/// HUD window height (logical, before `bloom-scale`): card plus spare room above and below.
+pub const WINDOW_H: f32 = CARD_H + 56.;
 
 /// Logical window width of the volume HUD (card + widest mixer + overshoot).
 pub fn volume_window_w() -> f32 {
@@ -86,7 +86,7 @@ pub fn window_rect(m: &Monitor, w: f32, h: f32, right: bool) -> IntRect {
 
 /// Window-relative region for a card of logical size `w`×`h` (already scaled), vertically
 /// centred in a window of height `win_h`, attached to the left (or right) edge of a window
-/// of width `win_w`: the card with only its free corners rounded, plus the flare strip.
+/// of width `win_w`: the card with only its free corners rounded.
 pub fn card_region(
     win_w: f32,
     win_h: f32,
@@ -97,68 +97,39 @@ pub fn card_region(
 ) -> Vec<LogicalRect> {
     let top = (win_h - h) / 2.;
     let r = RADIUS * scale;
-    let flare = FLARE * scale;
-    let (card, strip) = if right {
-        (
-            // Extended past the window's right edge so only the left corners round.
-            LogicalRect::new(win_w - w - 1., top - 1., w + r + 2., h + 2., r + 1.),
-            LogicalRect::new(
-                win_w - flare - 1.,
-                top - flare - 1.,
-                flare + 2.,
-                h + 2. * flare + 2.,
-                0.,
-            ),
-        )
+    // Extended past the window's edge so only the free corners round.
+    let card = if right {
+        LogicalRect::new(win_w - w - 1., top - 1., w + r + 2., h + 2., r + 1.)
     } else {
-        (
-            LogicalRect::new(-r - 1., top - 1., w + r + 2., h + 2., r + 1.),
-            LogicalRect::new(-1., top - flare - 1., flare + 2., h + 2. * flare + 2., 0.),
-        )
+        LogicalRect::new(-r - 1., top - 1., w + r + 2., h + 2., r + 1.)
     };
-    vec![card, strip]
+    vec![card]
 }
 
 // ---- edge surface -----------------------------------------------------------------------
 
-/// The outline of a card attached to the left (or right) screen edge, with both flares.
-/// `b` is the card itself (flares extend `FLARE * scale` above and below it).
-fn surface_path(b: Bounds<Pixels>, scale: f32, right: bool, with_flares: bool) -> PathBuilder {
+/// The outline of a card attached to the left (or right) screen edge: square on the edge,
+/// rounded free corners.
+fn surface_path(b: Bounds<Pixels>, scale: f32, right: bool) -> PathBuilder {
     let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
     let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
     let r = (RADIUS * scale).min(w / 2.).min(h / 2.).max(0.);
-    let f = FLARE * scale;
     // Mirror x for the right edge: `edge` is the screen-edge x, `dir` points inwards.
     let (edge, dir) = if right { (x0 + w, -1.) } else { (x0, 1.) };
     let at = |dx: f32, y: f32| point(px(edge + dir * dx), px(y));
     let sweep = !right;
     let mut p = PathBuilder::fill();
-    if with_flares && w > f {
-        // Top flare: from the screen edge f above the card, easing into the card's top.
-        p.move_to(at(0., y0 - f));
-        p.cubic_bezier_to(at(f, y0), at(0., y0 - f + 10. * scale), at(3. * scale, y0));
-    } else {
-        p.move_to(at(0., y0));
-    }
+    p.move_to(at(0., y0));
     p.line_to(at(w - r, y0));
     p.arc_to(point(px(r), px(r)), px(0.), false, sweep, at(w, y0 + r));
     p.line_to(at(w, y0 + h - r));
     p.arc_to(point(px(r), px(r)), px(0.), false, sweep, at(w - r, y0 + h));
-    if with_flares && w > f {
-        p.line_to(at(f, y0 + h));
-        p.cubic_bezier_to(
-            at(0., y0 + h + f),
-            at(3. * scale, y0 + h),
-            at(0., y0 + h + f - 10. * scale),
-        );
-    } else {
-        p.line_to(at(0., y0 + h));
-    }
+    p.line_to(at(0., y0 + h));
     p.close();
     p
 }
 
-/// The free (non-screen-edge) contour of a card, for the light-catching rim.
+/// The free (non-screen-edge) contour of a card, for the hairline.
 fn rim_path(b: Bounds<Pixels>, scale: f32, right: bool) -> PathBuilder {
     let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
     let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
@@ -190,19 +161,18 @@ fn rim_path(b: Bounds<Pixels>, scale: f32, right: bool) -> PathBuilder {
 }
 
 /// Paints an edge surface (EdgeSurface.tsx, `edge="left"`/`"right"`): the card on the
-/// theme background with both flares as one shape (no seams)
-/// and a faint rim. Place it absolutely over the card's box;
-/// the flares overflow it vertically.
+/// theme background with the material's hairline along its free sides. Place it absolutely
+/// over the card's box.
 pub fn edge_surface(p: &Palette, scale: f32, right: bool) -> impl IntoElement {
     let bg = p.bg.hsla();
-    let rim = glass::text_mix(p, 0.10 * p.bg.a as f32 / 0.8);
+    let rim = glass::text_mix(p, crate::ui::kiri::HAIRLINE);
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
             if f32::from(bounds.size.width) < 1. || f32::from(bounds.size.height) < 1. {
                 return;
             }
-            if let Ok(path) = surface_path(bounds, scale, right, true).build() {
+            if let Ok(path) = surface_path(bounds, scale, right).build() {
                 window.paint_path(path, bg);
             }
             if let Ok(path) = rim_path(bounds, scale, right).build() {
@@ -215,9 +185,9 @@ pub fn edge_surface(p: &Palette, scale: f32, right: bool) -> impl IntoElement {
 
 // ---- presence -----------------------------------------------------------------------------
 
-/// `motion.div` enter: `{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }`.
+/// Enter: the card grows out of its edge, critically damped (no overshoot).
 pub const ENTER_SPRING: SpringConfig = SpringConfig::new(450., 36., 0.7).unit();
-/// Exit: 0.2 s `cubic-bezier(0.32, 0.72, 0, 1)` (0.22 s for an expanded mixer).
+/// Exit: 0.2 s on Kiri's curve (0.22 s for an expanded mixer).
 pub const EXIT: Duration = Duration::from_millis(200);
 pub const EXIT_EXPANDED: Duration = Duration::from_millis(220);
 /// Content group: fades in after 0.05 s over 0.2 s ease-out; out over 0.15 s.
@@ -474,8 +444,9 @@ mod tests {
     #[test]
     fn region_rounds_only_free_corners() {
         let r = card_region(100., 250., 42., 196., 1., false);
+        assert_eq!(r.len(), 1);
         assert_eq!(r[0].x, -RADIUS - 1.);
-        assert_eq!(r[1].y, (250. - 196.) / 2. - FLARE - 1.);
+        assert_eq!(r[0].y, (250. - 196.) / 2. - 1.);
         let r = card_region(100., 250., 42., 196., 1., true);
         assert_eq!(r[0].x, 100. - 42. - 1.);
     }

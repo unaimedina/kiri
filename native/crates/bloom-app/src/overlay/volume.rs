@@ -620,9 +620,6 @@ impl Render for VolumeHud {
             .top(px(BAR_TOP * s))
             .w(px(10. * s))
             .h(px(BAR_H * s))
-            .rounded(px(20. * s))
-            .overflow_hidden()
-            .bg(track)
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -631,15 +628,26 @@ impl Render for VolumeHud {
                     this.drag_to(e.position.y, cx);
                 }),
             )
+            // A thin track inside the 10 px hit area; the accent fill rises from its foot.
             .child(
                 div()
                     .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .w_full()
-                    .h(px(fill_h))
-                    .rounded(px(20. * s))
-                    .bg(text),
+                    .top_0()
+                    .left(px(3. * s))
+                    .w(px(4. * s))
+                    .h_full()
+                    .rounded(px(2. * s))
+                    .overflow_hidden()
+                    .bg(track)
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .w_full()
+                            .h(px(fill_h))
+                            .bg(p.accent.hsla()),
+                    ),
             )
             .child({
                 let e = entity.clone();
@@ -698,8 +706,8 @@ impl Render for VolumeHud {
             .child(
                 layer()
                     .opacity(self.pct_op.value())
-                    .text_size(px(10. * s))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(11. * s))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(text)
                     .child(format!("{pct_value}%")),
             );
@@ -857,13 +865,13 @@ impl VolumeHud {
                             Some(image) => img(image).size(px(18. * s)).into_any_element(),
                             None => div()
                                 .size(px(18. * s))
-                                .rounded(px(5. * s))
+                                .rounded(px(crate::ui::kiri::R_TAB * s))
                                 .bg(p.border.hsla())
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(9. * s))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(10. * s))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(text)
                                 .child(
                                     tile.info
@@ -896,9 +904,6 @@ impl VolumeHud {
                                     .w(px(10. * s))
                                     .flex_1()
                                     .min_h(px(48. * s))
-                                    .rounded(px(20. * s))
-                                    .overflow_hidden()
-                                    .bg(track)
                                     .cursor_pointer()
                                     .tooltip(ui::tooltip(format!("{name} — {pct}%")))
                                     .on_mouse_down(
@@ -911,12 +916,22 @@ impl VolumeHud {
                                     .child(
                                         div()
                                             .absolute()
-                                            .bottom_0()
-                                            .left_0()
-                                            .w_full()
-                                            .h(gpui::relative(fill))
-                                            .rounded(px(20. * s))
-                                            .bg(text),
+                                            .top_0()
+                                            .left(px(3. * s))
+                                            .w(px(4. * s))
+                                            .h_full()
+                                            .rounded(px(2. * s))
+                                            .overflow_hidden()
+                                            .bg(track)
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .bottom_0()
+                                                    .left_0()
+                                                    .w_full()
+                                                    .h(gpui::relative(fill))
+                                                    .bg(p.accent.hsla()),
+                                            ),
                                     )
                                     .child(
                                         canvas(
@@ -962,8 +977,8 @@ impl VolumeHud {
                                             .items_center()
                                             .justify_center()
                                             .opacity(pct_op)
-                                            .text_size(px(9. * s))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(px(10. * s))
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(text)
                                             .child(format!("{pct}%")),
                                     ),

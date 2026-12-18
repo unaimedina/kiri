@@ -240,9 +240,6 @@ impl Render for BrightnessHud {
                     .top(px(BAR_TOP * s))
                     .w(px(10. * s))
                     .h(px(BAR_H * s))
-                    .rounded(px(20. * s))
-                    .overflow_hidden()
-                    .bg(track)
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -251,15 +248,26 @@ impl Render for BrightnessHud {
                             this.drag_to(e.position.y, cx);
                         }),
                     )
+                    // A thin track inside the 10 px hit area; the accent fill rises from its foot.
                     .child(
                         div()
                             .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .w_full()
-                            .h(px(BAR_H * s * self.fill.value().clamp(0., 1.)))
-                            .rounded(px(20. * s))
-                            .bg(text),
+                            .top_0()
+                            .left(px(3. * s))
+                            .w(px(4. * s))
+                            .h_full()
+                            .rounded(px(2. * s))
+                            .overflow_hidden()
+                            .bg(track)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .w_full()
+                                    .h(px(BAR_H * s * self.fill.value().clamp(0., 1.)))
+                                    .bg(p.accent.hsla()),
+                            ),
                     )
                     .child({
                         let e = entity.clone();
