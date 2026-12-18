@@ -192,6 +192,30 @@ About header are embedded from `crates/kiri-app/assets/start-icons/*.png` (96 px
 `public/*.png`). The feature preview is a static glass mock; the web UI's animated scenes are not
 ported.
 
+## Updates (`kiri-platform/src/updater.rs`)
+
+* **Check** (`updater::check(force)`): `GET https://api.github.com/repos/unaimedina/kiri/releases?per_page=10`
+  (unauthenticated, `User-Agent: Kiri/<version>`, 60 s connect/read budget). `updater/github.rs`
+  picks the highest-SemVer non-draft `kiri-v<x.y.z>` release that has both
+  `kiri-<x.y.z>-windows-x64.zip` and its `.sha256`, newer than `CURRENT_VERSION`. Prereleases are
+  offered while the running version is below 1.0.0 or is itself a pre-release; a stable 1.x only
+  follows releases not marked as prerelease. Results are cached for a day in `update-state.json`
+  and emitted as `Event::UpdateAvailable` (notch badge, About tab). Offline, HTTP errors and the
+  403/429 rate limit are logged (`diagnostics`) and returned as `Err`. Debug builds skip the
+  automatic check; a forced check (About → Check for updates) always runs.
+* **Install** (`updater::install()`): downloads the zip to `%TEMP%/kiri-update-<version>/` with
+  `AutoUpdateStatus::Downloading(%)`, rejects it unless its SHA-256 matches the `.sha256` asset,
+  extracts `kiri.exe` to `kiri.exe.new` next to the running exe, records the attempt, renames the
+  running exe to `kiri.exe.old` (Windows allows renaming a running image, not overwriting it) and
+  moves the new one into place, putting the old one back if that fails. It then emits
+  `Installing` and `Event::RestartRequested`, so `app::shutdown(cx, true)` restores the taskbar,
+  releases the AppBars and `shell::relaunch` starts the new exe; if that spawn fails the previous
+  exe is restored and started instead. On failure `install` emits `Done` and returns `Err`.
+* **Startup**: `lifecycle::init` runs `run_startup_check` (check; auto-install only with
+  `kiri-auto-update`, outside onboarding, once the release is 24 h old and not attempted in the
+  last 24 h) and `remove_previous_version`, which deletes a leftover `kiri.exe.old`/`.new`,
+  retrying while the previous process exits.
+
 ## `shell` (`src/shell/`)
 
 `shell::open(cx, services)` opens the notch (`crate::notch`) and the placeholder dock (bottom

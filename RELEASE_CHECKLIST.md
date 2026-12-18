@@ -3,7 +3,9 @@
 Kiri versions follow SemVer from `0.1.0`; the root `VERSION` file is the source
 of truth and releases are tagged `kiri-v<version>` (the old `v3.x` tags
 are not Kiri releases). Updates are served from the GitHub releases of
-`unaimedina/kiri`.
+`unaimedina/kiri`: the app reads the releases API, picks the newest
+`kiri-v*` release that has the zip and its `.sha256`, verifies the download
+and replaces its own `kiri.exe` (`native/crates/kiri-platform/src/updater.rs`).
 
 Releases are automatic. Every push to `main` runs the Release workflow
 (`.github/workflows/release.yml`): it tests and builds the native app and, when
@@ -40,6 +42,12 @@ What lands on `main` ships, so the checks happen before merging.
       and its notes match the new `CHANGELOG.md` section.
 - [ ] Download the zip, check it against the `.sha256`, run `kiri.exe` and
       confirm Settings → About shows the new version.
+- [ ] **N‑1 update smoke test**: run the previous release's `kiri.exe`, click
+      Settings → About → Check for updates. It must find the new version;
+      installing it must restart Kiri into it (About shows the new version,
+      the taskbar comes back during the restart and no `kiri.exe.old` is left
+      next to the exe afterwards). Auto-install waits ~24 h by design
+      (`MIN_AUTO_INSTALL_AGE_SECS`), but the badge must appear immediately.
 - [ ] A failed publish can be re-run from the Actions tab; it reuses the tag
       if the push already happened.
 
@@ -88,9 +96,11 @@ tab with "Use workflow from" set to the `kiri-vX.Y.Z` tag, then:
 
 - [ ] Fix forward: merge a `fix:` commit and the Release workflow publishes a
       patch release.
-- [ ] Rollback lever: edit the GitHub release and mark it **pre-release**.
-      `releases/latest` then points at the previous stable release and update
-      checks fall back to it.
+- [ ] Rollback lever: below 1.0 every release is a prerelease and the app
+      follows prereleases, so delete the bad release (or turn it back into a
+      draft) and update checks fall back to the previous one. From 1.0 on,
+      marking it **pre-release** is enough: stable installs ignore
+      prereleases. Installs that already took it get the fix-forward release.
 - [ ] The 24 h age gate before auto-install gives a window to pull a bad
       release before it rolls out widely.
 - [ ] Reach users through a pinned issue, because a broken updater is exactly
