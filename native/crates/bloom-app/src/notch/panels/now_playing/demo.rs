@@ -1,8 +1,8 @@
 //! Development-only driver for the WP4 panels: with `BLOOM_INSTANCE` set (a dev instance
 //! has no media or audio services), `BLOOM_NOTCH_DEMO` opens a panel after startup:
 //!
-//! * `music` / `music-compact` — a fake track (generated art, long title, seekable) with a
-//!   synthetic visualizer, in the classic or compact layout;
+//! * `music` / `music-compact` / `music-classic` — a fake track (generated art, long title,
+//!   seekable) with a synthetic visualizer, in the saved, compact or classic layout;
 //! * `controls` — the Command Center;
 //! * `calendar` — the calendar and timer; `timer` also starts a 5 s timer.
 //!
@@ -24,9 +24,13 @@ fn demo() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// The compact layout was asked for (`music-compact`).
+/// A layout was asked for (`music-compact` / `music-classic`).
 pub fn compact_layout() -> Option<bool> {
-    demo().map(|d| d == "music-compact").filter(|c| *c)
+    match demo()?.as_str() {
+        "music-compact" => Some(true),
+        "music-classic" => Some(false),
+        _ => None,
+    }
 }
 
 fn art_png() -> Vec<u8> {
