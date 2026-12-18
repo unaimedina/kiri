@@ -719,6 +719,9 @@ impl SettingsWindow {
             .child(
                 div()
                     .id("close")
+                    // Without `occlude` the title bar's Drag hitbox is still under the pointer, so
+                    // WM_NCHITTEST answers HTCAPTION and the click starts a window drag instead.
+                    .occlude()
                     .size(px(22.))
                     .rounded_full()
                     .flex()
