@@ -130,7 +130,17 @@ fn place(
 
 /// Moves keyboard focus to a window even when the request came from the Win
 /// key, which Bloom only sees through its hook and so may not take the
-/// foreground by itself.
+/// foreground by itself. Returns whether `hwnd` is the foreground window
+/// afterwards.
+///
+/// Windows only lets the process that received the last input event take the
+/// foreground. A Win press that Bloom's hook swallows reaches no one, so the
+/// app that was in front still holds that right and `SetForegroundWindow`
+/// would be refused: the window then shows without the focus, or is activated
+/// in the background and deactivated right away. So an empty mouse input is
+/// injected first (the same unlock PowerToys uses): Bloom becomes the sender of
+/// the last input and may take the foreground. Attaching to the foreground
+/// thread's input queue stays as a fallback.
 ///
 /// Activation alone is not enough: a window hidden while it had the focus leaves
 /// its thread with an active window but no focus window, and activating that
@@ -139,7 +149,7 @@ fn place(
 /// fields stay empty. So the window is also given the keyboard focus
 /// explicitly (attached to its thread's input queue when called from another
 /// thread).
-pub fn force_foreground(hwnd: isize) {
+pub fn force_foreground(hwnd: isize) -> bool {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -148,6 +158,9 @@ pub fn force_foreground(hwnd: isize) {
     let hwnd = crate::windows::to_hwnd(hwnd);
     unsafe {
         let foreground = GetForegroundWindow();
+        if foreground != hwnd {
+            send_empty_input();
+        }
         let current = GetCurrentThreadId();
         let attach = |thread: u32| {
             thread != 0 && thread != current && AttachThreadInput(current, thread, true).as_bool()
@@ -169,6 +182,31 @@ pub fn force_foreground(hwnd: isize) {
         if attached_foreground {
             let _ = AttachThreadInput(current, foreground_thread, false);
         }
+        GetForegroundWindow() == hwnd
+    }
+}
+
+/// Whether `hwnd` is the foreground window.
+pub fn is_foreground(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    hwnd != 0 && unsafe { GetForegroundWindow() }.0 as isize == hwnd
+}
+
+/// Injects a mouse input with no movement and no buttons: nothing happens on
+/// screen, but this process becomes the sender of the last input event, which
+/// lets it take the foreground (see [`force_foreground`]).
+fn send_empty_input() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT,
+    };
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT::default(),
+        },
+    };
+    unsafe {
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
     }
 }
 

@@ -3,7 +3,9 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use bloom_logic::start_menu::{self as logic, Pin, PowerAction, Tab, COLUMNS, PINNED_KEY};
+use bloom_logic::start_menu::{
+    self as logic, BlurGuard, Pin, PowerAction, Tab, COLUMNS, PINNED_KEY,
+};
 use gpui::{
     anchored, deferred, div, img, prelude::*, px, Anchor, App, BoxShadow, Context, Entity,
     Focusable, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
@@ -33,6 +35,9 @@ const ROW_H: f32 = TILE_H + 4.;
 const ENTRANCE: SpringConfig = SpringConfig::new(520., 38., 0.7).unit();
 /// How long the blank frame stays up before the window hides (see [`StartMenu::close`]).
 const HIDE_AFTER: Duration = Duration::from_millis(40);
+/// How long after an "inactive" report the menu checks that it really lost the
+/// foreground before closing (see [`BlurGuard`]).
+const BLUR_CONFIRM_AFTER: Duration = Duration::from_millis(60);
 
 /// Why the menu closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +96,7 @@ pub struct StartMenu {
     phase: Phase,
     /// Bumped on every open, so a pending hide from an earlier close is ignored.
     generation: u64,
-    was_active: bool,
+    blur: BlurGuard,
     entrance: SpringValue,
     clock: FrameClock,
     hwnd: isize,
@@ -113,10 +118,11 @@ impl StartMenu {
             if this.phase != Phase::Open {
                 return;
             }
-            if window.is_window_active() {
-                this.was_active = true;
-            } else if this.was_active && !dev_keep_open() {
-                this.close(Close::Blur, cx);
+            if this
+                .blur
+                .on_activation(window.is_window_active(), dev_keep_open())
+            {
+                this.confirm_blur(cx);
             }
         })
         .detach();
@@ -163,7 +169,7 @@ impl StartMenu {
             icons,
             phase: Phase::Hidden,
             generation: 0,
-            was_active: false,
+            blur: BlurGuard::default(),
             entrance: SpringValue::new(0., ENTRANCE),
             clock: FrameClock::new(),
             hwnd: win::hwnd_of(window).0 as isize,
@@ -327,7 +333,7 @@ impl StartMenu {
         self.hidden_frames = 0;
         self.generation += 1;
         self.phase = Phase::Open;
-        self.was_active = false;
+        self.blur.reset();
         self.previous_foreground = previous_foreground;
         self.power_open = false;
         self.menu = None;
@@ -346,8 +352,35 @@ impl StartMenu {
         let handle = self.input.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         if window.is_window_active() {
-            self.was_active = true;
+            self.blur.activated();
         }
+    }
+
+    /// The window is the foreground window (the open's focus handshake succeeded).
+    pub fn mark_active(&mut self) {
+        if self.phase == Phase::Open {
+            self.blur.activated();
+        }
+    }
+
+    /// GPUI reported the window inactive: closes the menu a moment later if it really
+    /// lost the foreground (not just a step of the open's activation churn).
+    fn confirm_blur(&mut self, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        let hwnd = self.hwnd;
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            cx.background_executor().timer(BLUR_CONFIRM_AFTER).await;
+            let _ = this.update(cx, |view, cx| {
+                let same_open = view.generation == generation && view.phase == Phase::Open;
+                if view
+                    .blur
+                    .confirm(same_open, platform::start_menu::is_foreground(hwnd))
+                {
+                    view.close(Close::Blur, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Whether the search field has keyboard focus.
