@@ -1,14 +1,16 @@
 # AGENTS.md
 
-Windows-only Tauri v2 app: Rust backend + React 19/TypeScript frontend. Replaces the native Windows taskbar (dock) and adds a notch/island UI. Bun is the package manager. CI runs on `windows-latest`.
+Windows-only desktop shell: replaces the native Windows taskbar (dock) and adds a notch/island UI and a Start menu. The real app is the GPUI Rust workspace in `native/` (crates `kiri-app`, `kiri-platform`, `kiri-logic`; see `native/ARCHITECTURE.md`). The legacy Tauri v2 app (`src-tauri/` + the React 19/TypeScript frontend in `src/` and the root `*.html`) is still in the repository; the native app embeds files from `src/i18n/locales/`, `public/`, `src-tauri/icons/32x32.png` and `integrations/`, so those stay even if the legacy app goes. Bun is the package manager. CI runs on `windows-latest`.
 
 ## Commands
 
-Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-toolchain.toml`).
+Run from the repo root unless noted. Bun 1.4.0; Rust 1.100.0 for `native/` (`native/rust-toolchain.toml`) and 1.95.0 for `src-tauri/` (`rust-toolchain.toml`).
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked` in `native/` — the native app's gates (run by `build.yml`). `cargo run -p kiri-app` runs it; `KIRI_INSTANCE=dev` gives a shell-only instance beside an installed Kiri
 
 - `bun install` — deps (CI uses `bun install --frozen-lockfile`; never create a root `package-lock.json`)
 - `bun run tauri dev` — full dev loop. Vite is on strict port 1420; do not start `bun run dev` separately
-- `bun run build` — `tsc && vite build`; this is the frontend typecheck. `strict` + `noUnusedLocals`/`noUnusedParameters` fail the build. There is no root lint or general frontend test script
+- `bun run build` — `tsc && vite build`; this is the frontend typecheck. `strict` + `noUnusedLocals`/`noUnusedParameters` fail the build. There is no root lint script. `bun test scripts/` runs the legacy frontend's unit tests (not run by CI)
 - `bun run i18n:check` — validates `src/i18n/locales/*.json` and every literal `t("...")` key used in `src/`. Missing translations are warnings with a coverage report (English fallback); invalid keys/placeholders/empty values fail
 - `bun run i18n:reference` — regenerate `docs/TRANSLATION_REFERENCE.md` after changing English messages; commit the generated file. CI checks it with `bun run i18n:reference --check`
 - `bun run i18n:test` — localization fallback, interpolation, plural, and catalog validation tests; runs in CI

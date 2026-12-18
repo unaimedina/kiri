@@ -42,23 +42,22 @@ Search open and closed issues for the symptom, feature area, and likely tracker 
 
 ## Setup
 
-Windows 10 or 11, Bun 1.4+, Rust stable, and Visual Studio C++ build tools are required.
+Windows 11, [rustup](https://rustup.rs/) and the Visual Studio C++ build tools are required. The Rust versions are pinned, so rustup installs the right one on first build. Kiri is the GPUI app in `native/`:
 
 ```bash
-bun install
-bun run tauri dev
+cd native
+cargo run -p kiri-app
 ```
 
-Do not run a separate Vite dev server alongside Tauri.
-
-| Command | Purpose |
+| Command (in `native/`) | Purpose |
 | --- | --- |
-| `bun run build` | Frontend typecheck and production build |
-| `cargo check --locked` in `src-tauri` | Rust compile check |
-| `cargo clippy --locked --all-targets` in `src-tauri` | Rust diagnostics |
-| `cargo test --locked` in `src-tauri` | Rust unit tests (not run by CI) |
-| `bun run tauri build` | Build the app |
-| `bun run format` | Format frontend and Rust |
+| `cargo fmt --all --check` | Formatting |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Rust diagnostics |
+| `cargo test --workspace --locked` | Unit tests |
+
+[`native/ARCHITECTURE.md`](native/ARCHITECTURE.md) describes the crates and the development switches.
+
+The legacy Tauri app (`src-tauri/` and the React frontend in `src/`) also needs Bun 1.4: `bun install`, then `bun run tauri dev`. The translation catalogs in `src/i18n/locales/` are shared by both apps, so translation changes are checked with `bun run i18n:check`, `bun run i18n:reference --check` and `bun run i18n:test`.
 
 ## Translations
 
