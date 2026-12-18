@@ -297,7 +297,7 @@ impl SettingsWindow {
         .detach();
 
         let settings = Settings::global(cx).clone();
-        let specs: [(&'static str, Range, f64); 6] = [
+        let specs: [(&'static str, Range, f64); 7] = [
             (
                 "kiri-low-battery-threshold",
                 model::LOW_BATTERY,
@@ -327,6 +327,11 @@ impl SettingsWindow {
                 "kiri-dock-edge-delay",
                 model::EDGE_DELAY,
                 settings.dock_edge_delay() as f64,
+            ),
+            (
+                "kiri-dock-icon-size",
+                model::DOCK_ICON_SIZE,
+                settings.dock_icon_size() as f64,
             ),
         ];
         let mut sliders = Vec::new();
@@ -492,6 +497,7 @@ impl SettingsWindow {
             "kiri-theme-brightness" => s.theme_brightness() as f64,
             "kiri-notch-edge-delay" => s.notch_edge_delay() as f64,
             "kiri-dock-edge-delay" => s.dock_edge_delay() as f64,
+            "kiri-dock-icon-size" => s.dock_icon_size() as f64,
             _ => 0.0,
         }
     }

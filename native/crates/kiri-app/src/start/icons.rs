@@ -96,12 +96,8 @@ fn spawn_workers(results: &async_channel::Sender<(String, Icon)>) -> async_chann
 /// PNG bytes → a BGRA [`RenderImage`] no larger than [`ICON_PX`] (aspect kept).
 pub fn decode(png: &[u8]) -> Icon {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
-    let image = if image.width() > ICON_PX || image.height() > ICON_PX {
-        image.resize(ICON_PX, ICON_PX, image::imageops::FilterType::Triangle)
-    } else {
-        image
-    };
-    let mut rgba = image.into_rgba8();
+    // The dock's filter: Lanczos on premultiplied colour, never enlarged.
+    let mut rgba = crate::dock::icons::shrink_to_fit(image.into_rgba8(), ICON_PX);
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }

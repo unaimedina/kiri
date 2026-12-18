@@ -43,6 +43,7 @@ Edit `settings.json` with any text editor while Kiri is running. Changes are app
 | `kiri-dock-preview-enabled`       | `"true"` / `"false"`             | `"true"`      | Show window thumbnail previews when hovering dock icons.                                                                                                                         |
 | `kiri-dock-show-background-apps`  | `"true"` / `"false"`             | `"true"`      | Keep apps in the dock after they close to the system tray. When disabled, unpinned tray-only apps disappear and pinned apps lose their gray dot.                                 |
 | `kiri-dock-icon-only`             | `"true"` / `"false"`             | `"false"`     | Minimal icon-only style (no background/padding around icons).                                                                                                                    |
+| `kiri-dock-icon-size`             | logical px `"24"`–`"56"`         | `"34"`        | Size of app icons in the dock, in 2px steps (other values snap to the nearest step). Tiles, the bar, dividers and the fixed-mode reserved strip grow with it. Icons are never stretched past the pixels Windows has for them. |
 | `kiri-dock-separator-enabled`     | `"true"` / `"false"`             | `"true"`      | Show a divider between pinned and unpinned dock apps when unpinned apps are present. Unpinned apps remain on the right when disabled.                                            |
 | `kiri-start-icon`                 | icon key / `custom:<data URI>`   | `"default"`   | Start button icon: `default` (the Kiri mark), `windows`, or `custom:` followed by an uploaded image's data URI. The old `kiri-colorful`, `kiri-golden` and `kiri-biscuit` values show the default.                               |
 | `kiri-dock-task-view`             | `"true"` / `"false"`             | `"false"`     | Show a Task View button beside Start that opens Task View, like the taskbar's. Right-click it to hide it again.                                                                  |
@@ -238,6 +239,6 @@ with open(path, 'w') as f: json.dump(settings, f)
 - All boolean values are strings (`"true"` / `"false"`) for consistency with `localStorage`.
 - The `useSettingsSync` hook auto-converts `"true"` / `"false"` strings to booleans.
 - `auto-hide` mode values in `kiri-dock-mode` and `kiri-notch-mode` are legacy aliases for `smart` — they are mapped automatically.
-- Changing `kiri-scale` triggers AppBar re-registration to adjust reserved screen space.
+- Changing `kiri-scale` or `kiri-dock-icon-size` triggers AppBar re-registration to adjust reserved screen space.
 - Settings → General → Reset to Defaults removes every `kiri-` key from `settings.json` and `localStorage` (except the `kiri-first-run` / `kiri-app-version` lifecycle sentinels), then restarts Kiri. Pinned apps (`pinned_apps.json`) and uploaded icons (`custom_icons/`) are preserved.
 - Theme changes (`kiri-theme-*`) are applied by reading all theme values from `localStorage` and calling `applyTheme()` — the theme system depends on all five theme keys being in sync.

@@ -86,7 +86,7 @@ fn load_pinned() -> Vec<platform::types::AppInfo> {
 }
 
 /// `get_app_icon` for dev instances: only a custom icon or the persisted cache, never an
-/// extraction (which would be written back to `icons_cache.json`). Blocking.
+/// extraction (which would be written back to the icon cache file). Blocking.
 fn cached_icon_read_only(path: &str, name: Option<&str>) -> Option<Vec<u8>> {
     use std::collections::HashMap;
     use std::sync::OnceLock;
@@ -101,7 +101,7 @@ fn cached_icon_read_only(path: &str, name: Option<&str>) -> Option<Vec<u8>> {
         return Some(bytes);
     }
     let cache = CACHE.get_or_init(|| {
-        std::fs::read_to_string(dir.join("icons_cache.json"))
+        std::fs::read_to_string(dir.join(platform::apps::ICON_CACHE_FILE))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
@@ -314,6 +314,32 @@ const HOVER_SPRING: SpringConfig = SpringConfig::new(500., 45., 1.);
 /// Interaction grace after the pointer leaves (smart/peek stay up 800ms).
 const INTERACTION_GRACE: Duration = Duration::from_millis(800);
 
+/// Physical pixel sizes the dock decodes its images at: what an app icon and the larger Kiri
+/// Settings icon take on screen (icon size × `kiri-scale` × display scale).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct IconSizes {
+    /// App icons, extras, custom icons and Start (larger in the icon-only style).
+    pub icon: u32,
+    /// The Kiri Settings item's icon.
+    pub large: u32,
+}
+
+impl IconSizes {
+    pub fn new(settings: &Settings, dpr: f32) -> Self {
+        let m = layout::Metrics::new(settings.dock_icon_size());
+        let s = settings.scale();
+        let app = if settings.dock_icon_only() {
+            m.large_icon()
+        } else {
+            m.icon
+        };
+        Self {
+            icon: layout::icon_pixels(app, s, dpr),
+            large: layout::icon_pixels(m.large_icon(), s, dpr),
+        }
+    }
+}
+
 pub struct Dock {
     // data
     pins: Vec<AppInfo>,
@@ -329,6 +355,8 @@ pub struct Dock {
     start_icon: Option<(String, bool, Option<Arc<RenderImage>>)>,
     settings_sliders: Option<Arc<RenderImage>>,
     retired: Vec<Arc<RenderImage>>,
+    /// Physical pixel sizes images are decoded at ([`IconSizes`]).
+    icon_sizes: IconSizes,
 
     // platform signals
     overlapped: bool,
@@ -427,6 +455,7 @@ impl Dock {
             cx.notify();
         }));
 
+        let bar_h = layout::Metrics::new(Settings::global(cx).dock_icon_size()).bar_h;
         let mut dock = Self {
             pins: Vec::new(),
             active: Vec::new(),
@@ -441,6 +470,7 @@ impl Dock {
             start_icon: None,
             settings_sliders: None,
             retired: Vec::new(),
+            icon_sizes: IconSizes::new(Settings::global(cx), window.scale_factor()),
             overlapped: false,
             maximized: false,
             edge_hovered: false,
@@ -480,9 +510,9 @@ impl Dock {
             popup_geo: None,
             tray_btn_right: 0.,
             clock: FrameClock::new(),
-            bar_y: SpringValue::new(layout::BAR_H + 8., SpringConfig::new(400., 36., 0.8)),
+            bar_y: SpringValue::new(bar_h + 8., SpringConfig::new(400., 36., 0.8)),
             bar_w: SpringValue::new(layout::TAB_W, SpringConfig::new(250., 29., 0.8)),
-            bar_h: SpringValue::new(layout::BAR_H, SpringConfig::new(250., 29., 0.8)),
+            bar_h: SpringValue::new(bar_h, SpringConfig::new(250., 29., 0.8)),
             pad: Tween::new(layout::PAD_X, Duration::from_millis(300), Easing::KIRI),
             opacity: Tween::new(1., Duration::from_millis(200), Easing::KIRI),
             content_opacity: Tween::new(0., Duration::from_millis(150), Easing::KIRI),
@@ -728,13 +758,14 @@ impl Dock {
     }
 
     fn load_custom_icons(&mut self, cx: &mut Context<Self>) {
+        let px = self.icon_sizes.icon;
         Self::bg(
             cx,
-            || {
+            move || {
                 platform::apps::get_custom_icons()
                     .unwrap_or_default()
                     .into_iter()
-                    .filter_map(|(k, png)| Some((k, icons::decode(&png, icons::ICON_PX)?)))
+                    .filter_map(|(k, png)| Some((k, icons::decode(&png, px)?)))
                     .collect::<HashMap<_, _>>()
             },
             |this, map, cx| {
@@ -756,16 +787,14 @@ impl Dock {
         }
         self.extras_seq += 1;
         let seq = self.extras_seq;
+        let px = self.icon_sizes.icon;
         Self::bg(
             cx,
-            || {
+            move || {
                 platform::dock_extras::get_dock_extras()
                     .into_iter()
                     .map(|e| Extra {
-                        image: e
-                            .icon
-                            .as_deref()
-                            .and_then(|b| icons::decode(b, icons::ICON_PX)),
+                        image: e.icon.as_deref().and_then(|b| icons::decode(b, px)),
                         id: e.id,
                         kind: e.kind,
                         name: e.name,
@@ -858,11 +887,12 @@ impl Dock {
         let generation = self.icons.generation();
         let (p, n) = (path.to_owned(), name.map(str::to_owned));
         let is_host = items::is_browser_host(path);
+        let px = self.icon_sizes.icon;
         Self::bg(
             cx,
             move || {
                 app_icon_png(&p, n.as_deref(), hwnd.map(|h| h as isize))
-                    .and_then(|png| icons::decode(&png, icons::ICON_PX))
+                    .and_then(|png| icons::decode(&png, px))
                     .map(|img| (p, img))
             },
             move |this, result, cx| {
@@ -1116,6 +1146,29 @@ impl Dock {
         if !read_only() {
             let _ = platform::apps::clear_icon_cache();
         }
+        self.reload_icons(cx);
+    }
+
+    /// The icon size, `kiri-scale` or display scale changed: decode every image again at the
+    /// new pixel size (the platform keeps the large source icons, so this is cheap).
+    pub(super) fn set_icon_sizes(&mut self, sizes: IconSizes, cx: &mut Context<Self>) {
+        if sizes == self.icon_sizes {
+            return;
+        }
+        self.icon_sizes = sizes;
+        if let Some((_, _, Some(old))) = self.start_icon.take() {
+            self.retired.push(old);
+        }
+        if let Some(old) = self.settings_sliders.take() {
+            self.retired.push(old);
+        }
+        self.load_custom_icons(cx);
+        self.load_extras(cx);
+        self.reload_icons(cx);
+    }
+
+    /// Forgets the decoded app icons and requests them again.
+    fn reload_icons(&mut self, cx: &mut Context<Self>) {
         self.icons.clear();
         for p in self.pins.clone() {
             self.fetch_icon(&p.path, Some(&p.name), None, cx);
@@ -1133,6 +1186,7 @@ impl Dock {
         }
         let key = items::custom_icon_key(app);
         let label = i18n::t("dock.iconPicker.images");
+        let px = self.icon_sizes.icon;
         Self::bg(
             cx,
             move || {
@@ -1146,7 +1200,7 @@ impl Dock {
                 };
                 Some(
                     platform::apps::set_custom_icon(&key, &bytes)
-                        .map(|png| (key, icons::decode(&png, icons::ICON_PX))),
+                        .map(|png| (key, icons::decode(&png, px))),
                 )
             },
             |this, result, cx| match result {

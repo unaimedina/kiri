@@ -132,6 +132,12 @@ pub const OPACITY: Range = Range::new(0.1, 1.0, 0.05);
 pub const SATURATION: Range = Range::new(0.0, 1.0, 0.02);
 pub const BRIGHTNESS: Range = Range::new(0.0, 1.0, 0.02);
 pub const EDGE_DELAY: Range = Range::new(0.0, 800.0, 50.0);
+/// `kiri-dock-icon-size`, logical px.
+pub const DOCK_ICON_SIZE: Range = Range::new(
+    crate::platform::settings::DOCK_ICON_SIZE_MIN,
+    crate::platform::settings::DOCK_ICON_SIZE_MAX,
+    crate::platform::settings::DOCK_ICON_SIZE_STEP,
+);
 
 /// `kiri-scale` bounds and step (AppearanceTab).
 pub const SCALE_MIN: f64 = 0.8;

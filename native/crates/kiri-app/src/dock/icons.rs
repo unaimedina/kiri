@@ -1,16 +1,17 @@
 //! Dock images: app icons from `platform::apps::get_app_icon` (PNG bytes), window thumbnails
 //! and the Start button presets, decoded off the UI thread into small GPUI `RenderImage`s.
 //!
-//! Images are downscaled before they reach GPUI (an app icon is often 256×256): the sprite
-//! atlas then holds ~96px tiles instead of full-size bitmaps. Replaced images are retired and
-//! dropped from the atlas on the next frame ([`IconStore::drain_retired`]).
+//! An icon is decoded at the physical pixel size it is drawn at (icon size × `kiri-scale` ×
+//! display scale, [`super::layout::icon_pixels`]): GPUI then draws it pixel for pixel instead
+//! of resampling it, and the sprite atlas holds tiles of that size, not 256 px bitmaps. Large
+//! icons are shrunk with a Lanczos filter on premultiplied colour (no dark fringes); small
+//! icons are never enlarged (the dock draws them at their own size). Replaced images are
+//! retired and dropped from the atlas on the next frame ([`IconStore::drain_retired`]).
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::RenderImage;
-
-/// Longest side of a decoded dock icon in physical pixels (44px tile × 2 for HiDPI/scale).
-pub const ICON_PX: u32 = 96;
+use image::{Rgba, RgbaImage};
 
 /// Decodes PNG/ICO/JPEG bytes into a BGRA `RenderImage` no larger than `max`×`max` (keeps the
 /// aspect ratio; never upscales).
@@ -29,14 +30,52 @@ fn light_glyph_channel(c: u8) -> u8 {
     (((v - 0.5) * 1.2 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// The size `w`×`h` takes when fitted into `max`×`max` with its aspect ratio kept, never
+/// enlarged. The longer side becomes `max` (when it was larger); neither side drops below 1.
+pub fn fit_size(w: u32, h: u32, max: u32) -> (u32, u32) {
+    let max = max.max(1);
+    if w <= max && h <= max {
+        return (w, h);
+    }
+    let k = max as f64 / w.max(h) as f64;
+    let side = |v: u32| ((v as f64 * k).round() as u32).clamp(1, max);
+    (side(w), side(h))
+}
+
+/// `img` fitted into `max`×`max` ([`fit_size`]), shrunk with a Lanczos filter on premultiplied
+/// colour so transparent edges keep their colour. Images that already fit are returned as is.
+pub fn shrink_to_fit(img: RgbaImage, max: u32) -> RgbaImage {
+    let (w, h) = fit_size(img.width(), img.height(), max);
+    if (w, h) == img.dimensions() {
+        return img;
+    }
+    let premultiplied =
+        image::ImageBuffer::<Rgba<f32>, Vec<f32>>::from_fn(img.width(), img.height(), |x, y| {
+            let p = img.get_pixel(x, y);
+            let a = p[3] as f32 / 255.;
+            Rgba([
+                p[0] as f32 / 255. * a,
+                p[1] as f32 / 255. * a,
+                p[2] as f32 / 255. * a,
+                a,
+            ])
+        });
+    let small =
+        image::imageops::resize(&premultiplied, w, h, image::imageops::FilterType::Lanczos3);
+    RgbaImage::from_fn(w, h, |x, y| {
+        let p = small.get_pixel(x, y);
+        let a = p[3].clamp(0., 1.);
+        if a <= 0. {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let c = |v: f32| ((v / a).clamp(0., 1.) * 255.).round() as u8;
+        Rgba([c(p[0]), c(p[1]), c(p[2]), (a * 255.).round() as u8])
+    })
+}
+
 fn decode_inner(bytes: &[u8], max: u32, light_glyph: bool) -> Option<Arc<RenderImage>> {
     let img = image::load_from_memory(bytes).ok()?;
-    let img = if img.width() > max || img.height() > max {
-        img.resize(max, max, image::imageops::FilterType::Triangle)
-    } else {
-        img
-    };
-    let mut rgba = img.into_rgba8();
+    let mut rgba = shrink_to_fit(img.into_rgba8(), max);
     for px in rgba.as_chunks_mut::<4>().0 {
         if light_glyph {
             for c in &mut px[..3] {
@@ -206,8 +245,40 @@ mod tests {
     }
 
     #[test]
+    fn fitting_keeps_the_aspect_ratio_and_never_enlarges() {
+        assert_eq!(fit_size(256, 256, 51), (51, 51));
+        assert_eq!(fit_size(256, 128, 51), (51, 26));
+        assert_eq!(fit_size(128, 256, 64), (32, 64));
+        assert_eq!(fit_size(32, 32, 51), (32, 32));
+        assert_eq!(fit_size(1000, 1, 10), (10, 1));
+        assert_eq!(fit_size(10, 10, 0), (1, 1));
+    }
+
+    #[test]
+    fn shrinking_keeps_colour_at_transparent_edges() {
+        // Red with a transparent black half: straight-alpha filtering would darken the red.
+        let img = RgbaImage::from_fn(64, 64, |x, _| {
+            if x < 32 {
+                Rgba([255, 0, 0, 255])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        });
+        let small = shrink_to_fit(img, 16);
+        assert_eq!(small.dimensions(), (16, 16));
+        for x in 0..16 {
+            let p = small.get_pixel(x, 8);
+            if p[3] > 8 {
+                assert!(p[0] >= 250 && p[1] <= 5 && p[2] <= 5, "{x}: {p:?}");
+            }
+        }
+        assert_eq!(small.get_pixel(2, 2)[3], 255);
+        assert_eq!(small.get_pixel(14, 2)[3], 0);
+    }
+
+    #[test]
     fn presets_and_data_uris() {
-        assert!(decode(start_preset_bytes("default"), ICON_PX).is_some());
+        assert!(decode(start_preset_bytes("default"), 96).is_some());
         assert!(start_icon_is_glyph("default"));
         assert!(!start_icon_is_glyph("windows"));
         // `kiri` and the old presets still load, as the default mark.

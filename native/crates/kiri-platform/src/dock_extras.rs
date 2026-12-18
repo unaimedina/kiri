@@ -8,11 +8,11 @@ use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
-    FOLDERID_Videos, SHGetFileInfoW, SHGetKnownFolderPath, SHGetStockIconInfo, KF_FLAG_DEFAULT,
-    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGSI_ICON, SHGSI_LARGEICON, SHSTOCKICONINFO,
-    SIID_RECYCLER, SIID_RECYCLERFULL,
+    FOLDERID_Videos, SHDefExtractIconW, SHGetFileInfoW, SHGetKnownFolderPath, SHGetStockIconInfo,
+    KF_FLAG_DEFAULT, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGSI_ICON, SHGSI_ICONLOCATION,
+    SHGSI_LARGEICON, SHSTOCKICONINFO, SIID_RECYCLER, SIID_RECYCLERFULL,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, SW_SHOWNORMAL};
 
 use crate::settings::get as get_setting_str;
 use crate::util::icon_to_png;
@@ -62,6 +62,10 @@ fn icon_cache() -> &'static Mutex<HashMap<String, Arc<[u8]>>> {
 }
 
 unsafe fn file_icon(path: &str) -> Option<Arc<[u8]>> {
+    // The shell's large icon (up to 256 px); the 32 px system icon only as a fallback.
+    if let Some(icon) = crate::apps::shell_icon::shell_icon_png(path) {
+        return Some(icon);
+    }
     let wide = to_wide(path);
     let mut info = SHFILEINFOW::default();
     let res = SHGetFileInfoW(
@@ -86,20 +90,42 @@ fn icon_for_path(path: &str) -> Option<Arc<[u8]>> {
 }
 
 unsafe fn stock_icon(full: bool) -> Option<Arc<[u8]>> {
+    let siid = if full {
+        SIID_RECYCLERFULL
+    } else {
+        SIID_RECYCLER
+    };
     let mut info = SHSTOCKICONINFO {
         cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32,
         ..Default::default()
     };
-    SHGetStockIconInfo(
-        if full {
-            SIID_RECYCLERFULL
-        } else {
-            SIID_RECYCLER
-        },
-        SHGSI_ICON | SHGSI_LARGEICON,
-        &mut info,
-    )
-    .ok()?;
+    // The stock icon's resource at the jumbo size; the 32 px system icon only as a fallback.
+    if SHGetStockIconInfo(siid, SHGSI_ICONLOCATION, &mut info).is_ok() {
+        let mut large = HICON::default();
+        let size = crate::apps::shell_icon::JUMBO_PX;
+        if SHDefExtractIconW(
+            PCWSTR(info.szPath.as_ptr()),
+            info.iIcon,
+            0,
+            Some(&mut large),
+            None,
+            size,
+        )
+        .is_ok()
+            && !large.is_invalid()
+        {
+            let icon = icon_to_png(large);
+            let _ = DestroyIcon(large);
+            if icon.is_some() {
+                return icon;
+            }
+        }
+    }
+    let mut info = SHSTOCKICONINFO {
+        cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32,
+        ..Default::default()
+    };
+    SHGetStockIconInfo(siid, SHGSI_ICON | SHGSI_LARGEICON, &mut info).ok()?;
     let icon = icon_to_png(info.hIcon);
     let _ = DestroyIcon(info.hIcon);
     icon

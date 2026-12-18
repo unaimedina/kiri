@@ -119,6 +119,8 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.dock.adaptiveDesc",
             "settings.dock.iconOnly",
             "settings.dock.iconOnlyDesc",
+            "settings.dock.iconSize",
+            "settings.dock.iconSizeDesc",
             "settings.dock.previews",
             "settings.dock.previewsDesc",
             "settings.dock.winNumber",

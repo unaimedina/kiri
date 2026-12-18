@@ -299,7 +299,7 @@ impl Dock {
     ) -> Option<gpui::AnyElement> {
         let _ = window;
         let s = f.s;
-        let bottom = f.vh - (layout::BAR_H - layout::POPUP_TUCK) * s;
+        let bottom = f.vh - (f.m.bar_h - layout::POPUP_TUCK) * s;
         let k = self.popup_anim.value().clamp(0., 1.2);
         if self.add.is_some() {
             let (w, full_h) = (layout::ADD_POPUP.0 * s, layout::ADD_POPUP.1 * s);

@@ -19,6 +19,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("kiri-dock-show-hidden-icons", "false"),
     ("kiri-dock-hidden-background-paths", "[]"),
     ("kiri-dock-icon-only", "false"),
+    ("kiri-dock-icon-size", "34"),
     ("kiri-dock-separator-enabled", "true"),
     ("kiri-start-icon", "default"),
     ("kiri-dock-task-view", "false"),
@@ -352,6 +353,12 @@ impl Settings {
         self.get("kiri-media-layout") == Some("compact")
     }
 
+    /// Logical size (before `kiri-scale`) of an app icon in the dock: 24–56 in 2px steps.
+    pub fn dock_icon_size(&self) -> f32 {
+        platform::settings::parse_dock_icon_size(self.get(platform::settings::DOCK_ICON_SIZE_KEY))
+            as f32
+    }
+
     /// UI scale factor, 0.8–1.3.
     pub fn scale(&self) -> f32 {
         self.f32_in("kiri-scale", 0.8, 1.3)
@@ -414,6 +421,8 @@ mod tests {
         assert_eq!(s.dock_edge_delay(), 200);
         assert_eq!(s.theme_opacity(), 0.8);
         assert_eq!(s.scale(), 1.0);
+        assert_eq!(s.dock_icon_size(), 34.);
+        assert_eq!(with(&[("kiri-dock-icon-size", "47")]).dock_icon_size(), 48.);
         assert_eq!(s.language(), "system");
         assert!(s.notch_remember_panel());
         assert!(s.media_visualizer_enabled());

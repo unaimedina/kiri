@@ -1,7 +1,10 @@
 //! App icons: shell/package/web-app/window/file icon resolution as PNG
-//! bytes, the persistent icon cache (`icons_cache.json`) and user custom icons
-//! (`custom_icons/`), both in the app config dir and compatible with the files
-//! the Tauri app wrote (data URLs on disk).
+//! bytes, the persistent icon cache ([`ICON_CACHE_FILE`]) and user custom icons
+//! (`custom_icons/`), both in the app config dir and in the format the Tauri app
+//! wrote (data URLs on disk).
+//!
+//! Icons are resolved as large as the source has them (256 px for most apps, see
+//! [`super::shell_icon`]); the UI scales them down to the size it draws.
 
 use crate::app_names::{
     browser_web_app_id_from_aumid, is_aumid_path, is_browser_host_process, is_browser_pwa_aumid,
@@ -430,11 +433,16 @@ fn image_size_score(path: &std::path::Path) -> u64 {
 static ICON_CACHE: OnceLock<Mutex<HashMap<String, Png>>> = OnceLock::new();
 static LAST_ICON_SAVE_REQUEST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+/// The persistent icon cache. Its name carries the version of the icons in it: version 2
+/// holds large (up to 256 px) icons, so the 32 px icons cached by earlier builds in
+/// `icons_cache.json` are never read again.
+pub const ICON_CACHE_FILE: &str = "icons_cache_v2.json";
+
 fn icon_cache_path() -> std::path::PathBuf {
-    crate::settings::config_dir().join("icons_cache.json")
+    crate::settings::config_dir().join(ICON_CACHE_FILE)
 }
 
-/// The in-memory icon cache, loaded from `icons_cache.json` (key → PNG data
+/// The in-memory icon cache, loaded from [`ICON_CACHE_FILE`] (key → PNG data
 /// URL) on first use.
 fn icon_cache() -> &'static Mutex<HashMap<String, Png>> {
     ICON_CACHE.get_or_init(|| {
@@ -482,22 +490,6 @@ fn remember(cache_key: String, png: &Png) {
     schedule_icon_cache_save();
 }
 
-/// Initializes COM (MTA) on the calling thread for the guard's lifetime.
-struct ComGuard(bool);
-impl ComGuard {
-    fn new() -> Self {
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
-    }
-}
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { windows::Win32::System::Com::CoUninitialize() };
-        }
-    }
-}
-
 /// The icon of an app as PNG bytes: a custom icon first, then the cache, then
 /// shell/package resolution, the live window (`hwnd`), and finally the file.
 /// `name` distinguishes web apps hosted by the same browser. Blocking.
@@ -539,7 +531,7 @@ pub fn get_app_icon(
         path = moved;
     }
 
-    let _com = ComGuard::new();
+    let _com = super::shell_icon::ComGuard::new();
 
     // Strategy 2: shell-resolved app icons (Store/UWP/PWA packages) and
     // executables inside an MSIX package, through `shell:AppsFolder`.
@@ -560,9 +552,11 @@ pub fn get_app_icon(
         }
     }
 
-    // Strategy 3: the live window's icon.
+    // Strategy 3: the live window's icon. Windows hand out a 32 px icon; when it is the
+    // executable's own picture, the executable's large icon replaces it.
     if let Some(h) = hwnd {
         if let Some(icon) = unsafe { window_icon(HWND(h as *mut _), &path) } {
+            let icon = sharper_file_icon(&path, &icon).unwrap_or(icon);
             remember(cache_key, &icon);
             return Ok(Some(icon));
         }
@@ -574,6 +568,42 @@ pub fn get_app_icon(
         remember(cache_key, icon);
     }
     Ok(icon)
+}
+
+/// The file's large icon when `small` (a window's icon) is exactly the file's own icon at the
+/// system's large icon size. Windows that set another icon keep it.
+fn sharper_file_icon(path: &str, small: &Png) -> Option<Png> {
+    use super::shell_icon::{png_edge, pngs_show_same_picture, shell_icon_png};
+    if png_edge(small)? >= 64 || !std::path::Path::new(path).is_file() {
+        return None;
+    }
+    let own = unsafe { system_large_icon(path) }?;
+    if !pngs_show_same_picture(&own, small) {
+        return None;
+    }
+    let large = shell_icon_png(path)?;
+    (png_edge(&large)? > png_edge(small)?).then_some(large)
+}
+
+/// The file's icon at the system large icon size (`SHGFI_LARGEICON`, 32 px at 100 %).
+unsafe fn system_large_icon(path: &str) -> Option<Png> {
+    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+    let mut shfi: SHFILEINFOW = std::mem::zeroed();
+    let path_u16 = crate::util::wide(path);
+    let res = SHGetFileInfoW(
+        windows::core::PCWSTR(path_u16.as_ptr()),
+        Default::default(),
+        Some(&mut shfi),
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_LARGEICON,
+    );
+    if res == 0 || shfi.hIcon.is_invalid() {
+        return None;
+    }
+    let icon = icon_to_png(shfi.hIcon);
+    let _ = DestroyIcon(shfi.hIcon);
+    icon
 }
 
 unsafe fn window_icon(h_hwnd: HWND, path: &str) -> Option<Png> {
@@ -615,9 +645,6 @@ unsafe fn window_icon(h_hwnd: HWND, path: &str) -> Option<Png> {
 }
 
 unsafe fn file_icon(path: &str) -> Option<Png> {
-    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
-    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
-
     let lower = path.to_lowercase();
     let ((actual_path, args), is_lnk) = if lower.ends_with(".lnk") {
         (
@@ -652,25 +679,21 @@ unsafe fn file_icon(path: &str) -> Option<Png> {
         }
     }
 
+    // The shell's large icon of the file itself (a shortcut shows the icon it declares).
     if icon.is_none() {
-        let mut shfi: SHFILEINFOW = std::mem::zeroed();
-        let path_u16 = crate::util::wide(&actual_path);
-        let res = SHGetFileInfoW(
-            windows::core::PCWSTR(path_u16.as_ptr()),
-            Default::default(),
-            Some(&mut shfi),
-            std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON,
-        );
-        if res != 0 && !shfi.hIcon.is_invalid() {
-            icon = icon_to_png(shfi.hIcon);
-            let _ = DestroyIcon(shfi.hIcon);
-        }
+        icon = super::shell_icon::shell_icon_png(path);
+    }
+    if icon.is_none() && actual_path != path {
+        icon = super::shell_icon::shell_icon_png(&actual_path);
+    }
+
+    if icon.is_none() {
+        icon = system_large_icon(&actual_path);
     }
     icon
 }
 
-/// Forgets every cached icon (memory and `icons_cache.json`).
+/// Forgets every cached icon (memory and [`ICON_CACHE_FILE`]).
 pub fn clear_icon_cache() -> Result<(), String> {
     let _ = std::fs::remove_file(icon_cache_path());
     if let Ok(mut lock) = icon_cache().lock() {

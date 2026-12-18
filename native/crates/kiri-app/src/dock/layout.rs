@@ -1,17 +1,17 @@
 //! Dock geometry (src/Dock.css at `kiri-scale` 1; callers multiply by the scale). Pure.
+//!
+//! Tile, bar and divider sizes follow the icon size (`kiri-dock-icon-size`, [`Metrics`]); the
+//! defaults are the original 34px icons in 44px tiles.
 
-/// `.dock-icon`: 44×44 tiles.
-pub const TILE: f32 = 44.;
 /// `.dock` / `.dock-reorder-container` gap.
 pub const GAP: f32 = 12.;
 /// `.dock` padding (9px 10px).
 pub const PAD_X: f32 = 10.;
 pub const PAD_Y: f32 = 9.;
-/// Expanded bar height (44 + 2×9).
-pub const BAR_H: f32 = TILE + 2. * PAD_Y;
+/// Padding between a tile's edge and its icon (44px tile − 34px icon, halved).
+pub const TILE_INSET: f32 = 5.;
 /// `.dock-app-divider`: 1px line with 2px margins.
 pub const DIVIDER_W: f32 = 5.;
-pub const DIVIDER_H: f32 = 32.;
 /// The bar is the dock tab of the Kiri mark: it rises from the bottom edge, square where it
 /// meets the edge, with the screen radius (`kiri::R_SCREEN`) on its free corners.
 pub const RADIUS: f32 = crate::ui::kiri::R_SCREEN;
@@ -30,6 +30,68 @@ pub const ADD_POPUP: (f32, f32) = (360., 440.);
 /// Adaptive (full-width) dock margin per side.
 pub const ADAPTIVE_MARGIN: f32 = 24.;
 
+/// Dock sizes derived from the icon size, at `kiri-scale` 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    /// An app icon (`.dock-icon img`, 34px by default).
+    pub icon: f32,
+    /// `.dock-icon`: the square tile holding an icon (44px by default).
+    pub tile: f32,
+    /// Expanded bar height: the tile plus the bar's padding (62px by default).
+    pub bar_h: f32,
+    /// `.dock-app-divider` height (32px by default).
+    pub divider_h: f32,
+}
+
+impl Metrics {
+    pub fn new(icon: f32) -> Self {
+        let tile = icon + 2. * TILE_INSET;
+        Self {
+            icon,
+            tile,
+            bar_h: tile + 2. * PAD_Y,
+            divider_h: tile - 12.,
+        }
+    }
+
+    /// The larger icon of the Kiri Settings item and of the icon-only style (40px by default).
+    pub fn large_icon(&self) -> f32 {
+        self.icon + 6.
+    }
+
+    /// Line glyphs drawn in a tile (Task View, the tray chevron; 28px by default).
+    pub fn glyph(&self) -> f32 {
+        self.icon - 6.
+    }
+
+    /// The first-letter fallback of an app without an icon (16px by default).
+    pub fn fallback_text(&self) -> f32 {
+        self.icon * 16. / 34.
+    }
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self::new(crate::platform::settings::DOCK_ICON_SIZE_DEFAULT as f32)
+    }
+}
+
+/// Physical pixel size to decode an icon drawn `logical` px wide at `scale` × `dpr`.
+pub fn icon_pixels(logical: f32, scale: f32, dpr: f32) -> u32 {
+    (logical * scale * dpr).round().max(1.) as u32
+}
+
+/// The logical size to draw an icon whose bitmap is `bitmap_px` wide, asked for at `wanted`
+/// logical px on a `dpr` display: never larger than the bitmap's own pixels, so a small icon
+/// stays sharp instead of being stretched.
+pub fn sharp_size(wanted: f32, bitmap_px: u32, dpr: f32) -> f32 {
+    if dpr <= 0. || bitmap_px == 0 {
+        return wanted;
+    }
+    // Half a pixel of slack: a bitmap decoded for this size rounds to it.
+    wanted.min((bitmap_px as f32 + 0.5) / dpr)
+}
+
 /// A dock row element.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
@@ -44,10 +106,10 @@ pub enum Slot {
 }
 
 impl Slot {
-    pub fn width(&self) -> f32 {
+    pub fn width(&self, m: &Metrics) -> f32 {
         match self {
             Slot::Divider(_) | Slot::Separator => DIVIDER_W,
-            _ => TILE,
+            _ => m.tile,
         }
     }
 
@@ -65,7 +127,7 @@ impl Slot {
 }
 
 /// Left edges of `slots` from the content's left, and the content width.
-pub fn positions(slots: &[Slot]) -> (Vec<f32>, f32) {
+pub fn positions(slots: &[Slot], m: &Metrics) -> (Vec<f32>, f32) {
     let mut x = 0.;
     let mut out = Vec::with_capacity(slots.len());
     for (i, s) in slots.iter().enumerate() {
@@ -73,7 +135,7 @@ pub fn positions(slots: &[Slot]) -> (Vec<f32>, f32) {
             x += GAP;
         }
         out.push(x);
-        x += s.width();
+        x += s.width(m);
     }
     (out, x)
 }
@@ -144,11 +206,53 @@ mod tests {
             Slot::Separator,
             Slot::Unpinned("b".into()),
         ];
-        let (xs, w) = positions(&slots);
+        let m = Metrics::default();
+        let (xs, w) = positions(&slots, &m);
         assert_eq!(xs, vec![0., 56., 112., 129.]);
         assert_eq!(w, 173.);
-        assert_eq!(positions(&[]).1, 0.);
-        assert_eq!(BAR_H, 62.);
+        assert_eq!(positions(&[], &m).1, 0.);
+        // Bigger icons widen every tile but not the dividers.
+        let (xs, w) = positions(&slots, &Metrics::new(50.));
+        assert_eq!(xs, vec![0., 72., 144., 161.]);
+        assert_eq!(w, 221.);
+    }
+
+    #[test]
+    fn metrics_follow_the_icon_size() {
+        // The defaults are the original dock: 34px icons in 44px tiles on a 62px bar.
+        let m = Metrics::default();
+        assert_eq!((m.icon, m.tile, m.bar_h, m.divider_h), (34., 44., 62., 32.));
+        assert_eq!(
+            (m.large_icon(), m.glyph(), m.fallback_text()),
+            (40., 28., 16.)
+        );
+        for icon in [24., 34., 40., 56.] {
+            let m = Metrics::new(icon);
+            // The icon is centred in its tile, the tile in the bar, the divider in the tile.
+            assert_eq!(m.tile - m.icon, 2. * TILE_INSET);
+            assert_eq!(m.bar_h - m.tile, 2. * PAD_Y);
+            assert!(m.divider_h > 0. && m.divider_h < m.tile);
+            assert!(m.large_icon() <= m.tile && m.glyph() > 0.);
+            // The AppBar reserves the whole bar plus a little air.
+            let reserved = crate::platform::appbar::dock_reserved_height(icon as f64) as f32;
+            assert_eq!(reserved, m.bar_h + 4.);
+            // Room for the bar and its hover lift inside the dock window.
+            assert!(m.bar_h + BAND_EXTRA < WINDOW_H);
+        }
+    }
+
+    #[test]
+    fn icons_are_decoded_for_the_drawn_pixels_and_never_stretched() {
+        assert_eq!(icon_pixels(34., 1., 1.), 34);
+        assert_eq!(icon_pixels(34., 1., 1.5), 51);
+        assert_eq!(icon_pixels(34., 1.3, 2.), 88);
+        assert_eq!(icon_pixels(0., 1., 1.), 1);
+        // A bitmap decoded for the size is drawn at it.
+        assert_eq!(sharp_size(34., 51, 1.5), 34.);
+        assert_eq!(sharp_size(34., 34, 1.), 34.);
+        // A 32px-only icon on a 150 % display is drawn at its own 32 physical px.
+        assert!((sharp_size(34., 32, 1.5) - 32.5 / 1.5).abs() < 1e-4);
+        assert_eq!(sharp_size(34., 0, 1.5), 34.);
     }
 
     #[test]
