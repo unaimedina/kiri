@@ -3,20 +3,21 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, img, prelude::*, px, AnyElement, AsyncApp, Context, ImageFormat, WeakEntity, Window,
+    div, img, prelude::*, px, svg, AnyElement, AsyncApp, Context, ImageFormat, WeakEntity, Window,
 };
 
 use bloom_logic::dock_extras as extras;
 
 use super::rows::{chip, disclosure, group, group_label, row, stacked_row};
 use super::{dialogs, model, set, SettingsWindow};
+use crate::dock::icons::start_preset_key;
 use crate::platform;
 use crate::state::settings::EdgeMode;
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Theme};
 use crate::t;
 use crate::ui::select::{Select, SelectOption};
-use crate::ui::{glass, tooltip, Icon, IconName};
+use crate::ui::{self, glass, tooltip, Icon, IconName};
 
 /// GPUI image format for a start-icon MIME type.
 fn image_format(mime: &str) -> Option<ImageFormat> {
@@ -438,6 +439,7 @@ impl SettingsWindow {
     fn start_icon_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Theme::global(cx).palette;
         let current = Settings::global(cx).string("bloom-start-icon");
+        let current = start_preset_key(&current).to_string();
         let tile = move |id: gpui::SharedString, active: bool| {
             div()
                 .id(id)
@@ -464,10 +466,21 @@ impl SettingsWindow {
         for (i, (key, label, _)) in model::START_ICONS.iter().enumerate() {
             let image = self.preset_image(i);
             let key: &'static str = key;
+            // The Kiri mark is drawn in the text colour so it reads in both themes (the dock
+            // inverts its white PNG the same way); other presets are full-colour bitmaps.
+            let preview = if key == "default" {
+                svg()
+                    .data(ui::MARK_SVG)
+                    .size_full()
+                    .text_color(p.text.hsla())
+                    .into_any_element()
+            } else {
+                img(image).size_full().into_any_element()
+            };
             tiles.push(
                 tile(format!("start-icon-{key}").into(), current == key)
                     .tooltip(tooltip(t!(label)))
-                    .child(img(image).size_full())
+                    .child(preview)
                     .on_click(move |_, _, cx| set(cx, "bloom-start-icon", Some(key)))
                     .into_any_element(),
             );
