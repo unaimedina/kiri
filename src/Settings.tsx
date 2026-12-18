@@ -338,6 +338,8 @@ function SettingsApp() {
 							toggleDockAdaptive={settings.toggleDockAdaptive}
 							dockWinNumberEnabled={settings.dockWinNumberEnabled}
 							toggleDockWinNumber={settings.toggleDockWinNumber}
+							startMenuEnabled={settings.startMenuEnabled}
+							toggleStartMenu={settings.toggleStartMenu}
 							dockExtrasPosition={settings.dockExtrasPosition}
 							handleDockExtrasPositionChange={settings.handleDockExtrasPositionChange}
 							dockExtrasDrives={settings.dockExtrasDrives}

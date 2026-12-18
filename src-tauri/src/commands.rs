@@ -745,7 +745,11 @@ fn toggle_start_menu() {
 #[tauri::command]
 pub async fn open_app(app: AppHandle, app_name: String) {
     if app_name == "start" {
-        toggle_start_menu();
+        if crate::start_menu::enabled(&app) {
+            crate::start_menu::toggle(&app);
+        } else {
+            toggle_start_menu();
+        }
         return;
     }
 

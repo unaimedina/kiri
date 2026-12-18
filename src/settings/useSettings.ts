@@ -148,6 +148,9 @@ export function useSettings() {
 	const [dockWinNumberEnabled, setDockWinNumberEnabled] = useState(
 		() => localStorage.getItem("bloom-dock-win-number-enabled") !== "false"
 	);
+	const [startMenuEnabled, setStartMenuEnabled] = useState(
+		() => localStorage.getItem("bloom-start-menu-enabled") !== "false"
+	);
 	const [dockExtrasPosition, setDockExtrasPosition] = useState(
 		() => localStorage.getItem("bloom-dock-extras-position") || "off"
 	);
@@ -281,6 +284,7 @@ export function useSettings() {
 			apply(getVal("bloom-start-icon"), setStartIcon, (v) => v);
 			apply(getVal("bloom-dock-adaptive"), setDockAdaptive, readBool);
 			apply(getVal("bloom-dock-win-number-enabled"), setDockWinNumberEnabled, readBool);
+			apply(getVal("bloom-start-menu-enabled"), setStartMenuEnabled, readBool);
 			apply(getVal("bloom-dock-extras-position"), setDockExtrasPosition, (v) => v);
 			apply(getVal("bloom-dock-extras-drives"), setDockExtrasDrives, readBool);
 			apply(getVal("bloom-dock-extras-recycle-bin"), setDockExtrasRecycleBin, readBool);
@@ -457,6 +461,7 @@ export function useSettings() {
 		"bloom-dock-show-hidden-icons": { set: setDockShowHiddenIcons, defaultValue: false },
 		"bloom-dock-adaptive": setDockAdaptive,
 		"bloom-dock-win-number-enabled": setDockWinNumberEnabled,
+		"bloom-start-menu-enabled": { set: setStartMenuEnabled, defaultValue: true },
 		"bloom-dock-extras-position": setDockExtrasPosition,
 		"bloom-dock-extras-drives": setDockExtrasDrives,
 		"bloom-dock-extras-recycle-bin": setDockExtrasRecycleBin,
@@ -831,6 +836,12 @@ export function useSettings() {
 		const next = !dockWinNumberEnabled;
 		setDockWinNumberEnabled(next);
 		saveSetting("bloom-dock-win-number-enabled", String(next));
+	};
+
+	const toggleStartMenu = () => {
+		const next = !startMenuEnabled;
+		setStartMenuEnabled(next);
+		saveSetting("bloom-start-menu-enabled", String(next));
 	};
 
 	const handleDockExtrasPositionChange = (position: string) => {
@@ -1209,6 +1220,8 @@ export function useSettings() {
 		toggleDockAdaptive,
 		dockWinNumberEnabled,
 		toggleDockWinNumber,
+		startMenuEnabled,
+		toggleStartMenu,
 		dockExtrasPosition,
 		handleDockExtrasPositionChange,
 		dockExtrasDrives,

@@ -76,6 +76,26 @@
         "visible": false
       },
       {
+        "label": "start",
+        "create": false,
+        "title": "Start",
+        "url": "start.html",
+        "width": 600,
+        "height": 660,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "focus": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "visible": false
+      },
+      {
         "label": "dock",
         "title": "Bloom Dock",
         "url": "dock.html",

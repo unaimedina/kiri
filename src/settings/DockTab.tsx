@@ -11,6 +11,7 @@ import {
 	Columns2,
 	Maximize2,
 	Keyboard,
+	LayoutGrid,
 	Sparkles,
 	RotateCcw,
 	Timer,
@@ -125,6 +126,8 @@ interface DockTabProps {
 	toggleDockAdaptive: () => void;
 	dockWinNumberEnabled: boolean;
 	toggleDockWinNumber: () => void;
+	startMenuEnabled: boolean;
+	toggleStartMenu: () => void;
 	dockExtrasPosition: string;
 	handleDockExtrasPositionChange: (position: string) => void;
 	dockExtrasDrives: boolean;
@@ -165,6 +168,8 @@ export function DockTab({
 	toggleDockAdaptive,
 	dockWinNumberEnabled,
 	toggleDockWinNumber,
+	startMenuEnabled,
+	toggleStartMenu,
 	dockExtrasPosition,
 	handleDockExtrasPositionChange,
 	dockExtrasDrives,
@@ -337,6 +342,18 @@ export function DockTab({
 						>
 							<label className="toggle-switch">
 								<input type="checkbox" checked={dockTaskView} onChange={toggleDockTaskView} />
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow
+							previewId="bloom-start-menu"
+							icon={LayoutGrid}
+							label={t("settings.dock.bloomStart")}
+							desc={t("settings.dock.bloomStartDesc")}
+						>
+							<label className="toggle-switch">
+								<input type="checkbox" checked={startMenuEnabled} onChange={toggleStartMenu} />
 								<span className="slider"></span>
 							</label>
 						</SettingRow>
