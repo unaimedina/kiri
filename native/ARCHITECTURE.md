@@ -162,12 +162,51 @@ follow lucide file names (`Trash2` → `Trash`, `Music` → `EighthNotes`, `Musi
 `BatteryWarning` → `BatteryExclamationPoint`). Re-run with
 `bun native/scripts/gen-icons.mjs <path to node_modules/lucide-react>` after adding icons.
 
-## `shell` — placeholders (`src/shell/`)
+## `shell` (`src/shell/`)
 
-`shell::open(cx, services)` opens a notch (top centre of the active monitor, 440×140 window,
-200×34 pill with the clock that springs to 380×104 on hover) and a dock (bottom centre, 520×96
-window, 360×62 glass bar with tiles), both click-through outside their pills via regions; they
-report their rects with `platform::shell::update_{notch,dock}_rect` and are re-placed on DPI,
-`DisplayChanged` and `ActiveMonitorChanged`. They do not call `shell::init_dock` /
-`appbar::place_notch_window`, so the native taskbar is not hidden and no AppBars are registered
-yet: that hand-over belongs to the dock/notch ports.
+`shell::open(cx, services)` opens the notch (`crate::notch`) and the placeholder dock (bottom
+centre, 520×96 window, 360×62 glass bar with tiles, click-through outside its pill via a region,
+reporting its rect with `platform::shell::update_dock_rect`). Both are re-placed on DPI,
+`DisplayChanged` and `ActiveMonitorChanged`. The dock does not call `shell::init_dock` yet: that
+hand-over belongs to the dock port.
+
+## `notch` (`src/notch/`)
+
+Port of the `main` window (src/App.tsx). The window spans the active monitor's top edge
+(`appbar::NOTCH_WINDOW_HEIGHT` × `bloom-scale`, `notch::placement`); `bloom-notch-mode` goes
+through `shell::change_notch_mode` (a dev instance only places the window). A region cut from
+the pill's target box (`bloom_logic::window_region`, held 700 ms while shrinking) keeps the rest
+click-through; the pill rect goes to `shell::update_notch_rect` / `set_notch_visible`, hover to
+`set_notch_hovered`. `rems(n)` is CSS px × `bloom-scale` (the rem size is the scale).
+
+Shared pieces other ports may use: `notch::media::MediaState` (global: last `MediaInfo`, decoded
+artwork, its average colour, visualizer bands), `notch::alerts::device_art_image` (cached
+device-art SVGs), `notch::roll::RollText` (rolling digits), `notch::weather` (fetch/cache).
+A development instance (`BLOOM_INSTANCE`) never writes settings or caches
+(`notch::may_write_settings`).
+
+### Notch panels
+
+Panels (WP4–6) plug into the notch through `notch::panels`; the notch owns the pill, its
+morph, the header row (clock, arrows, status widgets) and the hover/wheel/tab logic, and lays a
+panel's view out under the header. Until a panel is registered its slot shows its title.
+
+- `PanelId` — `Music`, `Calendar`, `CommandCenter`, `System`, `Devices`, `Wifi`, `Bluetooth`,
+  `Tray`, `Shelf`. Tabs (wheel, arrows) are Calendar, Command Center, System, Devices and Music
+  (when media is present), filtered by their `bloom-*` switches; the rest are sub-views.
+- `register_panel(cx, id, view, size)` / `unregister_panel(cx, id)` — `view: impl Into<AnyView>`;
+  `size: Option<SizeFn>` returns the open pill's `(width, height)` in CSS px (`Rc<dyn Fn(&App)
+  -> (f32, f32)>`, read every frame; `None` keeps the TSX default, e.g. Command Center
+  395×(226|256), Calendar 480×(112 + rows×30), System 360×236). The view fills the pill below
+  the 36 px header; it should call `cx.notify()` itself and `panels::refresh(cx)` when its size
+  changes.
+- `open(cx, id)` expands the notch on a panel; `show(cx, id)` switches the open notch (back
+  buttons); `close(cx)`; `is_open(cx)`.
+- `set_pinned(cx, bool)` keeps the notch open while a view takes typed input (hover release
+  is deferred until unpinned). `peek(cx, ms)` shows the notch in peek mode.
+- `set_clock_override(cx, Some(ClockOverride { view }))` replaces the header clock (agents).
+  `set_live_activity(cx, Some(LiveActivity { view, size }))` takes over the collapsed pill
+  (its own size; hover no longer expands it).
+- `set_bubble(cx, Bubble { id, side, width, view, on_click })` / `remove_bubble(cx, id)` — 30 px
+  tall bubbles beside the collapsed pill (shelf/agents on the left, music on the right); they
+  join the window region automatically.
