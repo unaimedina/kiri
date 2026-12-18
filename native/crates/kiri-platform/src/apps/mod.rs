@@ -4,10 +4,11 @@
 
 pub mod icons;
 pub mod scan;
+pub mod shell_icon;
 
 pub use icons::{
     clear_icon_cache, get_app_icon, get_cache_key, get_custom_icons, remove_custom_icon,
-    set_custom_icon, Png,
+    set_custom_icon, Png, ICON_CACHE_FILE,
 };
 pub use scan::trigger_app_scan;
 
