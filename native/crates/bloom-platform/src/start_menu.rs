@@ -131,8 +131,17 @@ fn place(
 /// Moves keyboard focus to a window even when the request came from the Win
 /// key, which Bloom only sees through its hook and so may not take the
 /// foreground by itself.
+///
+/// Activation alone is not enough: a window hidden while it had the focus leaves
+/// its thread with an active window but no focus window, and activating that
+/// same window again sends no `WM_ACTIVATE`, so `DefWindowProc` never restores
+/// the focus. Keys then arrive as `WM_SYSKEYDOWN` with no `WM_CHAR`, and text
+/// fields stay empty. So the window is also given the keyboard focus
+/// explicitly (attached to its thread's input queue when called from another
+/// thread).
 pub fn force_foreground(hwnd: isize) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
     };
@@ -140,17 +149,25 @@ pub fn force_foreground(hwnd: isize) {
     unsafe {
         let foreground = GetForegroundWindow();
         let current = GetCurrentThreadId();
-        let target = if foreground.0.is_null() {
+        let attach = |thread: u32| {
+            thread != 0 && thread != current && AttachThreadInput(current, thread, true).as_bool()
+        };
+        let foreground_thread = if foreground.0.is_null() {
             0
         } else {
             GetWindowThreadProcessId(foreground, None)
         };
-        let attached =
-            target != 0 && target != current && AttachThreadInput(current, target, true).as_bool();
+        let window_thread = GetWindowThreadProcessId(hwnd, None);
+        let attached_foreground = attach(foreground_thread);
+        let attached_window = window_thread != foreground_thread && attach(window_thread);
         let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
-        if attached {
-            let _ = AttachThreadInput(current, target, false);
+        let _ = SetFocus(Some(hwnd));
+        if attached_window {
+            let _ = AttachThreadInput(current, window_thread, false);
+        }
+        if attached_foreground {
+            let _ = AttachThreadInput(current, foreground_thread, false);
         }
     }
 }

@@ -16,7 +16,12 @@
 //! was active before gets the focus back explicitly.
 //!
 //! Development: in a `BLOOM_INSTANCE=<x>` instance, setting the named event
-//! `BloomStart-<x>` toggles the menu (the installed Bloom owns the Win key).
+//! `BloomStart-<x>` toggles the menu (the installed Bloom owns the Win key), and
+//! `BLOOM_START_KEEP_OPEN=1` keeps it open when it loses the focus (to drive it with
+//! posted messages while another window is active).
+//!
+//! "All apps" can be narrowed to desktop or Store apps (`model::Filter`) and has an A–Z
+//! index bar that jumps to the first app of a letter.
 pub mod icons;
 pub mod model;
 mod view;
@@ -44,12 +49,7 @@ impl Global for StartWindow {}
 pub fn init(cx: &mut App) {
     cx.set_global(StartWindow::default());
     state::on_event(cx, |event, cx| match event {
-        Event::StartMenuToggle => {
-            if app::dev_instance().is_some() {
-                eprintln!("bloom: StartMenuToggle");
-            }
-            toggle(cx)
-        }
+        Event::StartMenuToggle => toggle(cx),
         Event::InstalledAppsUpdated => {
             if let Some(handle) = cx.global::<StartWindow>().handle {
                 let _ = handle.update(cx, |view, _, cx| view.reload_apps(cx));
@@ -157,9 +157,11 @@ fn show(
                 .await;
             let _ = handle.update(cx, |view, window, cx| {
                 let foreground = unsafe { GetForegroundWindow() } == hwnd;
+                // Win32 keyboard focus (typing needs it, not just activation).
+                let focus = win32_focus_of_foreground() == hwnd;
                 let viewport = window.viewport_size();
                 eprintln!(
-                    "bloom: start menu open={} foreground={foreground} input_focused={} active={} viewport={}x{} scale={}",
+                    "bloom: start menu open={} foreground={foreground} win32_focus={focus} input_focused={} active={} viewport={}x{} scale={}",
                     view.is_open(),
                     view.input_focused(window, cx),
                     window.is_window_active(),
@@ -170,6 +172,20 @@ fn show(
             });
         })
         .detach();
+    }
+}
+
+/// The focus window of the foreground thread (development diagnostics).
+fn win32_focus_of_foreground() -> HWND {
+    use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO};
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok() {
+        info.hwndFocus
+    } else {
+        HWND::default()
     }
 }
 
@@ -216,7 +232,6 @@ fn start_dev_trigger(suffix: &str) {
             if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
                 break;
             }
-            eprintln!("bloom: dev start trigger");
             platform::start_menu::request_toggle();
         });
 }
