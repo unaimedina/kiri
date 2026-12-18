@@ -18,6 +18,7 @@ pub mod accent;
 pub mod app_names;
 pub mod bus;
 pub mod diagnostics;
+pub mod lifecycle;
 pub mod modules;
 pub mod monitor;
 pub mod settings;
