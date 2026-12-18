@@ -6,6 +6,17 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 0.5.0 - 2026-12-18
+
+### Features
+
+- **installer:** add a per-user MSI installer
+- **native:** update MSI installs through the MSI and quit on the installer's request
+
+### Fixes
+
+- **native:** restore the taskbar when Kiri is killed from Task Manager
+
 ## 0.4.0 - 2026-12-18
 
 ### Features
