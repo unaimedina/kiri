@@ -5,47 +5,69 @@ of truth and releases are tagged `kiri-v<version>` (the old `v3.x` tags
 are not Kiri releases). Updates are served from the GitHub releases of
 `unaimedina/kiri`.
 
-Kiri ships auto-updates to every install, so a bad release reaches users
-silently. Run this checklist for every release, every time.
+Releases are automatic. Every push to `main` runs the Release workflow
+(`.github/workflows/release.yml`): it tests and builds the native app and, when
+the conventional commits since the last `kiri-v*` tag call for it (`feat` →
+minor, `fix`/`perf`/`revert` → patch, breaking → major, or minor below 1.0),
+commits `chore(release): vX.Y.Z`, tags `kiri-vX.Y.Z` and publishes the GitHub
+release with `kiri-X.Y.Z-windows-x64.zip` and its `.sha256`. Releases below
+1.0 are marked as prereleases. Nobody runs release commands or pushes tags.
 
-## 1. Before tagging (on `main`)
+What lands on `main` ships, so the checks happen before merging.
 
-- [ ] CI green on `main` (CI, Build) and `bun run build` passes locally.
-- [ ] `bun run version --check` passes and `bun run changelog` lists what you
-      expect to ship.
-- [ ] In `src-tauri`: `cargo check --locked`, `cargo clippy --locked --all-targets`, `cargo test --locked`.
-- [ ] Run `bun run tauri dev` and exercise what the release touches. Always cover:
+## 1. Before merging to `main`
+
+- [ ] CI and Build green on the branch or pull request, and `bun run build` passes locally.
+- [ ] Commit subjects are conventional and user-facing: they become the
+      release notes. `bun run next-version` shows the version `main` would
+      release and `bun run changelog` what it would list.
+- [ ] `bun run version --check` passes. To ship a specific version (for
+      example 1.0.0), set it with `bun run version <x.y.z>` in the change;
+      an untagged `VERSION` is released as is.
+- [ ] In `native/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`.
+- [ ] Run the native app (`cargo run -p kiri-app`) and exercise what the change touches. Always cover:
   - [ ] notch modes (fixed / smart / peek) and hover expansion
   - [ ] dock modes, pinned apps, Start menu
   - [ ] volume/brightness overlays and per-app mixer
-  - [ ] Settings → About: "Check for Updates" reaches the network without erroring
   - [ ] tray → Quit restores the native taskbar (and no crash flag is left behind)
-- [ ] Updater channel health: `bun scripts/verify-updater.mjs kiri-v<current>` passes.
-      This fetches `latest.json` and every installer the way the app does, within
-      the app's own `CHECK_TIMEOUT_SECS` budget (`src-tauri/src/updater.rs`). If it
-      fails on the release machine, users on similar networks cannot update —
-      fix the manifest/network path before tagging.
+
+## 2. Watch the release
+
+- [ ] Watch the Release workflow to completion; do not walk away from a red
+      run. Its summary shows the release plan. A run that finds `main` moved
+      stops without publishing; the newer push's run releases instead.
+- [ ] The release has `kiri-X.Y.Z-windows-x64.zip` and `kiri-X.Y.Z-windows-x64.zip.sha256`,
+      and its notes match the new `CHANGELOG.md` section.
+- [ ] Download the zip, check it against the `.sha256`, run `kiri.exe` and
+      confirm Settings → About shows the new version.
+- [ ] A failed publish can be re-run from the Actions tab; it reuses the tag
+      if the push already happened.
+
+### Manual fallback
+
+`bun run release <patch|minor|major|x.y.z>` (on `main`, clean tree) still syncs
+every version file, adds the `CHANGELOG.md` section, commits
+`chore(release): vX.Y.Z` and tags `kiri-vX.Y.Z` locally. Push with
+`git push origin main kiri-vX.Y.Z` (or pass `--push`); the tag push makes the
+Release workflow build and publish that tag.
+
+### Legacy Tauri installers
+
+Installers for the legacy Tauri app are no longer built automatically. To
+attach them to a release, run the Legacy installers workflow from the Actions
+tab with "Use workflow from" set to the `kiri-vX.Y.Z` tag, then:
+
+- [ ] Confirm every asset is present for both architectures: `x64` and `arm64`
+      setup `.exe`, `.msi`, and their `.sig` files, plus one `latest.json` with
+      `windows-x86_64*` and `windows-aarch64*` entries.
+- [ ] Updater channel health: `bun scripts/verify-updater.mjs kiri-vX.Y.Z`
+      passes. It fetches `latest.json` and every installer the way the legacy
+      app does, within its `CHECK_TIMEOUT_SECS` budget (`src-tauri/src/updater.rs`).
 - [ ] Any network/timeout change was tested against a degraded connection, not
       just a fast one. Update paths must tolerate slow GitHub routes (SYN retries
       alone can take ~21 s).
 
-## 2. Tag and build the draft
-
-- [ ] `bun run release <patch|minor|major|x.y.z>` (on `main`, clean tree). It
-      syncs every version file, adds the `CHANGELOG.md` section, commits
-      `chore(release): vX.Y.Z` and tags `kiri-vX.Y.Z` locally. Review and, if
-      needed, edit the changelog (`git commit --amend`, then `git tag -f`), then
-      `git push origin main kiri-vX.Y.Z`. Passing `--push` to the
-      release command pushes straight away instead.
-- [ ] Watch the Release workflow to completion; do not walk away from a red run.
-- [ ] Open the draft release and confirm every asset is present for both
-      architectures: `x64` and `arm64` setup `.exe`, `.msi`, and their `.sig`
-      files, plus one `latest.json` with `windows-x86_64*` and
-      `windows-aarch64*` entries. Until it is published, `releases/latest` and
-      the updater do not see it.
-- [ ] Publish the draft only after the assets are final.
-
-## 3. After publishing
+## 3. After publishing (legacy installers)
 
 - [ ] `bun scripts/verify-updater.mjs kiri-vX.Y.Z` passes.
 - [ ] **N‑1 install smoke test**: on a machine still running the previous
@@ -64,6 +86,8 @@ silently. Run this checklist for every release, every time.
 
 ## 4. If something is broken
 
+- [ ] Fix forward: merge a `fix:` commit and the Release workflow publishes a
+      patch release.
 - [ ] Rollback lever: edit the GitHub release and mark it **pre-release**.
       `releases/latest` then points at the previous stable release and update
       checks fall back to it.

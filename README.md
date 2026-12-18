@@ -104,7 +104,7 @@ Like the dock, the notch can be fixed, smart or peek.
 
 ## Install
 
-Kiri has no release yet. Build it from source.
+Download the latest `kiri.exe` from the [Releases page](https://github.com/unaimedina/kiri/releases): each release has a `kiri-<version>-windows-x64.zip` and a `.sha256` checksum for it. Releases are published automatically from `main`. You can also build Kiri from source.
 
 ## Build from source
 

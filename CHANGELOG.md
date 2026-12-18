@@ -3,8 +3,8 @@
 All notable changes to Kiri. Versions follow [Semantic Versioning](https://semver.org/)
 and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite matures.
 
-New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`
-(`bun run release` does this for you) and can be edited by hand before tagging.
+New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
+the Release workflow adds them automatically when it publishes a version.
 
 ## 0.1.0 - 2026-12-18
 
