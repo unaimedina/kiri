@@ -1,7 +1,7 @@
 //! About tab (src/settings/AboutTab.tsx): version, updates, export/import.
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, svg, AnyElement, AsyncApp, Context, WeakEntity, Window};
+use gpui::{div, img, prelude::*, px, AnyElement, AsyncApp, Context, WeakEntity, Window};
 
 use super::model::{self, FileStatus, UpdateStatus};
 use super::rows::{action_row, group, group_label};
@@ -129,11 +129,9 @@ impl SettingsWindow {
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        svg()
-                            .data(ui::MARK_SVG)
+                        img(ui::mark_image(ui::MarkImage::Badge))
                             .size(px(24.))
-                            .flex_none()
-                            .text_color(p.text.hsla()),
+                            .flex_none(),
                     )
                     .child(
                         div()

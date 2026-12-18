@@ -17,7 +17,7 @@ use crate::win::{self, LogicalRect};
 /// edge hit-testing (`hooks::edge_card`) uses the same 42×196.
 pub const CARD_W: f32 = 42.;
 pub const CARD_H: f32 = 196.;
-/// Free-corner radius of a card (the mark's screen corner).
+/// Free-corner radius of a card (the screen corner, `kiri::R_SCREEN`).
 pub const RADIUS: f32 = crate::ui::kiri::R_SCREEN;
 
 /// `.volume-mixer-list` geometry: one narrow column per app, up to four.

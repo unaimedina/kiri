@@ -1132,7 +1132,7 @@ impl Render for Notch {
         self.y.set_target(ty);
         self.w.set_target(tw);
         self.h.set_target(th);
-        // One radius for the tab's free corners, collapsed or open (the mark's screen corner).
+        // One radius for the tab's free corners, collapsed or open (the screen corner, `kiri::R_SCREEN`).
         self.radius.set_target(ui::kiri::R_SCREEN);
         self.opacity
             .set_target(if ready && self.visible { 1. } else { 0. });

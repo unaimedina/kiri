@@ -1,6 +1,6 @@
 //! Kiri's visual language: the shape, material, type and motion every surface shares.
 //!
-//! **Shape** comes from the mark (`public/kiri.svg`): a screen with a tab hanging from its top
+//! **Shape** follows what Kiri puts on the desktop: a screen with a tab hanging from its top
 //! edge (the island) and a wider tab rising from its bottom edge (the dock). The screen's
 //! corners are 3.5 units, its inner edge 1.75, the tabs' free corners 1.25, and a tab meets its
 //! edge square. At 4 px per unit, on the grid, that is one radius family:
@@ -35,13 +35,13 @@ use super::glass::rgba;
 use crate::state::theme::ColorExt;
 use crate::state::Palette;
 
-/// Free corners of a surface (the mark's screen corner, 3.5 × 4).
+/// Free corners of a surface (the screen corner, 3.5 × 4).
 pub const R_SCREEN: f32 = 14.;
-/// Corners of anything inside a surface, and of small popups (the mark's inner edge, 1.75 × 4).
+/// Corners of anything inside a surface, and of small popups (the inner edge, 1.75 × 4).
 pub const R_INSET: f32 = 8.;
-/// Corners of controls (the mark's tab corners, 1.25 × 4, rounded up to the grid).
+/// Corners of controls (the tab corners, 1.25 × 4, rounded up to the grid).
 pub const R_CONTROL: f32 = 6.;
-/// Corners of small pieces (the mark's tab corners, 1.25 × 4, rounded down to the grid).
+/// Corners of small pieces (the tab corners, 1.25 × 4, rounded down to the grid).
 pub const R_TAB: f32 = 4.;
 
 /// Hairline alpha on surfaces (text colour).
@@ -217,8 +217,8 @@ mod tests {
     }
 
     #[test]
-    fn radii_follow_the_mark() {
-        // Mark units: screen 3.5, inner edge 1.75, tab corners 1.25; 4 px per unit, on the grid.
+    fn radii_form_one_family() {
+        // Units: screen 3.5, inner edge 1.75, tab corners 1.25; 4 px per unit, on the grid.
         assert_eq!(R_SCREEN, 3.5 * 4.);
         assert!((R_INSET - 1.75 * 4.).abs() <= 1.);
         assert!((R_CONTROL - 1.25 * 4.).abs() <= 1.);
