@@ -12,6 +12,7 @@
     "version": "bun scripts/version.mjs",
     "bump": "bun scripts/version.mjs",
     "changelog": "bun scripts/changelog.mjs",
+    "next-version": "bun scripts/next-version.mjs",
     "release": "bun scripts/release.mjs",
     "format": "oxfmt && cd src-tauri && cargo fmt",
     "i18n:check": "bun scripts/i18n-check.ts",

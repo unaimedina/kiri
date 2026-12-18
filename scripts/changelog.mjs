@@ -25,14 +25,18 @@ export const TAG_PREFIX = "kiri-v";
 /** Last commit inherited from Bloom; Kiri's history starts after it. */
 const KIRI_BASE = "2e165f0cbe2d4ed12d384a3ab5f7874a9ee4dcc5";
 
-const SKIPPED_TYPES = new Set(["chore", "ci", "docs", "build", "style", "test"]);
-const HEADER = /^(\w+)(?:\(([^)]*)\))?(!)?: (.+)$/;
+export const SKIPPED_TYPES = new Set(["chore", "ci", "docs", "build", "style", "test"]);
+/** A conventional-commit subject: `type(scope)!: description`. */
+export const HEADER = /^(\w+)(?:\(([^)]*)\))?(!)?: (.+)$/;
+/** Release-plumbing scopes; not user-facing even when typed feat/fix. */
+export const INTERNAL_SCOPE = /^(release|ci|deps)$/;
 
 const git = (...args) =>
 	execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 let cachedTag;
-function lastTag() {
+/** The last `kiri-v*` tag reachable from HEAD, or null before the first release. */
+export function lastTag() {
 	if (cachedTag === undefined) {
 		try {
 			cachedTag = git("describe", "--tags", "--abbrev=0", "--match", `${TAG_PREFIX}*`).trim();
@@ -43,7 +47,8 @@ function lastTag() {
 	return cachedTag;
 }
 
-const onlyNonApp = (files) =>
+/** True when every file is documentation or repository plumbing. */
+export const onlyNonApp = (files) =>
 	files.length > 0 &&
 	files.every(
 		(file) =>
@@ -65,7 +70,7 @@ export function collect(range = `${lastTag() ?? KIRI_BASE}..HEAD`) {
 		const type = match?.[1].toLowerCase();
 		if (type && SKIPPED_TYPES.has(type)) continue;
 		// Release-plumbing commits are not user-facing even when typed feat/fix.
-		if (match?.[2] && /^(release|ci|deps)$/.test(match[2])) continue;
+		if (match?.[2] && INTERNAL_SCOPE.test(match[2])) continue;
 		const scope = match?.[2] ? `**${match[2]}:** ` : "";
 		const breaking = match?.[3] ? " (breaking)" : "";
 		const line = match ? `${scope}${match[4]}${breaking}` : subject;

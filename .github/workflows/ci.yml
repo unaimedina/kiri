@@ -34,6 +34,9 @@ jobs:
       - name: Lint workflows
         run: '"$RUNNER_TEMP/actionlint" -color'
 
+      - name: Test release scripts
+        run: node --test scripts/next-version.test.mjs
+
   build:
     runs-on: windows-latest
     timeout-minutes: 55
