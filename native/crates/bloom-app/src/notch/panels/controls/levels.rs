@@ -144,7 +144,12 @@ impl Levels {
 
     /// `toggleVolumeLevel`: mute, or restore the last level.
     pub fn toggle_volume(&mut self, cx: &mut Context<Self>) {
-        let target = toggled_volume(self.display_volume(), self.muted, self.volume, self.previous_volume);
+        let target = toggled_volume(
+            self.display_volume(),
+            self.muted,
+            self.volume,
+            self.previous_volume,
+        );
         self.set_volume(target, cx);
     }
 

@@ -75,11 +75,21 @@ pub fn hit_area(
                     window.on_mouse_event(move |ev: &MouseMoveEvent, _, window, cx| {
                         if s.dragging.get() {
                             if ev.pressed_button == Some(MouseButton::Left) {
-                                f(value_at(&s.bounds.get(), ev.position.x), DragPhase::Move, window, cx);
+                                f(
+                                    value_at(&s.bounds.get(), ev.position.x),
+                                    DragPhase::Move,
+                                    window,
+                                    cx,
+                                );
                             } else {
                                 // Released outside the window.
                                 s.dragging.set(false);
-                                f(value_at(&s.bounds.get(), ev.position.x), DragPhase::End, window, cx);
+                                f(
+                                    value_at(&s.bounds.get(), ev.position.x),
+                                    DragPhase::End,
+                                    window,
+                                    cx,
+                                );
                             }
                         }
                     });
@@ -87,7 +97,12 @@ pub fn hit_area(
                     window.on_mouse_event(move |ev: &MouseUpEvent, _, window, cx| {
                         if s.dragging.get() {
                             s.dragging.set(false);
-                            f(value_at(&s.bounds.get(), ev.position.x), DragPhase::End, window, cx);
+                            f(
+                                value_at(&s.bounds.get(), ev.position.x),
+                                DragPhase::End,
+                                window,
+                                cx,
+                            );
                         }
                     });
                 },
