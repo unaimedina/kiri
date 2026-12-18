@@ -85,7 +85,7 @@ pub struct Agents {
 }
 
 /// Holds the controller for the app's lifetime.
-struct AgentsGlobal(#[allow(dead_code)] Entity<Agents>);
+struct AgentsGlobal(Entity<Agents>);
 impl Global for AgentsGlobal {}
 
 /// Creates the agent activity and subscribes to the bridge's events. Idempotent.
@@ -136,6 +136,14 @@ fn demo(cx: &mut App) {
                 .await;
             platform::bus::emit(Event::AgentAlert(a));
         }
+        // Then list the sessions, as the logo button does.
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        cx.update(|cx| {
+            let agents = cx.try_global::<AgentsGlobal>().map(|g| g.0.clone());
+            if let Some(agents) = agents {
+                agents.update(cx, |a, cx| a.toggle_expanded(cx));
+            }
+        });
     })
     .detach();
 }
