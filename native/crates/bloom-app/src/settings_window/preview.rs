@@ -182,7 +182,7 @@ fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> Str
 
 /// The collapsed notch pill with the clock (and the widgets' icons).
 fn notch_mock(p: &Palette, content: AnyElement) -> AnyElement {
-    glass::edge_surface(p, true, 12.)
+    glass::edge_surface(p, true, kiri::R_SCREEN)
         .h(px(32.))
         .px(px(16.))
         .flex()
@@ -213,7 +213,7 @@ fn dock_mock(p: &Palette, s: &Settings) -> AnyElement {
                     .hsla(),
             )
     };
-    glass::edge_surface(p, false, 12.)
+    glass::edge_surface(p, false, kiri::R_SCREEN)
         .h(px(44.))
         .px(px(8.))
         .flex()
@@ -235,12 +235,12 @@ fn dock_mock(p: &Palette, s: &Settings) -> AnyElement {
         .when(s.dock_separator_enabled(), |d| {
             d.child(div().w(px(1.)).h(px(24.)).bg(glass::text_mix(p, 0.16)))
         })
-        .child(tile(0x8e8e93))
+        .child(tile(0x8a8a8a))
         .into_any_element()
 }
 
 fn hud_mock(p: &Palette, icon: IconName, level: f32) -> AnyElement {
-    glass::panel(p, 16.)
+    glass::panel(p, kiri::R_SCREEN)
         .w(px(44.))
         .h(px(128.))
         .p(px(8.))
@@ -251,19 +251,14 @@ fn hud_mock(p: &Palette, icon: IconName, level: f32) -> AnyElement {
         .child(
             div()
                 .flex_1()
-                .w(px(8.))
-                .rounded_full()
+                .w(px(4.))
+                .rounded(px(2.))
+                .overflow_hidden()
                 .bg(glass::text_mix(p, 0.12))
                 .flex()
                 .flex_col()
                 .justify_end()
-                .child(
-                    div()
-                        .h(gpui::relative(level))
-                        .w_full()
-                        .rounded_full()
-                        .bg(p.text.hsla()),
-                ),
+                .child(div().h(gpui::relative(level)).w_full().bg(p.accent.hsla())),
         )
         .child(Icon::new(icon).size(16.).color(p.text.hsla()))
         .into_any_element()
