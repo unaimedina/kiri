@@ -157,6 +157,51 @@ pub fn move_selection(selected: usize, delta: isize, len: usize) -> usize {
     (selected as isize + delta).clamp(0, last) as usize
 }
 
+/// When the open menu closes on losing the focus.
+///
+/// GPUI reports activation changes asynchronously, after the fact, and an open
+/// goes through several of them: the window is shown, Windows may activate it in
+/// the background, the foreground handshake (`force_foreground`) can deactivate
+/// and reactivate it. Closing on the first "inactive" report closed a menu that
+/// had just opened and ended up focused (a Win press seemed to do nothing, the
+/// next one opened it). So a deactivation only *asks* for a check, a moment
+/// later, and the menu closes only if it is really not the foreground window
+/// then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlurGuard {
+    /// The menu has been active (focused) during this open.
+    was_active: bool,
+}
+
+impl BlurGuard {
+    /// A new open: nothing seen yet.
+    pub fn reset(&mut self) {
+        self.was_active = false;
+    }
+
+    /// The menu was seen active (GPUI's report, or the foreground handshake succeeded).
+    pub fn activated(&mut self) {
+        self.was_active = true;
+    }
+
+    /// A GPUI activation report while the menu is open. Returns whether to schedule a
+    /// [`BlurGuard::confirm`] check (an "inactive" report after the menu was active).
+    pub fn on_activation(&mut self, active: bool, keep_open: bool) -> bool {
+        if active {
+            self.was_active = true;
+            false
+        } else {
+            self.was_active && !keep_open
+        }
+    }
+
+    /// The scheduled check: close only if the menu is still open (same open) and is
+    /// not the foreground window any more.
+    pub fn confirm(&self, still_same_open: bool, menu_is_foreground: bool) -> bool {
+        self.was_active && still_same_open && !menu_is_foreground
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +265,32 @@ mod tests {
         assert_eq!(move_selection(5, 1, 0), 0);
         assert_eq!(Tab::Pinned.toggled(), Tab::All);
         assert_eq!(PowerAction::SignOut.as_str(), "sign-out");
+    }
+
+    #[test]
+    fn blur_guard_ignores_the_activation_churn_of_an_open() {
+        // Shown in the background, deactivated by the handshake, then focused: the
+        // stale "inactive" report must not close the menu that is now in front.
+        let mut g = BlurGuard::default();
+        assert!(!g.on_activation(false, false));
+        assert!(!g.on_activation(true, false));
+        assert!(g.on_activation(false, false));
+        assert!(!g.confirm(true, true));
+        // A real blur: another window is in front at the check.
+        assert!(g.confirm(true, false));
+        // A check left over from an earlier open does nothing.
+        assert!(!g.confirm(false, false));
+    }
+
+    #[test]
+    fn blur_guard_needs_activation_and_respects_keep_open() {
+        let mut g = BlurGuard::default();
+        assert!(!g.confirm(true, false));
+        g.activated();
+        assert!(!g.on_activation(false, true));
+        assert!(g.on_activation(false, false));
+        g.reset();
+        assert!(!g.on_activation(false, false));
+        assert!(!g.confirm(true, false));
     }
 }
