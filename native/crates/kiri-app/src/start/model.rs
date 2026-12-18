@@ -110,8 +110,16 @@ pub fn first_with_letter(list: &[Pin], letter: char) -> Option<usize> {
 }
 
 /// The grid: search results over every app while searching, else the tab's list
-/// (the "All apps" list narrowed by `filter`).
-pub fn results(apps: &[Pin], pins: &[Pin], tab: Tab, query: &str, filter: Filter) -> Vec<Pin> {
+/// (the "All apps" list, `listed`, narrowed by `filter`). `listed` leaves out
+/// what Windows keeps in "Windows Tools"; search still finds those in `apps`.
+pub fn results(
+    apps: &[Pin],
+    listed: &[Pin],
+    pins: &[Pin],
+    tab: Tab,
+    query: &str,
+    filter: Filter,
+) -> Vec<Pin> {
     if !query.trim().is_empty() {
         let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
         return logic::search(&names, query)
@@ -121,7 +129,11 @@ pub fn results(apps: &[Pin], pins: &[Pin], tab: Tab, query: &str, filter: Filter
     }
     match tab {
         Tab::Pinned => pins.to_vec(),
-        Tab::All => apps.iter().filter(|a| filter.matches(a)).cloned().collect(),
+        Tab::All => listed
+            .iter()
+            .filter(|a| filter.matches(a))
+            .cloned()
+            .collect(),
     }
 }
 
@@ -292,13 +304,13 @@ mod tests {
         ];
         let pins = vec![pin("Paint", "p")];
         let all = Filter::All;
-        assert_eq!(results(&apps, &pins, Tab::Pinned, "", all), pins);
-        assert_eq!(results(&apps, &pins, Tab::All, "  ", all), apps);
+        assert_eq!(results(&apps, &apps, &pins, Tab::Pinned, "", all), pins);
+        assert_eq!(results(&apps, &apps, &pins, Tab::All, "  ", all), apps);
         assert_eq!(
-            results(&apps, &pins, Tab::Pinned, "edge", all),
+            results(&apps, &apps, &pins, Tab::Pinned, "edge", all),
             vec![pin("Edge Dev", "d"), pin("Microsoft Edge", "m")]
         );
-        assert!(results(&apps, &pins, Tab::All, "zzz", all).is_empty());
+        assert!(results(&apps, &apps, &pins, Tab::All, "zzz", all).is_empty());
     }
 
     #[test]
@@ -316,7 +328,7 @@ mod tests {
             ),
         ];
         let names = |f: Filter| -> Vec<String> {
-            results(&apps, &[], Tab::All, "", f)
+            results(&apps, &apps, &[], Tab::All, "", f)
                 .into_iter()
                 .map(|p| p.name)
                 .collect()
@@ -326,7 +338,7 @@ mod tests {
         assert_eq!(names(Filter::Store), vec!["Calculator", "Photos"]);
         // Searching ignores the filter (it covers every app).
         assert_eq!(
-            results(&apps, &[], Tab::All, "paint", Filter::Store).len(),
+            results(&apps, &apps, &[], Tab::All, "paint", Filter::Store).len(),
             1
         );
     }

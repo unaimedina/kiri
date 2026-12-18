@@ -10,7 +10,7 @@ pub use icons::{
     clear_icon_cache, get_app_icon, get_cache_key, get_custom_icons, remove_custom_icon,
     set_custom_icon, Png, ICON_CACHE_FILE,
 };
-pub use scan::trigger_app_scan;
+pub use scan::{is_windows_tool, trigger_app_scan};
 
 use crate::app_names::{
     installed_app_name, is_aumid_path, is_browser_host_process,
