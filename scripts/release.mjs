@@ -1,7 +1,10 @@
 /**
- * Cuts a Kiri release: sets the version everywhere, adds the CHANGELOG.md
- * section, commits `chore(release): v<version>` and tags `kiri-v<version>`.
- * Nothing leaves the machine unless `--push` is given.
+ * Manual fallback: releases are normally cut by the Release workflow on every
+ * push to main (see scripts/next-version.mjs). This cuts one by hand: sets the
+ * version everywhere, adds the CHANGELOG.md section, commits
+ * `chore(release): v<version>` and tags `kiri-v<version>`. Nothing leaves the
+ * machine unless `--push` is given; pushing the tag makes the Release workflow
+ * publish it.
  *
  * Usage:
  *   bun run release <major|minor|patch|x.y.z> [--push]
@@ -55,7 +58,7 @@ run("tag", "-a", tag, "-m", `Kiri ${version}`);
 if (push) {
 	run("push", "origin", "main");
 	run("push", "origin", tag);
-	console.log(`${tag} pushed. The release workflow will build it.`);
+	console.log(`${tag} pushed. The Release workflow will build and publish it.`);
 } else {
 	console.log(`Created ${tag} locally. Push with: git push origin main ${tag}`);
 }
