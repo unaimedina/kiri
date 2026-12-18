@@ -31,6 +31,7 @@ use crate::ui::glyphs::{Glyph, GlyphName};
 /// The slide-push of the skip buttons (0.18 s, `[0.4, 0, 0.2, 1]`).
 const SKIP: Duration = Duration::from_millis(180);
 const SKIP_EASE: Easing = Easing::KIRI;
+const KIRI_CONTROL: f32 = crate::ui::kiri::R_CONTROL;
 /// `MARQUEE_SPEED` px/s and `MARQUEE_MIN_DURATION` s.
 const MARQUEE_SPEED: f32 = 30.;
 const MARQUEE_MIN: f32 = 5.;
@@ -381,14 +382,8 @@ impl NowPlaying {
             .rounded(rems(radius))
             .overflow_hidden()
             .bg(glass::rgba(255, 255, 255, 0.05))
-            .border(px(0.5))
-            .border_color(glass::rgba(255, 255, 255, 0.1))
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(4.),
-                glass::rgba(0, 0, 0, 0.4),
-            )
-            .blur_radius(px(16.))]);
+            .border_1()
+            .border_color(glass::rgba(255, 255, 255, 0.08));
         let opacity = self.art_fade.value().clamp(0., 1.);
         match &media.art {
             Some(art) => tile.child(
@@ -403,10 +398,7 @@ impl NowPlaying {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(glass::vgradient(
-                        glass::rgba(255, 255, 255, 0.08),
-                        glass::rgba(255, 255, 255, 0.02),
-                    ))
+                    .bg(glass::rgba(255, 255, 255, 0.06))
                     .opacity(opacity)
                     .child(
                         Glyph::new(GlyphName::MusicNote)
@@ -462,8 +454,8 @@ impl NowPlaying {
                                 .flex_none()
                                 .whitespace_nowrap()
                                 .text_size(rems(title_size))
-                                .line_height(rems(title_size * 1.2))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .line_height(rems(title_size * 1.25))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text.hsla())
                                 .child(measure_width(self.marquee.text.clone()))
                                 .child(title.to_string()),
@@ -515,7 +507,7 @@ impl NowPlaying {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Glyph::new(icon).width(icon_w * s).color(fg))
+                .child(Glyph::new(icon).size(icon_w * s).color(fg))
         };
         let slide = div()
             .relative()
@@ -533,7 +525,8 @@ impl NowPlaying {
         div()
             .id(if next { "np-next" } else { "np-prev" })
             .p(rems(padding))
-            .rounded_full()
+            .rounded(rems(KIRI_CONTROL))
+            .hover(|st| st.bg(glass::rgba(255, 255, 255, 0.08)))
             .flex()
             .items_center()
             .justify_center()
@@ -558,12 +551,13 @@ impl NowPlaying {
         } else {
             GlyphName::Play
         };
-        let size = 26. * (0.8 + 0.2 * t);
+        let size = 24. * (0.8 + 0.2 * t);
         div()
             .id("np-play")
             .size(rems(44.))
             .flex_none()
-            .rounded_full()
+            .rounded(rems(KIRI_CONTROL))
+            .hover(|st| st.bg(glass::rgba(255, 255, 255, 0.08)))
             .flex()
             .items_center()
             .justify_center()
@@ -601,7 +595,7 @@ impl NowPlaying {
                     .h_full()
                     .w(relative(volume.clamp(0., 1.)))
                     .rounded(rems(height / 2.))
-                    .bg(p.text.hsla()),
+                    .bg(p.accent.hsla()),
             )
             .child(
                 div()
@@ -626,7 +620,7 @@ impl NowPlaying {
         let volume = self.levels.read(cx).display_volume();
         let fg = p.text.hsla();
         let art = self
-            .art(&media, 96., 12., 32., s)
+            .art(&media, 96., crate::ui::kiri::R_INSET, 32., s)
             .id("np-art")
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
@@ -662,7 +656,7 @@ impl NowPlaying {
                             cx.stop_propagation();
                             std::thread::spawn(platform::system::open_sound_settings);
                         })
-                        .child(Glyph::new(GlyphName::Headphones).height(20. * s).color(fg)),
+                        .child(Glyph::new(GlyphName::Headphones).size(18. * s).color(fg)),
                 )
             });
         let controls = div()
@@ -671,9 +665,9 @@ impl NowPlaying {
             .items_center()
             .justify_center()
             .gap(rems(24.))
-            .child(self.skip_button(false, 32., 16., 8., s, fg, cx))
+            .child(self.skip_button(false, 20., 20., 6., s, fg, cx))
             .child(self.play_button(playing, s, fg, cx))
-            .child(self.skip_button(true, 32., 16., 8., s, fg, cx));
+            .child(self.skip_button(true, 20., 20., 6., s, fg, cx));
         let half = p.text.with_alpha(0.5).hsla();
         let volume_row = div()
             .w_full()
@@ -681,17 +675,9 @@ impl NowPlaying {
             .flex()
             .items_center()
             .gap(rems(8.))
-            .child(
-                Glyph::new(GlyphName::SpeakerLow)
-                    .height(12. * s)
-                    .color(half),
-            )
-            .child(self.volume_track(p, 5., volume))
-            .child(
-                Glyph::new(GlyphName::SpeakerHigh)
-                    .height(14. * s)
-                    .color(half),
-            );
+            .child(Glyph::new(GlyphName::SpeakerLow).size(14. * s).color(half))
+            .child(self.volume_track(p, 4., volume))
+            .child(Glyph::new(GlyphName::SpeakerHigh).size(14. * s).color(half));
         div()
             .size_full()
             .flex()
@@ -730,7 +716,7 @@ impl NowPlaying {
         let fg = p.text.hsla();
         let muted = p.text_muted.hsla();
         let art = self
-            .art(&media, 50., 10., 22., s)
+            .art(&media, 50., crate::ui::kiri::R_INSET, 22., s)
             .id("np-art")
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
@@ -763,7 +749,6 @@ impl NowPlaying {
                     .flex()
                     .justify_center()
                     .text_size(rems(11.))
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(muted)
                     .child(s)
             };
@@ -784,7 +769,7 @@ impl NowPlaying {
                         .h_full()
                         .w(relative(fraction))
                         .rounded(rems(2.))
-                        .bg(fg),
+                        .bg(p.accent.hsla()),
                 )
                 .when(seekable, |d| {
                     d.child(
@@ -837,15 +822,15 @@ impl NowPlaying {
         let side = |id: &'static str, icon: GlyphName| {
             div()
                 .id(id)
-                .p(rems(5.))
-                .rounded_full()
+                .p(rems(6.))
+                .rounded(rems(KIRI_CONTROL))
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .opacity(0.5)
-                .hover(|st| st.opacity(0.8))
-                .child(Glyph::new(icon).height(22. * s).color(fg))
+                .opacity(0.6)
+                .hover(|st| st.opacity(0.9).bg(glass::rgba(255, 255, 255, 0.08)))
+                .child(Glyph::new(icon).size(18. * s).color(fg))
         };
         let controls = div()
             .w_full()
@@ -869,9 +854,9 @@ impl NowPlaying {
                     .flex()
                     .items_center()
                     .gap(rems(4.))
-                    .child(self.skip_button(false, 30., 32., 5., s, fg, cx))
+                    .child(self.skip_button(false, 20., 32., 6., s, fg, cx))
                     .child(self.play_button(playing, s, fg, cx))
-                    .child(self.skip_button(true, 30., 32., 5., s, fg, cx)),
+                    .child(self.skip_button(true, 20., 32., 6., s, fg, cx)),
             )
             .child(
                 side("np-output", GlyphName::Headphones)
@@ -891,17 +876,9 @@ impl NowPlaying {
                 .items_center()
                 .gap(rems(8.))
                 .py(rems(6.))
-                .child(
-                    Glyph::new(GlyphName::SpeakerLow)
-                        .height(12. * s)
-                        .color(half),
-                )
+                .child(Glyph::new(GlyphName::SpeakerLow).size(14. * s).color(half))
                 .child(self.volume_track(p, 4., volume))
-                .child(
-                    Glyph::new(GlyphName::SpeakerHigh)
-                        .height(14. * s)
-                        .color(half),
-                )
+                .child(Glyph::new(GlyphName::SpeakerHigh).size(14. * s).color(half))
         });
         div()
             .size_full()

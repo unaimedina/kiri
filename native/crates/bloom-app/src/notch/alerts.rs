@@ -247,8 +247,9 @@ pub fn device_art_image(key: DeviceArtKey, graphite: bool) -> Arc<Image> {
         .clone()
 }
 
-pub const GREEN: u32 = 0x32d74b;
-pub const RED: u32 = 0xff453a;
+/// Good and low states (Kiri's semantic colours).
+pub const GREEN: u32 = crate::ui::kiri::POSITIVE;
+pub const RED: u32 = crate::ui::kiri::NEGATIVE;
 
 /// `DeviceBatteryRing`: a 28px ring with the level in the middle.
 pub fn battery_ring(level: u8, charging: bool, p: &Palette) -> gpui::Div {

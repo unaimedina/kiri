@@ -1,40 +1,30 @@
-//! The notch's edge surface (port of src/components/EdgeSurface.tsx + EdgeSurface.css):
-//! the pill fill, the concave flares that bridge it to the screen edge
-//! and the reflective rim, painted with GPUI paths from
-//! `bloom_logic::edge_contour::edge_surface_segments`.
-//!
-//! CSS paints every piece opaque and fades the whole layer to the theme alpha with one mask;
-//! here the pill and flares are one path while the flares are fully shown, so no seam or
-//! double-alpha overlap can appear.
-use bloom_logic::edge_contour::{edge_surface_segments, Edge, Segment};
+//! The notch's edge surface: a tab hanging from the screen's top edge, like the island in the
+//! Kiri mark. It meets the edge square (no flares into the edge) and rounds only its free
+//! corners; the material is the palette's neutral with a hairline along the free sides
+//! (`bloom-edge-shine-enabled`), never a gradient or sheen.
 use gpui::{
-    canvas, fill, linear_color_stop, linear_gradient, point, px, Background, Bounds, Corners, Hsla,
-    IntoElement, PathBuilder, Pixels, Styled,
+    canvas, fill, point, px, Bounds, Corners, Edges, Hsla, IntoElement, PathBuilder, Pixels, Styled,
 };
 
 use crate::state::theme::{ColorExt, Palette, Rgba};
-
-/// Width of each flare (and how far the surface reaches past the pill on each side).
-pub const FLARE: f32 = 13.;
+use crate::ui::kiri;
 
 /// One frame of the surface, in window logical px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceFrame {
-    /// Pill box.
+    /// Tab box.
     pub x: f32,
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    pub top_radius: f32,
-    pub bottom_radius: f32,
-    /// 0..1: the flares fading in once the droplet hits the edge.
-    pub flares: f32,
+    /// Free (bottom) corner radius.
+    pub radius: f32,
     /// 0..1 overall opacity (fades with visibility).
     pub opacity: f32,
     /// 0..1 between `bg` and `bg_expanded` (hover).
     pub expanded_mix: f32,
-    /// The reflective rim (`bloom-edge-shine-enabled`).
-    pub reflective: bool,
+    /// The hairline along the free sides (`bloom-edge-shine-enabled`).
+    pub hairline: bool,
 }
 
 fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
@@ -48,112 +38,9 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     )
 }
 
-/// `color-mix(in srgb, a, b pct)` on opaque colours.
-fn mix_opaque(a: Rgba, b: Rgba, pct: f32) -> Rgba {
-    let mut m = mix(Rgba { a: 1., ..a }, Rgba { a: 1., ..b }, pct);
-    m.a = 1.;
-    m
-}
-
 /// The surface colour this frame (`--notch-bg`).
 pub fn surface_color(p: &Palette, expanded_mix: f32) -> Rgba {
     mix(p.bg, p.bg_expanded, expanded_mix)
-}
-
-fn to_point(x: f64, y: f64, ox: f32, oy: f32) -> gpui::Point<Pixels> {
-    point(px(ox + x as f32), px(oy + y as f32))
-}
-
-fn add_segments(b: &mut PathBuilder, segs: &[Segment], ox: f32, oy: f32, skip_flares: bool) {
-    let mut iter = segs.iter().peekable();
-    if skip_flares {
-        // `M 0 0 C … 13 13` → start at the end of the start flare.
-        if let (Some(Segment::MoveTo(..)), Some(Segment::CubicTo { to, .. })) =
-            (segs.first(), segs.get(1))
-        {
-            b.move_to(to_point(to.0, to.1, ox, oy));
-            iter.next();
-            iter.next();
-        }
-    }
-    while let Some(seg) = iter.next() {
-        match *seg {
-            Segment::MoveTo(x, y) => b.move_to(to_point(x, y, ox, oy)),
-            Segment::LineTo(x, y) => b.line_to(to_point(x, y, ox, oy)),
-            Segment::CubicTo { c1, c2, to } => {
-                if skip_flares && iter.peek().is_none() {
-                    break; // the end flare
-                }
-                b.cubic_bezier_to(
-                    to_point(to.0, to.1, ox, oy),
-                    to_point(c1.0, c1.1, ox, oy),
-                    to_point(c2.0, c2.1, ox, oy),
-                )
-            }
-            Segment::ArcTo { radii, sweep, to } => b.arc_to(
-                point(px(radii.0 as f32), px(radii.1 as f32)),
-                px(0.),
-                false,
-                sweep,
-                to_point(to.0, to.1, ox, oy),
-            ),
-            Segment::Close => b.close(),
-        }
-    }
-}
-
-fn segments(f: &SurfaceFrame, flares: bool) -> Vec<Segment> {
-    let r = f.bottom_radius as f64;
-    edge_surface_segments(
-        (f.w + 2. * FLARE) as f64,
-        f.h as f64,
-        &[(0., 0.), (0., 0.), (r, r), (r, r)],
-        Edge::Top,
-        flares,
-    )
-}
-
-/// The closed outline of pill (+ flares) for filling.
-fn fill_path(f: &SurfaceFrame, flares: bool) -> Option<gpui::Path> {
-    let mut b = PathBuilder::fill();
-    add_segments(&mut b, &segments(f, flares), f.x - FLARE, f.y, false);
-    b.close();
-    b.build().ok()
-}
-
-/// A single flare (left or right), not overlapping the pill.
-fn flare_path(f: &SurfaceFrame, right: bool) -> Option<gpui::Path> {
-    let mut b = PathBuilder::fill();
-    let (ox, oy) = (f.x - FLARE, f.y);
-    if right {
-        let r = f.w + FLARE; // pill's right edge, in surface coordinates
-        let w = f.w + 2. * FLARE;
-        b.move_to(point(px(ox + r), px(oy)));
-        b.line_to(point(px(ox + r), px(oy + FLARE)));
-        b.cubic_bezier_to(
-            point(px(ox + w), px(oy)),
-            point(px(ox + r), px(oy + 3.)),
-            point(px(ox + w - 10.), px(oy)),
-        );
-    } else {
-        b.move_to(point(px(ox), px(oy)));
-        b.cubic_bezier_to(
-            point(px(ox + FLARE), px(oy + FLARE)),
-            point(px(ox + 10.), px(oy)),
-            point(px(ox + FLARE), px(oy + 3.)),
-        );
-        b.line_to(point(px(ox + FLARE), px(oy)));
-    }
-    b.close();
-    b.build().ok()
-}
-
-/// The rim stroke along the free edge and both sides (flare curves excluded: CSS fades
-/// them out over their 13px).
-fn rim_path(f: &SurfaceFrame, width: f32, flares: bool) -> Option<gpui::Path> {
-    let mut b = PathBuilder::stroke(px(width));
-    add_segments(&mut b, &segments(f, flares), f.x - FLARE, f.y, flares);
-    b.build().ok()
 }
 
 fn hsla_a(c: Rgba, alpha: f32) -> Hsla {
@@ -170,54 +57,27 @@ pub fn surface(frame: SurfaceFrame, p: Palette) -> impl IntoElement {
                 return;
             }
             let bg = surface_color(&p, f.expanded_mix);
-            let alpha = bg.a as f32 * f.opacity;
-            let solid = Rgba { a: 1., ..bg };
-            let body = hsla_a(solid, alpha);
-            let pill = Bounds::new(point(px(f.x), px(f.y)), gpui::size(px(f.w), px(f.h)));
-            let combined = f.flares >= 0.999 && f.top_radius < 0.5;
-            if combined {
-                if let Some(path) = fill_path(&f, true) {
-                    window.paint_path(path, body);
-                }
-            } else {
-                let radii = Corners {
-                    top_left: px(f.top_radius),
-                    top_right: px(f.top_radius),
-                    bottom_left: px(f.bottom_radius),
-                    bottom_right: px(f.bottom_radius),
-                };
-                window.paint_quad(fill(pill, body).corner_radii(radii));
-                if f.flares > 0.001 {
-                    let flare = hsla_a(solid, alpha * f.flares);
-                    for right in [false, true] {
-                        if let Some(path) = flare_path(&f, right) {
-                            window.paint_path(path, flare);
-                        }
-                    }
-                }
+            let body = hsla_a(Rgba { a: 1., ..bg }, bg.a as f32 * f.opacity);
+            let r = px(f.radius.min(f.h).min(f.w / 2.));
+            let tab = Bounds::new(point(px(f.x), px(f.y)), gpui::size(px(f.w), px(f.h)));
+            let radii = Corners {
+                top_left: px(0.),
+                top_right: px(0.),
+                bottom_left: r,
+                bottom_right: r,
+            };
+            let mut quad = fill(tab, body).corner_radii(radii);
+            if f.hairline {
+                quad = quad
+                    .border_widths(Edges {
+                        top: px(0.),
+                        right: px(1.),
+                        bottom: px(1.),
+                        left: px(1.),
+                    })
+                    .border_color(hsla_a(p.text, kiri::HAIRLINE * f.opacity));
             }
-
-            if f.reflective && f.w > 2. {
-                let flares = f.flares > 0.5 && f.top_radius < 0.5;
-                let line = mix_opaque(solid, p.text, 0.26);
-                let highlight = mix_opaque(line, Rgba::new(255, 255, 255, 1.), 0.30);
-                // CSS runs line → side light (5% white) → highlight; GPUI gradients take
-                // two stops, and the side light is nearly the line colour.
-                let gradient = |a: f32| -> Background {
-                    linear_gradient(
-                        180.,
-                        linear_color_stop(hsla_a(line, a), 0.),
-                        linear_color_stop(hsla_a(highlight, a), 1.),
-                    )
-                };
-                // Half of each CSS stroke lies outside the clip; draw the inner half.
-                if let Some(path) = rim_path(&f, 2., flares) {
-                    window.paint_path(path, gradient(alpha * 0.16));
-                }
-                if let Some(path) = rim_path(&f, 1., flares) {
-                    window.paint_path(path, gradient(alpha));
-                }
-            }
+            window.paint_quad(quad);
         },
     )
     .absolute()
@@ -275,25 +135,5 @@ mod tests {
         let m = mix(a, b, 0.5);
         assert_eq!((m.r, m.g, m.b), (128, 128, 128));
         assert!((m.a - 0.9).abs() < 1e-6);
-        assert_eq!(mix_opaque(a, b, 0.26).a, 1.0);
-    }
-
-    #[test]
-    fn outlines_build() {
-        let f = SurfaceFrame {
-            x: 100.,
-            y: 0.,
-            w: 140.,
-            h: 36.,
-            top_radius: 0.,
-            bottom_radius: 18.,
-            flares: 1.,
-            opacity: 1.,
-            expanded_mix: 0.,
-            reflective: true,
-        };
-        assert!(fill_path(&f, true).is_some());
-        assert!(flare_path(&f, true).is_some());
-        assert!(rim_path(&f, 1., true).is_some());
     }
 }

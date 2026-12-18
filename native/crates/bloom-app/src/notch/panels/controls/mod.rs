@@ -7,7 +7,7 @@ pub mod track;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, relative, rems, App, Context, Entity, FontWeight, Hsla, MouseButton,
+    div, prelude::*, relative, rems, App, Context, Entity, FontWeight, Hsla, MouseButton,
     SharedString, Task, Window,
 };
 
@@ -430,28 +430,20 @@ fn pill(
         p.text.hsla()
     };
     let status_color: Hsla = if active {
-        p.bg.with_alpha(0.5).hsla()
+        fg.opacity(0.8)
     } else {
         p.text_muted.hsla()
     };
     let wrapper = div()
-        .size(rems(22.))
+        .size(rems(20.))
         .flex_none()
-        .rounded_full()
         .flex()
         .items_center()
         .justify_center()
-        .bg(p.group_bg.hsla())
-        .shadow(vec![gpui::BoxShadow::new(
-            px(0.),
-            px(1.),
-            glass::rgba(255, 255, 255, 0.12),
-        )
-        .inset()])
         .child(
             div()
                 .opacity(icon_opacity)
-                .child(Glyph::new(icon).height(12. * s).color(fg)),
+                .child(Glyph::new(icon).size(16. * s).color(fg)),
         );
     let base = div()
         .id(id)
@@ -460,9 +452,9 @@ fn pill(
         .items_center()
         .gap(rems(8.))
         .pl(rems(8.))
-        .pr(rems(10.))
-        .py(rems(6.))
-        .rounded_full()
+        .pr(rems(8.))
+        .py(rems(4.))
+        .rounded(rems(crate::ui::kiri::R_INSET))
         .cursor_pointer()
         .min_w_0();
     let state = if active {
@@ -484,18 +476,17 @@ fn pill(
                 .overflow_hidden()
                 .child(
                     div()
-                        .text_size(rems(9.))
-                        .line_height(rems(10.5))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(rems(11.))
+                        .line_height(rems(14.))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(fg)
                         .whitespace_nowrap()
                         .child(title),
                 )
                 .child(
                     div()
-                        .text_size(rems(7.5))
-                        .line_height(rems(9.))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(rems(10.))
+                        .line_height(rems(12.))
                         .text_color(status_color)
                         .whitespace_nowrap()
                         .overflow_hidden()
@@ -509,9 +500,9 @@ fn pill(
                 div()
                     .id(SharedString::from(format!("{id}-more")))
                     .ml_auto()
-                    .size(rems(18.))
+                    .size(rems(20.))
                     .flex_none()
-                    .rounded(rems(6.))
+                    .rounded(rems(crate::ui::kiri::R_TAB))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -554,9 +545,9 @@ fn round_button(
     glass::control(
         div()
             .id(id)
-            .size(rems(34.))
+            .size(rems(32.))
             .flex_none()
-            .rounded_full()
+            .rounded(rems(crate::ui::kiri::R_CONTROL))
             .flex()
             .items_center()
             .justify_center()
@@ -597,8 +588,8 @@ impl CommandCenter {
             .top_0()
             .h_full()
             .w(relative(value.clamp(0., 1.)))
-            .rounded(rems(4.))
-            .bg(p.text.hsla());
+            .rounded(rems(2.))
+            .bg(p.accent.hsla());
         let entity = cx.entity().downgrade();
         let hit = track::hit_area(("cc-slider-hit", row as usize), drag, move |v, _, _, cx| {
             let _ = entity.update(cx, |this, cx| {
@@ -636,15 +627,14 @@ impl CommandCenter {
                     .flex()
                     .items_center()
                     .gap(rems(6.))
-                    .text_size(rems(9.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(rems(11.))
                     .text_color(muted)
                     .child(
                         div()
                             .id(("cc-level-toggle", row as usize))
                             .size(rems(22.))
                             .flex_none()
-                            .rounded(rems(5.))
+                            .rounded(rems(crate::ui::kiri::R_TAB))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -674,26 +664,20 @@ impl CommandCenter {
                 div()
                     .relative()
                     .flex_1()
-                    .h(rems(8.))
-                    .rounded(rems(4.))
+                    .h(rems(4.))
+                    .rounded(rems(2.))
                     .bg(if hovered {
-                        glass::text_mix(p, 0.14)
+                        glass::text_mix(p, 0.16)
                     } else {
-                        glass::text_mix(p, 0.10)
+                        glass::text_mix(p, 0.12)
                     })
-                    .shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(1.), glass::rgba(0, 0, 0, 0.3))
-                            .blur_radius(px(2.))
-                            .inset(),
-                        gpui::BoxShadow::new(px(0.), px(1.), glass::rgba(255, 255, 255, 0.06)),
-                    ])
                     .child(fill)
                     .child(
                         div()
                             .absolute()
                             .left_0()
                             .w_full()
-                            .top(rems(-6.))
+                            .top(rems(-7.))
                             .h(rems(18.))
                             .child(hit),
                     ),
@@ -704,8 +688,7 @@ impl CommandCenter {
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .text_size(rems(9.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(rems(11.))
                     .text_color(if hovered { text } else { muted })
                     .child(format!("{percent}%")),
             )
@@ -912,7 +895,7 @@ impl Render for CommandCenter {
                 &p,
                 s,
                 GlyphName::Moon,
-                18.,
+                16.,
                 false,
                 t!("ui.app.doNotDisturbOpenWindowsNotificationSettings"),
                 |_| Self::open_uri("ms-settings:notifications"),
@@ -923,7 +906,7 @@ impl Render for CommandCenter {
                     &p,
                     s,
                     GlyphName::BatterySaver,
-                    18.,
+                    16.,
                     self.saver,
                     t!("notch.commandCenter.energySaver", state = saver_state),
                     |_| {
@@ -938,7 +921,7 @@ impl Render for CommandCenter {
                 &p,
                 s,
                 GlyphName::Tray,
-                14.,
+                16.,
                 false,
                 t!("notch.backgroundApps.title"),
                 |cx| super::show(cx, PanelId::Tray),
@@ -948,7 +931,7 @@ impl Render for CommandCenter {
                 &p,
                 s,
                 GlyphName::Bell,
-                14.,
+                16.,
                 false,
                 t!("notch.commandCenter.notificationCenter"),
                 |_| {
@@ -960,7 +943,7 @@ impl Render for CommandCenter {
                 &p,
                 s,
                 GlyphName::Settings,
-                14.,
+                16.,
                 false,
                 t!("notch.commandCenter.bloomSettings"),
                 |_| platform::bus::emit(Event::OpenSettings),
@@ -970,7 +953,7 @@ impl Render for CommandCenter {
                 &p,
                 s,
                 GlyphName::Reload,
-                14.,
+                16.,
                 false,
                 t!("notch.commandCenter.restartBloom"),
                 |_| platform::bus::emit(Event::RestartRequested),
