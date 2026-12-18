@@ -146,6 +146,33 @@ impl BluetoothPanel {
 
     fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
+        if shown && super::dev_mock() {
+            let device = |id: &str, name: &str, kind, form, connected, battery| BtDevice {
+                id: id.into(),
+                name: name.into(),
+                kind,
+                form,
+                connected,
+                battery,
+                can_connect: kind == "audio",
+            };
+            self.enabled = Some(true);
+            self.devices = Some(vec![
+                device(
+                    "a",
+                    "Galaxy Buds2",
+                    "audio",
+                    Some("earbuds"),
+                    true,
+                    Some(80),
+                ),
+                device("b", "MX Master 3", "mouse", None, true, None),
+                device("c", "Pixel 8", "phone", None, false, None),
+            ]);
+            self.selected = Some("a".into());
+            cx.notify();
+            return;
+        }
         if shown {
             self.refresh_radio(cx);
             self.refresh(cx);

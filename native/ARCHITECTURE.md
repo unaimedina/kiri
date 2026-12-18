@@ -150,6 +150,7 @@ Segmented::new(id, labels, selected).on_select(|index, window, cx| ..)
 Slider (entity: slider(cx, value)) emits SliderEvent::{Changed(f32), Committed(f32)}; set_value
 TextInput (entity: TextInput::new(placeholder, cx)) emits TextInputEvent::{Changed, Submit, Cancel};
   text(), set_text(), reset(), set_placeholder(); focus via window.focus(&input.focus_handle(cx), cx)
+  set_masked(bool) (password bullets, no copy/cut), set_text_size(size, line_height) (rems in the notch)
 Menu::new(id, vec![MenuEntry::item(label, on_click).icon(..).danger(), MenuEntry::Separator])
 popover(position, child)          // deferred + anchored inside the current window
 tooltip(text)                     // for Stateful<Div>::tooltip(..)
@@ -226,3 +227,17 @@ panel's view out under the header. Until a panel is registered its slot shows it
 - `set_bubble(cx, Bubble { id, side, width, view, on_click })` / `remove_bubble(cx, id)` — 30 px
   tall bubbles beside the collapsed pill (shelf/agents on the left, music on the right); they
   join the window region automatically.
+
+#### Wi-Fi, Bluetooth, Connected devices, System (`notch::panels::quick`)
+
+Registered by `quick::init` (called from `app::run`). A panel learns it is on screen through
+`quick::watch_shown` (observes the notch's mode), standing in for the React mount: lists load,
+scans, Bluetooth discovery and the System panel's 1 s sampling run only while it shows; the
+Connected devices snapshot lives while `bloom-notch-devices-enabled` is on (events + 60 s), and
+sizes the notch to its measured list (150–300 px). Device drawings are rasterized in colour with
+resvg by `quick::art::device_art` (cached per drawing, palette and pixel size) in the end state of
+their connect animation; the earbud cases come from `bloom_logic::devices::case_markup` (port of
+`caseArt.ts`). "Looks like" picks go to `bloom-device-looks` (in memory for a dev instance).
+Development: `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system` opens and pins that panel (tabs
+switched on in memory only) and starts the read-only device watchers; `BLOOM_DEV_MOCK=1` gives
+Wi-Fi/Bluetooth sample lists.
