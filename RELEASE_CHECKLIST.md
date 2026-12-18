@@ -4,15 +4,18 @@ Kiri versions follow SemVer from `0.1.0`; the root `VERSION` file is the source
 of truth and releases are tagged `kiri-v<version>` (the old `v3.x` tags
 are not Kiri releases). Updates are served from the GitHub releases of
 `unaimedina/kiri`: the app reads the releases API, picks the newest
-`kiri-v*` release that has the zip and its `.sha256`, verifies the download
-and replaces its own `kiri.exe` (`native/crates/kiri-platform/src/updater.rs`).
+`kiri-v*` release that has its package and that package's `.sha256`, verifies
+the download and installs it (`native/crates/kiri-platform/src/updater.rs`): a
+portable copy replaces its own `kiri.exe` from the zip, an MSI install runs the
+release's MSI.
 
 Releases are automatic. Every push to `main` runs the Release workflow
 (`.github/workflows/release.yml`): it tests and builds the native app and, when
 the conventional commits since the last `kiri-v*` tag call for it (`feat` →
 minor, `fix`/`perf`/`revert` → patch, breaking → major, or minor below 1.0),
 commits `chore(release): vX.Y.Z`, tags `kiri-vX.Y.Z` and publishes the GitHub
-release with `kiri-X.Y.Z-windows-x64.zip` and its `.sha256`. Releases below
+release with `kiri-X.Y.Z-windows-x64.zip`, the MSI installer
+`kiri-X.Y.Z-x64.msi` and a `.sha256` for each. Releases below
 1.0 are marked as prereleases. Nobody runs release commands or pushes tags.
 
 What lands on `main` ships, so the checks happen before merging.
@@ -27,6 +30,10 @@ What lands on `main` ships, so the checks happen before merging.
       example 1.0.0), set it with `bun run version <x.y.z>` in the change;
       an untagged `VERSION` is released as is.
 - [ ] In `native/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`.
+- [ ] The Build workflow's MSI steps passed (build, ICE validation, and
+      `installer/test.ps1`: quiet install, upgrade, refused downgrade and
+      uninstall while `kiri.exe` runs). Changes to `installer/kiri.wxs` keep
+      the `UpgradeCode` and the component GUIDs (see the comments there).
 - [ ] Run the native app (`cargo run -p kiri-app`) and exercise what the change touches. Always cover:
   - [ ] notch modes (fixed / smart / peek) and hover expansion
   - [ ] dock modes, pinned apps, Start menu
@@ -57,8 +64,9 @@ What lands on `main` ships, so the checks happen before merging.
 - [ ] Watch the Release workflow to completion; do not walk away from a red
       run. Its summary shows the release plan. A run that finds `main` moved
       stops without publishing; the newer push's run releases instead.
-- [ ] The release has `kiri-X.Y.Z-windows-x64.zip` and `kiri-X.Y.Z-windows-x64.zip.sha256`,
-      and its notes match the new `CHANGELOG.md` section.
+- [ ] The release has `kiri-X.Y.Z-windows-x64.zip`, `kiri-X.Y.Z-x64.msi`
+      and a `.sha256` for each, and its notes match the new `CHANGELOG.md`
+      section.
 - [ ] Download the zip, check it against the `.sha256`, run `kiri.exe` and
       confirm Settings → About shows the new version.
 - [ ] **N‑1 update smoke test**: run the previous release's `kiri.exe`, click
@@ -67,6 +75,21 @@ What lands on `main` ships, so the checks happen before merging.
       the taskbar comes back during the restart and no `kiri.exe.old` is left
       next to the exe afterwards). Auto-install waits ~24 h by design
       (`MIN_AUTO_INSTALL_AGE_SECS`), but the badge must appear immediately.
+- [ ] **MSI install**: on a test account or VM, run `kiri-X.Y.Z-x64.msi`.
+      Windows SmartScreen warns because the MSI is not code-signed (More info →
+      Run anyway). No admin prompt; Kiri lands in
+      `%LOCALAPPDATA%\Programs\Kiri`, the Start menu has Kiri with its icon,
+      "Launch Kiri" on the last page starts it, and Settings → Apps lists Kiri
+      by Unai Medina with the new version.
+- [ ] **MSI update**: with the previous release's MSI installed and running,
+      Settings → About → Check for updates → install. Kiri quits (taskbar
+      back), a small Windows Installer progress window runs, Kiri starts again
+      on the new version and Settings → Apps shows one Kiri with the new
+      version.
+- [ ] **MSI uninstall** while Kiri runs (Settings → Apps → Kiri → Uninstall):
+      Kiri quits, the taskbar comes back, the install folder and the Start
+      menu entry are gone, "Start with Windows" no longer starts anything, and
+      `%APPDATA%\com.unaimedina.kiri` (settings) is still there.
 - [ ] A failed publish can be re-run from the Actions tab; it reuses the tag
       if the push already happened.
 

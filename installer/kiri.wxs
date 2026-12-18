@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Kiri's MSI installer (WiX Toolset v5 schema). Build it with installer/build.ps1,
+  which passes the preprocessor variables below (see AGENTS.md).
+
+  - Per user: installs into %LOCALAPPDATA%\Programs\Kiri without an admin prompt,
+    so the app can also write next to its exe.
+  - The UpgradeCode identifies Kiri across every version. NEVER change it: a new
+    one makes Windows treat the next MSI as a different product, installed side
+    by side instead of upgrading.
+  - Each build is a major upgrade of any installed Kiri (same version included);
+    installing an older version is refused.
+  - Before files are replaced or removed, the installed kiri.exe (quit flag) asks
+    a running Kiri to quit through its normal path, so the Windows taskbar comes
+    back. On uninstall it also removes the "Start with Windows" value (the
+    before-uninstall flag). Settings in %APPDATA%\com.unaimedina.kiri are kept.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Kiri"
+           Manufacturer="Unai Medina"
+           Version="$(var.Version)"
+           UpgradeCode="D7F58BAC-3354-49A1-BFA3-C60A43C361D4"
+           Scope="perUser"
+           Language="1033"
+           Compressed="yes">
+    <SummaryInformation Description="Kiri $(var.Version) installer" />
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Kiri is already installed. To install this version, uninstall Kiri from Settings &gt; Apps first." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Add/Remove Programs -->
+    <Icon Id="kiri.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="kiri.ico" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/unaimedina/kiri" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/unaimedina/kiri" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/unaimedina/kiri/releases" />
+    <Property Id="ARPCONTACT" Value="https://github.com/unaimedina/kiri/issues" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+
+    <!-- Keep the folder of an earlier install (e.g. one given as INSTALLFOLDER=...). -->
+    <Property Id="INSTALLFOLDER">
+      <RegistrySearch Id="PreviousInstallFolder" Root="HKCU" Key="Software\Kiri" Name="InstallDir" Type="raw" />
+    </Property>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="LocalProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Kiri" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <!--
+      Per-user components keep an HKCU value as their key path (ICE38), so their GUIDs
+      are explicit. Keep a GUID while the component holds the same resources; a new
+      file or a moved one goes in a new component with a new GUID. The app reads
+      InstallDir to tell an MSI install from a portable copy (kiri-platform install.rs).
+    -->
+    <Component Id="KiriProgram" Directory="INSTALLFOLDER" Guid="8D660A07-1936-4A43-93B8-638B26F68E30">
+      <File Id="KiriExe" Source="$(var.BinDir)\kiri.exe" />
+      <File Id="KiriLicense" Source="$(var.LicenseFile)" Name="LICENSE" />
+      <RegistryValue Root="HKCU" Key="Software\Kiri" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      <!-- Left by a portable-style update or an interrupted one. -->
+      <RemoveFile Id="RemoveOldExe" Name="kiri.exe.old" On="both" />
+      <RemoveFile Id="RemoveNewExe" Name="kiri.exe.new" On="both" />
+      <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      <RemoveFolder Id="RemoveLocalProgramsFolder" Directory="LocalProgramsFolder" On="uninstall" />
+    </Component>
+
+    <Component Id="KiriStartMenuShortcut" Directory="ProgramMenuFolder" Guid="CA4DCD69-FF36-4731-A926-023B728FEF4A">
+      <!-- No AppUserModelID: Kiri sets none, so Windows derives it from the exe path. -->
+      <Shortcut Id="KiriShortcut"
+                Name="Kiri"
+                Description="Kiri desktop shell"
+                Target="[#KiriExe]"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="kiri.ico" />
+      <RegistryValue Root="HKCU" Key="Software\Kiri" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Kiri" Title="Kiri" AllowAdvertise="no">
+      <ComponentRef Id="KiriProgram" />
+      <ComponentRef Id="KiriStartMenuShortcut" />
+    </Feature>
+
+    <!--
+      Kiri hides the Windows taskbar while it runs. Before InstallValidate (and so
+      before any file is replaced or removed), the installed kiri.exe asks a running
+      Kiri to quit through its normal shutdown, waits for it, and restores the
+      taskbar if Kiri had to be ended. Fresh installs have nothing to quit.
+      The uninstall variant also removes the "Start with Windows" (HKCU Run) value,
+      but not when the uninstall is part of an upgrade.
+    -->
+    <CustomAction Id="QuitKiri"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]kiri.exe&quot; --quit"
+                  Execute="immediate"
+                  Return="ignore" />
+    <CustomAction Id="QuitKiriBeforeUninstall"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]kiri.exe&quot; --before-uninstall"
+                  Execute="immediate"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="QuitKiri" Before="InstallValidate"
+              Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
+      <Custom Action="QuitKiriBeforeUninstall" Before="InstallValidate"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <!--
+      UI: welcome + license (GPL-3.0, generated from LICENSE by build.ps1), progress,
+      and a finish page with "Launch Kiri" checked. Quiet and passive installs
+      (msiexec /qn, /passive, the updater's /qb!) never launch Kiri.
+    -->
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Kiri" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#KiriExe]" />
+    <CustomAction Id="LaunchKiri"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixShellExec"
+                  Impersonate="yes" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchKiri"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND NOT REMOVE" />
+    </UI>
+  </Package>
+</Wix>

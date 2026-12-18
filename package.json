@@ -14,6 +14,7 @@
     "changelog": "bun scripts/changelog.mjs",
     "next-version": "bun scripts/next-version.mjs",
     "release": "bun scripts/release.mjs",
+    "installer": "powershell -NoProfile -ExecutionPolicy Bypass -File installer/build.ps1",
     "format": "oxfmt && cd src-tauri && cargo fmt",
     "i18n:check": "bun scripts/i18n-check.ts",
     "i18n:test": "bun test scripts/i18n.test.ts",

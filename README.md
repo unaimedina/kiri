@@ -104,7 +104,16 @@ Like the dock, the notch can be fixed, smart or peek.
 
 ## Install
 
-Download the latest `kiri.exe` from the [Releases page](https://github.com/unaimedina/kiri/releases): each release has a `kiri-<version>-windows-x64.zip` and a `.sha256` checksum for it. Releases are published automatically from `main`. Kiri is a single portable exe: put it anywhere you can write to and run it. It updates itself from the same releases (Settings → About → Check for updates, or on startup when "Automatic updates" is on). You can also build Kiri from source.
+Download `kiri-<version>-x64.msi` from the [Releases page](https://github.com/unaimedina/kiri/releases) and run it. It installs Kiri for your user only, into `%LOCALAPPDATA%\Programs\Kiri`, without asking for administrator rights, adds Kiri to the Start menu and to Settings → Apps, and can start Kiri when it finishes. Releases are published automatically from `main`, each with a `.sha256` checksum per download.
+
+Kiri updates itself from the same releases (Settings → About → Check for updates, or on startup when "Automatic updates" is on). An installed Kiri updates by running the new MSI: Kiri quits, restores the taskbar, Windows Installer replaces it and Kiri starts again.
+
+To uninstall, use Settings → Apps → Installed apps → Kiri. A running Kiri is closed first and the taskbar comes back. "Start with Windows" is turned off, but your settings in `%APPDATA%\com.unaimedina.kiri` are kept, so a later install picks them up; delete that folder (and `%LOCALAPPDATA%\com.unaimedina.kiri`, the diagnostics log) to remove everything.
+
+> [!NOTE]
+> The installer and the exe are not code-signed yet, so Windows SmartScreen may say it "protected your PC" when you open the MSI. Choose **More info** → **Run anyway**, after checking the download against its `.sha256` if you like (`Get-FileHash kiri-<version>-x64.msi`).
+
+Prefer no installer? Each release also has `kiri-<version>-windows-x64.zip` with a portable `kiri.exe`: put it anywhere you can write to and run it. A portable copy updates by replacing its own exe. You can also build Kiri from source.
 
 ## Build from source
 

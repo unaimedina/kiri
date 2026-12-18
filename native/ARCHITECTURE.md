@@ -208,14 +208,39 @@ ported.
 
 * **Check** (`updater::check(force)`): `GET https://api.github.com/repos/unaimedina/kiri/releases?per_page=10`
   (unauthenticated, `User-Agent: Kiri/<version>`, 60 s connect/read budget). `updater/github.rs`
-  picks the highest-SemVer non-draft `kiri-v<x.y.z>` release that has both
-  `kiri-<x.y.z>-windows-x64.zip` and its `.sha256`, newer than `CURRENT_VERSION`. Prereleases are
+  picks the highest-SemVer non-draft `kiri-v<x.y.z>` release that has both the package this
+  install updates with (see *Install kind*) and its `.sha256`, newer than `CURRENT_VERSION`. Prereleases are
   offered while the running version is below 1.0.0 or is itself a pre-release; a stable 1.x only
   follows releases not marked as prerelease. Results are cached for a day in `update-state.json`
   and emitted as `Event::UpdateAvailable` (notch badge, About tab). Offline, HTTP errors and the
   403/429 rate limit are logged (`diagnostics`) and returned as `Err`. Debug builds skip the
   automatic check; a forced check (About → Check for updates) always runs.
-* **Install** (`updater::install()`): downloads the zip to `%TEMP%/kiri-update-<version>/` with
+* **Install kind** (`install.rs`): the MSI (`installer/kiri.wxs`) installs per user into
+  `%LOCALAPPDATA%\Programs\Kiri` and records the folder as `HKCU\Software\Kiri\InstallDir`.
+  `install::kind_of(exe, install_dir)` (pure) says `Msi` only for an exe directly in that folder,
+  `Portable` otherwise; `github::Package::for_install` maps it to the asset updates use
+  (`kiri-<x.y.z>-x64.msi` or `kiri-<x.y.z>-windows-x64.zip`, each with a `.sha256`), and
+  `select_release(releases, current, package)` skips releases without that package.
+* **Install, MSI** (`updater::install()` for an MSI install): downloads and verifies the MSI into
+  `%TEMP%/kiri-update-<version>/`, copies the running exe there as `kiri-update-helper.exe`,
+  records the attempt, starts `kiri-update-helper.exe --apply-msi <msi> <log> <exe>` and emits
+  `Installing` and `Event::QuitRequested` (normal shutdown: taskbar restored, watchdog stopped).
+  The helper runs `msiexec /i <msi> /qb! /norestart /l*v <log>` (retrying while another install
+  runs, error 1618), whose major upgrade replaces the installed version, then starts `<exe>`
+  (the new version, or the old one if the install failed; a failed install's log is copied to
+  `%LOCALAPPDATA%\com.unaimedina.kiri\update-install.log`). The next start deletes the
+  `kiri-update-*` folders (`remove_previous_version`).
+* **Installer helpers** (`install::run_from_args`, before anything else starts): the MSI runs the
+  installed `kiri.exe --quit` before `InstallValidate` on upgrades and repairs, and
+  `kiri.exe --before-uninstall` on a real uninstall (not the one inside an upgrade). `--quit`
+  signals the `KiriQuit` event (`instance.rs`; Kiri emits `QuitRequested`), waits up to 20 s for
+  the `KiriSingleInstance` mutex, then up to 10 s for every other process of that exe (the taskbar
+  watchdog exits by itself after a clean quit). If Kiri hangs, only the process named in the crash
+  marker is ended first, so its watchdog restores the taskbar; anything still running is ended
+  after that, and `taskbar::restore_if_orphaned` restores the taskbar if a marker of a dead Kiri
+  remains. `--before-uninstall` also removes the "Start with Windows" values
+  (`autostart::remove`). Settings and diagnostics are never removed.
+* **Install, portable** (`updater::install()` for a portable copy): downloads the zip to `%TEMP%/kiri-update-<version>/` with
   `AutoUpdateStatus::Downloading(%)`, rejects it unless its SHA-256 matches the `.sha256` asset,
   extracts `kiri.exe` to `kiri.exe.new` next to the running exe, records the attempt, renames the
   running exe to `kiri.exe.old` (Windows allows renaming a running image, not overwriting it) and
