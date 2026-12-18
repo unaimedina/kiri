@@ -2,7 +2,9 @@ use crate::monitor::ActiveMonitor;
 use std::path::Path;
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{
-    atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU32, AtomicU8, Ordering},
+    atomic::{
+        AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU16, AtomicU32, AtomicU8, Ordering,
+    },
     Mutex, OnceLock,
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -28,6 +30,18 @@ static WIN_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 /// Digit (1-9) of the currently held Win+Number combo, 0 when none. Key
 /// auto-repeat re-fires the keydown; only the first press may toggle an app.
 static WIN_NUMBER_HELD: AtomicU8 = AtomicU8::new(0);
+/// Whether another key went down while Win was held, so its release is part
+/// of a shortcut (Win+E, Win+Shift+S) rather than a lone Win press.
+static WIN_COMBO_USED: AtomicBool = AtomicBool::new(false);
+/// Virtual key of a Win press held back from the shell, 0 when none. While
+/// Bloom's Start menu replaces the native one, Win reaches Explorer only once
+/// it is used in a shortcut, so a lone press can never open the native Start.
+static WIN_HELD_BACK: AtomicU16 = AtomicU16::new(0);
+/// Whether the held-back Win press has since been forwarded for a shortcut.
+static WIN_FORWARDED: AtomicBool = AtomicBool::new(false);
+/// Hook time of the last physical Win event, to tell auto-repeat from a new
+/// press after a keyup Bloom never saw (Win+L moves to the secure desktop).
+static WIN_LAST_EVENT: AtomicU32 = AtomicU32::new(0);
 /// Virtual key Microsoft documents as "unassigned", used as the mask key.
 /// See `send_start_menu_mask`.
 const MASK_VK: u16 = 0xE8;
@@ -35,18 +49,20 @@ const MASK_VK: u16 = 0xE8;
 /// Raw handle of the installed keyboard hook, 0 while none is installed.
 static KEYBOARD_HOOK: AtomicIsize = AtomicIsize::new(0);
 
-/// Win+1-9 is the only feature that needs a global keyboard hook: Explorer
-/// already registers those hotkeys, so `RegisterHotKey` can't claim them.
-/// Volume and brightness keys are left to Windows, and Bloom's overlays follow
-/// the resulting changes instead. The hook only exists while Win+1-9 is in use
-/// (the dock replaces the taskbar and the setting is on); the rest of the time
-/// Bloom doesn't see the keyboard at all.
+/// Win+1-9 and a lone Win press opening Bloom's Start menu are the only
+/// features that need a global keyboard hook: Explorer already registers those
+/// keys, so `RegisterHotKey` can't claim them. Volume and brightness keys are
+/// left to Windows, and Bloom's overlays follow the resulting changes instead.
+/// The hook only exists while one of them is in use (the dock replaces the
+/// taskbar and the setting is on); the rest of the time Bloom doesn't see the
+/// keyboard at all.
 pub fn setup_keyboard_hook(app_handle: AppHandle) {
     let _ = KEYBOARD_HOOK_APP_HANDLE.set(app_handle.clone());
     std::thread::spawn(move || {
         // Exiting removes the hook with the process; never touch it mid-shutdown.
         while !SHUTTING_DOWN.load(Ordering::Relaxed) {
-            let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) && dock_win_number_enabled();
+            let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                && (dock_win_number_enabled() || bloom_start_enabled());
             if wanted != (KEYBOARD_HOOK.load(Ordering::Relaxed) != 0) {
                 // A low-level hook runs on the thread that installed it, which
                 // needs a message loop, so install and remove it on the main thread.
@@ -72,7 +88,7 @@ fn set_keyboard_hook(enabled: bool) {
             let _ = UnhookWindowsHookEx(HHOOK(current as *mut _));
             KEYBOARD_HOOK.store(0, Ordering::Relaxed);
             WIN_KEY_DOWN.store(false, Ordering::Relaxed);
-            WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
+            clear_held_win();
         }
     }
 }
@@ -93,6 +109,13 @@ fn dock_win_number_enabled() -> bool {
     crate::utils::get_setting_str(app, "bloom-dock-win-number-enabled")
         .map(|v| v != "false")
         .unwrap_or(true)
+}
+
+/// A lone Win press opens Bloom's Start menu instead of the native one.
+fn bloom_start_enabled() -> bool {
+    KEYBOARD_HOOK_APP_HANDLE
+        .get()
+        .is_some_and(crate::start_menu::enabled)
 }
 
 /// Whether one of Bloom's HUD overlays is enabled (`bloom-volume-overlay-enabled`,
@@ -167,14 +190,136 @@ fn emit_dock_win_number(index: u8) {
     });
 }
 
+/// Injects key events in order: one call, so nothing can come between them.
+fn inject_keys(keys: &[(u16, u16, bool, bool)]) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    };
+    let inputs: Vec<INPUT> = keys
+        .iter()
+        .map(|&(vk, scan, extended, up)| {
+            let mut flags = KEYBD_EVENT_FLAGS(0);
+            if extended {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+            if up {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(vk),
+                        wScan: scan,
+                        dwFlags: flags,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            }
+        })
+        .collect();
+    unsafe {
+        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// TEMPORARY: traces the Win key path to diagnostics.log, off the hook thread.
+static WIN_TRACE: OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<String>>> = OnceLock::new();
+pub fn win_trace(line: String) {
+    let sender = WIN_TRACE.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for line in rx {
+                crate::diagnostics::record("wintrace", &line);
+            }
+        });
+        std::sync::Mutex::new(tx)
+    });
+    if let Ok(tx) = sender.lock() {
+        let _ = tx.send(line);
+    }
+}
+
+fn clear_held_win() {
+    WIN_HELD_BACK.store(0, Ordering::Relaxed);
+    WIN_FORWARDED.store(false, Ordering::Relaxed);
+    WIN_KEY_DOWN.store(false, Ordering::Relaxed);
+    WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
+    WIN_COMBO_USED.store(false, Ordering::Relaxed);
+}
+
+/// Windows silently drops input Bloom injects into an elevated foreground app
+/// unless Bloom is elevated too. Swallowing Win's keyup then would leave Win
+/// stuck down, so those cases keep the native Start.
+fn foreground_blocks_injection() -> bool {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        if process_elevated(GetCurrentProcess()) == Some(true) {
+            return false;
+        }
+        let foreground = GetForegroundWindow();
+        if foreground.0.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(foreground, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return false;
+        }
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return true;
+        };
+        let elevated = process_elevated(process);
+        let _ = windows::Win32::Foundation::CloseHandle(process);
+        elevated != Some(false)
+    }
+}
+
+unsafe fn process_elevated(process: windows::Win32::Foundation::HANDLE) -> Option<bool> {
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::OpenProcessToken;
+    let mut token = windows::Win32::Foundation::HANDLE::default();
+    OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut size = 0u32;
+    let result = GetTokenInformation(
+        token,
+        TokenElevation,
+        Some(&mut elevation as *mut _ as *mut _),
+        std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+        &mut size,
+    );
+    let _ = windows::Win32::Foundation::CloseHandle(token);
+    result.ok()?;
+    Some(elevation.TokenIsElevated != 0)
+}
+
+/// Opens or closes Bloom's Start menu for a lone Win press.
+fn emit_start_menu_toggle() {
+    let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get().cloned() else {
+        return;
+    };
+    // Never block the input pipeline on window work.
+    std::thread::spawn(move || crate::start_menu::toggle(&app));
+}
+
 unsafe extern "system" fn keyboard_hook_proc(
     code: i32,
     wparam: windows::Win32::Foundation::WPARAM,
     lparam: windows::Win32::Foundation::LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LWIN, VK_RWIN};
     use windows::Win32::UI::WindowsAndMessaging::{
-        KBDLLHOOKSTRUCT, LLKHF_INJECTED, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        CallNextHookEx, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, WM_KEYDOWN, WM_KEYUP,
+        WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
     if code >= 0 {
         let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -182,20 +327,82 @@ unsafe extern "system" fn keyboard_hook_proc(
         let is_down = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
         let is_up = wparam.0 == WM_KEYUP as usize || wparam.0 == WM_SYSKEYUP as usize;
 
-        // Only physical presses drive the Win+Number replacement; injected
-        // events (our own Start taps and mask key) must not re-enter it.
+        // Only physical presses drive these features; injected events (our
+        // own replays, Start taps and mask key) must not re-enter them.
         if (kb.flags.0 & LLKHF_INJECTED.0) == 0 {
+            let extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
             if vk_code == VK_LWIN || vk_code == VK_RWIN {
+                let lag =
+                    windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(kb.time);
+                let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+                let mut fg_pid = 0u32;
+                windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                    fg,
+                    Some(&mut fg_pid),
+                );
+                win_trace(format!(
+                    "{} lag={}ms held={} fwd={} keydown={} combo={} fg_pid={} self={} taskbar_hidden={} bloom_start={}",
+                    if is_down { "DOWN" } else { "UP" },
+                    lag,
+                    WIN_HELD_BACK.load(Ordering::Relaxed),
+                    WIN_FORWARDED.load(Ordering::Relaxed),
+                    WIN_KEY_DOWN.load(Ordering::Relaxed),
+                    WIN_COMBO_USED.load(Ordering::Relaxed),
+                    fg_pid,
+                    fg_pid == std::process::id(),
+                    NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed),
+                    bloom_start_enabled(),
+                ));
+                let since_last = kb
+                    .time
+                    .wrapping_sub(WIN_LAST_EVENT.swap(kb.time, Ordering::Relaxed));
                 if is_down {
-                    WIN_KEY_DOWN.store(true, Ordering::Relaxed);
+                    let held = WIN_HELD_BACK.load(Ordering::Relaxed);
+                    // Auto-repeat of a press already held back or forwarded.
+                    if held != 0 && since_last < 1500 {
+                        if WIN_FORWARDED.load(Ordering::Relaxed) {
+                            return CallNextHookEx(None, code, wparam, lparam);
+                        }
+                        return LRESULT(1);
+                    }
+                    if held != 0 {
+                        clear_held_win();
+                    }
+                    let new_press = !WIN_KEY_DOWN.swap(true, Ordering::Relaxed) || held != 0;
+                    if new_press {
+                        WIN_COMBO_USED.store(false, Ordering::Relaxed);
+                    }
                     // A fresh Win press always starts a fresh combo, even if the
                     // previous digit's keyup was missed.
                     WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
+                    if new_press
+                        && NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                        && bloom_start_enabled()
+                        && !foreground_blocks_injection()
+                    {
+                        WIN_HELD_BACK.store(vk_code.0, Ordering::Relaxed);
+                        WIN_FORWARDED.store(false, Ordering::Relaxed);
+                        return LRESULT(1);
+                    }
                 } else if is_up {
-                    WIN_KEY_DOWN.store(false, Ordering::Relaxed);
-                    WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
+                    let held = WIN_HELD_BACK.load(Ordering::Relaxed);
+                    let forwarded = WIN_FORWARDED.load(Ordering::Relaxed);
+                    let combo = WIN_COMBO_USED.load(Ordering::Relaxed);
+                    clear_held_win();
+                    if held != 0 && !forwarded {
+                        // Explorer never saw this press, so it opens nothing.
+                        if !combo {
+                            emit_start_menu_toggle();
+                        }
+                        return LRESULT(1);
+                    }
                 }
             } else if WIN_KEY_DOWN.load(Ordering::Relaxed) {
+                let held_back = WIN_HELD_BACK.load(Ordering::Relaxed) != 0
+                    && !WIN_FORWARDED.load(Ordering::Relaxed);
+                if is_down {
+                    WIN_COMBO_USED.store(true, Ordering::Relaxed);
+                }
                 if let Some(index) = win_number_index(vk_code.0) {
                     let slot = index + 1;
                     if is_up {
@@ -205,20 +412,43 @@ unsafe extern "system" fn keyboard_hook_proc(
                             Ordering::Relaxed,
                             Ordering::Relaxed,
                         );
+                        if held_back {
+                            return LRESULT(1);
+                        }
                     } else if is_down {
-                        if !win_key_physically_down() {
+                        if !held_back && !win_key_physically_down() {
                             WIN_KEY_DOWN.store(false, Ordering::Relaxed);
                             WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
                         } else if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
                             && dock_win_number_enabled()
                         {
                             if WIN_NUMBER_HELD.swap(slot, Ordering::Relaxed) != slot {
-                                send_start_menu_mask();
+                                // A held-back Win never reached Explorer: no mask needed.
+                                if !held_back {
+                                    send_start_menu_mask();
+                                }
                                 emit_dock_win_number(index);
                             }
-                            return windows::Win32::Foundation::LRESULT(1);
+                            return LRESULT(1);
                         }
                     }
+                }
+                if held_back && is_down {
+                    if vk_code.0 == u16::from(b'L') {
+                        // Win+L must lock even though Win itself was held back.
+                        clear_held_win();
+                        let _ = windows::Win32::System::Shutdown::LockWorkStation();
+                        return LRESULT(1);
+                    }
+                    // A shortcut after all: hand Explorer the Win press, then
+                    // this key, in that order.
+                    let win = WIN_HELD_BACK.load(Ordering::Relaxed);
+                    WIN_FORWARDED.store(true, Ordering::Relaxed);
+                    inject_keys(&[
+                        (win, 0, true, false),
+                        (vk_code.0, kb.scanCode as u16, extended, false),
+                    ]);
+                    return LRESULT(1);
                 }
             }
         }

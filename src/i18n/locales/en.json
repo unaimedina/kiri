@@ -109,6 +109,8 @@
 			"iconOnlyDesc": "Remove icon background and padding",
 			"winNumber": "Win+Number Shortcuts",
 			"winNumberDesc": "Open pinned apps with Win+1 through Win+9",
+			"bloomStart": "Bloom Start Menu",
+			"bloomStartDesc": "Open a minimal Liquid Glass menu from Start and the Win key",
 			"adaptive": "Adaptive Mode",
 			"adaptiveDesc": "Stretch to full width when a window is maximized",
 			"startIcon": "Start Menu Icon",
@@ -240,6 +242,25 @@
 			"setIconFailed": "Failed to set icon",
 			"actionFailed": "Could not complete this action."
 		}
+	},
+	"startMenu": {
+		"searchPlaceholder": "Search apps",
+		"pinned": "Pinned",
+		"allApps": "All apps",
+		"pinnedEmpty": "Nothing pinned yet. Right-click an app in All apps to pin it here.",
+		"loading": "Loading apps…",
+		"noApps": "No apps found",
+		"noResults": "No apps match “{{query}}”",
+		"pin": "Pin to Start",
+		"unpin": "Unpin from Start",
+		"moveLeft": "Move left",
+		"moveRight": "Move right",
+		"power": "Power",
+		"lock": "Lock",
+		"sleep": "Sleep",
+		"signOut": "Sign out",
+		"restart": "Restart",
+		"shutdown": "Shut down"
 	},
 	"notch": {
 		"status": {

@@ -239,7 +239,9 @@ const Dock = memo(function Dock() {
 	const [isOverlapped, setIsOverlapped] = useState(false);
 	const [systemVisible, setIsVisible] = useState(true);
 	const [shellInteraction, setShellInteraction] = useState(false);
-	const isVisible = systemVisible || shellInteraction;
+	// Bloom's own Start menu sits on the dock, so the dock stays up while it is open.
+	const [startMenuOpen, setStartMenuOpen] = useState(false);
+	const isVisible = systemVisible || shellInteraction || startMenuOpen;
 	const [showAddPopup, setShowAddPopup] = useState(false);
 	const [showTrayPopup, setShowTrayPopup] = useState(false);
 	const [trayTooltip, setTrayTooltip] = useState<{ name: string; left: number; top: number } | null>(null);
@@ -322,6 +324,7 @@ const Dock = memo(function Dock() {
 	const isHidden =
 		!onboardingReveal &&
 		!startupAnimating &&
+		!startMenuOpen &&
 		((dockMode === "smart" && isOverlapped && interactionState === "none") ||
 			(dockMode === "peek" && interactionState === "none"));
 
@@ -1432,9 +1435,13 @@ const Dock = memo(function Dock() {
 		const unlisten = listen<boolean>("dock-shell-interaction", ({ payload }) => {
 			if (!disposed) setShellInteraction(payload);
 		});
+		const unlistenStart = listen<boolean>("start-menu-visible", ({ payload }) => {
+			if (!disposed) setStartMenuOpen(payload);
+		});
 		return () => {
 			disposed = true;
 			void unlisten.then((stop) => stop());
+			void unlistenStart.then((stop) => stop());
 			void invoke("set_dock_popup_active", { active: false });
 		};
 	}, []);

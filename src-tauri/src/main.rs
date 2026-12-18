@@ -16,6 +16,7 @@ mod services;
 mod settings_window;
 mod shelf;
 mod shelf_preview;
+mod start_menu;
 mod state;
 mod system;
 mod tray;
@@ -167,6 +168,8 @@ fn main() {
             shelf_drag_icon,
             shelf_prune,
             shelf_open,
+            start_menu::hide_start_menu,
+            start_menu::start_menu_power,
             get_active_windows,
             get_tray_apps,
             show_tray_context_menu,

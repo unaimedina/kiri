@@ -147,6 +147,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.iconOnlyDesc` | Remove icon background and padding |
 | `settings.dock.winNumber` | Win+Number Shortcuts |
 | `settings.dock.winNumberDesc` | Open pinned apps with Win+1 through Win+9 |
+| `settings.dock.bloomStart` | Bloom Start Menu |
+| `settings.dock.bloomStartDesc` | Open a minimal Liquid Glass menu from Start and the Win key |
 | `settings.dock.adaptive` | Adaptive Mode |
 | `settings.dock.adaptiveDesc` | Stretch to full width when a window is maximized |
 | `settings.dock.startIcon` | Start Menu Icon |
@@ -311,6 +313,28 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | --- | --- |
 | `dock.toast.setIconFailed` | Failed to set icon |
 | `dock.toast.actionFailed` | Could not complete this action. |
+
+## Start Menu
+
+| Reference key | English text |
+| --- | --- |
+| `startMenu.searchPlaceholder` | Search apps |
+| `startMenu.pinned` | Pinned |
+| `startMenu.allApps` | All apps |
+| `startMenu.pinnedEmpty` | Nothing pinned yet. Right-click an app in All apps to pin it here. |
+| `startMenu.loading` | Loading apps… |
+| `startMenu.noApps` | No apps found |
+| `startMenu.noResults` | No apps match “{{query}}” |
+| `startMenu.pin` | Pin to Start |
+| `startMenu.unpin` | Unpin from Start |
+| `startMenu.moveLeft` | Move left |
+| `startMenu.moveRight` | Move right |
+| `startMenu.power` | Power |
+| `startMenu.lock` | Lock |
+| `startMenu.sleep` | Sleep |
+| `startMenu.signOut` | Sign out |
+| `startMenu.restart` | Restart |
+| `startMenu.shutdown` | Shut down |
 
 ## Notch → Status
 
