@@ -49,3 +49,7 @@ pub mod shelf;
 pub mod shelf_preview;
 pub mod system;
 pub mod updater;
+// G3: apps & windows
+pub mod apps;
+pub mod tray;
+pub mod windows_list;

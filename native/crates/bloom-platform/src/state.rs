@@ -79,3 +79,8 @@ pub static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
 /// Window → last focus time (Unix ms), for most-recently-used ordering.
 pub static FOCUS_TIMESTAMPS: OnceLock<Mutex<HashMap<isize, i64>>> = OnceLock::new();
 pub static PINNED_FILE_LOCK: Mutex<()> = Mutex::new(());
+
+/// A top-level window appeared, disappeared or took focus: whatever depends
+/// on the set of windows on screen (the capture-UI check) should look again.
+/// Set by the window hooks, cleared by the reader.
+pub static CAPTURE_RECHECK: AtomicBool = AtomicBool::new(true);
