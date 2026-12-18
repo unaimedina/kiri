@@ -27,3 +27,8 @@ pub mod types;
 pub mod util;
 #[path = "window_registry.rs"]
 pub mod windows;
+
+// G3: apps & windows
+pub mod apps;
+pub mod tray;
+pub mod windows_list;
