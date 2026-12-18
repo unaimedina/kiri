@@ -1,7 +1,8 @@
 //! Startup and shutdown orchestration (was `main.rs` of the Tauri app).
 //!
 //! Order for the app's `main`:
-//! 1. [`run_special_process`] — if true, exit at once (taskbar watchdog).
+//! 1. [`run_special_process`] — if true, exit at once (taskbar watchdog or its
+//!    launcher, see [`crate::watchdog`]).
 //! 2. [`init`] — if false, another Kiri is running (it was told to open
 //!    Settings): exit.
 //! 3. Install the bus sink, create the windows and register their HWNDs
@@ -17,10 +18,11 @@ use std::sync::OnceLock;
 
 static SERVICES_STARTED: OnceLock<()> = OnceLock::new();
 
-/// Handles a helper-process invocation (`--taskbar-watchdog`). Returns true
-/// when this process was one and has finished its work.
+/// Handles a helper-process invocation (`--taskbar-watchdog`,
+/// `--taskbar-watchdog-launch`). Returns true when this process was one and
+/// has finished its work.
 pub fn run_special_process() -> bool {
-    crate::taskbar::run_watchdog_from_args()
+    crate::watchdog::run_from_args()
 }
 
 /// Single instance, diagnostics, settings, crash recovery and the work that
@@ -45,6 +47,11 @@ pub fn init() -> bool {
     if crate::taskbar::taskbar_marker_exists() {
         crate::taskbar::restore_taskbar_after_crash();
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
+    }
+    // Out-of-process recovery if this process is killed (Task Manager, a
+    // crash that skips the panic hook). Hiding the taskbar retries it.
+    if let Err(error) = crate::taskbar::start_taskbar_watchdog() {
+        crate::diagnostics::record("taskbar_watchdog", &error.to_string());
     }
     crate::brightness::start();
     std::thread::Builder::new()
@@ -105,6 +112,7 @@ fn install_ctrl_handler() {
             crate::taskbar::set_taskbar_visibility(true, true);
             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
             crate::osd::set_native_osd_suppressed(false);
+            crate::watchdog::signal_clean_exit();
         }
         BOOL(0)
     }

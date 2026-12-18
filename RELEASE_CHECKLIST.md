@@ -32,6 +32,25 @@ What lands on `main` ships, so the checks happen before merging.
   - [ ] dock modes, pinned apps, Start menu
   - [ ] volume/brightness overlays and per-app mixer
   - [ ] tray → Quit restores the native taskbar (and no crash flag is left behind)
+  - [ ] taskbar crash recovery, when the change touches the lifecycle, the
+        taskbar, AppBars or the updater (run a release or installed `kiri.exe`,
+        not a `KIRI_INSTANCE` dev instance, which never hides the taskbar).
+        While Kiri runs, Task Manager → Details shows a second `kiri.exe`
+        with no window (the watchdog, `--taskbar-watchdog`); it is not under
+        Kiri in the Processes tab and is not a child of Kiri's process.
+        Within a few seconds of each kill below the taskbar is back on every
+        monitor with the user's own auto-hide setting, the Win key opens the
+        native Start menu, the volume flyout shows, the watchdog has exited and
+        `%APPDATA%\com.unaimedina.kiri\taskbar_hidden.flag` is gone:
+    - [ ] Task Manager → Processes → Kiri → End task
+    - [ ] Task Manager → Details → `kiri.exe` (the one with windows) → End process tree
+    - [ ] a crash: `taskkill /F /PID <kiri pid>` (same path as a crash that
+          skips the panic hook)
+    - [ ] the watchdog itself killed first, then Kiri: the taskbar stays
+          hidden until the next Kiri start, which restores it at once (an
+          Explorer restart alone shows it again, but auto-hidden)
+    - [ ] tray → Quit and an update restart: the watchdog exits at once and
+          the taskbar is not flashed back over the new Kiri
 
 ## 2. Watch the release
 

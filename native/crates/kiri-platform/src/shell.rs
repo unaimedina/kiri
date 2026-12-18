@@ -309,8 +309,8 @@ pub fn release_appbars() {
     crate::appbar::release_all();
 }
 
-/// Every quit path: stops the services, releases the AppBars and restores
-/// Windows' taskbar. The app exits itself afterwards.
+/// Every quit path: stops the services, releases the AppBars, restores
+/// Windows' taskbar and releases the watchdog. The app exits itself afterwards.
 pub fn prepare_exit() {
     crate::diagnostics::record("shutdown", "restoring taskbar and releasing AppBars");
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
@@ -318,6 +318,9 @@ pub fn prepare_exit() {
     crate::taskbar::set_taskbar_visibility(true, true);
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
     crate::osd::set_native_osd_suppressed(false);
+    // Everything is back: the watchdog exits without touching anything. A
+    // restart or update starts the next Kiri only after this.
+    crate::watchdog::signal_clean_exit();
 }
 
 /// Starts a new Kiri process (for restart). Call after [`prepare_exit`] and
