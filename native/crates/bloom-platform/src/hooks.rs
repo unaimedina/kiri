@@ -14,9 +14,7 @@ use crate::bus::{emit, Edge, Event};
 use crate::state::*;
 use crate::util::now_ms;
 use crate::windows::{re_assert_topmost, set_click_through, Role};
-use std::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU16, AtomicU32, AtomicU8, Ordering,
-};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -44,31 +42,20 @@ pub fn start() {
 }
 
 // ===========================================================================
-// Shell-hook thread: WinEvent hooks and the keyboard hook
+// Shell-hook thread: WinEvent hooks (the keyboard hook has its own thread)
 // ===========================================================================
-
-/// Thread id of the shell-hook thread (it owns a message loop, which
-/// low-level and out-of-context WinEvent hooks need).
-static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
-/// Posted to the hook thread: wparam 1 installs the keyboard hook, 0 removes it.
-const WM_SET_KEYBOARD_HOOK: u32 = 0x8000 + 0x51;
 
 fn start_shell_hook_thread() {
     std::thread::Builder::new()
         .name("bloom-shell-hooks".into())
         .spawn(|| unsafe {
-            use windows::Win32::System::Threading::GetCurrentThreadId;
             use windows::Win32::UI::Accessibility::SetWinEventHook;
             use windows::Win32::UI::WindowsAndMessaging::{
-                DispatchMessageW, GetMessageW, PeekMessageW, TranslateMessage,
-                EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
-                EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, MSG, PM_NOREMOVE,
-                WINEVENT_OUTOFCONTEXT,
+                DispatchMessageW, GetMessageW, TranslateMessage, EVENT_OBJECT_DESTROY,
+                EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
+                EVENT_SYSTEM_FOREGROUND, MSG, WINEVENT_OUTOFCONTEXT,
             };
             let mut msg = MSG::default();
-            // Create the message queue before publishing the thread id.
-            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-            HOOK_THREAD_ID.store(GetCurrentThreadId(), Ordering::Relaxed);
 
             // Taskbar "show" and "location change" (maximizing, switching apps).
             for event in [EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE] {
@@ -104,10 +91,6 @@ fn start_shell_hook_thread() {
             );
 
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-                if msg.hwnd.0.is_null() && msg.message == WM_SET_KEYBOARD_HOOK {
-                    set_keyboard_hook(msg.wParam.0 != 0);
-                    continue;
-                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -150,23 +133,27 @@ unsafe extern "system" fn capture_event_proc(
 }
 
 // ---- Keyboard ---------------------------------------------------------------
+//
+// The low-level keyboard hook runs on its own thread that does nothing else. A
+// low-level hook that doesn't return within `LowLevelHooksTimeout` is skipped
+// (the key reaches Explorer: the native Start opens) and, since Windows 7,
+// silently removed for good. Sharing a thread with the WinEvent hooks (a flood
+// of EVENT_OBJECT_LOCATIONCHANGE callbacks) made that possible, so the hook
+// gets a quiet thread and is periodically reinstalled while no Win press is in
+// progress, which bounds the damage of a removal nobody is told about.
 
-/// Physical Win key state, tracked so Win+1-9 can be claimed while the Win key
-/// itself keeps flowing to the shell (a lone Win tap must still open Start).
-static WIN_KEY_DOWN: AtomicBool = AtomicBool::new(false);
-/// Digit (1-9) of the currently held Win+Number combo, 0 when none.
-static WIN_NUMBER_HELD: AtomicU8 = AtomicU8::new(0);
-/// Whether another key went down while Win was held (a shortcut, not a lone Win).
-static WIN_COMBO_USED: AtomicBool = AtomicBool::new(false);
-/// Virtual key of a Win press held back from the shell, 0 when none. While
-/// Bloom's Start menu replaces the native one, Win reaches Explorer only once
-/// it is used in a shortcut, so a lone press never opens the native Start.
-static WIN_HELD_BACK: AtomicU16 = AtomicU16::new(0);
-/// Whether the held-back Win press has since been forwarded for a shortcut.
-static WIN_FORWARDED: AtomicBool = AtomicBool::new(false);
-/// Hook time of the last physical Win event, to tell auto-repeat from a new
-/// press after a keyup Bloom never saw (Win+L moves to the secure desktop).
-static WIN_LAST_EVENT: AtomicU32 = AtomicU32::new(0);
+/// Thread id of the keyboard-hook thread, 0 until it runs.
+static KEYBOARD_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+/// Posted to the keyboard-hook thread: wparam [`HOOK_OFF`], [`HOOK_ON`] or
+/// [`HOOK_REFRESH`].
+const WM_SET_KEYBOARD_HOOK: u32 = 0x8000 + 0x51;
+const HOOK_OFF: usize = 0;
+const HOOK_ON: usize = 1;
+const HOOK_REFRESH: usize = 2;
+/// How often an installed hook is reinstalled.
+const HOOK_REFRESH_EVERY: Duration = Duration::from_secs(30);
+/// Win-key state machine; only touched on the keyboard-hook thread.
+static WIN_KEY: Mutex<crate::win_key::WinKeyState> = Mutex::new(crate::win_key::WinKeyState::new());
 /// Virtual key Microsoft documents as "unassigned", used as the mask key.
 const MASK_VK: u16 = 0xE8;
 /// Raw handle of the installed keyboard hook, 0 while none is installed.
@@ -178,20 +165,51 @@ static KEYBOARD_HOOK: AtomicIsize = AtomicIsize::new(0);
 /// of them is in use (the dock replaces the taskbar and the setting is on).
 fn start_keyboard_hook_manager() {
     std::thread::Builder::new()
+        .name("bloom-keyboard-hook".into())
+        .spawn(|| unsafe {
+            use windows::Win32::System::Threading::GetCurrentThreadId;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                DispatchMessageW, GetMessageW, PeekMessageW, TranslateMessage, MSG, PM_NOREMOVE,
+            };
+            let mut msg = MSG::default();
+            // Create the message queue before publishing the thread id.
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+            KEYBOARD_THREAD_ID.store(GetCurrentThreadId(), Ordering::Relaxed);
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                if msg.hwnd.0.is_null() && msg.message == WM_SET_KEYBOARD_HOOK {
+                    set_keyboard_hook(msg.wParam.0);
+                    continue;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        })
+        .ok();
+    std::thread::Builder::new()
         .name("bloom-keyboard-hook-manager".into())
         .spawn(|| {
             use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
+            let mut last_refresh = Instant::now();
             // Exiting removes the hook with the process; never touch it mid-shutdown.
             while !SHUTTING_DOWN.load(Ordering::Relaxed) {
                 let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
                     && (dock_win_number_enabled() || crate::start_menu::enabled());
-                let thread = HOOK_THREAD_ID.load(Ordering::Relaxed);
-                if thread != 0 && wanted != (KEYBOARD_HOOK.load(Ordering::Relaxed) != 0) {
+                let installed = KEYBOARD_HOOK.load(Ordering::Relaxed) != 0;
+                let command = if wanted != installed {
+                    Some(if wanted { HOOK_ON } else { HOOK_OFF })
+                } else if installed && last_refresh.elapsed() >= HOOK_REFRESH_EVERY {
+                    last_refresh = Instant::now();
+                    Some(HOOK_REFRESH)
+                } else {
+                    None
+                };
+                let thread = KEYBOARD_THREAD_ID.load(Ordering::Relaxed);
+                if let (Some(command), true) = (command, thread != 0) {
                     unsafe {
                         let _ = PostThreadMessageW(
                             thread,
                             WM_SET_KEYBOARD_HOOK,
-                            WPARAM(wanted as usize),
+                            WPARAM(command),
                             LPARAM(0),
                         );
                     }
@@ -202,29 +220,40 @@ fn start_keyboard_hook_manager() {
         .ok();
 }
 
-/// Runs on the shell-hook thread.
-fn set_keyboard_hook(enabled: bool) {
+/// Runs on the keyboard-hook thread.
+fn set_keyboard_hook(command: usize) {
     use windows::Win32::UI::WindowsAndMessaging::{UnhookWindowsHookEx, HHOOK, WH_KEYBOARD_LL};
-    let current = KEYBOARD_HOOK.load(Ordering::Relaxed);
-    unsafe {
-        if enabled && current == 0 {
-            if let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0) {
-                KEYBOARD_HOOK.store(hook.0 as isize, Ordering::Relaxed);
-            }
-        } else if !enabled && current != 0 {
-            let _ = UnhookWindowsHookEx(HHOOK(current as *mut _));
-            KEYBOARD_HOOK.store(0, Ordering::Relaxed);
-            WIN_KEY_DOWN.store(false, Ordering::Relaxed);
-            clear_held_win();
+    let install = || unsafe {
+        if let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0) {
+            KEYBOARD_HOOK.store(hook.0 as isize, Ordering::Relaxed);
         }
-    }
-}
-
-/// Maps the top-row digit keys `1`-`9` to the zero-based dock slot.
-fn win_number_index(vk: u16) -> Option<u8> {
-    match vk {
-        0x31..=0x39 => Some((vk - 0x31) as u8),
-        _ => None,
+    };
+    let remove = || {
+        let current = KEYBOARD_HOOK.swap(0, Ordering::Relaxed);
+        if current != 0 {
+            unsafe {
+                let _ = UnhookWindowsHookEx(HHOOK(current as *mut _));
+            }
+        }
+    };
+    let installed = KEYBOARD_HOOK.load(Ordering::Relaxed) != 0;
+    match command {
+        HOOK_ON if !installed => install(),
+        HOOK_OFF if installed => {
+            remove();
+            if let Ok(mut state) = WIN_KEY.lock() {
+                state.reset();
+            }
+        }
+        HOOK_REFRESH if installed => {
+            // Only between presses: a reinstall can't lose a held-back Win.
+            let idle = WIN_KEY.lock().map(|s| s.is_idle()).unwrap_or(false);
+            if idle {
+                remove();
+                install();
+            }
+        }
+        _ => {}
     }
 }
 
@@ -246,28 +275,27 @@ fn win_key_physically_down() -> bool {
 }
 
 /// Injects key events in order: one call, so nothing can come between them.
-/// Tuples are (vk, scan code, extended, key up).
-fn inject_keys(keys: &[(u16, u16, bool, bool)]) {
+fn inject_keys(keys: &[crate::win_key::InjectedKey]) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
         KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY,
     };
     let inputs: Vec<INPUT> = keys
         .iter()
-        .map(|&(vk, scan, extended, up)| {
+        .map(|key| {
             let mut flags = KEYBD_EVENT_FLAGS(0);
-            if extended {
+            if key.extended {
                 flags |= KEYEVENTF_EXTENDEDKEY;
             }
-            if up {
+            if key.up {
                 flags |= KEYEVENTF_KEYUP;
             }
             INPUT {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(vk),
-                        wScan: scan,
+                        wVk: VIRTUAL_KEY(key.vk),
+                        wScan: key.scan,
                         dwFlags: flags,
                         time: 0,
                         dwExtraInfo: 0,
@@ -286,26 +314,14 @@ fn inject_keys(keys: &[(u16, u16, bool, bool)]) {
 /// so a tap of an unassigned key is injected first (AutoHotkey's
 /// `#MenuMaskKey` trick), making the shell treat Win as a real modifier.
 fn send_start_menu_mask() {
-    inject_keys(&[(MASK_VK, 0, false, false), (MASK_VK, 0, false, true)]);
-}
-
-/// Hands the slot to the dock off the hook thread (a low-level hook must
-/// return quickly).
-fn emit_dock_win_number(index: u8) {
-    std::thread::spawn(move || emit(Event::DockWinNumber(index)));
-}
-
-/// Opens or closes Bloom's Start menu for a lone Win press.
-fn emit_start_menu_toggle() {
-    std::thread::spawn(crate::start_menu::request_toggle);
-}
-
-fn clear_held_win() {
-    WIN_HELD_BACK.store(0, Ordering::Relaxed);
-    WIN_FORWARDED.store(false, Ordering::Relaxed);
-    WIN_KEY_DOWN.store(false, Ordering::Relaxed);
-    WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
-    WIN_COMBO_USED.store(false, Ordering::Relaxed);
+    use crate::win_key::InjectedKey;
+    let tap = |up| InjectedKey {
+        vk: MASK_VK,
+        scan: 0,
+        extended: false,
+        up,
+    };
+    inject_keys(&[tap(false), tap(true)]);
 }
 
 /// Windows silently drops input Bloom injects into an elevated foreground app
@@ -357,119 +373,75 @@ unsafe fn process_elevated(process: windows::Win32::Foundation::HANDLE) -> Optio
     Some(elevation.TokenIsElevated != 0)
 }
 
+/// The live system state for [`crate::win_key`].
+struct HookEnv;
+
+impl crate::win_key::Env for HookEnv {
+    fn taskbar_hidden(&self) -> bool {
+        NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+    }
+    fn start_enabled(&self) -> bool {
+        crate::start_menu::enabled()
+    }
+    fn win_number_enabled(&self) -> bool {
+        dock_win_number_enabled()
+    }
+    fn foreground_blocks_injection(&self) -> bool {
+        foreground_blocks_injection()
+    }
+    fn win_physically_down(&self) -> bool {
+        win_key_physically_down()
+    }
+}
+
+/// Runs a [`crate::win_key::Action`]. Anything that can block leaves the hook
+/// thread (a low-level hook must return quickly).
+fn run_key_action(action: crate::win_key::Action) {
+    use crate::win_key::Action;
+    match action {
+        Action::ToggleStart => {
+            std::thread::spawn(crate::start_menu::request_toggle);
+        }
+        Action::DockWinNumber(index) => {
+            std::thread::spawn(move || emit(Event::DockWinNumber(index)));
+        }
+        Action::SendMask => send_start_menu_mask(),
+        Action::Lock => unsafe {
+            let _ = windows::Win32::System::Shutdown::LockWorkStation();
+        },
+        Action::Inject(keys) => inject_keys(&keys),
+    }
+}
+
 unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LWIN, VK_RWIN};
     use windows::Win32::UI::WindowsAndMessaging::{
         KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
         WM_SYSKEYUP,
     };
     if code >= 0 {
         let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
-        let vk_code = VIRTUAL_KEY(kb.vkCode as u16);
-        let is_down = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
-        let is_up = wparam.0 == WM_KEYUP as usize || wparam.0 == WM_SYSKEYUP as usize;
-
+        let message = wparam.0 as u32;
+        let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        let up = message == WM_KEYUP || message == WM_SYSKEYUP;
         // Only physical presses drive these features; injected events (our
         // own replays, Start taps and mask key) must not re-enter them.
-        if (kb.flags.0 & LLKHF_INJECTED.0) == 0 {
-            let extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
-            if vk_code == VK_LWIN || vk_code == VK_RWIN {
-                let since_last = kb
-                    .time
-                    .wrapping_sub(WIN_LAST_EVENT.swap(kb.time, Ordering::Relaxed));
-                if is_down {
-                    let held = WIN_HELD_BACK.load(Ordering::Relaxed);
-                    // Auto-repeat of a press already held back or forwarded.
-                    if held != 0 && since_last < 1500 {
-                        if WIN_FORWARDED.load(Ordering::Relaxed) {
-                            return CallNextHookEx(None, code, wparam, lparam);
-                        }
-                        return LRESULT(1);
-                    }
-                    if held != 0 {
-                        clear_held_win();
-                    }
-                    let new_press = !WIN_KEY_DOWN.swap(true, Ordering::Relaxed) || held != 0;
-                    if new_press {
-                        WIN_COMBO_USED.store(false, Ordering::Relaxed);
-                    }
-                    // A fresh Win press always starts a fresh combo.
-                    WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
-                    if new_press
-                        && NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                        && crate::start_menu::enabled()
-                        && !foreground_blocks_injection()
-                    {
-                        WIN_HELD_BACK.store(vk_code.0, Ordering::Relaxed);
-                        WIN_FORWARDED.store(false, Ordering::Relaxed);
-                        return LRESULT(1);
-                    }
-                } else if is_up {
-                    let held = WIN_HELD_BACK.load(Ordering::Relaxed);
-                    let forwarded = WIN_FORWARDED.load(Ordering::Relaxed);
-                    let combo = WIN_COMBO_USED.load(Ordering::Relaxed);
-                    clear_held_win();
-                    if held != 0 && !forwarded {
-                        // Explorer never saw this press, so it opens nothing.
-                        if !combo {
-                            emit_start_menu_toggle();
-                        }
-                        return LRESULT(1);
-                    }
-                }
-            } else if WIN_KEY_DOWN.load(Ordering::Relaxed) {
-                let held_back = WIN_HELD_BACK.load(Ordering::Relaxed) != 0
-                    && !WIN_FORWARDED.load(Ordering::Relaxed);
-                if is_down {
-                    WIN_COMBO_USED.store(true, Ordering::Relaxed);
-                }
-                if let Some(index) = win_number_index(vk_code.0) {
-                    let slot = index + 1;
-                    if is_up {
-                        let _ = WIN_NUMBER_HELD.compare_exchange(
-                            slot,
-                            0,
-                            Ordering::Relaxed,
-                            Ordering::Relaxed,
-                        );
-                        if held_back {
-                            return LRESULT(1);
-                        }
-                    } else if is_down {
-                        if !held_back && !win_key_physically_down() {
-                            WIN_KEY_DOWN.store(false, Ordering::Relaxed);
-                            WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
-                        } else if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                            && dock_win_number_enabled()
-                        {
-                            if WIN_NUMBER_HELD.swap(slot, Ordering::Relaxed) != slot {
-                                // A held-back Win never reached Explorer: no mask needed.
-                                if !held_back {
-                                    send_start_menu_mask();
-                                }
-                                emit_dock_win_number(index);
-                            }
-                            return LRESULT(1);
-                        }
-                    }
-                }
-                if held_back && is_down {
-                    if vk_code.0 == u16::from(b'L') {
-                        // Win+L must lock even though Win itself was held back.
-                        clear_held_win();
-                        let _ = windows::Win32::System::Shutdown::LockWorkStation();
-                        return LRESULT(1);
-                    }
-                    // A shortcut after all: hand Explorer the Win press, then
-                    // this key, in that order.
-                    let win = WIN_HELD_BACK.load(Ordering::Relaxed);
-                    WIN_FORWARDED.store(true, Ordering::Relaxed);
-                    inject_keys(&[
-                        (win, 0, true, false),
-                        (vk_code.0, kb.scanCode as u16, extended, false),
-                    ]);
-                    return LRESULT(1);
-                }
+        if (down || up) && (kb.flags.0 & LLKHF_INJECTED.0) == 0 {
+            let event = crate::win_key::KeyEvent {
+                vk: kb.vkCode as u16,
+                scan: kb.scanCode as u16,
+                extended: (kb.flags.0 & LLKHF_EXTENDED.0) != 0,
+                down,
+                time: kb.time,
+            };
+            let outcome = match WIN_KEY.lock() {
+                Ok(mut state) => state.on_key(event, &HookEnv),
+                Err(_) => crate::win_key::Outcome::default(),
+            };
+            for action in outcome.actions {
+                run_key_action(action);
+            }
+            if outcome.swallow {
+                return LRESULT(1);
             }
         }
     }
@@ -1411,6 +1383,7 @@ mod tests {
 
     #[test]
     fn win_number_maps_top_row_digits_only() {
+        use crate::win_key::win_number_index;
         assert_eq!(win_number_index(0x31), Some(0));
         assert_eq!(win_number_index(0x35), Some(4));
         assert_eq!(win_number_index(0x39), Some(8));

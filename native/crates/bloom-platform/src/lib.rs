@@ -60,3 +60,4 @@ pub mod display;
 pub mod hooks;
 pub mod shell;
 pub mod start_menu;
+pub mod win_key;
