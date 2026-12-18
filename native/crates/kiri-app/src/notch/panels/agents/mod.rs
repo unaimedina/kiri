@@ -813,7 +813,7 @@ impl Render for AgentLive {
                 .map(|(i, s)| {
                     let row_working = s.alert.kind == AgentAlertKind::Working;
                     animating |= row_working;
-                    self.session_row(i, s, &p, device, now, t, cx)
+                    self.session_row(i, s, &p, device, now, t)
                 })
                 .collect();
             div()
@@ -869,7 +869,6 @@ impl AgentLive {
         device: f32,
         now: i64,
         t: f32,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
         let light = p.is_light;
         let text = p.text.hsla();
@@ -972,11 +971,13 @@ impl AgentLive {
                     .text_color(muted)
                     .child(elapsed),
             )
-            .on_click(cx.listener(move |_, _, _, cx| {
+            // Not `cx.listener`: focusing re-renders this view, which can't be updated while
+            // the listener holds it.
+            .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 let entry = entry.clone();
                 let _ = agents.update(cx, |a, cx| a.focus(entry, cx));
-            }))
+            })
             .into_any_element()
     }
 }
