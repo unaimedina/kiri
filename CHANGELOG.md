@@ -6,6 +6,16 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 0.6.0 - 2026-12-18
+
+### Features
+
+- **run:** replace the Win+R Run box with Kiri's own
+
+### Fixes
+
+- **start:** keep Windows Tools, uninstallers and help files out of All apps
+
 ## 0.5.1 - 2026-12-18
 
 ### Fixes
