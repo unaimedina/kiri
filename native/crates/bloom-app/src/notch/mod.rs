@@ -23,10 +23,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use bloom_logic::battery_tooltip::BatteryDetails;
+use bloom_logic::notch_hover::{self, LeaveDecision, ScreenRect};
 use bloom_logic::window_region::{notch_pill_box, pad_rect, RegionRect, RegionSender};
 use gpui::{
     canvas, div, img, prelude::*, px, relative, rems, AnyElement, App, BorrowAppContext, Bounds,
-    Context, FontWeight, Hsla, MouseButton, ObjectFit, Pixels, ScrollEvent, Window,
+    Context, FontWeight, HoverListenerMode, Hsla, MouseButton, ObjectFit, Pixels, ScrollEvent,
+    Window,
 };
 
 use self::alerts::{AlertQueue, DeviceAlert};
@@ -68,6 +70,8 @@ const R_SPRING: SpringConfig = SpringConfig::new(1000., 40., 1.);
 /// Region padding around the pill (shadow and flares), CSS px.
 const REGION_PAD: f64 = 24.;
 const HOVER_GRACE: Duration = Duration::from_millis(800);
+/// How often a held pointer-leave re-checks the real cursor.
+const LEAVE_RECHECK: Duration = Duration::from_millis(100);
 const STARTUP_DELAY: Duration = Duration::from_millis(300);
 const IMPACT_DELAY: Duration = Duration::from_millis(240);
 const STARTUP_ANIMATION: Duration = Duration::from_millis(1500);
@@ -123,6 +127,12 @@ pub struct Notch {
     edge_hovered: bool,
     any_interaction: bool,
     grace_until: Option<Instant>,
+    /// A pointer-leave arrived while the real cursor was still over the notch; a poll
+    /// releases the hover once it is really outside.
+    leave_held: bool,
+    /// What the notch covers on screen (physical px), for checking pointer-leaves.
+    hover_bounds: Option<ScreenRect>,
+    hover_tolerance: i32,
     overlapped: bool,
     visible: bool,
     peek_until: Option<Instant>,
@@ -201,6 +211,9 @@ impl Notch {
             edge_hovered: false,
             any_interaction: false,
             grace_until: None,
+            leave_held: false,
+            hover_bounds: None,
+            hover_tolerance: notch_hover::tolerance_px(1.),
             overlapped: false,
             visible: true,
             peek_until: None,
@@ -686,12 +699,19 @@ impl Notch {
         }
     }
 
-    /// The shared hover release (`releaseNotchHover`).
+    /// The shared hover release (`releaseNotchHover`). Every source of "the pointer left"
+    /// (GPUI's hover listener, the mouse hook, a pin ending, the shelf) can fire while the
+    /// pointer is still over the notch, so the release waits until the real cursor is outside.
     fn release_hover(&mut self, cx: &mut Context<Self>) {
         if self.pinned {
             self.release_deferred = true;
             return;
         }
+        if self.pointer_over_notch() {
+            self.hold_release(cx);
+            return;
+        }
+        self.leave_held = false;
         self.hovered = false;
         self.pill_hovered = false;
         self.tooltip = None;
@@ -707,8 +727,49 @@ impl Notch {
         cx.notify();
     }
 
+    /// Whether the real cursor is over what the notch shows (`bloom_logic::notch_hover`).
+    fn pointer_over_notch(&self) -> bool {
+        notch_hover::leave_decision(
+            platform::monitor::cursor_position(),
+            self.hover_bounds,
+            self.hover_tolerance,
+        ) == LeaveDecision::Hold
+    }
+
+    /// Keeps the hover through a pointer-leave reported while the cursor is still over the
+    /// notch, and polls until it really leaves (no further leave event may ever come: GPUI
+    /// already thinks it left, and the hook only reports the edge once).
+    fn hold_release(&mut self, cx: &mut Context<Self>) {
+        if self.leave_held {
+            return;
+        }
+        self.leave_held = true;
+        // The hook may have cleared its flag with the leave it reported; keep it in step.
+        // Once per hold: the fullscreen path clears it again and reports another leave.
+        platform::shell::set_notch_hovered(true);
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(LEAVE_RECHECK).await;
+            let done = this.update(cx, |n, cx| {
+                if !n.leave_held {
+                    return true;
+                }
+                if n.pointer_over_notch() {
+                    return false;
+                }
+                n.leave_held = false;
+                n.release_hover(cx);
+                true
+            });
+            if done.unwrap_or(true) {
+                break;
+            }
+        })
+        .detach();
+    }
+
     fn on_pill_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
+            self.leave_held = false;
             self.release_deferred = false;
             self.pill_hovered = true;
             if NotchSlots::global(cx).live.is_none() {
@@ -865,6 +926,7 @@ impl Notch {
         window: &Window,
         wanted: Vec<RegionRect>,
         pill: (f64, f64, f64, f64),
+        animated: (f64, f64, f64, f64),
         shown: bool,
         cx: &mut Context<Self>,
     ) {
@@ -918,6 +980,15 @@ impl Notch {
             (pill.2 * d).round() as i32,
             (pill.3 * d).round() as i32,
         );
+        let drawn = ScreenRect::new(
+            origin.x + (animated.0 * d).round() as i32,
+            origin.y + (animated.1 * d).max(0.).round() as i32,
+            (animated.2 * d).round() as i32,
+            (animated.3 * d).round() as i32,
+        );
+        let target = ScreenRect::new(r.x, r.y, r.width, r.height);
+        self.hover_bounds = notch_hover::visible_bounds(drawn, target, shown);
+        self.hover_tolerance = notch_hover::tolerance_px(d);
         if self.reported != Some((r, shown)) {
             self.reported = Some((r, shown));
             platform::shell::update_notch_rect(r);
@@ -1520,6 +1591,8 @@ impl Render for Notch {
                     )
                     .children(live_el)
             })
+            // A key press (typing in a panel) must not end the hover.
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|n, hovered: &bool, _, cx| n.on_pill_hover(*hovered, cx)))
             .on_click(cx.listener(|n, _, _, cx| {
                 if !n.open {
@@ -1668,6 +1741,7 @@ impl Render for Notch {
                 target_w as f64,
                 (th * scale) as f64,
             ),
+            (pill_x as f64, pill_y as f64, pill_w as f64, pill_h as f64),
             shown,
             cx,
         );
