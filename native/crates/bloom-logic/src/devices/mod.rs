@@ -3,12 +3,14 @@
 
 mod art;
 mod art_data;
+mod case_art;
 mod connected;
 mod looks;
 mod pick;
 
 pub use art::*;
 pub use art_data::{device_art_markup, DEVICE_ART_DEFS};
+pub use case_art::{bud_settle, case_kind, case_markup, lid_angle, CaseKind, OPEN as CASE_OPEN};
 pub use connected::*;
 pub use looks::*;
 pub use pick::*;
