@@ -1,12 +1,9 @@
-//! Placeholder shell surfaces proving the shared core end to end: a notch (top centre,
-//! collapsed pill with the clock, springs open on hover) and a dock (bottom centre glass
-//! bar). Both are click-through outside their pills via window regions and report their
-//! interactive rects to `platform::shell`. The real notch and dock ports replace these.
+//! Shell surfaces: the notch (placeholder: collapsed pill with the clock, springs open on
+//! hover) and the dock (`crate::dock`). Both report their interactive rects to
+//! `platform::shell` and are re-placed on DPI, display and active-monitor changes.
 //!
-//! They are placed on the active monitor here and do NOT yet call
-//! `platform::shell::init_dock` / `platform::appbar::place_notch_window` (which register
-//! AppBars and hide the native taskbar): that hand-over belongs to the dock/notch ports.
-pub mod dock;
+//! The placeholder notch does NOT call `platform::appbar::place_notch_window`; that belongs
+//! to the notch port. The dock hands the taskbar over itself (`crate::dock::open`).
 pub mod notch;
 
 use gpui::{prelude::*, App, AsyncApp};
@@ -27,11 +24,7 @@ pub fn open(cx: &mut App, services: bool) {
         win::SurfaceOptions::overlay(Role::Notch, notch::rect(&m)),
         |_, cx| cx.new(notch::Notch::new),
     );
-    let dock = win::open_surface(
-        cx,
-        win::SurfaceOptions::overlay(Role::Dock, dock::rect(&m)),
-        |_, cx| cx.new(|_| dock::Dock::new()),
-    );
+    let dock = crate::dock::open(cx);
     state::on_event(cx, |ev, _| {
         if matches!(
             ev,
@@ -66,7 +59,5 @@ pub fn replace_all() {
     if let Some(h) = platform::windows::handle(Role::Notch) {
         win::place(h, notch::rect(&m), true);
     }
-    if let Some(h) = platform::windows::handle(Role::Dock) {
-        win::place(h, dock::rect(&m), true);
-    }
+    crate::dock::replace();
 }
