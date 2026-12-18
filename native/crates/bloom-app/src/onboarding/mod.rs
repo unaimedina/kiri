@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    canvas, deferred, div, point, prelude::*, px, relative, svg, App, ClickEvent, Context,
+    canvas, deferred, div, img, point, prelude::*, px, relative, App, ClickEvent, Context,
     FocusHandle, FontWeight, Global, Hsla, KeyDownEvent, PathBuilder, Window,
 };
 
@@ -33,9 +33,6 @@ use crate::ui::{self, Icon, IconName};
 use crate::win::{self, LogicalRect};
 
 use steps::{Anchor, ArrowPath, Kind, Rect, STEPS};
-
-/// The Kiri mark, painted as a tinted mask.
-const LOGO_SVG: &[u8] = ui::MARK_SVG;
 
 /// Which real surface the tour is introducing (`onboarding-surface`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -659,7 +656,7 @@ impl Onboarding {
             .items_center()
             .px(z(24.))
             .py(z(16.))
-            // The logo: the mark beside the name, as in the Settings sidebar.
+            // The logo: the colour mark beside the name.
             .child(
                 div()
                     .flex()
@@ -667,7 +664,7 @@ impl Onboarding {
                     .gap(z(8.))
                     .text_size(z(ui::kiri::TEXT_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(svg().data(LOGO_SVG).size(z(20.)).text_color(g.text))
+                    .child(img(ui::mark_image(ui::MarkImage::Badge)).size(z(20.)))
                     .child("Kiri"),
             )
             .child(

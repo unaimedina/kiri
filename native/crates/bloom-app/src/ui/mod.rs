@@ -30,9 +30,43 @@ use crate::state::Theme;
 /// back to the default if missing). Large text uses [`kiri::FONT_DISPLAY`].
 pub const FONT: &str = "Segoe UI Variable Text";
 
-/// The Kiri mark (`public/kiri.svg`): a screen with the island hanging from its top edge and
-/// the dock rising from its bottom edge. One solid shape, painted as a mask in `text_color`.
-pub const MARK_SVG: &[u8] = include_bytes!("../../../../../public/kiri.svg");
+/// The flat Kiri mark (`public/kiri-mono.svg`): a small mist cloud with two eyes (the eyes are
+/// holes). One solid shape, painted as a mask in `text_color`, for tinted and small uses.
+pub const MARK_SVG: &[u8] = include_bytes!("../../../../../public/kiri-mono.svg");
+
+/// The full-colour mark in its aura (`public/kiri.svg`, rendered at 512 px; the cloud spans
+/// about 55% of the square, the rest is the halo).
+const MARK_AURA_PNG: &[u8] = include_bytes!("../../assets/kiri-aura.png");
+/// The aura alone and the cloud alone, framed exactly like [`MARK_AURA_PNG`] so they stack
+/// (the splash animates them apart).
+const MARK_HALO_PNG: &[u8] = include_bytes!("../../assets/kiri-halo.png");
+const MARK_BODY_PNG: &[u8] = include_bytes!("../../assets/kiri-body.png");
+/// The colour cloud without its aura, filling its square, for small sizes beside text.
+const MARK_BADGE_PNG: &[u8] = include_bytes!("../../assets/kiri-badge.png");
+
+/// Which colour rendering of the mark to show with `img()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkImage {
+    Aura,
+    Halo,
+    Body,
+    Badge,
+}
+
+/// A colour rendering of the mark, decoded once and shared (GPUI's `svg()` is monochrome).
+pub fn mark_image(which: MarkImage) -> std::sync::Arc<gpui::Image> {
+    use std::sync::{Arc, OnceLock};
+    static IMAGES: OnceLock<[Arc<gpui::Image>; 4]> = OnceLock::new();
+    let images = IMAGES.get_or_init(|| {
+        [MARK_AURA_PNG, MARK_HALO_PNG, MARK_BODY_PNG, MARK_BADGE_PNG].map(|png| {
+            Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                png.to_vec(),
+            ))
+        })
+    });
+    images[which as usize].clone()
+}
 
 /// Embedded assets for GPUI (`Application::with_assets(ui::Assets)`): `icons/<name>.svg`.
 pub struct Assets;

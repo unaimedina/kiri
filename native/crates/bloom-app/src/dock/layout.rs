@@ -13,7 +13,7 @@ pub const BAR_H: f32 = TILE + 2. * PAD_Y;
 pub const DIVIDER_W: f32 = 5.;
 pub const DIVIDER_H: f32 = 32.;
 /// The bar is the dock tab of the Kiri mark: it rises from the bottom edge, square where it
-/// meets the edge, with the mark's screen radius on its free corners.
+/// meets the edge, with the screen radius (`kiri::R_SCREEN`) on its free corners.
 pub const RADIUS: f32 = crate::ui::kiri::R_SCREEN;
 /// Width of the collapsed tab before it widens (and while hidden).
 pub const TAB_W: f32 = 48.;

@@ -316,7 +316,7 @@ impl Dock {
     }
 
     /// The running indicator: a short tab rising from the dock's bottom edge under the app,
-    /// like the mark's dock tab; wider for more windows (1–3), quieter for background apps.
+    /// like a dock tab; wider for more windows (1–3), quieter for background apps.
     fn window_dots(&self, app: &AppInfo, f: &Frame, p: &Palette) -> gpui::Div {
         let background = app.is_background == Some(true);
         let count = if background {

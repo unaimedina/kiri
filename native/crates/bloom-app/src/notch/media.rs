@@ -177,7 +177,7 @@ impl Visualizer {
     }
 
     /// `.visualizer-horizontal`: 3px bars, 2.5px gap, `height` rems tall. Each bar is a tab
-    /// rising from the bottom edge (square foot, rounded top), like the dock in the mark.
+    /// rising from the bottom edge (square foot, rounded top), like the dock itself.
     pub fn element(&self, p: &Palette, height: f32) -> impl IntoElement {
         let opacity = self.opacity.value().clamp(0., 1.);
         div()

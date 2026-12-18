@@ -2,14 +2,13 @@
 //! `splash-screen` / `update-splash` parts of src/Overlay.tsx. Both are small, centred,
 //! click-through windows instead of a full-screen overlay.
 //!
-//! The splash tells what Kiri is with its own mark: the screen outline appears, then the island
-//! and the dock leave the middle of the screen and slide to their edges, where they attach
-//! (their edge corners square up) — the notch hangs from the top, the dock rises from the
-//! bottom. Then the mark fades out as the shell takes over.
+//! The splash is the mark coming to life: the little mist cloud settles in, its aura breathes
+//! out once (swells and brightens, then relaxes), and the whole mark fades as the shell takes
+//! over.
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, relative, svg, Context, FontWeight, Window};
+use gpui::{div, img, prelude::*, px, relative, Context, FontWeight, Window};
 use serde_json::{json, Value};
 
 use crate::anim::{Easing, FrameClock};
@@ -17,10 +16,7 @@ use crate::platform::types::AutoUpdateStatus;
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Theme};
 use crate::t;
-use crate::ui::{self, glass};
-
-/// The Kiri mark (`public/kiri.svg`), painted as a tinted SVG (update splash).
-pub const LOGO_SVG: &[u8] = ui::MARK_SVG;
+use crate::ui;
 
 /// Length of the logo animation.
 pub const DURATION: Duration = Duration::from_millis(3200);
@@ -29,9 +25,9 @@ pub const DONE_AFTER: Duration = Duration::from_millis(2800);
 /// After the animation completes, wait this long before closing (`onSplashComplete`).
 pub const CLOSE_DELAY: Duration = Duration::from_millis(300);
 
-/// Splash window (logical): the mark (120 px) plus margin.
+/// Splash window (logical): the mark in its aura; the cloud spans about 100 px of it.
 pub const WINDOW: (f32, f32) = (180., 180.);
-const LOGO: f32 = 120.;
+const LOGO: f32 = 180.;
 /// Update splash window: logo, status line and progress bar.
 pub const UPDATE_WINDOW: (f32, f32) = (420., 200.);
 
@@ -92,122 +88,85 @@ pub fn save_record(record: &Record) {
 
 // ---- mark animation ----------------------------------------------------------------------
 
-/// Geometry of `public/kiri.svg` in its 24-unit view box.
-mod mark {
-    /// The screen: outer box, outer corner, stroke (inner corner = outer − stroke).
-    pub const SCREEN: (f32, f32, f32, f32) = (2., 4., 20., 16.);
-    pub const CORNER: f32 = 3.5;
-    pub const STROKE: f32 = 1.75;
-    /// Island tab: x, width, height; it hangs from the inner top edge (y = 5.75).
-    pub const ISLAND: (f32, f32, f32) = (9., 6., 1.75);
-    /// Dock tab: x, width, height; it rises from the inner bottom edge (y = 18.25).
-    pub const DOCK: (f32, f32, f32) = (7., 10., 2.);
-    /// Free-corner radius of both tabs.
-    pub const TAB_CORNER: f32 = 1.25;
-    pub const INNER_TOP: f32 = SCREEN.1 + STROKE;
-    pub const INNER_BOTTOM: f32 = SCREEN.1 + SCREEN.3 - STROKE;
-    /// Where the tabs start: together in the middle of the screen.
-    pub const MIDDLE: f32 = SCREEN.1 + SCREEN.3 / 2.;
-}
-
-/// The outline appears over this span (seconds)…
-const APPEAR: (f32, f32) = (0., 0.5);
-/// …then the tabs slide to their edges…
-const SLIDE: (f32, f32) = (0.45, 1.35);
-/// …squaring their edge corners over the last part of the slide (fraction of it)…
-const ATTACH_FROM: f32 = 0.75;
+/// The cloud settles in over this span (seconds)…
+const APPEAR: (f32, f32) = (0., 0.6);
+/// …its aura breathes in (swells and brightens)…
+const INHALE: (f32, f32) = (0.3, 1.3);
+/// …and out (relaxes to its resting glow)…
+const EXHALE: (f32, f32) = (1.3, 2.3);
 /// …and the mark fades out at the end.
 const VANISH: (f32, f32) = (2.6, 3.2);
+
+/// Aura scale at rest, at its fullest breath, and how much it dims when it relaxes.
+const AURA_REST: f32 = 1.0;
+const AURA_FULL: f32 = 1.12;
+const AURA_SETTLE: f32 = 0.75;
 
 /// One frame of the splash mark.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MarkFrame {
+    /// The whole mark (cloud and aura).
     pub opacity: f32,
+    /// The cloud's scale.
     pub scale: f32,
-    /// Top of the island tab and of the dock tab (view-box units).
-    pub island_y: f32,
-    pub dock_y: f32,
-    /// 0..1: how attached the tabs are (1 = edge corners square).
-    pub attach: f32,
+    /// The aura's own opacity and scale, on top of [`MarkFrame::opacity`].
+    pub aura_opacity: f32,
+    pub aura_scale: f32,
 }
 
 fn span(t: f32, (a, b): (f32, f32)) -> f32 {
     Easing::KIRI.apply(((t - a) / (b - a)).clamp(0., 1.))
 }
 
+/// Smooth in-out for the breath, so it has no hard turn at its peak.
+fn breath(t: f32, (a, b): (f32, f32)) -> f32 {
+    let x = ((t - a) / (b - a)).clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+
 /// The mark at `t` seconds.
 pub fn mark_frame(t: f32) -> MarkFrame {
     let appear = span(t, APPEAR);
     let vanish = span(t, VANISH);
-    let linear = ((t - SLIDE.0) / (SLIDE.1 - SLIDE.0)).clamp(0., 1.);
-    let slide = Easing::KIRI.apply(linear);
-    let island_start = mark::MIDDLE - mark::ISLAND.2 - 0.25;
-    let dock_start = mark::MIDDLE + 0.25;
-    let island_end = mark::INNER_TOP;
-    let dock_end = mark::INNER_BOTTOM - mark::DOCK.2;
+    let inhale = breath(t, INHALE);
+    let exhale = breath(t, EXHALE);
+    let swell = inhale * (1. - exhale);
     MarkFrame {
         opacity: appear * (1. - vanish),
-        scale: (0.96 + 0.04 * appear) * (1. - 0.04 * vanish),
-        island_y: island_start + (island_end - island_start) * slide,
-        dock_y: dock_start + (dock_end - dock_start) * slide,
-        attach: ((linear - ATTACH_FROM) / (1. - ATTACH_FROM)).clamp(0., 1.),
+        scale: (0.9 + 0.1 * appear) * (1. - 0.04 * vanish),
+        aura_opacity: inhale * (1. - (1. - AURA_SETTLE) * exhale),
+        aura_scale: 0.6
+            + (AURA_REST - 0.6) * inhale
+            + (AURA_FULL - AURA_REST) * swell
+            + 0.08 * vanish,
     }
 }
 
-/// The mark drawn from its parts at `size` px (24 view-box units), white.
+/// A square layer of the mark, scaled about the centre of a `size` px box.
+fn layer(which: ui::MarkImage, size: f32, scale: f32, opacity: f32) -> gpui::Img {
+    let side = size * scale;
+    let off = (size - side) / 2.;
+    img(ui::mark_image(which))
+        .absolute()
+        .left(px(off))
+        .top(px(off))
+        .size(px(side))
+        .opacity(opacity.clamp(0., 1.))
+}
+
+/// The mark at `size` px: the aura under the cloud, each animated on its own.
 fn mark_element(f: MarkFrame, size: f32) -> gpui::Div {
-    let u = size * f.scale / 24.;
-    let off = size * (1. - f.scale) / 2.;
-    let at = |v: f32| px(off + v * u);
-    let ink = glass::rgba(255, 255, 255, 1.);
-    let (sx, sy, sw, sh) = mark::SCREEN;
-    let free = mark::TAB_CORNER * u;
-    let edge = free * (1. - f.attach);
-    let (ix, iw, ih) = mark::ISLAND;
-    let (dx, dw, dh) = mark::DOCK;
     div()
         .relative()
         .size(px(size))
         .opacity(f.opacity.clamp(0., 1.))
-        .child(
-            div()
-                .absolute()
-                .left(at(sx))
-                .top(at(sy))
-                .w(px(sw * u))
-                .h(px(sh * u))
-                .rounded(px(mark::CORNER * u))
-                .border(px(mark::STROKE * u))
-                .border_color(ink),
-        )
-        .child(
-            // The island: its top corners square as it reaches the top edge.
-            div()
-                .absolute()
-                .left(at(ix))
-                .top(at(f.island_y))
-                .w(px(iw * u))
-                .h(px(ih * u))
-                .bg(ink)
-                .rounded_tl(px(edge))
-                .rounded_tr(px(edge))
-                .rounded_bl(px(free))
-                .rounded_br(px(free)),
-        )
-        .child(
-            // The dock: its bottom corners square as it reaches the bottom edge.
-            div()
-                .absolute()
-                .left(at(dx))
-                .top(at(f.dock_y))
-                .w(px(dw * u))
-                .h(px(dh * u))
-                .bg(ink)
-                .rounded_tl(px(free))
-                .rounded_tr(px(free))
-                .rounded_bl(px(edge))
-                .rounded_br(px(edge)),
-        )
+        .child(layer(
+            ui::MarkImage::Halo,
+            size,
+            f.aura_scale,
+            f.aura_opacity,
+        ))
+        .child(layer(ui::MarkImage::Body, size, f.scale, 1.))
 }
 
 /// The startup splash view.
@@ -338,12 +297,11 @@ impl Render for UpdateSplash {
             .justify_center()
             .font_family(ui::FONT)
             .opacity(opacity)
+            // The mark in its aura; the image's halo margin stands in for the gap below it.
             .child(
-                svg()
-                    .data(LOGO_SVG)
-                    .size(px(100.))
-                    .mb(px(20.))
-                    .text_color(glass::rgba(255, 255, 255, 1.)),
+                img(ui::mark_image(ui::MarkImage::Aura))
+                    .size(px(140.))
+                    .mt(px(-20.)),
             )
             .child(
                 div()
@@ -406,33 +364,36 @@ mod tests {
     }
 
     #[test]
-    fn the_tabs_slide_from_the_middle_to_their_edges() {
+    fn the_aura_breathes_out_once_then_the_mark_fades() {
         let start = mark_frame(0.);
         assert_eq!(start.opacity, 0.);
-        assert_eq!(start.attach, 0.);
-        // Together in the middle, island above dock.
-        assert!(start.island_y < start.dock_y);
-        assert!((start.island_y + mark::ISLAND.2 - mark::MIDDLE).abs() < 0.5);
-        assert!((start.dock_y - mark::MIDDLE).abs() < 0.5);
+        assert_eq!(start.aura_opacity, 0.);
+        assert!(start.scale < 1.);
 
-        // The island only moves up, the dock only down.
-        let mut prev = start;
-        for i in 1..=64 {
-            let f = mark_frame(i as f32 * 0.05);
-            assert!(f.island_y <= prev.island_y + 1e-4);
-            assert!(f.dock_y + 1e-4 >= prev.dock_y);
-            assert!(f.attach + 1e-6 >= prev.attach);
-            prev = f;
+        // The aura swells to one peak during the breath, then relaxes: up, then never up again.
+        let samples: Vec<MarkFrame> = (0..=64).map(|i| mark_frame(i as f32 * 0.05)).collect();
+        let peak = samples
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.aura_scale.total_cmp(&b.1.aura_scale))
+            .map(|(i, _)| i)
+            .unwrap();
+        let peak_t = peak as f32 * 0.05;
+        assert!((INHALE.0..=EXHALE.1).contains(&peak_t), "peak at {peak_t}");
+        assert!(samples[peak].aura_scale > AURA_REST + 0.05);
+        let vanish_from = (VANISH.0 / 0.05) as usize;
+        for w in samples[..=peak].windows(2) {
+            assert!(w[1].aura_scale + 1e-4 >= w[0].aura_scale);
+        }
+        for w in samples[peak..vanish_from].windows(2) {
+            assert!(w[1].aura_scale <= w[0].aura_scale + 1e-4);
         }
 
-        // Held: the mark as drawn in public/kiri.svg, fully shown.
-        let held = mark_frame(2.);
+        // Held: the cloud fully shown, the aura at its resting glow.
+        let held = mark_frame(2.45);
         assert!((held.opacity - 1.).abs() < 1e-4 && (held.scale - 1.).abs() < 1e-4);
-        assert!((held.island_y - 5.75).abs() < 1e-3);
-        assert!((held.dock_y + mark::DOCK.2 - 18.25).abs() < 1e-3);
-        assert_eq!(held.attach, 1.);
-        // Not yet attached halfway through the slide.
-        assert_eq!(mark_frame(0.8).attach, 0.);
+        assert!((held.aura_scale - AURA_REST).abs() < 1e-3);
+        assert!((held.aura_opacity - AURA_SETTLE).abs() < 1e-3);
 
         // Gone at the end; the shell starts before it is.
         let end = mark_frame(DURATION.as_secs_f32());

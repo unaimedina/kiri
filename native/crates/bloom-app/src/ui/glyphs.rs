@@ -1,8 +1,8 @@
 //! Icons that are not in the lucide set: Kiri's own glyphs, drawn on lucide's 24 px grid with
 //! its 2 px round stroke so they sit beside lucide icons as one set. The media transport
-//! glyphs are filled (as Windows' media controls are); the dock and notch toggles are the
-//! mark's tabs (`public/kiri.svg`): a screen with the dock rising from its bottom edge or the
-//! island hanging from its top edge. Where lucide has the icon, its file is reused.
+//! glyphs are filled (as Windows' media controls are); the dock and notch toggles depict a
+//! screen with the dock rising from its bottom edge or the island hanging from its top edge.
+//! Where lucide has the icon, its file is reused.
 //! `ui::Assets` serves them under `kiri-glyphs/<name>.svg`; draw them with [`Glyph`] (tinted
 //! like [`super::Icon`]).
 use gpui::{prelude::*, px, svg, App, Hsla, Window};
