@@ -487,10 +487,12 @@ impl RollDigits {
         } else {
             (23., 52., 36.)
         };
+        // Large figures use the Display optical size of Segoe UI Variable.
         div()
             .flex()
             .items_center()
             .justify_center()
+            .font_family(crate::ui::kiri::FONT_DISPLAY)
             .children(self.slots.iter().map(move |slot| {
                 if slot.current == ':' {
                     return div()
