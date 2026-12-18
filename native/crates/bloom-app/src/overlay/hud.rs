@@ -3,10 +3,7 @@
 //! and the enter/exit presence animation (`motion.div` in src/Overlay.tsx).
 use std::time::{Duration, Instant};
 
-use gpui::{
-    canvas, linear_color_stop, linear_gradient, point, px, Bounds, IntoElement, PathBuilder,
-    Pixels, Styled,
-};
+use gpui::{canvas, point, px, Bounds, IntoElement, PathBuilder, Pixels, Styled};
 
 use crate::anim::{Easing, SpringConfig, SpringValue};
 use crate::platform::monitor::Monitor;
@@ -193,12 +190,11 @@ fn rim_path(b: Bounds<Pixels>, scale: f32, right: bool) -> PathBuilder {
 }
 
 /// Paints an edge surface (EdgeSurface.tsx, `edge="left"`/`"right"`): the card on the
-/// theme background with both flares as one shape (no seams), the Liquid Glass sheen
-/// gathered at the free edge, and a faint rim. Place it absolutely over the card's box;
+/// theme background with both flares as one shape (no seams)
+/// and a faint rim. Place it absolutely over the card's box;
 /// the flares overflow it vertically.
 pub fn edge_surface(p: &Palette, scale: f32, right: bool) -> impl IntoElement {
     let bg = p.bg.hsla();
-    let sheen_alpha = 0.10 * p.bg.a as f32;
     let rim = glass::text_mix(p, 0.10 * p.bg.a as f32 / 0.8);
     canvas(
         |_, _, _| (),
@@ -208,16 +204,6 @@ pub fn edge_surface(p: &Palette, scale: f32, right: bool) -> impl IntoElement {
             }
             if let Ok(path) = surface_path(bounds, scale, right, true).build() {
                 window.paint_path(path, bg);
-            }
-            // `linear-gradient(to left/right, white 10%, transparent 40%)` from the free edge.
-            let angle = if right { 90. } else { 270. };
-            let sheen = linear_gradient(
-                angle,
-                linear_color_stop(glass::rgba(255, 255, 255, sheen_alpha), 0.),
-                linear_color_stop(glass::rgba(255, 255, 255, 0.), 0.4),
-            );
-            if let Ok(path) = surface_path(bounds, scale, right, false).build() {
-                window.paint_path(path, sheen);
             }
             if let Ok(path) = rim_path(bounds, scale, right).build() {
                 window.paint_path(path, rim);

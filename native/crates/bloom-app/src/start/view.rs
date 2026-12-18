@@ -525,17 +525,16 @@ impl StartMenu {
                 ))
                 .into_any_element(),
         };
-        let (icon_top, icon_bottom, shadows) = if p.is_light {
+        // Flat icon plates one step above the panel (no gloss).
+        let (icon_bg, shadows) = if p.is_light {
             (
-                glass::rgba(255, 255, 255, 0.9),
-                glass::rgba(255, 255, 255, 0.55),
-                glass::glass_shadows(0.9, 0.06, 4., 12., 0.08),
+                glass::rgba(255, 255, 255, 0.72),
+                glass::glass_shadows(0.0, 0.0, 1., 2., 0.06),
             )
         } else {
             (
-                glass::rgba(255, 255, 255, 0.2),
-                glass::rgba(255, 255, 255, 0.05),
-                glass::glass_shadows(0.22, 0.18, 4., 12., 0.14),
+                glass::rgba(255, 255, 255, 0.10),
+                glass::glass_shadows(0.06, 0.0, 0., 0., 0.),
             )
         };
         let launch_app = app.clone();
@@ -586,11 +585,11 @@ impl StartMenu {
                 div()
                     .size(px(48.))
                     .flex_none()
-                    .rounded(px(14.))
+                    .rounded(px(12.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(glass::vgradient(icon_top, icon_bottom))
+                    .bg(icon_bg)
                     .shadow(shadows)
                     .child(icon),
             )

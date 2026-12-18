@@ -636,9 +636,9 @@ impl Render for DevicesPanel {
                                     .mb(rems(2.))
                                     .px(rems(8.))
                                     .text_size(rems(9.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(if low { gpui::rgb(RED).into() } else { muted })
-                                    .child(t!(group.key.title_key()).to_uppercase()),
+                                    .child(t!(group.key.title_key())),
                             )
                             .child(div().flex().flex_col().gap(rems(2.)).children(rows))
                             .into_any_element()
