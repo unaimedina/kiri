@@ -67,7 +67,7 @@ const W_SPRING: SpringConfig = SpringConfig::new(400., 40., 1.);
 const H_SPRING: SpringConfig = SpringConfig::new(450., 43., 1.);
 const Y_SPRING: SpringConfig = SpringConfig::new(550., 45., 0.8);
 const R_SPRING: SpringConfig = SpringConfig::new(1000., 64., 1.);
-/// Region padding around the pill (shadow and flares), CSS px.
+/// Region padding around the pill (shadow and outline), CSS px.
 const REGION_PAD: f64 = 24.;
 const HOVER_GRACE: Duration = Duration::from_millis(800);
 /// How often a held pointer-leave re-checks the real cursor.
@@ -162,11 +162,9 @@ pub struct Notch {
     y: SpringValue,
     w: SpringValue,
     h: SpringValue,
-    top_radius: SpringValue,
-    bottom_radius: SpringValue,
+    radius: SpringValue,
     opacity: Tween,
     bg_mix: Tween,
-    flares: Tween,
     corners: Tween,
     content: Tween,
     content_mode: Option<BloomMode>,
@@ -241,11 +239,9 @@ impl Notch {
             y: SpringValue::new(250., Y_SPRING),
             w: SpringValue::new(30.6, W_SPRING),
             h: SpringValue::new(44.2, H_SPRING),
-            top_radius: SpringValue::new(18., R_SPRING),
-            bottom_radius: SpringValue::new(18., R_SPRING),
+            radius: SpringValue::new(ui::kiri::R_SCREEN, R_SPRING),
             opacity: Tween::new(0., ms(200), Easing::KIRI),
             bg_mix: Tween::new(0., ms(300), Easing::KIRI),
-            flares: Tween::new(0., ms(300), Easing::KIRI),
             corners: Tween::new(0., ms(300), Easing::KIRI),
             content: Tween::new(1., ms(200), Easing::KIRI),
             content_mode: None,
@@ -1036,7 +1032,7 @@ fn measure_widget(measured: &Rc<RefCell<Measured>>, id: String) -> impl IntoElem
 fn pulse_label(s: String, color: Hsla) -> gpui::Div {
     div()
         .text_size(rems(13.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(color)
         .child(s)
 }
@@ -1052,10 +1048,9 @@ impl Render for Notch {
         let slots = NotchSlots::global(cx).clone();
         let media_state = MediaState::global(cx).clone();
 
-        // Startup: the droplet rises, then spreads against the edge.
+        // Startup: the tab slides down out of the top edge, then widens into the notch.
         let ready = now >= self.created + STARTUP_DELAY;
-        let impacted = now >= self.created + STARTUP_DELAY + IMPACT_DELAY;
-        let expanded = impacted;
+        let expanded = now >= self.created + STARTUP_DELAY + IMPACT_DELAY;
         let startup_animating = ready && now < self.created + STARTUP_DELAY + STARTUP_ANIMATION;
 
         let notch_mode = settings.notch_mode();
@@ -1115,7 +1110,6 @@ impl Render for Notch {
             open: self.open,
             hovered: self.hovered,
             expanded,
-            impacted,
             shown,
             live: live.as_ref().map(|l| (l.size)(cx)),
             announcement: announcement.as_ref().map(|a| a.url.is_some()),
@@ -1138,13 +1132,8 @@ impl Render for Notch {
         self.y.set_target(ty);
         self.w.set_target(tw);
         self.h.set_target(th);
-        self.top_radius.set_target(if impacted { 0. } else { 18. });
-        self.bottom_radius
-            .set_target(if self.mode == BloomMode::Calendar {
-                28.
-            } else {
-                18.
-            });
+        // One radius for the tab's free corners, collapsed or open (the mark's screen corner).
+        self.radius.set_target(ui::kiri::R_SCREEN);
         self.opacity
             .set_target(if ready && self.visible { 1. } else { 0. });
         self.bg_mix.set_target(if self.hovered && live.is_none() {
@@ -1152,7 +1141,6 @@ impl Render for Notch {
         } else {
             0.
         });
-        self.flares.set_target(if impacted { 1. } else { 0. });
         self.corners
             .set_target(if self.visible && settings.corners_enabled() {
                 1.
@@ -1171,19 +1159,12 @@ impl Render for Notch {
         self.visualizer
             .set(media_state.info.is_playing, &media_state.bands);
         let mut moving = false;
-        for s in [
-            &mut self.y,
-            &mut self.w,
-            &mut self.h,
-            &mut self.top_radius,
-            &mut self.bottom_radius,
-        ] {
+        for s in [&mut self.y, &mut self.w, &mut self.h, &mut self.radius] {
             moving |= s.step(dt);
         }
         for t in [
             &mut self.opacity,
             &mut self.bg_mix,
-            &mut self.flares,
             &mut self.corners,
             &mut self.content,
         ] {
@@ -1362,13 +1343,14 @@ impl Render for Notch {
                 .id(id)
                 .absolute()
                 .top(relative(0.5))
-                .mt(rems(-9.))
-                .size(rems(18.))
-                .rounded_full()
+                .mt(rems(-10.))
+                .size(rems(20.))
+                .rounded(rems(ui::kiri::R_TAB))
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .hover(|s| s.bg(glass::text_mix(&p, ui::kiri::FILL_HOVER)))
                 .child(Icon::new(icon).size(12. * scale).color(muted))
                 .on_click(cx.listener(move |n, _, _, cx| {
                     cx.stop_propagation();
@@ -1605,15 +1587,22 @@ impl Render for Notch {
         // Bubbles beside the collapsed pill.
         let bubble_shown = !self.open && shown && ready;
         let bubble_bg = surface::surface_color(&p, self.bg_mix.value()).hsla();
+        // Bubbles are smaller tabs hanging from the same edge, in the notch's material.
+        let bubble_line = glass::text_mix(&p, ui::kiri::HAIRLINE);
         let bubble = |x: f32, width: f32| {
             div()
                 .absolute()
                 .left(px(x))
-                .top(px(3. * scale))
+                .top_0()
                 .w(px(width.max(30.) * scale))
-                .h(px(30. * scale))
-                .rounded(rems(10.))
+                .h(px(33. * scale))
+                .pt(px(3. * scale))
+                .rounded_b(rems(ui::kiri::R_INSET))
                 .bg(bubble_bg)
+                .border_b_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(bubble_line)
                 .text_color(text)
                 .flex()
                 .items_center()
@@ -1637,7 +1626,7 @@ impl Render for Notch {
             let content: AnyElement = match (&media_state.art, settings.media_album_art_enabled()) {
                 (Some(art), true) => img(art.clone())
                     .size(rems(22.))
-                    .rounded(rems(6.))
+                    .rounded(rems(ui::kiri::R_TAB))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
                 _ => Icon::new(IconName::EighthNote)
@@ -1751,12 +1740,10 @@ impl Render for Notch {
             y: pill_y,
             w: pill_w,
             h: pill_h,
-            top_radius: self.top_radius.value().max(0.) * scale,
-            bottom_radius: self.bottom_radius.value().max(0.) * scale,
-            flares: self.flares.value(),
+            radius: self.radius.value().max(0.) * scale,
             opacity: self.opacity.value(),
             expanded_mix: self.bg_mix.value(),
-            reflective: settings.edge_shine_enabled(),
+            hairline: settings.edge_shine_enabled(),
         };
 
         div()
@@ -1776,7 +1763,7 @@ impl Render for Notch {
                         .top(px(pill_y - gap))
                         .w(px(pill_w + 2. * gap))
                         .h(px(pill_h + 2. * gap))
-                        .rounded(px(self.bottom_radius.value().max(0.) * scale + gap))
+                        .rounded(px(self.radius.value().max(0.) * scale + gap))
                         .border(px(2. * scale))
                         .border_dashed()
                         .border_color(glass::rgba(255, 255, 255, 0.75)),
@@ -1812,21 +1799,17 @@ impl Notch {
         let card = div()
             .relative()
             .flex_none()
-            .px(rems(11.))
+            .px(rems(12.))
             .py(rems(8.))
-            .rounded(rems(11.))
+            .rounded(rems(ui::kiri::R_INSET))
             .bg(p.bg_expanded.hsla())
+            .border_1()
+            .border_color(ui::kiri::hairline(p))
             .text_color(p.text.hsla())
-            .text_size(rems(11.))
-            .font_weight(FontWeight::MEDIUM)
-            .line_height(rems(16.5))
+            .text_size(rems(ui::kiri::TEXT_CAPTION))
+            .line_height(rems(16.))
             .whitespace_nowrap()
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(6.),
-                glass::rgba(0, 0, 0, 0.35),
-            )
-            .blur_radius(px(20.))])
+            .shadow(ui::kiri::shadow(p, ui::kiri::Elevation::Floating, 0.))
             .child(measure(&self.measured, |m| &mut m.tooltip))
             .children(text.lines().map(|l| div().child(l.to_owned())));
         let anchor = div().absolute().w(px(0.)).flex();
@@ -1858,7 +1841,7 @@ fn announcement_card(
 ) -> gpui::Stateful<gpui::Div> {
     let warning = a.severity == announcement::Severity::Warning;
     let icon_color: Hsla = if warning {
-        gpui::rgb(0xff9f0a).into()
+        gpui::rgb(ui::kiri::CAUTION).into()
     } else {
         p.text_muted.hsla()
     };
@@ -1895,7 +1878,7 @@ fn announcement_card(
                         .child(
                             div()
                                 .text_size(rems(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .truncate()
                                 .child(a.title.clone()),
                         ),
@@ -1905,13 +1888,12 @@ fn announcement_card(
                         .id("announcement-close")
                         .size(rems(20.))
                         .flex_none()
-                        .rounded_full()
+                        .rounded(rems(ui::kiri::R_TAB))
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .bg(p.border.hsla())
-                        .hover(|s| s.bg(glass::rgba(255, 255, 255, 0.22)))
+                        .hover(|s| s.bg(glass::text_mix(p, ui::kiri::FILL_HOVER)))
                         .child(Icon::new(IconName::X).size(13.).color(p.text_muted.hsla()))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
@@ -1939,14 +1921,14 @@ fn announcement_card(
                     .id("announcement-link")
                     .mt_auto()
                     .self_start()
-                    .px(rems(10.))
+                    .px(rems(12.))
                     .py(rems(4.))
-                    .rounded_full()
+                    .rounded(rems(ui::kiri::R_CONTROL))
                     .cursor_pointer()
                     .bg(p.text.hsla())
                     .text_color(p.bg_expanded.with_alpha(1.).hsla())
-                    .text_size(rems(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(rems(ui::kiri::TEXT_CAPTION))
+                    .font_weight(FontWeight::MEDIUM)
                     .hover(|s| s.opacity(0.85))
                     .child(t!("common.learnMore"))
                     .on_click(move |_, _, cx| {

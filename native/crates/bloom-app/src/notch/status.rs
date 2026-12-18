@@ -170,29 +170,18 @@ pub fn battery_icon(b: Battery, threshold: u32, p: &Palette) -> gpui::Div {
         })
 }
 
-/// `GreenDownArrowIcon`: an 18px green-tinted circle with a download arrow.
+/// `GreenDownArrowIcon`: an 18px tile with a download arrow in the positive colour.
 pub fn update_arrow() -> gpui::Div {
+    let green: Hsla = gpui::rgb(GREEN).into();
     div()
         .size(rems(18.))
         .flex_none()
-        .rounded_full()
+        .rounded(rems(crate::ui::kiri::R_TAB))
         .flex()
         .items_center()
         .justify_center()
-        .bg(glass::rgba(50, 215, 75, 0.15))
-        .border_1()
-        .border_color(glass::rgba(50, 215, 75, 0.35))
-        .shadow(vec![gpui::BoxShadow::new(
-            px(0.),
-            px(0.),
-            glass::rgba(50, 215, 75, 0.25),
-        )
-        .blur_radius(px(8.))])
-        .child(
-            Icon::new(IconName::Download)
-                .size(10.)
-                .color(gpui::rgb(GREEN).into()),
-        )
+        .bg(green.opacity(0.16))
+        .child(Icon::new(IconName::Download).size(12.).color(green))
 }
 
 /// Live numbers for the status widgets.

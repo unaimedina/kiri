@@ -88,7 +88,7 @@ pub enum GlassState {
 }
 
 /// Body of a quick-control tile or round button (no size or radius): a flat fill one step
-/// above the surface, a hairline, and the inverted primary colour when active.
+/// above the surface, a hairline, and the accent when on (as Windows' quick settings).
 pub fn control<E: Styled>(el: E, p: &Palette, state: GlassState) -> E {
     match state {
         GlassState::Rest => el
@@ -99,14 +99,17 @@ pub fn control<E: Styled>(el: E, p: &Palette, state: GlassState) -> E {
             .bg(text_mix(p, kiri::FILL_HOVER))
             .border_1()
             .border_color(text_mix(p, kiri::HAIRLINE)),
-        GlassState::Active => el.bg(p.text.hsla()).border_1().border_color(p.text.hsla()),
+        GlassState::Active => el
+            .bg(p.accent.hsla())
+            .border_1()
+            .border_color(p.accent.hsla()),
     }
 }
 
-/// Text colour on a control (active controls invert to the background colour).
+/// Text colour on a control (on the accent when active).
 pub fn control_fg(p: &Palette, state: GlassState) -> Hsla {
     match state {
-        GlassState::Active => p.bg.with_alpha(1.0).hsla(),
+        GlassState::Active => kiri::on_accent(p),
         _ => p.text.hsla(),
     }
 }

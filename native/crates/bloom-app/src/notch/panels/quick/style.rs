@@ -13,7 +13,7 @@ use crate::state::theme::{ColorExt, Palette};
 use crate::ui::IconName;
 
 /// `.qp-error`.
-pub const ERROR: u32 = 0xff8a80;
+pub const ERROR: u32 = crate::ui::kiri::NEGATIVE;
 
 /// A tinted lucide icon sized in CSS px.
 pub fn icon(name: IconName, size: f32, color: Hsla) -> Svg {

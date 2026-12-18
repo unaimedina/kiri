@@ -176,13 +176,14 @@ impl Visualizer {
         moving
     }
 
-    /// `.visualizer-horizontal`: 3px bars, 2.5px gap, `height` rems tall, white glow.
+    /// `.visualizer-horizontal`: 3px bars, 2.5px gap, `height` rems tall. Each bar is a tab
+    /// rising from the bottom edge (square foot, rounded top), like the dock in the mark.
     pub fn element(&self, p: &Palette, height: f32) -> impl IntoElement {
         let opacity = self.opacity.value().clamp(0., 1.);
         div()
             .flex()
             .flex_none()
-            .items_center()
+            .items_end()
             .justify_center()
             .gap(rems(2.5))
             .h(rems(height))
@@ -192,51 +193,43 @@ impl Visualizer {
                 div()
                     .w(rems(3.))
                     .h(rems(height * scale))
-                    .rounded(rems(2.))
+                    .rounded_t(rems(1.5))
                     .bg(p.text.hsla())
                     .opacity(opacity)
-                    .shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(0.), p.border.hsla()).blur_radius(px(8.))
-                    ])
             }))
     }
 }
 
 // ---- album art -----------------------------------------------------------------------------
 
-/// The compact album art tile (`.album-art`): 24×24 (20 while paused), radius 6, with the
-/// art's colour as its glow (`.album-art-glow-bg`).
+/// The compact album art tile (`.album-art`): 24×24 (20 while paused), small-piece radius,
+/// with the art's colour as a thin edge (`.album-art-glow-bg`, `bloom-media-compact-glow`):
+/// the colour comes from the content, so it may show, but as a line, not a glow.
 pub fn album_art(media: &MediaState, show_art: bool, glow: bool, size: f32) -> gpui::Div {
     let tile = div()
         .size(rems(size))
         .flex_none()
-        .rounded(rems(6.))
+        .rounded(rems(crate::ui::kiri::R_TAB))
         .overflow_hidden()
         .flex()
         .items_center()
         .justify_center()
-        .bg(glass::rgba(255, 255, 255, 0.15));
+        .bg(glass::rgba(255, 255, 255, 0.10));
     let tile = match (&media.art, show_art) {
         (Some(art), true) => tile.child(img(art.clone()).size_full().object_fit(ObjectFit::Cover)),
-        _ => tile
-            .bg(glass::vgradient(
-                glass::rgba(255, 255, 255, 0.12),
-                glass::rgba(255, 255, 255, 0.03),
-            ))
-            .child(
-                Icon::new(IconName::EighthNote)
-                    .size(size * 0.55)
-                    .color(glass::rgba(255, 255, 255, 0.85)),
-            ),
+        _ => tile.child(
+            Icon::new(IconName::EighthNote)
+                .size(size * 0.55)
+                .color(glass::rgba(255, 255, 255, 0.85)),
+        ),
     };
     match (media.art_color, glow && show_art && media.art.is_some()) {
         (Some(color), true) => tile.shadow(vec![gpui::BoxShadow::new(
             px(0.),
             px(0.),
-            color.opacity(0.6),
+            color.opacity(0.8),
         )
-        .blur_radius(px(8.))
-        .spread_radius(px(2.))]),
+        .spread_radius(px(1.5))]),
         _ => tile,
     }
 }

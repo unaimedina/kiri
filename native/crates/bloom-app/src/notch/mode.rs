@@ -264,9 +264,8 @@ pub struct SizeInput {
     pub mode: BloomMode,
     pub open: bool,
     pub hovered: bool,
-    /// Startup: the droplet has reached the edge and spread.
+    /// Startup: the tab has come out of the edge and may widen.
     pub expanded: bool,
-    pub impacted: bool,
     /// On screen (not hidden by smart/peek, not stepped aside for fullscreen).
     pub shown: bool,
     /// A live activity holding the pill (agent alerts): its size.
@@ -331,7 +330,7 @@ pub fn target_width(i: &SizeInput) -> f32 {
 /// `getDynamicHeight`.
 pub fn target_height(i: &SizeInput) -> f32 {
     if !i.expanded || !i.shown {
-        return if i.impacted { 28.9 } else { 44.2 };
+        return TAB_H;
     }
     if let Some((_, h)) = i.live {
         return h;
@@ -353,10 +352,16 @@ pub fn target_height(i: &SizeInput) -> f32 {
     ROW_HEIGHT
 }
 
+/// The collapsed tab (the island of the Kiri mark) before it widens: CSS px.
+pub const TAB_W: f32 = 40.;
+pub const TAB_H: f32 = 28.;
+
 /// The pill's full target box: `(y, width, height)` (`pillTargetY/Width/Height`).
+/// At startup the tab waits tucked behind the top edge, slides down out of it, then widens
+/// into the notch; hiding slides it back up into the edge.
 pub fn target_box(ready: bool, visible: bool, hidden: bool, i: &SizeInput) -> (f32, f32, f32) {
     let y = if !ready {
-        250.
+        -TAB_H
     } else if !visible {
         -150.
     } else if hidden {
@@ -364,16 +369,12 @@ pub fn target_box(ready: bool, visible: bool, hidden: bool, i: &SizeInput) -> (f
     } else {
         0.
     };
-    let width = if !ready {
-        34.
-    } else if i.expanded && i.shown {
+    let width = if ready && i.expanded && i.shown {
         target_width(i)
-    } else if i.impacted {
-        39.1
     } else {
-        30.6
+        TAB_W
     };
-    let height = if !ready { 34. } else { target_height(i) };
+    let height = if !ready { TAB_H } else { target_height(i) };
     (y, width, height)
 }
 
@@ -434,7 +435,6 @@ mod tests {
             open: false,
             hovered: false,
             expanded: true,
-            impacted: true,
             shown: true,
             live: None,
             announcement: None,
@@ -489,13 +489,12 @@ mod tests {
         assert_eq!((target_width(&d), target_height(&d)), (330., 76.));
         let mut s = input(BloomMode::Status);
         s.expanded = false;
-        s.impacted = false;
-        assert_eq!(target_box(true, true, false, &s), (0., 30.6, 44.2));
-        assert_eq!(target_box(false, true, false, &s), (250., 34., 34.));
-        s.impacted = true;
+        // The tab slides down out of the top edge, then widens.
+        assert_eq!(target_box(true, true, false, &s), (0., TAB_W, TAB_H));
+        assert_eq!(target_box(false, true, false, &s), (-TAB_H, TAB_W, TAB_H));
         s.expanded = true;
         s.shown = false;
-        assert_eq!(target_box(true, true, true, &s), (-100., 39.1, 28.9));
+        assert_eq!(target_box(true, true, true, &s), (-100., TAB_W, TAB_H));
         let mut p = input(BloomMode::Status);
         p.pulse = true;
         assert_eq!(target_width(&p), 200.);

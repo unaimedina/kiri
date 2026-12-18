@@ -52,6 +52,13 @@ pub const FILL_HOVER: f32 = 0.10;
 /// Fill of the selected row or segment (the accent marks it, not the fill).
 pub const FILL_SELECTED: f32 = 0.08;
 
+/// Semantic colours, toned to sit inside the grey neutrals (never decoration): a good state
+/// (charging, connected, an update), a problem (low battery, an error, a finished timer), and
+/// a warning.
+pub const POSITIVE: u32 = 0x4cc38a;
+pub const NEGATIVE: u32 = 0xe5484d;
+pub const CAUTION: u32 = 0xe5a50a;
+
 /// Display optical size of Segoe UI Variable, for text of 20 px and up.
 pub const FONT_DISPLAY: &str = "Segoe UI Variable Display";
 
@@ -115,6 +122,26 @@ pub fn floating(p: &Palette, radius: f32) -> Div {
         .shadow(shadow(p, Elevation::Floating, 0.))
 }
 
+/// Text and icons on an accent fill: white, or near-black on a light accent (4.5:1).
+pub fn on_accent(p: &Palette) -> Hsla {
+    let a = p.accent;
+    let lin = |c: u8| {
+        let c = c as f32 / 255.;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let l = 0.2126 * lin(a.r) + 0.7152 * lin(a.g) + 0.0722 * lin(a.b);
+    // Contrast against white vs against #1a1a1a (luminance ≈ 0.010).
+    if (1.05 / (l + 0.05)) >= ((l + 0.05) / 0.06) {
+        rgba(255, 255, 255, 1.0)
+    } else {
+        rgba(26, 26, 26, 1.0)
+    }
+}
+
 /// Which screen edge something hangs from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -172,6 +199,22 @@ pub fn edge_tab(p: &Palette, edge: Edge, length: f32) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_on_the_accent_stays_readable() {
+        use crate::state::theme::Rgba;
+        let mut p = bloom_logic::theme::palette(
+            bloom_logic::theme::ThemeMode::Dark,
+            "#0078d4",
+            Some("#0078d4"),
+            0.8,
+            0.5,
+            0.15,
+        );
+        assert_eq!(on_accent(&p), rgba(255, 255, 255, 1.0));
+        p.accent = Rgba::new(255, 214, 10, 1.0);
+        assert_eq!(on_accent(&p), rgba(26, 26, 26, 1.0));
+    }
 
     #[test]
     fn radii_follow_the_mark() {
