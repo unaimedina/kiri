@@ -17,6 +17,9 @@ use gpui::{
     TextRun, UTF16Selection, UnderlineStyle, Window,
 };
 
+/// What a masked input ([`TextInput::set_masked`]) shows for each character.
+const MASK: char = '\u{2022}';
+
 use crate::state::theme::ColorExt;
 use crate::state::Theme;
 
@@ -64,6 +67,10 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Password field: shows a bullet per character and never copies.
+    masked: bool,
+    /// Text size and line height; `None` keeps 14px on a 20px line.
+    text_size: Option<(gpui::AbsoluteLength, gpui::AbsoluteLength)>,
 }
 
 impl TextInput {
@@ -175,14 +182,14 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -220,7 +227,61 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        self.content_index(line.closest_index_for_x(position.x - bounds.left()))
+    }
+
+    /// The text as drawn: bullets when masked.
+    fn display_text(&self) -> SharedString {
+        if self.masked {
+            self.content
+                .chars()
+                .map(|_| MASK)
+                .collect::<String>()
+                .into()
+        } else {
+            self.content.clone()
+        }
+    }
+
+    /// A byte offset in the text, as a byte offset in [`Self::display_text`].
+    fn display_index(&self, offset: usize) -> usize {
+        if self.masked {
+            self.content[..offset.min(self.content.len())]
+                .chars()
+                .count()
+                * MASK.len_utf8()
+        } else {
+            offset
+        }
+    }
+
+    /// A byte offset in [`Self::display_text`], as a byte offset in the text.
+    fn content_index(&self, display: usize) -> usize {
+        if self.masked {
+            self.content
+                .char_indices()
+                .nth(display / MASK.len_utf8())
+                .map_or(self.content.len(), |(i, _)| i)
+        } else {
+            display
+        }
+    }
+
+    /// Makes this a password field (bullets, no copy or cut).
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        self.masked = masked;
+        cx.notify();
+    }
+
+    /// Text size and line height (e.g. `rems(11.)` in the notch, where rems scale).
+    pub fn set_text_size(
+        &mut self,
+        size: impl Into<gpui::AbsoluteLength>,
+        line_height: impl Into<gpui::AbsoluteLength>,
+        cx: &mut Context<Self>,
+    ) {
+        self.text_size = Some((size.into(), line_height.into()));
+        cx.notify();
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -470,17 +531,17 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.display_text() {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() + last_layout.x_for_index(self.display_index(range.start)),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() + last_layout.x_for_index(self.display_index(range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -507,10 +568,10 @@ impl EntityInputHandler for TextInput {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
 
-        if last_layout.text != self.content {
+        if last_layout.text != self.display_text() {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let utf8_index = self.content_index(last_layout.closest_index_for_x(line_point.x));
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -560,9 +621,10 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let content = input.display_text();
+        let selected_range = input.display_index(input.selected_range.start)
+            ..input.display_index(input.selected_range.end);
+        let cursor = input.display_index(input.cursor_offset());
         let style = window.text_style();
         let palette = Theme::global(cx).palette;
 
@@ -580,7 +642,11 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let marked_range = input
+            .marked_range
+            .as_ref()
+            .map(|r| input.display_index(r.start)..input.display_index(r.end));
+        let runs = if let Some(marked_range) = marked_range.as_ref() {
             vec![
                 TextRun {
                     len: marked_range.start,
@@ -721,8 +787,8 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .line_height(px(20.))
-            .text_size(px(14.))
+            .line_height(self.text_size.map_or(px(20.).into(), |(_, h)| h))
+            .text_size(self.text_size.map_or(px(14.).into(), |(s, _)| s))
             .child(
                 div()
                     .w_full()
@@ -750,6 +816,8 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            masked: false,
+            text_size: None,
         }
     }
 }
