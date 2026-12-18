@@ -1,8 +1,8 @@
-# Help translate Bloom
+# Help translate Kiri
 
-You can contribute a few phrases or a whole screen. You do not need to finish a language, install Bloom's development tools, or know how to code.
+You can contribute a few phrases or a whole screen. You do not need to finish a language, install Kiri's development tools, or know how to code.
 
-Bloom uses English wherever a translation is missing. New features can ship while translations catch up. Translations are bundled with releases and work offline.
+Kiri uses English wherever a translation is missing. New features can ship while translations catch up. Translations are bundled with releases and work offline.
 
 ## Where to find the English phrases
 
@@ -10,7 +10,7 @@ Start with the [English phrase reference](docs/TRANSLATION_REFERENCE.md). It lis
 
 The reference is generated from [`en.json`](src/i18n/locales/en.json), which is the source of truth. Maintainers update it whenever the English catalog changes, and CI checks that it stays current. It can include text that has not reached a release yet.
 
-For visual context, use Bloom with **Settings → General → Language → English**. A screenshot or screen name is useful for a phrase whose meaning is unclear. You can also ask about it in your contribution issue before translating it.
+For visual context, use Kiri with **Settings → General → Language → English**. A screenshot or screen name is useful for a phrase whose meaning is unclear. You can also ask about it in your contribution issue before translating it.
 
 Both contribution routes below require a free GitHub account. You do not need Git, a local copy of the project, or development tools for either route.
 
@@ -18,8 +18,8 @@ Both contribution routes below require a free GitHub account. You do not need Gi
 
 This is the easiest route if you want to send words without editing JSON. **No fork is needed.**
 
-1. Search the [open issues](https://github.com/little-systems/bloom/issues) for your language to see whether someone is already working on it. You can coordinate there instead of duplicating their work.
-2. Open a [translation contribution](https://github.com/little-systems/bloom/issues/new?template=translation.yml). Specify your language and region, such as Brazilian or European Portuguese.
+1. Search the [open issues](https://github.com/unaimedina/kiri/issues) for your language to see whether someone is already working on it. You can coordinate there instead of duplicating their work.
+2. Open a [translation contribution](https://github.com/unaimedina/kiri/issues/new?template=translation.yml). Specify your language and region, such as Brazilian or European Portuguese.
 3. Use the [English phrase reference](docs/TRANSLATION_REFERENCE.md) to choose a small batch. For each entry, give its English text and your translation. Include the reference key when possible, especially if the same word appears in different places.
 4. Submit the issue. A maintainer will review the wording with you and add it to the language file.
 
@@ -37,7 +37,7 @@ A few phrases are useful; you do not have to list every message or finish a lang
 
 ## Option 2: edit a language file in your browser
 
-This route is useful for larger batches if you are comfortable editing JSON. **Contributors without write access use a fork.** A fork is your own copy of Bloom's repository on GitHub, under your account. A clone is a downloaded copy on your computer; you do not need a clone for browser editing.
+This route is useful for larger batches if you are comfortable editing JSON. **Contributors without write access use a fork.** A fork is your own copy of Kiri's repository on GitHub, under your account. A clone is a downloaded copy on your computer; you do not need a clone for browser editing.
 
 | Language | File to edit |
 | --- | --- |
@@ -53,7 +53,7 @@ If your language is missing, open a translation issue first. A maintainer can cr
 2. Click the pencil icon (**Edit this file**). If GitHub asks, choose **Fork this repository**. GitHub creates or uses a fork under your account as part of this process. You do not need to create one in advance. This is GitHub's [normal file-edit contribution workflow](https://docs.github.com/en/repositories/working-with-files/managing-files/editing-files#editing-files-in-another-users-repository).
 3. Add the entries you translated, keeping the English file's keys and nesting. Edit your language file, **not `en.json`**. Preserve existing translations unless you are intentionally correcting them. Leave untranslated entries out; an empty starter file is `{}`.
 4. Click **Commit changes…** or **Propose changes** (the label depends on GitHub's screen). Add a short description such as `Translate General settings into French`. Save the change on a branch in your fork; a branch keeps this proposed edit together.
-5. Continue through **Propose changes** / **Compare & pull request**, then finish with **Create pull request**. The destination should be `little-systems/bloom`, branch `main`; the source is the branch in your fork. A pull request, or PR, is your request for us to review and include the change. Saving to your fork alone does not update Bloom.
+5. Continue through **Propose changes** / **Compare & pull request**, then finish with **Create pull request**. The destination should be `unaimedina/kiri`, branch `main`; the source is the branch in your fork. A pull request, or PR, is your request for us to review and include the change. Saving to your fork alone does not update Kiri.
 6. Include your language and the areas you translated in the PR description. Automated checks will report JSON or placeholder mistakes, and a maintainer can help fix them. If you make follow-up edits, save them to the **same branch in your fork** to update that PR.
 
 You can also fork and clone the project to edit locally if you already know Git. That is optional; the browser steps above are sufficient.
@@ -75,9 +75,9 @@ Every other message will still appear in English. Do not copy all the English te
 
 ## Wording guidelines
 
-- Translate the values, keeping the keys unchanged. Keep names such as Bloom and Windows unchanged.
-- Keep placeholders exactly as written. For example, `Version {{version}}` must still contain `{{version}}`. Bloom replaces it with the actual version; you can move it to wherever it belongs in your language.
-- Keep labels short: Bloom has small buttons, a compact notch, menus, and popovers. Translate whole messages naturally rather than word by word.
+- Translate the values, keeping the keys unchanged. Keep names such as Kiri and Windows unchanged.
+- Keep placeholders exactly as written. For example, `Version {{version}}` must still contain `{{version}}`. Kiri replaces it with the actual version; you can move it to wherever it belongs in your language.
+- Keep labels short: Kiri has small buttons, a compact notch, menus, and popovers. Translate whole messages naturally rather than word by word.
 - Keep the tone clear and direct. Use consistent wording for Dock, Island/Notch, and Command Center. Explain terminology choices when opening your PR so other contributors can review them.
 - Do not insert HTML. Messages are displayed as text. Preserve meaningful newlines.
 - Do not submit blank values to hide text. Remove an unfinished entry so English is used.
@@ -85,17 +85,17 @@ Every other message will still appear in English. Do not copy all the English te
 
 Plural messages use i18next's standard suffixes. English usually has `_one` and `_other`; Russian also needs `_few` and `_many`. For example, English has `countOpenWindows_one: "{{count}} open window"` and `countOpenWindows_other: "{{count}} open windows"`. Use the forms your language needs and preserve `{{count}}` in every form. You can ask a maintainer for help with plurals. Partial translations are allowed: a missing form uses English grammar when falling back to English.
 
-## Try it in Bloom
+## Try it in Kiri
 
-In a build containing your changes, choose **Settings → General → Language**. The selection applies live to Settings, the notch, dock, overlays, and Bloom's native tray menu, and is remembered after restart. Check long labels, menus, keyboard-accessible names, and larger UI scales. Selecting an empty starter catalog intentionally displays English until translations are added.
+In a build containing your changes, choose **Settings → General → Language**. The selection applies live to Settings, the notch, dock, overlays, and Kiri's native tray menu, and is remembered after restart. Check long labels, menus, keyboard-accessible names, and larger UI scales. Selecting an empty starter catalog intentionally displays English until translations are added.
 
 Language files are included in a normal release; editing a file on GitHub does not change an already installed build.
 
 ## Maintainer and developer notes
 
-The app uses i18next/react-i18next and [standard i18next JSON v4 catalogs](https://www.i18next.com/misc/json-format): nested message keys, default `{{name}}` interpolation, and `_one`/`_other` plural suffixes. Files are passed directly to i18next; there is no Bloom-specific format conversion. The `tCount` convenience helper calls the normal `t(key, { count })` API. Catalogs can later be imported into tooling that supports i18next JSON v4.
+The app uses i18next/react-i18next and [standard i18next JSON v4 catalogs](https://www.i18next.com/misc/json-format): nested message keys, default `{{name}}` interpolation, and `_one`/`_other` plural suffixes. Files are passed directly to i18next; there is no Kiri-specific format conversion. The `tCount` convenience helper calls the normal `t(key, { count })` API. Catalogs can later be imported into tooling that supports i18next JSON v4.
 
-English is the source of truth. Bloom's validation rejects malformed submissions, and runtime sanitization discards unknown entries, empty/whitespace text, invalid types, and messages with incorrect placeholders before i18next resolves per-message English fallback. These checks do not require translators to learn a custom file format. Catalogs are bundled locally; no translation account, service, credential, or network request is required by the app.
+English is the source of truth. Kiri's validation rejects malformed submissions, and runtime sanitization discards unknown entries, empty/whitespace text, invalid types, and messages with incorrect placeholders before i18next resolves per-message English fallback. These checks do not require translators to learn a custom file format. Catalogs are bundled locally; no translation account, service, credential, or network request is required by the app.
 
 ```powershell
 bun run i18n:check
@@ -114,6 +114,6 @@ Do not require contributors to update every language for a new feature. When Eng
 
 To add another language, create a partial JSON catalog, import/register it in `src/i18n/runtime.ts`, and add its bundled catalog to `src-tauri/src/i18n.rs` for the native tray. Use canonical locale codes and native display names. Regional variants are distinct; an unsupported Portuguese region does not silently select Brazilian or European Portuguese. Add the relevant fallback/locale tests. The currently registered languages use left-to-right layout; right-to-left languages require a separate layout pass before being offered in the picker.
 
-Before release run the normal frontend/Rust gates and test a deliberately partial catalog on Windows. Include startup, live switching, external edits/removal of `bloom-language`, import/reset, saved-language restart, native tray, long strings, and larger UI scale. These cases matter beyond checking the JSON files.
+Before release run the normal frontend/Rust gates and test a deliberately partial catalog on Windows. Include startup, live switching, external edits/removal of `kiri-language`, import/reset, saved-language restart, native tray, long strings, and larger UI scale. These cases matter beyond checking the JSON files.
 
-If translation volume later justifies Crowdin or another service, import these same catalogs and let it propose reviewed PRs. The application and English fallback do not depend on that choice. Contributions remain covered by Bloom's GPL-3.0 license.
+If translation volume later justifies Crowdin or another service, import these same catalogs and let it propose reviewed PRs. The application and English fallback do not depend on that choice. Contributions remain covered by Kiri's GPL-3.0 license.

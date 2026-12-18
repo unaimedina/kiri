@@ -1,7 +1,7 @@
 # Release checklist
 
 Kiri versions follow SemVer from `0.1.0`; the root `VERSION` file is the source
-of truth and releases are tagged `kiri-v<version>` (the old Bloom `v3.x` tags
+of truth and releases are tagged `kiri-v<version>` (the old `v3.x` tags
 are not Kiri releases). Updates are served from the GitHub releases of
 `unaimedina/kiri`.
 
@@ -53,16 +53,15 @@ silently. Run this checklist for every release, every time.
       version, click Settings → About → Check for Updates. It must find the new
       version. Auto-install waits ~24 h by design (`MIN_AUTO_INSTALL_AGE_SECS`),
       but the badge/label must appear immediately.
-- [ ] Fresh install: download `bloom_X.Y.Z_x64-setup.exe`, install, confirm it
+- [ ] Fresh install: download `Kiri_X.Y.Z_x64-setup.exe`, install, confirm it
       launches and About shows the new version.
 - [ ] Fresh install on Windows on ARM (a real ARM64 PC or an ARM64 VM):
-      `bloom_X.Y.Z_arm64-setup.exe` installs, launches, and About shows the new
+      `Kiri_X.Y.Z_arm64-setup.exe` installs, launches, and About shows the new
       version. Its update check must find the next release through the
       `windows-aarch64` entry.
 - [ ] Quit from the tray on the fresh install; confirm the taskbar returns.
-- [ ] If users must be told something (workarounds, known issues), publish
-      `windows/public/announcements.json` in little-systems/bloom-web and pin a GitHub issue with direct
-      installer links.
+- [ ] If users must be told something (workarounds, known issues), pin a
+      GitHub issue with direct installer links.
 
 ## 4. If something is broken
 
@@ -71,7 +70,5 @@ silently. Run this checklist for every release, every time.
       checks fall back to it.
 - [ ] The 24 h age gate before auto-install gives a window to pull a bad
       release before it rolls out widely.
-- [ ] Reach users on 3.9.1+ via `windows/public/announcements.json` in
-      little-systems/bloom-web; reaching
-      older builds requires a pinned issue / website notice, because a broken
-      updater is exactly what they cannot use.
+- [ ] Reach users through a pinned issue, because a broken updater is exactly
+      what they cannot use.

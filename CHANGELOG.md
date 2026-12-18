@@ -31,6 +31,14 @@ restarts its version numbers at 0.1.0. The shell runs on the native GPUI app in 
   the mark's tabs.
 - The timer's large figures use Segoe UI Variable Display.
 
+- Every Bloom name is now Kiri's: settings live in `%APPDATA%\com.unaimedina.kiri` with
+  `kiri-` keys, the binaries are `kiri.exe`, and autostart registers as `Kiri`. On first
+  start Kiri copies the newest of `%APPDATA%\com.unaimedina.bloom`, `com.sehaz.bloom` or
+  `bloom` (settings, pins, custom icons, shelf, onboarding and agent files) without
+  changing it, renames `bloom-` keys to `kiri-`, still imports Bloom exports and moves
+  agent hooks installed by Bloom over. Turn on Start with Windows once more to replace
+  Bloom's autostart entry.
+
 ### Fixes
 
 - The Start menu opens on a single Win press and receives keyboard focus, not just

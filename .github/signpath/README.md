@@ -1,6 +1,6 @@
 # SignPath signing
 
-Bloom's Windows installers are Authenticode-signed by [SignPath](https://signpath.io)
+Kiri's Windows installers are Authenticode-signed by [SignPath](https://signpath.io)
 through the SignPath Foundation program.
 
 ## Why signing happens after the build
@@ -20,8 +20,8 @@ updater `.sig` files and `latest.json` must be regenerated after signing. The
 test workflow does not create updater artifacts, so it does not have to deal
 with this yet. The release workflow will.
 
-Releases ship both x64 and ARM64 installers (`bloom_*_x64-*` and
-`bloom_*_arm64-*`). `artifact-configuration.xml` and `sign-test.yml` cover both
+Releases ship both x64 and ARM64 installers (`Kiri_*_x64-*` and
+`Kiri_*_arm64-*`). `artifact-configuration.xml` and `sign-test.yml` cover both
 architectures; keep them in sync when adding another target, and update the
 configuration stored in SignPath at the same time or the signing request will
 not match the uploaded ZIP.
@@ -29,7 +29,7 @@ not match the uploaded ZIP.
 The application executable inside the NSIS installer stays unsigned. NSIS is a
 compressed container, so SignPath cannot deep-sign it. Signing the installer is
 what clears the download/SmartScreen warning; the installed app runs without
-Mark-of-the-Web. The MSI is deep-signed, so its installed `bloom.exe` also
+Mark-of-the-Web. The MSI is deep-signed, so its installed `kiri.exe` also
 carries the signature.
 
 ## First-time setup
@@ -45,11 +45,11 @@ instead of adding duplicates; keep the policy slugs `test-signing` and
 1. Add the predefined **GitHub.com** trusted build system to the SignPath
    organization and link it to the project.
 2. Install the [SignPath GitHub App](https://github.com/apps/signpath) for the
-   `little-systems/bloom` repository. The GitHub connector uses the app token to
+   `unaimedina/kiri` repository. The GitHub connector uses the app token to
    verify the workflow and artifact, so signing requests fail without it. It is
    also required when SignPath evaluates GitHub audit logs (SCM policies with
    `enforced_from`).
-3. Verify the project repository URL is `https://github.com/little-systems/bloom`.
+3. Verify the project repository URL is `https://github.com/unaimedina/kiri`.
    If the repository was transferred, this must be updated: GitHub redirects the
    old URL for browsers, but the connector reports the new one and origin
    verification compares against the project setting exactly.
@@ -57,10 +57,10 @@ instead of adding duplicates; keep the policy slugs `test-signing` and
    current release installers at its root:
 
    ```powershell
-   $dir = "bloom-signing-sample"
-   gh release download v3.10.2 --dir $dir `
+   $dir = "kiri-signing-sample"
+   gh release download kiri-v0.1.0 --dir $dir `
      --pattern "*x64-setup.exe" --pattern "*x64_en-US.msi"
-   Compress-Archive -Path "$dir\*" -DestinationPath bloom-signing-sample.zip
+   Compress-Archive -Path "$dir\*" -DestinationPath kiri-signing-sample.zip
    ```
 
    Upload that ZIP in SignPath, then replace the generated XML with
@@ -84,7 +84,7 @@ reason; do not move the build to a self-hosted runner.
 
 Run the **Sign (test)** workflow manually with the organization ID and slugs
 from SignPath. It builds, signs, verifies the signatures, and exposes
-`bloom-signed-installers` as a workflow artifact. Nothing is published.
+`kiri-signed-installers` as a workflow artifact. Nothing is published.
 
 `Get-AuthenticodeSignature` reports `UnknownError` or `NotTrusted` for the
 self-signed test certificate; the check only requires a signer certificate to

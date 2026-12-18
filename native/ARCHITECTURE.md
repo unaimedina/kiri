@@ -1,4 +1,4 @@
-# Bloom native UI (GPUI) — architecture
+# Kiri native UI (GPUI) — architecture
 
 `native/` is a Cargo workspace (toolchain pinned to Rust 1.100.0; gpui 0.3 needs it):
 
@@ -6,10 +6,10 @@
 | --- | --- |
 | `kiri-logic` | Pure logic ported from the TypeScript frontend (theme math, messages, geometry, start menu, …). No Win32, no GPUI. |
 | `kiri-platform` | Windows services ported from `src-tauri` (hooks, media, audio, settings IO, AppBars, taskbar). |
-| `kiri-app` | The GPUI binary `bloom`: windows, views, state. This document covers its shared core. |
+| `kiri-app` | The GPUI binary `kiri`: windows, views, state. This document covers its shared core. |
 
-Run: `cargo run -p kiri-app` (or `BLOOM_INSTANCE=dev cargo run -p kiri-app` for a shell-only
-instance beside an installed Bloom; see `app`). Gates: `cargo clippy -p kiri-app --all-targets -- -D warnings`, `cargo test -p kiri-app`.
+Run: `cargo run -p kiri-app` (or `KIRI_INSTANCE=dev cargo run -p kiri-app` for a shell-only
+instance beside an installed Kiri; see `app`). Gates: `cargo clippy -p kiri-app --all-targets -- -D warnings`, `cargo test -p kiri-app`.
 
 GPUI is `gpui 0.3.0` + `gpui_platform 0.3.0` with `default-features = false,
 features = ["font-kit", "windows-manifest"]` (from `spikes/gpui-spike`).
@@ -44,17 +44,17 @@ pub fn dev_instance() -> Option<&'static str>
 ```
 
 Order: `lifecycle::run_special_process()` → `lifecycle::init()` (single instance with the same
-`BloomSingleInstance`/`BloomOpenSettings` names as Tauri; false = exit) → panic hook (cleanup) →
+`KiriSingleInstance`/`KiriOpenSettings` names as Tauri; false = exit) → panic hook (cleanup) →
 `bus::set_sink` into an `async_channel` drained on the GPUI thread by `state::dispatch` → GPUI:
 `ui::init`, `state::init`, `app_tray::start(32x32.png)` → `shell::open` → once the notch/dock HWNDs
 are registered `lifecycle::start_services()`. `Event::QuitRequested`/`RestartRequested` (tray menu)
-call `shutdown`; `bloom-language` changes update the tray language; `Event::OpenSettings` is left to
+call `shutdown`; `kiri-language` changes update the tray language; `Event::OpenSettings` is left to
 the settings port (`state::on_event`). `cleanup` also runs from `on_app_quit` and after the GPUI
 loop returns.
 
-Development: `BLOOM_INSTANCE=<x>` = shell-only instance: own mutex `BloomSingleInstance-<x>`,
+Development: `KIRI_INSTANCE=<x>` = shell-only instance: own mutex `KiriSingleInstance-<x>`,
 `settings::init` only (no `lifecycle::init`, services, tray, AppBars or taskbar changes). Setting the
-named event `BloomQuit-<x>` emits `QuitRequested` (used by smoke tests).
+named event `KiriQuit-<x>` emits `QuitRequested` (used by smoke tests).
 
 ## `state` — GPUI globals (`src/state/`)
 
@@ -71,11 +71,11 @@ settings.dock_mode() -> EdgeMode, notch_mode(), dock_edge_delay(), scale(), lang
          (one bool getter per boolean key; defaults table `settings::DEFAULTS` from SETTINGS.md)
 
 Theme::global(cx).palette : kiri_logic::theme::Palette   // observe: cx.observe_global::<Theme>
-Theme::refresh(cx), Theme::set_accent(cx, hex)            // reacts to bloom-theme-* + SystemAccentChanged
+Theme::refresh(cx), Theme::set_accent(cx, hex)            // reacts to kiri-theme-* + SystemAccentChanged
 // palette = kiri_logic::theme::ThemeValues::from_cache(settings).palette(accent)
 trait ColorExt for Rgba { fn hsla(self) -> Hsla; fn with_alpha(self, f32) -> Self }
 
-Locale::global(cx).code                                    // changes on bloom-language (windows refreshed)
+Locale::global(cx).code                                    // changes on kiri-language (windows refreshed)
 ```
 
 ## `i18n` (`src/i18n/`)
@@ -187,7 +187,7 @@ follow lucide file names (`Trash2` → `Trash`, `Music` → `EighthNotes`, `Musi
 Native port of the web Settings window. `settings_window::init(cx)` (called from `app::run`)
 opens it on `Event::OpenSettings`; `settings_window::open(cx)` focuses an existing window instead
 of opening a second one. Closing destroys it (no hidden instance). In dev mode
-`BLOOM_OPEN_SETTINGS=1` opens it at startup. Start-menu icon thumbnails used by the Dock tab and
+`KIRI_OPEN_SETTINGS=1` opens it at startup. Start-menu icon thumbnails used by the Dock tab and
 About header are embedded from `crates/kiri-app/assets/start-icons/*.png` (96 px copies of
 `public/*.png`). The feature preview is a static glass mock; the web UI's animated scenes are not
 ported.
@@ -203,16 +203,16 @@ hand-over belongs to the dock port.
 ## `notch` (`src/notch/`)
 
 Port of the `main` window (src/App.tsx). The window spans the active monitor's top edge
-(`appbar::NOTCH_WINDOW_HEIGHT` × `bloom-scale`, `notch::placement`); `bloom-notch-mode` goes
+(`appbar::NOTCH_WINDOW_HEIGHT` × `kiri-scale`, `notch::placement`); `kiri-notch-mode` goes
 through `shell::change_notch_mode` (a dev instance only places the window). A region cut from
 the pill's target box (`kiri_logic::window_region`, held 700 ms while shrinking) keeps the rest
 click-through; the pill rect goes to `shell::update_notch_rect` / `set_notch_visible`, hover to
-`set_notch_hovered`. `rems(n)` is CSS px × `bloom-scale` (the rem size is the scale).
+`set_notch_hovered`. `rems(n)` is CSS px × `kiri-scale` (the rem size is the scale).
 
 Shared pieces other ports may use: `notch::media::MediaState` (global: last `MediaInfo`, decoded
 artwork, its average colour, visualizer bands), `notch::alerts::device_art_image` (cached
 device-art SVGs), `notch::roll::RollText` (rolling digits), `notch::weather` (fetch/cache).
-A development instance (`BLOOM_INSTANCE`) never writes settings or caches
+A development instance (`KIRI_INSTANCE`) never writes settings or caches
 (`notch::may_write_settings`).
 
 ### Notch panels
@@ -223,7 +223,7 @@ panel's view out under the header. Until a panel is registered its slot shows it
 
 - `PanelId` — `Music`, `Calendar`, `CommandCenter`, `System`, `Devices`, `Wifi`, `Bluetooth`,
   `Tray`, `Shelf`. Tabs (wheel, arrows) are Calendar, Command Center, System, Devices and Music
-  (when media is present), filtered by their `bloom-*` switches; the rest are sub-views.
+  (when media is present), filtered by their `kiri-*` switches; the rest are sub-views.
 - `register_panel(cx, id, view, size)` / `unregister_panel(cx, id)` — `view: impl Into<AnyView>`;
   `size: Option<SizeFn>` returns the open pill's `(width, height)` in CSS px (`Rc<dyn Fn(&App)
   -> (f32, f32)>`, read every frame; `None` keeps the TSX default, e.g. Command Center
@@ -246,20 +246,20 @@ panel's view out under the header. Until a panel is registered its slot shows it
 Registered by `quick::init` (called from `app::run`). A panel learns it is on screen through
 `quick::watch_shown` (observes the notch's mode), standing in for the React mount: lists load,
 scans, Bluetooth discovery and the System panel's 1 s sampling run only while it shows; the
-Connected devices snapshot lives while `bloom-notch-devices-enabled` is on (events + 60 s), and
+Connected devices snapshot lives while `kiri-notch-devices-enabled` is on (events + 60 s), and
 sizes the notch to its measured list (150–300 px). Device drawings are rasterized in colour with
 resvg by `quick::art::device_art` (cached per drawing, palette and pixel size) in the end state of
 their connect animation; the earbud cases come from `kiri_logic::devices::case_markup` (port of
-`caseArt.ts`). "Looks like" picks go to `bloom-device-looks` (in memory for a dev instance).
+`caseArt.ts`). "Looks like" picks go to `kiri-device-looks` (in memory for a dev instance).
 The Command Center's tray button opens **Background apps** (`quick::background`,
 `PanelId::Tray`): one tile per running app with a notification-area icon
 (`platform::tray::get_tray_apps`, every 3 s while shown); click activates the tray icon and,
 once the app came forward, closes the notch; right click opens its native menu (the notch stays
-pinned during both). `tray::interact` passes Bloom's foreground right on (`ASFW_ANY`) and, after
+pinned during both). `tray::interact` passes Kiri's foreground right on (`ASFW_ANY`) and, after
 a click, raises what the app opened or restores its hidden main window if it ignored the click. Icons reuse the Start menu's
 `start::icons::IconCache`.
-Development: `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system|tray` opens and pins that panel (tabs
-switched on in memory only) and starts the read-only device watchers; `BLOOM_DEV_MOCK=1` gives
+Development: `KIRI_DEV_PANEL=wifi|bluetooth|devices|system|tray` opens and pins that panel (tabs
+switched on in memory only) and starts the read-only device watchers; `KIRI_DEV_MOCK=1` gives
 Wi-Fi/Bluetooth sample lists.
 
 ### WP4 panels (`notch/panels/{now_playing,controls,calendar}`)
@@ -268,10 +268,10 @@ Registered by `panels::register_builtin` (deferred from `Notch::new`). `controls
 shared volume/brightness model (throttled writes, echo grace); `controls::track::hit_area` is the
 drag layer of the notch's range inputs. Now Playing bakes its ambience glow per track on the CPU
 (`now_playing::ambience`). The timer (`calendar::timer`) is a global entity that sets the header
-clock override while set, persists `bloom-timer-last-duration` (not in dev) and plays a
+clock override while set, persists `kiri-timer-last-duration` (not in dev) and plays a
 synthesized WAV chime via `PlaySoundW`. Non-lucide icons are Kiri glyphs on lucide's grid,
-served by `ui::glyphs` (`kiri-glyphs/*.svg`). Dev: `BLOOM_NOTCH_DEMO=music|music-compact|
-music-classic|controls|calendar|timer` with `BLOOM_INSTANCE` opens a panel with fake data.
+served by `ui::glyphs` (`kiri-glyphs/*.svg`). Dev: `KIRI_NOTCH_DEMO=music|music-compact|
+music-classic|controls|calendar|timer` with `KIRI_INSTANCE` opens a panel with fake data.
 
 - `set_drag_outline(cx, bool)` draws the dashed drag-hover outline around the pill; `mode(cx)`,
   `opening_panel(cx)` and `release_hover(cx)` expose the notch's view, the panel a click opens
@@ -284,11 +284,11 @@ Implemented slots:
   the shelf and `ShelfDragLeave` restores the previous view; drops add items (max 10, newest
   first), previews come from `shelf_preview` on the background executor, drag-out runs
   `shelf::start_file_drag` from a task (its modal loop must not run inside an entity update).
-  Items persist in `shelf.json` (config dir; a dev instance uses `%TEMP%\bloom-shelf-<x>.json`)
-  when `bloom-shelf-persist` is on; missing files are pruned at startup.
+  Items persist in `shelf.json` (config dir; a dev instance uses `%TEMP%\kiri-shelf-<x>.json`)
+  when `kiri-shelf-persist` is on; missing files are pruned at startup.
 - `panels::agents` (live activity + `"agents"` bubble): `Event::AgentAlert` →
   `kiri_logic::agent_alerts` reducer; presented unless `agent_alerts::quiet()`, hidden while the
   notch is open or shows an announcement, device alert or the shelf. Logos are rasterized from
   `public/agents/*.svg` with resvg (`agents::logos`, cached per size and rotation step).
-- Dev instances: `BLOOM_SHELF_DEMO=<path>|<path>` (or `text:<text>`) replays a drop,
-  `BLOOM_AGENT_DEMO=1` replays a few agent sessions.
+- Dev instances: `KIRI_SHELF_DEMO=<path>|<path>` (or `text:<text>`) replays a drop,
+  `KIRI_AGENT_DEMO=1` replays a few agent sessions.

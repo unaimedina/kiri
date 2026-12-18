@@ -19,7 +19,7 @@ Leaving the introduction or closing the walkthrough restores normal hiding.
 New installations select Island **Fixed** and Dock **Smart**. Startup and automatic
 updates remain explicit choices; replay loads the current configuration.
 
-Open **Settings → General → Welcome to Bloom → Open setup** to replay it.
+Open **Settings → General → Welcome to Kiri → Open setup** to replay it.
 All choices apply immediately: visibility uses the normal settings/event path,
 startup uses the autostart plugin, and automatic updates use the persisted updater
 preference. Failed changes leave the selected value unchanged and show an error.
@@ -41,7 +41,7 @@ both the movement and fades; keyboard focus never scrolls the outgoing text.
 
 `onboarding.json` in Tauri's app configuration directory stores only
 `{"completed": true|false}`. It is independent of the application version,
-`bloom-first-run`, settings import/reset, and the startup/update splash.
+`kiri-first-run`, settings import/reset, and the startup/update splash.
 
 At backend startup, before the settings cache is initialized:
 
@@ -65,7 +65,7 @@ the preceding foreground window when available.
    reveals end when leaving each surface.
 3. Replay setup and confirm it reflects the saved choices. Close with Escape and
    confirm keyboard focus and normal volume/brightness overlays recover.
-4. Check a smaller screen and Windows scaling above 100%, including larger Bloom
+4. Check a smaller screen and Windows scaling above 100%, including larger Kiri
    scaling. Verify buttons and guide cards remain visible.
 5. On a clean Windows user/profile, verify automatic setup runs once after the
    splash and does not recur after completion or an application version change.

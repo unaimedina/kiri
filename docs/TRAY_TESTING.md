@@ -33,7 +33,7 @@ For every icon:
 
 - [ ] Single click activates the icon and closes the popup.
 - [ ] Double click closes the popup after the first click and does not trigger
-      a second activation. Bloom sends one native activation per tile click; it
+      a second activation. Kiri sends one native activation per tile click; it
       does not synthesize a separate double-click event.
 - [ ] Right-click opens the app's native menu at the icon, and choosing an item
       works.
@@ -46,7 +46,7 @@ For every icon:
 
 - [ ] The popup is visually tucked behind the dock, not floating above it.
 - [ ] Its bottom corners stay inside the dock on short docks.
-- [ ] It stays on-screen at non-100% Bloom scale and in light, dark, custom, and
+- [ ] It stays on-screen at non-100% Kiri scale and in light, dark, custom, and
       adaptive themes.
 - [ ] The empty state appears and the arrow still toggles when there are no
       hidden icons.
@@ -59,5 +59,5 @@ For every icon:
 - [ ] With hidden tray icons disabled, right-clicking an unpinned running app
       shows Hide from Dock when in Background / Show in Dock when in
       Background.
-- [ ] Bloom Options -> Show Hidden Background Apps restores manually hidden
+- [ ] Kiri Options -> Show Hidden Background Apps restores manually hidden
       apps.

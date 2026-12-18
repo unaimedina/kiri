@@ -14,12 +14,11 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 - `bun run i18n:test` — localization fallback, interpolation, plural, and catalog validation tests; runs in CI
 - `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` in `src-tauri` — CI's Rust gates; warnings fail the build
 - `cargo test --locked` in `src-tauri` — pure-function unit tests. Runs fast on Windows and runs in CI
-- Versioning: Kiri uses SemVer from `0.1.0` (inherited Bloom `v3.x` tags are history, not Kiri releases). The root `VERSION` file is the single source of truth; `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `native/Cargo.toml` (workspace) and both `Cargo.lock` files are synced from it. Never edit those version fields by hand
+- Versioning: Kiri uses SemVer from `0.1.0` (older `v3.x` tags are history, not Kiri releases). The root `VERSION` file is the single source of truth; `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `native/Cargo.toml` (workspace) and both `Cargo.lock` files are synced from it. Never edit those version fields by hand
 - `bun run version [major|minor|patch|x.y.z]` — prints, bumps or sets the version and syncs every file (`bump` is an alias). `bun run version --check` fails if any file disagrees with `VERSION` (runs in CI); `--sync` rewrites them from `VERSION`
 - `bun run changelog` — prints unreleased changes since the last `kiri-v*` tag from conventional commits; `--release <x.y.z>` adds that section to `CHANGELOG.md` (an existing section is kept), `--print <x.y.z>` prints it (used for the GitHub release notes)
 - `bun run release <major|minor|patch|x.y.z> [--push]` — on `main` with a clean tree: sets the version, adds the changelog section, commits `chore(release): v<x.y.z>` and tags `kiri-v<x.y.z>`. Pushes only with `--push`; the Release workflow runs on `kiri-v*` tags and fails unless `VERSION` matches the tag. Before/after releasing, follow `RELEASE_CHECKLIST.md` (updater manifest verification, N‑1 install smoke test)
 - Builds: `.github/workflows/build.yml` runs `cargo fmt --check`, clippy, tests and a release build of the `native/` workspace on every push (docs-only pushes skipped), uploads `kiri-<VERSION>-<sha>-windows-x64` (exe + `LICENSE`) as a 14-day artifact, and on `kiri-v*` tags attaches a zip of it to that tag's release
-- The website (https://bloom.sehaz.space) lives in `windows/` of [little-systems/bloom-web](https://github.com/little-systems/bloom-web), not in this repository
 
 ## Architecture
 
@@ -30,7 +29,7 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 
 ## Settings
 
-- Stored in `%APPDATA%/bloom/settings.json` as a flat object of `bloom-`-prefixed keys; all values are strings (`"true"`/`"false"` for booleans). `SETTINGS.md` documents every key
+- Stored in `%APPDATA%/com.unaimedina.kiri/settings.json` as a flat object of `kiri-`-prefixed keys; all values are strings (`"true"`/`"false"` for booleans). `SETTINGS.md` documents every key
 - UI write path: set `localStorage`, then `invoke("save_setting")` → backend caches it and emits `settings-changed`. External file edits are watched and emitted as `settings-external-changed`
 - `src/hooks/useSettingsSync.ts` is the single sync hook for both events and normalizes string booleans/numbers
 - The CSP in `tauri.conf.json` allow-lists network origins (weather APIs only); add new origins there. New Tauri plugins also need permissions in `capabilities/default.json`
@@ -53,6 +52,7 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 
 ## Gotchas
 
+- Names from before the rename (old config folders, the old settings key prefix, autostart value and agent hook paths) appear only in `native/crates/kiri-platform/src/legacy.rs` and `src-tauri/src/legacy.rs`, which migrate them. Don't add new uses elsewhere
 - The app hides the native Windows taskbar and registers AppBars while running. Any new exit/restart path must restore the taskbar and unregister AppBars, like the tray menu in `main.rs` does. A marker file restores it after a crash
 - The `windows` crate is pinned to 0.62 with an explicit feature list in `Cargo.toml`; add features there when using new Win32 APIs
 - Commits follow conventional commits (`feat:`, `fix:`); `CHANGELOG.md` and release notes are generated from them; `chore`/`ci`/`docs`/`build`/`style`/`test` commits and commits touching only `docs/*`, `website/*`, `.github/*` or `*.md` are filtered out

@@ -131,7 +131,7 @@ cargo run -p kiri-app
 To work on the UI beside an installed copy, start a shell-only development instance. It opens its own windows but does not hide the taskbar, register AppBars, add a tray icon or start the background services:
 
 ```powershell
-$env:BLOOM_INSTANCE = "dev"; cargo run -p kiri-app
+$env:KIRI_INSTANCE = "dev"; cargo run -p kiri-app
 ```
 
 [`native/ARCHITECTURE.md`](native/ARCHITECTURE.md) describes the crates, the development switches and the checks to run before a change (`cargo clippy -p kiri-app --all-targets -- -D warnings`, `cargo test -p kiri-app`).
@@ -140,7 +140,7 @@ The legacy Tauri app also needs [Bun](https://bun.sh/) 1.4: run `bun install`, t
 
 ## Settings file
 
-Settings live in `%APPDATA%\com.unaimedina.bloom\settings.json`, a flat object of `bloom-` keys with string values. Kiri watches the file and applies changes made in a text editor. [`SETTINGS.md`](SETTINGS.md) lists every key.
+Settings live in `%APPDATA%\com.unaimedina.kiri\settings.json`, a flat object of `kiri-` keys with string values. Kiri watches the file and applies changes made in a text editor. [`SETTINGS.md`](SETTINGS.md) lists every key.
 
 ## Translating
 

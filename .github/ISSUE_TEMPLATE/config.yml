@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Search existing issues
-    url: https://github.com/little-systems/bloom/issues?q=is%3Aissue
+    url: https://github.com/unaimedina/kiri/issues?q=is%3Aissue
     about: Check open and closed reports before opening a new one.
   - name: Security vulnerability
-    url: https://github.com/SehajveerSingh2005/bloom/security/advisories/new
+    url: https://github.com/unaimedina/kiri/security/advisories/new
     about: Please report security issues privately, not as a public issue.
-  - name: Website and downloads
-    url: https://github.com/SehajveerSingh2005/bloom#readme
+  - name: Installation and documentation
+    url: https://github.com/unaimedina/kiri#readme
     about: Installation instructions and general information.

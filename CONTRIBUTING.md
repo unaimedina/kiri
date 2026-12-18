@@ -1,6 +1,6 @@
-# Contributing to Bloom
+# Contributing to Kiri
 
-Bloom is a lightweight Windows desktop companion: a dock, a notch, and a small set of system controls. Contributions should make those surfaces more reliable, useful, and consistent.
+Kiri is a lightweight Windows desktop companion: a dock, a notch, and a small set of system controls. Contributions should make those surfaces more reliable, useful, and consistent.
 
 ## Pick the shortest path
 
@@ -32,7 +32,7 @@ Search open and closed issues for the symptom, feature area, and likely tracker 
 - If your report is a duplicate, add your version, logs, reproduction, or screenshots to the existing thread.
 - Duplicate reports are linked to the canonical thread and closed, so updates stay in one place.
 
-- Bugs: Bloom/Windows versions, expected versus actual behavior, and a short reproduction. Screenshots, logs, or a recording help when available; they are not a barrier to reporting.
+- Bugs: Kiri/Windows versions, expected versus actual behavior, and a short reproduction. Screenshots, logs, or a recording help when available; they are not a barrier to reporting.
 - Features: one user problem, a small proposed change, and how it fits the existing UI.
 - `needs-discussion`: scope or approach is not yet agreed. This is not a rejection.
 - `accepted`: a maintainer has agreed on the scope; it is not a delivery date or permission to expand the feature.
@@ -64,7 +64,7 @@ Do not run a separate Vite dev server alongside Tauri.
 
 ## Translations
 
-You can help without coding: send English phrases and your translations through the translation issue form, or edit a partial language file directly on GitHub. Missing messages safely use English. See [Help translate Bloom](TRANSLATING.md) for the contributor guide and developer checks.
+You can help without coding: send English phrases and your translations through the translation issue form, or edit a partial language file directly on GitHub. Missing messages safely use English. See [Help translate Kiri](TRANSLATING.md) for the contributor guide and developer checks.
 
 ## Pull requests
 
@@ -78,4 +78,4 @@ Feature PRs without agreed scope may be closed with a pointer back to the issue;
 
 ## License
 
-Bloom is GPL-3.0. Contributions are licensed under the same terms.
+Kiri is GPL-3.0. Contributions are licensed under the same terms.
