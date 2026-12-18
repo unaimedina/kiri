@@ -544,9 +544,26 @@ fn icon_label_aliases(path: &str, friendly: &str, installed: Option<&str>) -> [S
     [stem, friendly, installed.unwrap_or_default()].map(normalized_label)
 }
 
-fn matching_icon_indices<'a>(
+/// The names an overflow button's label may contain for `icon`: its
+/// executable's names plus the tooltip Windows recorded when it registered
+/// (ignored when too short to be distinctive).
+unsafe fn overflow_aliases(icon: &Icon) -> Vec<String> {
+    let mut aliases = icon_label_aliases(
+        &icon.path,
+        &crate::app_names::friendly_process_name(&icon.path),
+        crate::app_names::installed_app_name(&icon.path).as_deref(),
+    )
+    .to_vec();
+    let tooltip = normalized_label(icon.name.as_deref().unwrap_or_default());
+    if tooltip.chars().count() >= 3 {
+        aliases.push(tooltip);
+    }
+    aliases
+}
+
+fn matching_icon_indices<'a, A: AsRef<[String]>>(
     label: &str,
-    aliases: &'a [[String; 3]],
+    aliases: &'a [A],
 ) -> impl Iterator<Item = usize> + 'a {
     let label = normalized_label(label);
     aliases
@@ -554,45 +571,105 @@ fn matching_icon_indices<'a>(
         .enumerate()
         .filter_map(move |(index, names)| {
             names
+                .as_ref()
                 .iter()
                 .any(|name| !name.is_empty() && label.contains(name))
                 .then_some(index)
         })
 }
 
+/// Windows keeps a registry entry per registration, so an app that registered
+/// the same icon again (a restart, a new build) can leave several entries
+/// resolving to one live icon. Returns the indices to keep, one per live icon
+/// (`identity`), in tray order: the entry Windows orders wins, and entries it
+/// doesn't order sort last.
+fn unique_icons_in_order<T: PartialEq>(order: &[Option<usize>], identity: &[T]) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..identity.len()).collect();
+    indices.sort_by_key(|&i| (order[i].unwrap_or(usize::MAX), i));
+    let mut kept: Vec<usize> = Vec::new();
+    for i in indices {
+        if !kept.iter().any(|&k| identity[k] == identity[i]) {
+            kept.push(i);
+        }
+    }
+    kept
+}
+
+/// Whether a button whose label matched `matches` (indices into `owners`, the
+/// hidden icons' executables) contradicts it being the icon at `index`: its
+/// label names only other apps.
+fn label_contradicts(matches: &[usize], owners: &[&str], index: usize) -> bool {
+    !matches.is_empty()
+        && !matches
+            .iter()
+            .any(|&m| owners[m].eq_ignore_ascii_case(owners[index]))
+}
+
+/// Picks the overflow button of the icon at `target` (an index into `owners`)
+/// from each button's label matches. A button qualifies when its label names
+/// the target's app and no other app. Several icons of one app (or several
+/// processes of the same executable) share names, so qualifying buttons are
+/// paired with the app's icons in order; when the counts differ, the target's
+/// rank is clamped so the app's icon is still clicked rather than failing.
+fn pick_labelled_button(matches: &[Vec<usize>], owners: &[&str], target: usize) -> Option<usize> {
+    let app = owners.get(target)?;
+    let same_app = |index: &usize| owners[*index].eq_ignore_ascii_case(app);
+    let candidates: Vec<usize> = matches
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.is_empty() && m.iter().all(same_app))
+        .map(|(button, _)| button)
+        .collect();
+    let rank = (0..target).filter(same_app).count();
+    candidates.get(rank).or_else(|| candidates.last()).copied()
+}
+
 /// Shell_NotifyIconGetRect points at the chevron for hidden icons. The live
 /// registry order and the overflow's UI Automation button order coincide;
-/// use position only when counts agree and no name matches contradict it. An icon's
-/// tooltip is app-defined and often differs from its executable description
-/// (for example PhoneExperienceHost.exe displays "Phone Link - Disconnected"),
-/// so a missing name match is not by itself an identity failure.
+/// use position when counts agree and no label contradicts it, otherwise the
+/// button whose label names the app. An icon's tooltip is app-defined and
+/// often differs from its executable description (for example
+/// PhoneExperienceHost.exe displays "Phone Link - Disconnected"), so a missing
+/// name match is not by itself an identity failure.
 unsafe fn find_overflow_icon(
     automation: &IUIAutomation,
     icons: &[Icon],
     target: &Icon,
 ) -> Result<IUIAutomationElement3, String> {
     let order = tray_order()?;
-    let mut hidden: Vec<_> = icons.iter().filter(|icon| !icon.promoted).collect();
-    hidden.sort_by_key(|icon| order.get(&icon.key).copied().unwrap_or(usize::MAX));
-    if hidden.iter().any(|icon| !order.contains_key(&icon.key)) {
-        return Err("Windows tray order changed. Please try again.".into());
-    }
-    let position = hidden
-        .iter()
-        .position(|icon| icon.key == target.key)
-        .ok_or("This app's tray icon is not in the overflow.")?;
-    // Packaged apps can use their Start menu name in the tray even when the
-    // executable and its file description use an internal name.
-    let aliases: Vec<_> = hidden
+    let candidates: Vec<&Icon> = icons.iter().filter(|icon| !icon.promoted).collect();
+    let identity: Vec<_> = candidates
         .iter()
         .map(|icon| {
-            icon_label_aliases(
-                &icon.path,
-                &crate::app_names::friendly_process_name(&icon.path),
-                crate::app_names::installed_app_name(&icon.path).as_deref(),
-            )
+            let id = &icon.identifier;
+            (id.hWnd.0 as isize, id.uID, id.guidItem.to_u128())
         })
         .collect();
+    let positions: Vec<_> = candidates
+        .iter()
+        .map(|icon| order.get(&icon.key).copied())
+        .collect();
+    let hidden: Vec<&Icon> = unique_icons_in_order(&positions, &identity)
+        .into_iter()
+        .map(|i| candidates[i])
+        .collect();
+    let target_identity = (
+        target.identifier.hWnd.0 as isize,
+        target.identifier.uID,
+        target.identifier.guidItem.to_u128(),
+    );
+    let position = hidden
+        .iter()
+        .position(|icon| {
+            let id = &icon.identifier;
+            (id.hWnd.0 as isize, id.uID, id.guidItem.to_u128()) == target_identity
+        })
+        .ok_or("This app's tray icon is not in the overflow.")?;
+    let ordered = hidden.iter().all(|icon| order.contains_key(&icon.key));
+    // Packaged apps can use their Start menu name in the tray even when the
+    // executable and its file description use an internal name.
+    let aliases: Vec<_> = hidden.iter().map(|icon| overflow_aliases(icon)).collect();
+    let owners: Vec<&str> = hidden.iter().map(|icon| icon.path.as_str()).collect();
     let hwnd = FindWindowW(w!("TopLevelWindowForOverflowXamlIsland"), PCWSTR::null())
         .or_else(|_| FindWindowW(w!("NotifyIconOverflowWindow"), PCWSTR::null()))
         .map_err(|_| "Windows tray overflow is unavailable.")?;
@@ -626,42 +703,33 @@ unsafe fn find_overflow_icon(
             buttons.push(element);
         }
     }
-    if buttons.len() != hidden.len() {
-        // Some overflow icons can't be attributed to a process Kiri can read,
-        // so positions don't line up. Fall back to the button whose label
-        // names the target app, but only when exactly one does and it names
-        // no other known icon; otherwise opening a menu could hit another app.
-        let labelled: Vec<_> = buttons
+    let matches: Vec<Vec<usize>> = buttons
+        .iter()
+        .map(|button| {
+            let label = button.CurrentName().unwrap_or_default().to_string();
+            matching_icon_indices(&label, &aliases).collect()
+        })
+        .collect();
+    // Name matches cross-check Explorer's ordered UI tree, but cannot be
+    // required for every icon because tooltip text is app-defined. An icon
+    // without a name (an app with no tooltip, or one that just re-registered
+    // after Explorer restarted) simply can't be cross-checked.
+    let positional = ordered
+        && buttons.len() == hidden.len()
+        && !matches
             .iter()
-            .filter(|button| {
-                let label = button.CurrentName().unwrap_or_default().to_string();
-                matching_icon_indices(&label, &aliases).eq([position])
-            })
-            .collect();
-        if let [button] = labelled[..] {
-            return button.cast().map_err(|e| e.to_string());
-        }
-        return Err("Kiri could not uniquely identify this app's Windows tray icon.".into());
-    }
-    // Name matches provide cross-checks of Explorer's ordered UI tree, but
-    // cannot be required for every icon because tooltip text is app-defined.
-    // An icon without a name (an app with no tooltip, or one that just
-    // re-registered after Explorer restarted) simply can't be cross-checked;
-    // it must not block the icon the user clicked.
-    for (button_index, button) in buttons.iter().enumerate() {
-        let label = button.CurrentName().unwrap_or_default().to_string();
-        if label.trim().is_empty() {
-            continue;
-        }
-        let mut matches = matching_icon_indices(&label, &aliases);
-        let Some(index) = matches.next() else {
-            continue;
-        };
-        if index != button_index && matches.next().is_none() {
-            return Err("Windows tray icon order changed. Please try again.".into());
-        }
-    }
-    buttons.remove(position).cast().map_err(|e| e.to_string())
+            .enumerate()
+            .any(|(index, m)| label_contradicts(m, &owners, index));
+    let index = if positional {
+        Some(position)
+    } else {
+        // Some overflow icons can't be attributed to a process Kiri can read,
+        // or the order moved, so positions don't line up. Use the button whose
+        // label names the target app (and no other app).
+        pick_labelled_button(&matches, &owners, position)
+    };
+    let index = index.ok_or("Kiri could not identify this app's Windows tray icon.")?;
+    buttons.remove(index).cast().map_err(|e| e.to_string())
 }
 
 unsafe fn find_promoted_icon(
@@ -1140,6 +1208,57 @@ unsafe fn bring_app_forward(app_path: &str, before: &[AppWindow]) {
     }
 }
 
+/// How to open an app whose tray icon could not be clicked.
+#[derive(Debug, PartialEq, Eq)]
+enum Fallback {
+    /// Bring this visible main window (the topmost) to the front.
+    Focus(isize),
+    /// Show this hidden main window (the largest), as the app's icon would.
+    Restore(isize),
+    /// No main window at all: start the app again. Tray apps are single
+    /// instance and show their window when started a second time.
+    Launch,
+}
+
+/// `windows` is in z-order (topmost first), as `app_windows` returns it.
+fn fallback(windows: &[AppWindow]) -> Fallback {
+    if let Some(w) = windows.iter().find(|w| w.main && w.visible) {
+        return Fallback::Focus(w.hwnd);
+    }
+    windows
+        .iter()
+        .filter(|w| w.main)
+        .max_by_key(|w| w.area)
+        .map_or(Fallback::Launch, |w| Fallback::Restore(w.hwnd))
+}
+
+/// Opens a tray app from a normal click on it (the dock item or its tile):
+/// clicks its first tray icon that works, and when none can be clicked (its
+/// icon can't be identified in the overflow, or its entries are stale) shows
+/// the app's main window or starts it, so a click always opens the app.
+/// Blocking.
+pub fn open_tray_app(tray_ids: &[String], app_path: &str) -> Result<(), String> {
+    let mut last = None;
+    for id in tray_ids {
+        match interact(id, false) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    if app_path.trim().is_empty() || is_explorer_hosted_icon(app_path) {
+        return Err(last.unwrap_or_else(|| "This tray icon is no longer running.".into()));
+    }
+    unsafe {
+        allow_app_foreground();
+        match fallback(&app_windows(app_path)) {
+            Fallback::Focus(hwnd) => raise(hwnd, false),
+            Fallback::Restore(hwnd) => raise(hwnd, true),
+            Fallback::Launch => crate::apps::open_app(app_path),
+        }
+    }
+    Ok(())
+}
+
 /// Kiri received the click that started a tray interaction, so it may pass
 /// its foreground right on: the app answering the icon (opening its window or
 /// its menu, which needs its owner window in front to stay open) is then
@@ -1486,6 +1605,80 @@ mod tests {
             icon_label_aliases("Another.exe", "Another", Some("WhatsApp")),
         ];
         assert!(matching_icon_indices("WhatsApp", &aliases).eq([0, 1]));
+    }
+
+    #[test]
+    fn duplicate_registry_entries_of_one_live_icon_count_once() {
+        // Entries 0 and 2 resolve to the same live icon; only 2 is ordered.
+        let identity = [(7, 1), (8, 1), (7, 1), (9, 4)];
+        let order = [None, Some(1), Some(0), None];
+        assert_eq!(unique_icons_in_order(&order, &identity), vec![2, 1, 3]);
+        assert!(unique_icons_in_order::<(i32, i32)>(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn an_app_with_several_overflow_icons_is_still_identified_by_label() {
+        let owners = [
+            r"C:\Apps\rustyfiles.exe",
+            r"C:\Apps\other.exe",
+            r"C:\Apps\RustyFiles.exe",
+        ];
+        // Buttons 0 and 2 name rustyfiles (both of its icons), 1 names other,
+        // and an extra unattributed button sits in front.
+        let matches = vec![vec![], vec![0, 2], vec![1], vec![0, 2]];
+        assert_eq!(pick_labelled_button(&matches, &owners, 0), Some(1));
+        assert_eq!(pick_labelled_button(&matches, &owners, 2), Some(3));
+        assert_eq!(pick_labelled_button(&matches, &owners, 1), Some(2));
+        // Fewer labelled buttons than icons: still the app's own button.
+        let one = vec![vec![0, 2], vec![1]];
+        assert_eq!(pick_labelled_button(&one, &owners, 2), Some(0));
+    }
+
+    #[test]
+    fn overflow_labels_never_pick_a_button_that_names_another_app() {
+        let owners = [r"C:\Apps\whatsapp.exe", r"C:\Apps\another.exe"];
+        // The only label names both apps: ambiguous, so nothing is clicked.
+        assert_eq!(pick_labelled_button(&[vec![0, 1]], &owners, 0), None);
+        // No label names the app (its tooltip differs from its names).
+        assert_eq!(pick_labelled_button(&[vec![1], vec![]], &owners, 0), None);
+        assert_eq!(pick_labelled_button(&[], &owners, 0), None);
+        assert_eq!(pick_labelled_button(&[vec![0]], &owners, 5), None);
+    }
+
+    #[test]
+    fn overflow_positions_are_trusted_unless_a_label_names_only_other_apps() {
+        let owners = [r"C:\a.exe", r"C:\b.exe", r"C:\A.EXE"];
+        assert!(!label_contradicts(&[], &owners, 0));
+        assert!(!label_contradicts(&[0, 2], &owners, 0));
+        assert!(!label_contradicts(&[2], &owners, 0));
+        assert!(!label_contradicts(&[0, 1], &owners, 1));
+        assert!(label_contradicts(&[1], &owners, 0));
+    }
+
+    #[test]
+    fn overflow_labels_also_match_the_recorded_tooltip() {
+        let aliases = [
+            vec![normalized_label("app"), normalized_label("Rusty Files")],
+            vec![normalized_label("other")],
+        ];
+        assert!(matching_icon_indices("Rusty Files - 3 tasks", &aliases).eq([0]));
+    }
+
+    #[test]
+    fn opening_a_tray_app_without_its_icon_shows_its_window_or_starts_it() {
+        // A visible main window: the topmost one comes forward.
+        let shown = [
+            win(1, false, false, 10),
+            win(2, true, true, 500),
+            win(3, true, true, 900),
+        ];
+        assert_eq!(fallback(&shown), Fallback::Focus(2));
+        // Hidden to the tray: show its largest main window.
+        let hidden = [win(1, false, true, 500), win(2, false, true, 9000)];
+        assert_eq!(fallback(&hidden), Fallback::Restore(2));
+        // Only helper windows (or none): start it again.
+        assert_eq!(fallback(&[win(1, true, false, 99)]), Fallback::Launch);
+        assert_eq!(fallback(&[]), Fallback::Launch);
     }
 
     #[test]

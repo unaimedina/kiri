@@ -976,7 +976,7 @@ impl Dock {
         }
         if app.is_background == Some(true) && app.tray_ids.as_ref().is_some_and(|t| !t.is_empty()) {
             let ids = app.tray_ids.clone().unwrap_or_default();
-            self.activate_tray(ids, cx);
+            self.activate_tray(ids, app.path.clone(), cx);
             return;
         }
         Self::fire(cx, move || match (&app.all_hwnds, app.hwnd) {
@@ -1001,20 +1001,12 @@ impl Dock {
         });
     }
 
-    /// Tries each tray id until one activates (stale registry entries reject).
-    fn activate_tray(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+    /// Opens a tray app: tries each tray id until one activates (stale registry
+    /// entries reject), then falls back to showing or starting the app itself.
+    fn activate_tray(&mut self, ids: Vec<String>, path: String, cx: &mut Context<Self>) {
         Self::bg(
             cx,
-            move || {
-                let mut last = None;
-                for id in &ids {
-                    match platform::tray::activate_tray_icon(id) {
-                        Ok(()) => return None,
-                        Err(e) => last = Some(e),
-                    }
-                }
-                last
-            },
+            move || platform::tray::open_tray_app(&ids, &path).err(),
             |this, err, cx| {
                 if let Some(e) = err {
                     this.action_error(Some(e), cx);

@@ -632,6 +632,7 @@ impl Dock {
                 let cx_ = left + 10. * s + col as f32 * (cell_w + 4. * s) + cell_w / 2.;
                 let cy = top + 10. * s + row as f32 * 40. * s;
                 let (ids_click, ids_menu) = (ids.clone(), ids);
+                let path = app.path.clone();
                 let hover_name = name.clone();
                 cells.push(
                     div()
@@ -652,7 +653,7 @@ impl Dock {
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
                             this.close_popups(cx);
-                            this.activate_tray(ids_click.clone(), cx);
+                            this.activate_tray(ids_click.clone(), path.clone(), cx);
                         }))
                         .on_mouse_down(
                             MouseButton::Right,

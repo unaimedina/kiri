@@ -143,11 +143,12 @@ impl BackgroundPanel {
         }
     }
 
-    /// Clicks the app's tray icon (the next id when a registry entry is stale). The notch
+    /// Clicks the app's tray icon (the next id when a registry entry is stale; the app's
+    /// own window, or starting it, when no icon can be clicked). The notch
     /// stays pinned while Windows exposes the icon and the app comes forward (the hidden
     /// taskbar's tray and the app's window can take the pointer's hover meanwhile), and
     /// closes only once the app was activated, so it never collapses ahead of the app.
-    fn activate(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+    fn activate(&mut self, ids: Vec<String>, path: String, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -157,7 +158,7 @@ impl BackgroundPanel {
         cx.notify();
         let task = cx
             .background_executor()
-            .spawn(async move { first_success(&ids, platform::tray::activate_tray_icon) });
+            .spawn(async move { platform::tray::open_tray_app(&ids, &path).err() });
         cx.spawn(async move |this, cx| {
             let error = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -224,6 +225,7 @@ impl BackgroundPanel {
                 ))
                 .into_any_element(),
         };
+        let click_path = entry.path.clone();
         let (click_ids, menu_ids) = (entry.ids.clone(), entry.ids.clone());
         div()
             .id(("bg-app", index))
@@ -243,7 +245,7 @@ impl BackgroundPanel {
             .tooltip(crate::ui::tooltip(entry.tooltip.clone()))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.activate(click_ids.clone(), cx);
+                this.activate(click_ids.clone(), click_path.clone(), cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,

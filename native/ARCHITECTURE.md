@@ -280,7 +280,9 @@ The Command Center's tray button opens **Background apps** (`quick::background`,
 (`platform::tray::get_tray_apps`, every 3 s while shown); click activates the tray icon and,
 once the app came forward, closes the notch; right click opens its native menu (the notch stays
 pinned during both). `tray::interact` passes Kiri's foreground right on (`ASFW_ANY`) and, after
-a click, raises what the app opened or restores its hidden main window if it ignored the click. Icons reuse the Start menu's
+a click, raises what the app opened or restores its hidden main window if it ignored the click.
+`tray::open_tray_app` (tile clicks, the dock's tray-only items and its hidden-tray popup) falls
+back to the app's main window, or starting it, when no tray icon can be identified. Icons reuse the Start menu's
 `start::icons::IconCache`.
 Development: `KIRI_DEV_PANEL=wifi|bluetooth|devices|system|tray` opens and pins that panel (tabs
 switched on in memory only) and starts the read-only device watchers; `KIRI_DEV_MOCK=1` gives
