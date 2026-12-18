@@ -54,16 +54,66 @@ pub enum SfIconName {
 }
 
 const TABLE: &[(SfIconName, &str, &[u8], f32)] = &[
-    (SfIconName::Backward, "backward", sf!("backward.fill"), 36.4648 / 18.9746),
-    (SfIconName::Forward, "forward", sf!("forward.fill"), 35.7422 / 18.9746),
-    (SfIconName::Play, "play", sf!("play.fill"), 20.6934 / 20.8691),
-    (SfIconName::Pause, "pause", sf!("pause.fill"), 15.1953 / 20.5566),
-    (SfIconName::Headphones, "headphones", sf!("headphones"), 25.6934 / 26.3379),
-    (SfIconName::MusicNote, "music-note", sf!("music.note"), 15.3711 / 25.5762),
-    (SfIconName::SpeakerSlash, "speaker-slash", sf!("speaker.slash.fill"), 25.5811 / 27.7979),
-    (SfIconName::SpeakerWave1, "speaker-wave-1", sf!("speaker.wave.1.fill"), 22.4902 / 21.9434),
-    (SfIconName::SpeakerWave2, "speaker-wave-2", sf!("speaker.wave.2.fill"), 28.0469 / 21.9434),
-    (SfIconName::SpeakerWave3, "speaker-wave-3", sf!("speaker.wave.3.fill"), 33.5938 / 24.2603),
+    (
+        SfIconName::Backward,
+        "backward",
+        sf!("backward.fill"),
+        36.4648 / 18.9746,
+    ),
+    (
+        SfIconName::Forward,
+        "forward",
+        sf!("forward.fill"),
+        35.7422 / 18.9746,
+    ),
+    (
+        SfIconName::Play,
+        "play",
+        sf!("play.fill"),
+        20.6934 / 20.8691,
+    ),
+    (
+        SfIconName::Pause,
+        "pause",
+        sf!("pause.fill"),
+        15.1953 / 20.5566,
+    ),
+    (
+        SfIconName::Headphones,
+        "headphones",
+        sf!("headphones"),
+        25.6934 / 26.3379,
+    ),
+    (
+        SfIconName::MusicNote,
+        "music-note",
+        sf!("music.note"),
+        15.3711 / 25.5762,
+    ),
+    (
+        SfIconName::SpeakerSlash,
+        "speaker-slash",
+        sf!("speaker.slash.fill"),
+        25.5811 / 27.7979,
+    ),
+    (
+        SfIconName::SpeakerWave1,
+        "speaker-wave-1",
+        sf!("speaker.wave.1.fill"),
+        22.4902 / 21.9434,
+    ),
+    (
+        SfIconName::SpeakerWave2,
+        "speaker-wave-2",
+        sf!("speaker.wave.2.fill"),
+        28.0469 / 21.9434,
+    ),
+    (
+        SfIconName::SpeakerWave3,
+        "speaker-wave-3",
+        sf!("speaker.wave.3.fill"),
+        33.5938 / 24.2603,
+    ),
     (
         SfIconName::CcWifi,
         "cc-wifi",
@@ -109,7 +159,10 @@ const TABLE: &[(SfIconName, &str, &[u8], f32)] = &[
     (
         SfIconName::CcMoon,
         "cc-moon",
-        stroked!("2.5", r#"<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>"#),
+        stroked!(
+            "2.5",
+            r#"<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>"#
+        ),
         1.,
     ),
     (

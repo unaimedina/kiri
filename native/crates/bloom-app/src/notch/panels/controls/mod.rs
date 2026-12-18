@@ -165,9 +165,9 @@ impl CommandCenter {
 
     /// Seeds the Bluetooth radio (`get_bluetooth_state` on mount).
     fn load(&mut self, cx: &mut Context<Self>) {
-        let task = cx.background_executor().spawn(async move {
-            platform::bluetooth::radio_enabled().ok()
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { platform::bluetooth::radio_enabled().ok() });
         cx.spawn(async move |this, cx| {
             let bt = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -408,6 +408,9 @@ fn scale(cx: &App) -> f32 {
     Settings::global(cx).scale()
 }
 
+/// The `›` button of a tile: its label and action.
+type MoreFn = Box<dyn Fn(&mut App)>;
+
 /// `.cc-pill-tile` with its icon wrapper, title, status and optional `›` button.
 #[allow(clippy::too_many_arguments)]
 fn pill(
@@ -419,7 +422,7 @@ fn pill(
     icon_opacity: f32,
     title: String,
     status: String,
-    more: Option<(String, Box<dyn Fn(&mut App)>)>,
+    more: Option<(String, MoreFn)>,
 ) -> gpui::Stateful<gpui::Div> {
     let fg = if active {
         glass::control_fg(p, GlassState::Active)
@@ -525,6 +528,7 @@ fn pill(
 }
 
 /// `.cc-circular-btn`.
+#[allow(clippy::too_many_arguments)]
 fn round_button(
     id: &'static str,
     p: &Palette,
@@ -749,8 +753,7 @@ impl Render for CommandCenter {
                 wifi_available.then(|| {
                     (
                         t!("ui.app.wiFiNetworks"),
-                        Box::new(|cx: &mut App| super::show(cx, PanelId::Wifi))
-                            as Box<dyn Fn(&mut App)>,
+                        Box::new(|cx: &mut App| super::show(cx, PanelId::Wifi)) as MoreFn,
                     )
                 }),
             )

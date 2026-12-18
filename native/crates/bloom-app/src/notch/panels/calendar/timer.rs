@@ -3,10 +3,7 @@
 //! compact timer that replaces the notch clock while a timer is set.
 use std::time::{Duration, Instant};
 
-use gpui::{
-    div, prelude::*, rems, App, Context, Entity, FontWeight, Global, Hsla, Task,
-    Window,
-};
+use gpui::{div, prelude::*, rems, App, Context, Entity, FontWeight, Global, Hsla, Task, Window};
 
 use super::chime;
 use crate::anim::{Easing, FrameClock, Tween};
@@ -555,7 +552,11 @@ impl TimerClock {
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
         Self {
             timer,
-            pop: Tween::new(1., Duration::from_millis(650), Easing::CubicBezier(0.22, 1., 0.36, 1.)),
+            pop: Tween::new(
+                1.,
+                Duration::from_millis(650),
+                Easing::CubicBezier(0.22, 1., 0.36, 1.),
+            ),
             frame: FrameClock::new(),
             seen_finish: None,
         }

@@ -188,7 +188,12 @@ fn grid(cols: usize, gap: f32, cells: Vec<gpui::AnyElement>) -> gpui::Div {
         }
         rows.push(row.into_any_element());
     }
-    div().w_full().flex().flex_col().gap(rems(gap)).children(rows)
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(rems(gap))
+        .children(rows)
 }
 
 // ---- view -------------------------------------------------------------------------------------
