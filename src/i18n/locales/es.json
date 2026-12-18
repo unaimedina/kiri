@@ -102,16 +102,20 @@
 			"behavior": "Comportamiento",
 			"behaviorDesc": "Elige cómo aparece el dock",
 			"previews": "Vistas previas de apps",
-			"previewsDesc": "Mostrar miniaturas de ventanas al pasar el mouse",
-			"iconOnly": "Solo íconos",
-			"iconOnlyDesc": "Quitar el fondo y el margen de los íconos",
+			"previewsDesc": "Mostrar miniaturas de ventanas al pasar el ratón",
+			"showHiddenIcons": "Mostrar iconos ocultos de la bandeja",
+			"showHiddenIconsDesc": "Añade un botón al dock; las apps en segundo plano no ancladas pasan ahí",
+			"iconOnly": "Solo iconos",
+			"iconOnlyDesc": "Quitar el fondo y el margen de los iconos",
 			"winNumber": "Atajos Win+Número",
 			"winNumberDesc": "Abrir apps ancladas con Win+1 a Win+9",
+			"bloomStart": "Menú Inicio de Bloom",
+			"bloomStartDesc": "Abre un menú mínimo Liquid Glass desde Inicio y la tecla Win",
 			"adaptive": "Modo adaptable",
 			"adaptiveDesc": "Ocupar todo el ancho cuando una ventana está maximizada",
-			"startIcon": "Ícono del menú Inicio",
-			"startIconDesc": "Elige el ícono del botón Inicio del dock",
-			"startIconCustom": "Ícono personalizado",
+			"startIcon": "Icono del menú Inicio",
+			"startIconDesc": "Elige el icono del botón Inicio del dock",
+			"startIconCustom": "Icono personalizado",
 			"startIconReset": "Restablecer predeterminado",
 			"iconBloom": "Bloom",
 			"iconColorful": "Colorido",
@@ -124,7 +128,7 @@
 			"behaviorDesc": "Elige cómo aparece el notch",
 			"peekDelay": "Retraso para asomar",
 			"peekInstant": "Mostrar al tocar el borde superior",
-			"peekDelayed": "Deja el mouse {{ms}} ms en el borde superior para mostrarlo",
+			"peekDelayed": "Deja el ratón {{ms}} ms en el borde superior para mostrarlo",
 			"calendar": "Calendario y temporizador",
 			"calendarDesc": "Activar la vista dividida de productividad",
 			"timerSound": "Sonido del temporizador",
@@ -189,27 +193,37 @@
 		},
 		"dialogs": {
 			"resetTitle": "Restablecer Bloom",
-			"resetBody": "Toda la configuración vuelve a sus valores predeterminados y Bloom se reinicia. Las apps ancladas y los íconos personalizados se conservan.",
+			"resetBody": "Toda la configuración vuelve a sus valores predeterminados y Bloom se reinicia. Las apps ancladas y los iconos personalizados se conservan.",
 			"resetConfirm": "Restablecer y reiniciar",
 			"exportTitle": "Exportar configuración de Bloom",
 			"importTitle": "Importar configuración de Bloom"
 		}
 	},
 	"dock": {
+		"tray": {
+			"title": "Mostrar iconos ocultos",
+			"empty": "No hay iconos ocultos en la bandeja",
+			"iconLabel": "{{name}}, icono de bandeja {{index}}"
+		},
 		"menu": {
 			"openNewInstance": "Abrir nueva ventana",
 			"pin": "Anclar al dock",
 			"unpin": "Desanclar del dock",
-			"changeIcon": "Cambiar ícono...",
-			"resetIcon": "Restablecer ícono",
+			"changeIcon": "Cambiar icono...",
+			"resetIcon": "Restablecer icono",
+			"hideInBackground": "Ocultar del dock en segundo plano",
+			"showInBackground": "Mostrar en el dock en segundo plano",
 			"addApp": "Agregar app al dock...",
 			"bloomOptions": "Opciones de Bloom",
-			"quitApp": "Cerrar {{name}}"
+			"quitApp": "Cerrar {{name}}",
+			"closeWindow": "Cerrar ventana",
+			"closeAllWindows": "Cerrar todas las ventanas"
 		},
 		"options": {
 			"openSettings": "Abrir Configuración",
 			"restart": "Reiniciar Bloom",
-			"clearIconCache": "Borrar caché de íconos",
+			"clearIconCache": "Borrar caché de iconos",
+			"showHiddenBackground": "Mostrar apps ocultas en segundo plano",
 			"quit": "Salir de Bloom"
 		},
 		"addApp": {
@@ -227,8 +241,31 @@
 			"imageAlt": "Vista previa {{index}}"
 		},
 		"toast": {
-			"setIconFailed": "No se pudo cambiar el ícono"
+			"setIconFailed": "No se pudo cambiar el icono",
+			"actionFailed": "No se pudo completar esta acción."
+		},
+		"iconPicker": {
+			"images": "Imágenes"
 		}
+	},
+	"startMenu": {
+		"searchPlaceholder": "Buscar apps",
+		"pinned": "Ancladas",
+		"allApps": "Todas las apps",
+		"pinnedEmpty": "Aún no hay nada anclado. Haz clic derecho en una app de Todas las apps para anclarla aquí.",
+		"loading": "Cargando apps…",
+		"noApps": "No se encontraron apps",
+		"noResults": "Ninguna app coincide con «{{query}}»",
+		"pin": "Anclar a Inicio",
+		"unpin": "Desanclar de Inicio",
+		"moveLeft": "Mover a la izquierda",
+		"moveRight": "Mover a la derecha",
+		"power": "Inicio/apagado",
+		"lock": "Bloquear",
+		"sleep": "Suspender",
+		"signOut": "Cerrar sesión",
+		"restart": "Reiniciar",
+		"shutdown": "Apagar"
 	},
 	"notch": {
 		"status": {
@@ -285,6 +322,24 @@
 			"ethernet": "Ethernet",
 			"ethernetAndWifi": "Ethernet + Wi-Fi",
 			"openEthernetSettings": "Abrir la configuración de Ethernet"
+		},
+		"system": {
+			"title": "Sistema",
+			"processor": "Procesador",
+			"memory": "Memoria",
+			"storage": "Almacenamiento",
+			"network": "Red",
+			"graphics": "Gráficos",
+			"coreCount_one": "{{count}} núcleo",
+			"coreCount_many": "{{count}} núcleos",
+			"coreCount_other": "{{count}} núcleos",
+			"ofTotal": "de {{total}}",
+			"freeOfTotal": "libres de {{total}}",
+			"download": "↓ {{value}}",
+			"upload": "↑ {{value}}",
+			"quiet": "En calma",
+			"active": "Activo",
+			"busy": "Ocupado"
 		}
 	},
 	"weather": {
@@ -331,6 +386,7 @@
 			"wiFiNetworks": "Redes Wi-Fi",
 			"leftClickToToggleRightClickForDevices": "Clic izquierdo para activar o desactivar, clic derecho para ver dispositivos",
 			"connectedCount_one": "{{count}} conectado",
+			"connectedCount_many": "{{count}} conectados",
 			"connectedCount_other": "{{count}} conectados",
 			"bluetoothDevices": "Dispositivos Bluetooth",
 			"doNotDisturbOpenWindowsNotificationSettings": "No molestar — Abrir la configuración de notificaciones de Windows",
@@ -344,6 +400,7 @@
 			"textValue1Chars": "Texto · {{value1}} caracteres",
 			"removeFromShelf": "Quitar del estante",
 			"openShelfCount_one": "Abrir estante: {{count}} elemento",
+			"openShelfCount_many": "Abrir estante: {{count}} elementos",
 			"openShelfCount_other": "Abrir estante: {{count}} elementos",
 			"openMusicValue1": "Abrir música: {{value1}}",
 			"inserted": "Conectado",
@@ -359,7 +416,7 @@
 		},
 		"bluetoothPanel": {
 			"type": "Escribe ",
-			"onTheDeviceThenPressEnterOnIt": " en el dispositivo y luego presiona Enter en él.",
+			"onTheDeviceThenPressEnterOnIt": " en el dispositivo y luego pulsa Enter en él.",
 			"doesTheDeviceShow": "¿El dispositivo muestra ",
 			"yesPair": "Sí, vincular",
 			"no": "No",
@@ -380,7 +437,7 @@
 			"bluetoothIsOff": "Bluetooth está desactivado",
 			"moreBluetoothSettings": "Más opciones de Bluetooth",
 			"refreshAndTryAgain": "Actualiza e inténtalo de nuevo",
-			"bloomCanConnectHeadphonesAndSpeakersOnly": "Bloom solo puede conectar audífonos y bocinas",
+			"bloomCanConnectHeadphonesAndSpeakersOnly": "Bloom solo puede conectar auriculares y altavoces",
 			"theDeviceDidnTAnswerInTime": "El dispositivo no respondió a tiempo",
 			"pairingWasCancelled": "Se canceló la vinculación",
 			"couldnTPairWithThisDevice": "No se pudo vincular con este dispositivo",
@@ -410,17 +467,17 @@
 			"chargingValue1ToFull": "Cargando · {{value1}} para completar",
 			"value1Left": "Quedan {{value1}}",
 			"onBattery": "Con batería",
-			"headphoneJack": "Conector de audífonos",
+			"headphoneJack": "Conector de auriculares",
 			"usb": "USB",
 			"eachBudAndTheCase": "Cada auricular y el estuche"
 		},
 		"onboarding": {
 			"staysVisibleWithYourClockAndQuickInformationInReach": "Siempre visible, con tu reloj e información rápida a la mano.",
 			"movesAsideWhenAWindowOverlapsItReturnToThe": "Se aparta cuando una ventana lo cubre.\nVuelve al borde superior para mostrarlo.",
-			"waitsAtTheTopEdgeMoveThereToRevealIt": "Espera en el borde superior.\nLleva el mouse ahí para mostrarlo.",
+			"waitsAtTheTopEdgeMoveThereToRevealIt": "Espera en el borde superior.\nLleva el ratón ahí para mostrarlo.",
 			"staysVisibleAndReservesSpaceBeneathYourWindows": "Siempre visible y reserva espacio debajo de tus ventanas.",
 			"movesAsideWhenAWindowOverlapsItReturnToThe2": "Se aparta cuando una ventana lo cubre.\nVuelve al borde inferior para mostrarlo.",
-			"waitsAtTheBottomEdgeMoveThereToRevealIt": "Espera en el borde inferior.\nLleva el mouse ahí para mostrarlo.",
+			"waitsAtTheBottomEdgeMoveThereToRevealIt": "Espera en el borde inferior.\nLleva el ratón ahí para mostrarlo.",
 			"theIsland": "La isla",
 			"theDock": "El dock",
 			"default": "Predeterminado: ",
@@ -455,10 +512,10 @@
 			"showMeAround": "Muéstrame cómo funciona",
 			"letSBloom": "¡A florecer!",
 			"continue": "Continuar",
-			"hoverToRevealWidgets": "Pasa el mouse para ver los widgets.",
-			"whileHoveringClickSwipeOrScrollToOpenAndSwitch": "Con el mouse encima, haz clic, desliza o desplaza para abrir y cambiar de modo.",
+			"hoverToRevealWidgets": "Pasa el ratón para ver los widgets.",
+			"whileHoveringClickSwipeOrScrollToOpenAndSwitch": "Con el ratón encima, haz clic, desliza o desplaza para abrir y cambiar de modo.",
 			"findQuickControlsAndSettingsInCommandCenter": "Encuentra controles rápidos y Configuración en el Centro de control.",
-			"hoverForWindowPreviews": "Pasa el mouse para ver vistas previas de ventanas.",
+			"hoverForWindowPreviews": "Pasa el ratón para ver vistas previas de ventanas.",
 			"dragYourAppsToReorderThem": "Arrastra tus apps para reordenarlas.",
 			"useYourKeyboardControlsAsUsual": "Usa los controles de tu teclado como siempre.",
 			"enableEdgeHoverInSettings": "Activa el paso por el borde en Configuración.",
@@ -492,6 +549,12 @@
 			"saved": "Guardada",
 			"secured": "Protegida"
 		},
+		"trayPanel": {
+			"refresh": "Actualizar iconos de la bandeja",
+			"empty": "No hay apps en la bandeja del sistema",
+			"iconHint": "{{name}}: haz clic para abrir y clic derecho para ver su menú",
+			"actionFailed": "Windows no pudo abrir este icono de la bandeja. Inténtalo de nuevo."
+		},
 		"connectedDevices": {
 			"needsCharging": "Necesita carga",
 			"thisPc": "Este equipo",
@@ -502,18 +565,19 @@
 			"other": "Otros"
 		},
 		"deviceLooks": {
-			"headphones": "Audífonos de diadema",
-			"earbuds": "Audífonos inalámbricos",
-			"stemBuds": "Audífonos con varilla",
-			"neckband": "Audífonos de cuello",
-			"speaker": "Bocina",
-			"earbudsUsbC": "Audífonos (USB-C)",
-			"earbuds35Mm": "Audífonos (3.5 mm)",
+			"headphones": "Auriculares de diadema",
+			"earbuds": "Auriculares inalámbricos",
+			"stemBuds": "Auriculares con varilla",
+			"neckband": "Auriculares de cuello",
+			"speaker": "Altavoz",
+			"earbudsUsbC": "Auriculares (USB-C)",
+			"earbuds35Mm": "Auriculares (3.5 mm)",
 			"microphone": "Micrófono"
 		},
 		"dock": {
 			"runningInBackground": "En segundo plano",
 			"countOpenWindows_one": "{{count}} ventana abierta",
+			"countOpenWindows_many": "{{count}} ventanas abiertas",
 			"countOpenWindows_other": "{{count}} ventanas abiertas",
 			"taskView": "Vista de tareas",
 			"open": "Abrir",
@@ -526,6 +590,7 @@
 			"close": "Cerrar",
 			"allWindows": "todas las ventanas",
 			"window": "ventana",
+			"installedApps": "Apps instaladas",
 			"powerOptions": "Opciones de energía",
 			"deviceManager": "Administrador de dispositivos",
 			"networkConnections": "Conexiones de red",
@@ -554,7 +619,7 @@
 		},
 		"dockTab": {
 			"revealInstantlyOnBottomEdgeContact": "Mostrar al tocar el borde inferior",
-			"restOnTheBottomEdgeForDockedgedelayMsToReveal": "Deja el mouse {{dockEdgeDelay}} ms en el borde inferior para mostrarlo",
+			"restOnTheBottomEdgeForDockedgedelayMsToReveal": "Deja el ratón {{dockEdgeDelay}} ms en el borde inferior para mostrarlo",
 			"showBackgroundApps": "Mostrar apps en segundo plano",
 			"keepAppsInTheDockWhenTheyCloseToThe": "Mantener en el dock las apps que se cierran a la bandeja del sistema",
 			"appSeparator": "Separador de apps",
@@ -615,15 +680,19 @@
 		"generalTab": {
 			"welcomeToBloom": "Te damos la bienvenida a Bloom",
 			"replaySetupAndTheQuickGuide": "Repetir la configuración inicial y la guía rápida",
-			"openSetup": "Abrir configuración inicial"
+			"openSetup": "Abrir configuración inicial",
+			"saveBeforeSetup": "Guarda la configuración correctamente antes de abrir la configuración inicial."
 		},
 		"notchTab": {
-			"restOnTheTopEdgeForNotchedgedelayMsToReveal": "Deja el mouse {{notchEdgeDelay}} ms en el borde superior para mostrarlo",
+			"atLeastOnePanel": "El notch necesita al menos un panel",
+			"restOnTheTopEdgeForNotchedgedelayMsToReveal": "Deja el ratón {{notchEdgeDelay}} ms en el borde superior para mostrarlo",
 			"panels": "Paneles",
 			"mondayFirstCalendar": "Calendario desde el lunes",
 			"startEachWeekOnMondayInsteadOfSunday": "Empezar cada semana en lunes en lugar de domingo",
 			"commandCenter": "Centro de control",
 			"quickTogglesWiFiAndBluetooth": "Accesos rápidos, Wi-Fi y Bluetooth",
+			"system": "Sistema",
+			"systemPanelDesc": "CPU, memoria, almacenamiento, red y gráficos en directo. Los widgets de sistema lo abren.",
 			"connectedDevices": "Dispositivos conectados",
 			"batteriesAndAudioOfYourConnectedDevices": "Batería y audio de tus dispositivos conectados",
 			"rememberLastPanel": "Recordar el último panel",
@@ -640,7 +709,9 @@
 		},
 		"previewDock": {
 			"dockIsOff": "El dock está desactivado",
-			"previewName": "Vista previa de {{name}}"
+			"previewName": "Vista previa de {{name}}",
+			"folders": "Carpetas",
+			"customFolder": "Carpeta personalizada"
 		},
 		"previewMediaPlayer": {
 			"sampleTrack": "Canción de ejemplo",
@@ -659,7 +730,7 @@
 			"sampleTrackPosition": "Posición de la canción de ejemplo",
 			"showSampleVolume": "Mostrar volumen de ejemplo",
 			"sampleAudioOutput": "Salida de audio de ejemplo",
-			"speakersSampleOutput": "Bocinas · Salida de ejemplo",
+			"speakersSampleOutput": "Altavoces · Salida de ejemplo",
 			"showCompactMediaLayout": "Mostrar diseño compacto del reproductor",
 			"showCompactLayout": "Mostrar diseño compacto"
 		},
@@ -701,7 +772,7 @@
 		"resting": "Modo {{mode}} · {{visibility}} · Clima {{weather}} · Panel {{panel}}",
 		"edgeDelay": "Retraso en el borde {{delay}} ms",
 		"music": "Modo música {{enabled}} · Compacto {{compact}} · Diseño guardado: {{layout}} · Brillo {{glow}}",
-		"dock": "{{mode}} · Solo íconos {{icons}} · Extras {{position}} · Vistas previas {{previews}}",
+		"dock": "{{mode}} · Solo iconos {{icons}} · Extras {{position}} · Vistas previas {{previews}}",
 		"dockMode": "Modo {{mode}}",
 		"volume": "HUD de volumen {{enabled}} · Paso por el borde {{edge}}",
 		"brightness": "HUD de brillo {{enabled}} · Paso por el borde {{edge}}",
@@ -712,6 +783,7 @@
 		"panels": {
 			"calendar": "Calendario",
 			"command-center": "Centro de control",
+			"system": "Sistema",
 			"devices": "Dispositivos"
 		},
 		"themes": {
@@ -777,7 +849,15 @@
 		"error": "Error de sesión",
 		"resolved": "Reanudado",
 		"stopped": "Detenido",
-		"description": "{{agent}} · {{project}}: {{status}}"
+		"description": "{{agent}} · {{project}}: {{status}}",
+		"sessions": "Sesiones de agentes",
+		"showSessions_one": "Mostrar 1 sesión de agente",
+		"showSessions_many": "Mostrar {{count}} sesiones de agentes",
+		"showSessions_other": "Mostrar {{count}} sesiones de agentes",
+		"hideSessions": "Ocultar sesiones de agentes",
+		"unreadBadge_one": "{{count}} sesión de agente necesita revisión. Enfoca la sesión superior.",
+		"unreadBadge_many": "{{count}} sesiones de agentes necesitan revisión. Enfoca la sesión superior.",
+		"unreadBadge_other": "{{count}} sesiones de agentes necesitan revisión. Enfoca la sesión superior."
 	},
 	"integrations": {
 		"agents": "Agentes de IA",
