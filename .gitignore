@@ -1,38 +1,75 @@
+# Rust build output (native/, src-tauri/ and any other Cargo workspace)
+target/
+**/*.rs.bk
+*.pdb
+*.profraw
+*.profdata
+
+# Tauri: generated capability schemas
+/src-tauri/gen/schemas
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+.eslintcache
+coverage/
+
+# Bun is the root package manager
+/package-lock.json
+/yarn.lock
+/pnpm-lock.yaml
+
 # Logs
-logs
+logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+*.etl
 
-node_modules
-dist
-dist-ssr
+# Local environment and secrets
+.env
+.env.*
 *.local
+# Tauri updater signing keys
+*.key
+*.key.pub
+*.pem
+*.pfx
 
-# Bun is the root package manager
-/package-lock.json
-
-# Editor directories and files
+# Editors and IDEs (shared recommendations stay tracked)
 .vscode/*
 !.vscode/extensions.json
-.idea
-.DS_Store
+.vs/
+.idea/
+.fleet/
+.zed/
+*.code-workspace
 *.suo
+*.user
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
+*~
 
-# Tauri keys
-*.key
-*.key.pub
-
-#skills
-.agents/*
+# Local AI agent tooling and worktrees
+.claude/
+.agents/
+.mimocode
 skills-lock.json
 
-#agents
-.mimocode
+# OS files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# Merge and patch leftovers
+*.orig
+*.rej
