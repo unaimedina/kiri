@@ -63,11 +63,11 @@ pub fn should_play(record: &Record, version: &str) -> bool {
 }
 
 fn record_path() -> PathBuf {
-    let name = match crate::app::dev_instance() {
-        Some(suffix) => format!("overlay-{suffix}.json"),
-        None => "overlay.json".to_string(),
-    };
-    crate::platform::settings::config_dir().join(name)
+    // A development instance never writes into the installed Bloom's config folder.
+    match crate::app::dev_instance() {
+        Some(suffix) => std::env::temp_dir().join(format!("bloom-overlay-{suffix}.json")),
+        None => crate::platform::settings::config_dir().join("overlay.json"),
+    }
 }
 
 pub fn load_record() -> Record {
