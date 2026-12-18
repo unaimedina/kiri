@@ -241,3 +241,14 @@ their connect animation; the earbud cases come from `bloom_logic::devices::case_
 Development: `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system` opens and pins that panel (tabs
 switched on in memory only) and starts the read-only device watchers; `BLOOM_DEV_MOCK=1` gives
 Wi-Fi/Bluetooth sample lists.
+
+### WP4 panels (`notch/panels/{now_playing,controls,calendar}`)
+
+Registered by `panels::register_builtin` (deferred from `Notch::new`). `controls::levels` is the
+shared volume/brightness model (throttled writes, echo grace); `controls::track::hit_area` is the
+drag layer of the notch's range inputs. Now Playing bakes its ambience glow per track on the CPU
+(`now_playing::ambience`). The timer (`calendar::timer`) is a global entity that sets the header
+clock override while set, persists `bloom-timer-last-duration` (not in dev) and plays a
+synthesized WAV chime via `PlaySoundW`. Non-lucide icons (SF Symbols, App.tsx SVGs) are served
+by `ui::sf_icons` (`bloom-icons/*.svg`). Dev: `BLOOM_NOTCH_DEMO=music|music-compact|
+music-classic|controls|calendar|timer` with `BLOOM_INSTANCE` opens a panel with fake data.
