@@ -187,7 +187,7 @@ pub(crate) fn open_url(url: &str) -> Result<(), String> {
         )
     };
     if r.0 as usize <= 32 {
-        Err(format!("Could not open {url}"))
+        Err(t!("settings.couldNotOpen", url = url))
     } else {
         Ok(())
     }

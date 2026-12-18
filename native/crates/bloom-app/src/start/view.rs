@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use super::icons::IconCache;
-use super::model::{self, Empty, EscapeStep, MenuItem};
+use super::model::{self, Empty, EscapeStep, Filter, MenuItem};
 use crate::anim::{FrameClock, SpringConfig, SpringValue};
 use crate::platform;
 use crate::state::theme::ColorExt;
@@ -79,6 +79,8 @@ pub struct StartMenu {
     /// The `bloom-start-pinned` value `pins` came from (None: seeded from the dock).
     pins_raw: Option<String>,
     tab: Tab,
+    /// The "All apps" filter (kept between opens).
+    filter: Filter,
     query: String,
     results: Vec<Pin>,
     selected: usize,
@@ -151,6 +153,7 @@ impl StartMenu {
             pins: Vec::new(),
             pins_raw: None,
             tab: Tab::Pinned,
+            filter: Filter::All,
             query: String::new(),
             results: Vec::new(),
             selected: 0,
@@ -256,7 +259,7 @@ impl StartMenu {
     }
 
     fn refresh_results(&mut self, reset_selection: bool) {
-        self.results = model::results(&self.apps, &self.pins, self.tab, &self.query);
+        self.results = model::results(&self.apps, &self.pins, self.tab, &self.query, self.filter);
         if reset_selection {
             self.selected = 0;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -280,6 +283,24 @@ impl StartMenu {
             self.refresh_results(true);
         }
         cx.notify();
+    }
+
+    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        if filter != self.filter {
+            self.filter = filter;
+            self.refresh_results(true);
+        }
+        cx.notify();
+    }
+
+    /// Selects the first app filed under `letter` and scrolls its row to the top.
+    fn jump_to_letter(&mut self, letter: char, cx: &mut Context<Self>) {
+        if let Some(index) = model::first_with_letter(&self.results, letter) {
+            self.selected = index;
+            self.scroll
+                .scroll_to_item(index / COLUMNS, ScrollStrategy::Top);
+            cx.notify();
+        }
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -586,6 +607,48 @@ impl StartMenu {
             )
     }
 
+    /// The A–Z index bar of "All apps": letters with apps jump to them, the rest are dim.
+    fn render_letters(
+        &self,
+        p: &crate::state::Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let present: std::collections::HashSet<char> = self
+            .results
+            .iter()
+            .map(|app| model::index_letter(&app.name))
+            .collect();
+        let hover_bg = glass::text_mix(p, 0.09);
+        div()
+            .flex()
+            .flex_none()
+            .mx(px(-2.))
+            .children(model::LETTERS.into_iter().enumerate().map(|(i, letter)| {
+                let cell = div()
+                    .id(("start-letter", i))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .text_size(px(11.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(SharedString::from(letter.to_string()));
+                if present.contains(&letter) {
+                    cell.text_color(p.text_muted.hsla())
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.jump_to_letter(letter, cx);
+                        }))
+                } else {
+                    cell.text_color(p.text_muted.with_alpha(0.3).hsla())
+                }
+            }))
+    }
+
     fn render_power_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let entries = PowerAction::ALL
@@ -713,23 +776,46 @@ impl Render for StartMenu {
             GlassState::Rest
         };
         let this = cx.entity().downgrade();
+        let all_apps = !searching && self.tab == Tab::All;
         let tabs = (!searching).then(|| {
             let this = this.clone();
-            div().flex().child(
+            let filters = all_apps.then(|| {
+                let this = this.clone();
                 Segmented::new(
-                    "start-tabs",
-                    [t!("startMenu.pinned"), t!("startMenu.allApps")],
-                    match self.tab {
-                        Tab::Pinned => 0,
-                        Tab::All => 1,
-                    },
+                    "start-filters",
+                    Filter::ALL.map(|f| t!(f.label_key())),
+                    Filter::ALL
+                        .iter()
+                        .position(|f| *f == self.filter)
+                        .unwrap_or(0),
                 )
                 .on_select(move |index, _, cx| {
-                    let tab = if index == 0 { Tab::Pinned } else { Tab::All };
-                    let _ = this.update(cx, |view, cx| view.set_tab(tab, cx));
-                }),
-            )
+                    let filter = Filter::ALL[index.min(Filter::ALL.len() - 1)];
+                    let _ = this.update(cx, |view, cx| view.set_filter(filter, cx));
+                })
+            });
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    Segmented::new(
+                        "start-tabs",
+                        [t!("startMenu.pinned"), t!("startMenu.allApps")],
+                        match self.tab {
+                            Tab::Pinned => 0,
+                            Tab::All => 1,
+                        },
+                    )
+                    .on_select(move |index, _, cx| {
+                        let tab = if index == 0 { Tab::Pinned } else { Tab::All };
+                        let _ = this.update(cx, |view, cx| view.set_tab(tab, cx));
+                    }),
+                )
+                .children(filters)
         });
+        let letters = all_apps.then(|| self.render_letters(&p, cx));
 
         let header = div()
             .flex()
@@ -818,6 +904,7 @@ impl Render for StartMenu {
             .child(glass::panel_sheen(&p, RADIUS))
             .child(header)
             .children(tabs)
+            .children(letters)
             .child(grid);
 
         div()

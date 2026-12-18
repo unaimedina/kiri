@@ -197,7 +197,8 @@
       "resetConfirm": "Réinitialiser et redémarrer",
       "exportTitle": "Exporter les paramètres de Bloom",
       "importTitle": "Importer les paramètres de Bloom"
-    }
+    },
+    "couldNotOpen": "Impossible d'ouvrir {{url}}"
   },
   "dock": {
     "tray": {
@@ -265,7 +266,12 @@
     "sleep": "Mettre en veille",
     "signOut": "Se déconnecter",
     "restart": "Redémarrer",
-    "shutdown": "Arrêter"
+    "shutdown": "Arrêter",
+    "filter": {
+      "all": "Toutes",
+      "desktop": "Bureau",
+      "store": "Store"
+    }
   },
   "notch": {
     "status": {
@@ -340,6 +346,11 @@
       "quiet": "Calme",
       "active": "Actif",
       "busy": "Occupé"
+    },
+    "backgroundApps": {
+      "title": "Applications en arrière-plan",
+      "empty": "Aucune application en arrière-plan",
+      "loading": "Chargement…"
     }
   },
   "weather": {
@@ -638,7 +649,8 @@
       "customFolders": "Dossiers personnalisés",
       "addAnyFolderToTheExtrasSection": "Ajouter n’importe quel dossier à la section des extras",
       "removeFolder": "Retirer le dossier du Dock",
-      "addFolder": "Ajouter un dossier..."
+      "addFolder": "Ajouter un dossier...",
+      "driveNotConnected": "{{letter}}: (non connecté)"
     },
     "featurePreview": {
       "clock": "Horloge",
@@ -836,7 +848,8 @@
     "verify": "Vérifier {{agent}}",
     "restart": "Redémarrer {{agent}}",
     "configurationNote": "La connexion ajoute des hooks Bloom ou un plugin à la configuration utilisateur de votre agent. Les hooks existants sont conservés. Redémarrez l’agent après la connexion ou la déconnexion ; Codex demande aussi une vérification des hooks. Lancez une nouvelle requête après la configuration. « Tester le Notch » vérifie uniquement l’affichage de Bloom ; « Connecté » signifie que Bloom a reçu un événement de l’agent. Sessions Windows locales uniquement.",
-    "activityNote": "L’activité reste affichée dans le Notch pendant que votre agent travaille. Le logo et l’état sont à gauche, le temps écoulé à droite. Cliquez pour ouvrir votre panneau habituel du Notch. Un message de fin s’affiche pendant quatre secondes. Les requêtes, réponses et arguments d’outils ne sont jamais transmis. Lorsqu’une intervention est nécessaire, un badge reste affiché jusqu’à ce que vous le fermiez ou que le travail reprenne."
+    "activityNote": "L’activité reste affichée dans le Notch pendant que votre agent travaille. Le logo et l’état sont à gauche, le temps écoulé à droite. Cliquez pour ouvrir votre panneau habituel du Notch. Un message de fin s’affiche pendant quatre secondes. Les requêtes, réponses et arguments d’outils ne sont jamais transmis. Lorsqu’une intervention est nécessaire, un badge reste affiché jusqu’à ce que vous le fermiez ou que le travail reprenne.",
+    "genericAgent": "Agent"
   },
   "agentActivity": {
     "thinking": "Réfléchit",

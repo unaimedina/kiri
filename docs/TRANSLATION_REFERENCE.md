@@ -43,6 +43,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | --- | --- |
 | `settings.title` | Settings |
 | `settings.closeTitle` | Close Settings |
+| `settings.couldNotOpen` | Could not open {{url}} |
 
 ## Settings → Tabs
 
@@ -344,6 +345,14 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `startMenu.restart` | Restart |
 | `startMenu.shutdown` | Shut down |
 
+## Start Menu → Filter
+
+| Reference key | English text |
+| --- | --- |
+| `startMenu.filter.all` | All |
+| `startMenu.filter.desktop` | Desktop |
+| `startMenu.filter.store` | Store |
+
 ## Notch → Status
 
 | Reference key | English text |
@@ -430,6 +439,14 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.system.quiet` | Quiet |
 | `notch.system.active` | Active |
 | `notch.system.busy` | Busy |
+
+## Notch → Background Apps
+
+| Reference key | English text |
+| --- | --- |
+| `notch.backgroundApps.title` | Background apps |
+| `notch.backgroundApps.empty` | No apps are running in the background |
+| `notch.backgroundApps.loading` | Loading… |
 
 ## Weather → Conditions
 
@@ -771,6 +788,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.dockTab.addAnyFolderToTheExtrasSection` | Add any folder to the extras section |
 | `ui.dockTab.removeFolder` | Remove folder |
 | `ui.dockTab.addFolder` | Add Folder... |
+| `ui.dockTab.driveNotConnected` | {{letter}}: (not connected) |
 
 ## Settings previews
 
@@ -1007,6 +1025,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `agentIntegrations.restart` | Restart {{agent}} |
 | `agentIntegrations.configurationNote` | Connecting adds Bloom hooks or a plugin to your agent’s user configuration. Existing hooks are preserved. Restart the agent after connecting or disconnecting; Codex also requires hook review. Start a new prompt after setup. “Test notch” checks Bloom’s display only; “Connected” means Bloom has received an event from the agent. Local Windows sessions only. |
 | `agentIntegrations.activityNote` | The activity stays in the notch while your agent works. The logo and status sit on the left, with elapsed time on the right. Click to open your usual notch panel. Completion appears for four seconds. Prompts, responses and tool arguments are never forwarded. Attention alerts leave a badge until dismissed or work resumes. |
+| `agentIntegrations.genericAgent` | Agent |
 
 ## Agent Activity
 

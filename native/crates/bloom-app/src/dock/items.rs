@@ -127,7 +127,7 @@ pub fn is_same_app(a: &AppInfo, b: &AppInfo) -> bool {
 /// The synthetic Start item.
 pub fn start_item() -> AppInfo {
     AppInfo {
-        name: "Start".into(),
+        name: crate::i18n::t("dock.tooltip.start"),
         path: START.into(),
         is_pinned: Some(true),
         ..AppInfo::default()

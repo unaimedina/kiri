@@ -31,8 +31,87 @@ pub fn seed_from_dock(dock: impl IntoIterator<Item = (String, String)>) -> Vec<P
         .collect()
 }
 
-/// The grid: search results over every app while searching, else the tab's list.
-pub fn results(apps: &[Pin], pins: &[Pin], tab: Tab, query: &str) -> Vec<Pin> {
+/// The "All apps" filter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    /// Classic Win32 programs (an executable or a shortcut, or a non-packaged AUMID).
+    Desktop,
+    /// Packaged apps (Microsoft Store / UWP / packaged PWAs): `PackageFamilyName!AppId`.
+    Store,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 3] = [Filter::All, Filter::Desktop, Filter::Store];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Filter::All => "startMenu.filter.all",
+            Filter::Desktop => "startMenu.filter.desktop",
+            Filter::Store => "startMenu.filter.store",
+        }
+    }
+
+    pub fn matches(self, app: &Pin) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Desktop => !is_store_app(&app.path),
+            Filter::Store => is_store_app(&app.path),
+        }
+    }
+}
+
+/// A packaged app's AppUserModelID (`Family_hash!App`, optionally behind
+/// `shell:AppsFolder\`), as opposed to a file path or a Win32 app's own AUMID.
+pub fn is_store_app(path: &str) -> bool {
+    let id = path
+        .get(..17)
+        .filter(|p| p.eq_ignore_ascii_case("shell:AppsFolder\\"))
+        .map_or(path, |_| &path[17..]);
+    id.contains('!') && !id.contains('\\') && !id.contains('/')
+}
+
+/// The index letter of a name: its first letter without accents (A–Z), else `#`.
+pub fn index_letter(name: &str) -> char {
+    let Some(c) = name.trim_start().chars().next() else {
+        return '#';
+    };
+    let base = match c.to_lowercase().next().unwrap_or(c) {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => 'a',
+        'ç' | 'č' | 'ć' => 'c',
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ě' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ñ' | 'ń' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => 'o',
+        'š' | 'ś' => 's',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ž' | 'ź' | 'ż' => 'z',
+        other => other,
+    };
+    if base.is_ascii_alphabetic() {
+        base.to_ascii_uppercase()
+    } else {
+        '#'
+    }
+}
+
+/// The letters of the index bar, `#` first.
+pub const LETTERS: [char; 27] = [
+    '#', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R',
+    'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+];
+
+/// The first index in `list` whose name files under `letter`.
+pub fn first_with_letter(list: &[Pin], letter: char) -> Option<usize> {
+    list.iter()
+        .position(|app| index_letter(&app.name) == letter)
+}
+
+/// The grid: search results over every app while searching, else the tab's list
+/// (the "All apps" list narrowed by `filter`).
+pub fn results(apps: &[Pin], pins: &[Pin], tab: Tab, query: &str, filter: Filter) -> Vec<Pin> {
     if !query.trim().is_empty() {
         let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
         return logic::search(&names, query)
@@ -42,7 +121,7 @@ pub fn results(apps: &[Pin], pins: &[Pin], tab: Tab, query: &str) -> Vec<Pin> {
     }
     match tab {
         Tab::Pinned => pins.to_vec(),
-        Tab::All => apps.to_vec(),
+        Tab::All => apps.iter().filter(|a| filter.matches(a)).cloned().collect(),
     }
 }
 
@@ -212,13 +291,58 @@ mod tests {
             pin("Paint", "p"),
         ];
         let pins = vec![pin("Paint", "p")];
-        assert_eq!(results(&apps, &pins, Tab::Pinned, ""), pins);
-        assert_eq!(results(&apps, &pins, Tab::All, "  "), apps);
+        let all = Filter::All;
+        assert_eq!(results(&apps, &pins, Tab::Pinned, "", all), pins);
+        assert_eq!(results(&apps, &pins, Tab::All, "  ", all), apps);
         assert_eq!(
-            results(&apps, &pins, Tab::Pinned, "edge"),
+            results(&apps, &pins, Tab::Pinned, "edge", all),
             vec![pin("Edge Dev", "d"), pin("Microsoft Edge", "m")]
         );
-        assert!(results(&apps, &pins, Tab::All, "zzz").is_empty());
+        assert!(results(&apps, &pins, Tab::All, "zzz", all).is_empty());
+    }
+
+    #[test]
+    fn filters_split_desktop_and_store_apps() {
+        let apps = vec![
+            pin(
+                "Calculator",
+                "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+            ),
+            pin("Chrome", "Chrome"),
+            pin("Paint", "C:\\Windows\\paint.lnk"),
+            pin(
+                "Photos",
+                "shell:AppsFolder\\Microsoft.Windows.Photos_8wekyb3d8bbwe!App",
+            ),
+        ];
+        let names = |f: Filter| -> Vec<String> {
+            results(&apps, &[], Tab::All, "", f)
+                .into_iter()
+                .map(|p| p.name)
+                .collect()
+        };
+        assert_eq!(names(Filter::All).len(), 4);
+        assert_eq!(names(Filter::Desktop), vec!["Chrome", "Paint"]);
+        assert_eq!(names(Filter::Store), vec!["Calculator", "Photos"]);
+        // Searching ignores the filter (it covers every app).
+        assert_eq!(
+            results(&apps, &[], Tab::All, "paint", Filter::Store).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn index_letters_fold_accents_and_group_the_rest() {
+        assert_eq!(index_letter("Álbum"), 'A');
+        assert_eq!(index_letter("édition"), 'E');
+        assert_eq!(index_letter("zoom"), 'Z');
+        assert_eq!(index_letter("7-Zip"), '#');
+        assert_eq!(index_letter(""), '#');
+        assert_eq!(index_letter("Яндекс"), '#');
+        let list = vec![pin("7-Zip", "z"), pin("Edge", "e"), pin("Excel", "x")];
+        assert_eq!(first_with_letter(&list, '#'), Some(0));
+        assert_eq!(first_with_letter(&list, 'E'), Some(1));
+        assert_eq!(first_with_letter(&list, 'Q'), None);
     }
 
     #[test]
