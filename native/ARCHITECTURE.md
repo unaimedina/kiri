@@ -154,6 +154,12 @@ Menu::new(id, vec![MenuEntry::item(label, on_click).icon(..).danger(), MenuEntry
 popover(position, child)          // deferred + anchored inside the current window
 tooltip(text)                     // for Stateful<Div>::tooltip(..)
 scroll_list(id)                   // overflow-y scroll column (no scrollbar thumb)
+Select::new(id, vec![SelectOption::new(value, label).disabled(..)], selected)
+  .min_width(..).disabled(..).on_change(|value: &str, window, cx| ..)   // ui/select.rs, dropdown
+Stepper::new(id, value_text).can_decrement(..).can_increment(..).titles(dec, inc)
+  .on_decrement(..).on_increment(..)                                   // ui/stepper.rs, "— value +"
+ColorPicker::new(id, hex).on_change(|hex: &str, window, cx| ..)        // ui/color_picker.rs, swatch
+  + preset grid popover; color_picker::parse_hex(&str) -> Option<String>
 ```
 
 Icons: `native/scripts/gen-icons.mjs` scans `src/` for `lucide-react` imports and writes
@@ -161,6 +167,16 @@ Icons: `native/scripts/gen-icons.mjs` scans `src/` for `lucide-react` imports an
 follow lucide file names (`Trash2` → `Trash`, `Music` → `EighthNotes`, `Music2` → `EighthNote`,
 `BatteryWarning` → `BatteryExclamationPoint`). Re-run with
 `bun native/scripts/gen-icons.mjs <path to node_modules/lucide-react>` after adding icons.
+
+## `settings_window` (`src/settings_window/`)
+
+Native port of the web Settings window. `settings_window::init(cx)` (called from `app::run`)
+opens it on `Event::OpenSettings`; `settings_window::open(cx)` focuses an existing window instead
+of opening a second one. Closing destroys it (no hidden instance). In dev mode
+`BLOOM_OPEN_SETTINGS=1` opens it at startup. Start-menu icon thumbnails used by the Dock tab and
+About header are embedded from `crates/bloom-app/assets/start-icons/*.png` (96 px copies of
+`public/*.png`). The feature preview is a static glass mock; the web UI's animated scenes are not
+ported.
 
 ## `shell` — placeholders (`src/shell/`)
 
