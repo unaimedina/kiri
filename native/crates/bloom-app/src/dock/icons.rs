@@ -37,7 +37,7 @@ fn decode_inner(bytes: &[u8], max: u32, light_glyph: bool) -> Option<Arc<RenderI
         img
     };
     let mut rgba = img.into_rgba8();
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         if light_glyph {
             for c in &mut px[..3] {
                 *c = light_glyph_channel(*c);
@@ -60,7 +60,8 @@ pub fn start_preset_bytes(preset: &str) -> &'static [u8] {
 }
 
 /// `/bloom-settings-sliders.png`, the fallback of the `bloom-settings` item.
-pub const SETTINGS_SLIDERS: &[u8] = include_bytes!("../../../../../public/bloom-settings-sliders.png");
+pub const SETTINGS_SLIDERS: &[u8] =
+    include_bytes!("../../../../../public/bloom-settings-sliders.png");
 
 /// Whether the Start icon is a monochrome glyph that inverts in light mode (`.bloom-icon-img`).
 pub fn start_icon_is_glyph(preset: &str) -> bool {

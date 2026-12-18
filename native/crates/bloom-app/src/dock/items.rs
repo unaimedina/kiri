@@ -71,8 +71,7 @@ pub fn is_same_app(a: &AppInfo, b: &AppInfo) -> bool {
     if a.path.is_empty() || b.path.is_empty() {
         return false;
     }
-    if item_key(a) == item_key(b) || matches_packaged_executable(a, b) || is_same_web_app(a, b)
-    {
+    if item_key(a) == item_key(b) || matches_packaged_executable(a, b) || is_same_web_app(a, b) {
         return true;
     }
     if is_browser_host(&a.path) || is_browser_host(&b.path) {
@@ -450,7 +449,11 @@ mod tests {
             "microsoft.windowsterminal_8wekyb3d8bbwe!app"
         );
         assert_eq!(
-            app_identity(r"C:\Program Files\Google\Chrome\chrome.exe", None, Some("YouTube")),
+            app_identity(
+                r"C:\Program Files\Google\Chrome\chrome.exe",
+                None,
+                Some("YouTube")
+            ),
             "c:/program files/google/chrome/chrome.exe:youtube"
         );
         assert_eq!(
@@ -510,16 +513,20 @@ mod tests {
             hidden_background_paths: &hidden,
             ..FILTER
         };
-        assert!(build_dock_items(&[], &[bg.clone()], &order, &filter)
-            .unpinned
-            .is_empty());
+        assert!(
+            build_dock_items(&[], std::slice::from_ref(&bg), &order, &filter)
+                .unpinned
+                .is_empty()
+        );
         let off = ItemFilter {
             show_background_apps: false,
             ..FILTER
         };
-        assert!(build_dock_items(&[], &[bg.clone()], &order, &off)
-            .unpinned
-            .is_empty());
+        assert!(
+            build_dock_items(&[], std::slice::from_ref(&bg), &order, &off)
+                .unpinned
+                .is_empty()
+        );
         assert_eq!(
             build_dock_items(&[], &[bg], &order, &FILTER).unpinned.len(),
             1
@@ -534,7 +541,10 @@ mod tests {
         let first = merge_active_order(&[], &[a.clone(), b.clone()]);
         let next = merge_active_order(&first, &[c.clone(), b.clone(), a.clone()]);
         assert_eq!(next, vec![item_key(&a), item_key(&b), item_key(&c)]);
-        assert_eq!(merge_active_order(&next, &[c.clone()]), vec![item_key(&c)]);
+        assert_eq!(
+            merge_active_order(&next, std::slice::from_ref(&c)),
+            vec![item_key(&c)]
+        );
     }
 
     #[test]
@@ -546,7 +556,12 @@ mod tests {
             app("Snipping Tool", "Microsoft.Snip_x!App"),
         ];
         let pins = vec![app("Notepad", r"C:\Windows\notepad.exe")];
-        let run = vec![running("Paint", r"C:\Windows\mspaint.exe", "mspaint.exe", 3)];
+        let run = vec![running(
+            "Paint",
+            r"C:\Windows\mspaint.exe",
+            "mspaint.exe",
+            3,
+        )];
         let browse = add_app_sections(&installed, &run, &pins, "  ");
         assert_eq!(browse.len(), 2);
         assert_eq!(browse[0].items[0].name, "Paint");
@@ -566,7 +581,10 @@ mod tests {
     #[test]
     fn icon_keys() {
         assert_eq!(fetch_key(r"C:\a.exe", Some("A"), Some(7)), r"C:\a.exe-7");
-        assert_eq!(fetch_key(r"C:\chrome.exe", Some("Gmail"), Some(7)), r"C:\chrome.exe:gmail");
+        assert_eq!(
+            fetch_key(r"C:\chrome.exe", Some("Gmail"), Some(7)),
+            r"C:\chrome.exe:gmail"
+        );
         assert_eq!(custom_icon_key(&app("A", r"C:\a.exe")), r"C:\a.exe");
         assert!(is_bloom_or_settings(&app("Bloom", r"C:\bloom.exe")));
         assert!(!is_bloom_or_settings(&app("Settings", BLOOM_SETTINGS)));

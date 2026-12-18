@@ -112,13 +112,21 @@ pub(super) fn bar_surface(
             let mut rim = Pen::new(PathBuilder::stroke(px(1.)), bounds.origin);
             if flares {
                 rim.move_to(0., h - 0.5);
-                rim.cubic((10. * s, h - 0.5), (fl - 0.5, h - 3. * s), (fl - 0.5, h - fl));
+                rim.cubic(
+                    (10. * s, h - 0.5),
+                    (fl - 0.5, h - 3. * s),
+                    (fl - 0.5, h - fl),
+                );
             } else {
                 rim.move_to(l + 0.5, bottom);
             }
             free_edge(&mut rim, l + 0.5, r - 0.5, (rt - 0.5).max(0.), bottom);
             if flares {
-                rim.cubic((r - 0.5, h - 3. * s), (total_w - 10. * s, h - 0.5), (total_w, h - 0.5));
+                rim.cubic(
+                    (r - 0.5, h - 3. * s),
+                    (total_w - 10. * s, h - 0.5),
+                    (total_w, h - 0.5),
+                );
             }
             if let Ok(path) = rim.b.build() {
                 window.paint_path(path, line);
@@ -163,7 +171,11 @@ pub(super) fn task_view_glyph(size: f32, color: Hsla) -> impl IntoElement {
             // M8 3.5 h9.5 a3 3 0 0 1 3 3 V16
             pen.move_to(8. * k, 3.5 * k);
             pen.line_to(17.5 * k, 3.5 * k);
-            pen.corner((17.5 * k, 3.5 * k), (20.5 * k, 3.5 * k), (20.5 * k, 6.5 * k));
+            pen.corner(
+                (17.5 * k, 3.5 * k),
+                (20.5 * k, 3.5 * k),
+                (20.5 * k, 6.5 * k),
+            );
             pen.line_to(20.5 * k, 16. * k);
             if let Ok(path) = pen.b.build() {
                 window.paint_path(path, color);

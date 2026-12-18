@@ -60,6 +60,88 @@ pub fn window_rect(m: &Monitor) -> IntRect {
     IntRect::new(m.rect.x, m.rect.bottom() - h - lift, m.rect.width, h)
 }
 
+// ---- dev instances never write the shared data folder ------------------------------------------
+
+/// Dev instances (`BLOOM_INSTANCE`) share the installed Bloom's data folder. They read it but
+/// never write it: no settings, pins, icon cache or custom icon changes.
+pub(crate) fn read_only() -> bool {
+    crate::app::dev_instance().is_some()
+}
+
+/// `platform::apps::load_pinned_apps` without its repair write-back (dev instances).
+fn load_pinned_read_only() -> Vec<platform::types::AppInfo> {
+    std::fs::read_to_string(platform::settings::config_dir().join("pinned_apps.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Pins: read-only for dev instances. Blocking.
+fn load_pinned() -> Vec<platform::types::AppInfo> {
+    if read_only() {
+        load_pinned_read_only()
+    } else {
+        platform::apps::load_pinned_apps()
+    }
+}
+
+/// `get_app_icon` for dev instances: only a custom icon or the persisted cache, never an
+/// extraction (which would be written back to `icons_cache.json`). Blocking.
+fn cached_icon_read_only(path: &str, name: Option<&str>) -> Option<Vec<u8>> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<HashMap<String, String>> = OnceLock::new();
+    let key = platform::apps::get_cache_key(path, name);
+    let file: String = key
+        .chars()
+        .map(|c| if ":\\/*?\"<>|".contains(c) { '_' } else { c })
+        .collect();
+    let dir = platform::settings::config_dir();
+    if let Ok(bytes) = std::fs::read(dir.join("custom_icons").join(format!("{file}.png"))) {
+        return Some(bytes);
+    }
+    let cache = CACHE.get_or_init(|| {
+        std::fs::read_to_string(dir.join("icons_cache.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    });
+    cache.get(&key).and_then(|uri| icons::data_uri_bytes(uri))
+}
+
+/// An app icon as PNG bytes (read-only lookup for dev instances). Blocking.
+pub(super) fn app_icon_png(path: &str, name: Option<&str>, hwnd: Option<isize>) -> Option<Vec<u8>> {
+    if read_only() {
+        return cached_icon_read_only(path, name);
+    }
+    platform::apps::get_app_icon(path, name, hwnd)
+        .ok()
+        .flatten()
+        .map(|png| png.to_vec())
+}
+
+/// `Settings::set` that dev instances skip.
+pub(super) fn set_setting(key: &str, value: Option<&str>) -> Result<(), String> {
+    if read_only() {
+        eprintln!("bloom dock (dev): not saving {key}");
+        return Ok(());
+    }
+    Settings::set(key, value)
+}
+
+/// `BLOOM_DOCK_DEV_MODE=fixed|smart|peek` (dev instances only) overrides the saved mode, so
+/// a lifted dev dock that never gets bottom-edge hovers can still be shown.
+fn dev_mode_override() -> Option<crate::state::settings::EdgeMode> {
+    use crate::state::settings::EdgeMode;
+    crate::app::dev_instance()?;
+    match std::env::var("BLOOM_DOCK_DEV_MODE").ok()?.as_str() {
+        "fixed" => Some(EdgeMode::Fixed),
+        "smart" => Some(EdgeMode::Smart),
+        "peek" => Some(EdgeMode::Peek),
+        _ => None,
+    }
+}
+
 /// Places the dock on the active monitor. Production placement belongs to the platform
 /// (AppBar / `place_dock_bottom`), so this only acts for development instances.
 pub fn replace() {
@@ -407,11 +489,7 @@ impl Dock {
             bar_h: SpringValue::new(layout::BALL, SpringConfig::new(250., 22., 0.8)),
             radius_top: SpringValue::new(17., SpringConfig::new(500., 30., 1.)),
             radius_bottom: SpringValue::new(17., SpringConfig::new(500., 30., 1.)),
-            pad: Tween::new(
-                layout::PAD_X,
-                Duration::from_millis(300),
-                Easing::BLOOM,
-            ),
+            pad: Tween::new(layout::PAD_X, Duration::from_millis(300), Easing::BLOOM),
             opacity: Tween::new(1., Duration::from_millis(200), Easing::EASE),
             content_opacity: Tween::new(0., Duration::from_millis(150), Easing::EASE),
             tooltip: Tween::new(0., Duration::from_millis(200), Easing::EASE),
@@ -595,7 +673,8 @@ impl Dock {
         }
         if old.raw("bloom-dock-hidden-background-paths")
             != new.raw("bloom-dock-hidden-background-paths")
-            || old.raw("bloom-dock-show-background-apps") != new.raw("bloom-dock-show-background-apps")
+            || old.raw("bloom-dock-show-background-apps")
+                != new.raw("bloom-dock-show-background-apps")
         {
             self.poll(cx);
         }
@@ -607,7 +686,7 @@ impl Dock {
     // ---- data loading -----------------------------------------------------------------------
 
     fn load_pins(&mut self, cx: &mut Context<Self>) {
-        Self::bg(cx, platform::apps::load_pinned_apps, |this, pins, cx| {
+        Self::bg(cx, load_pinned, |this, pins, cx| {
             this.pins = pins
                 .iter()
                 .map(|p| AppInfo {
@@ -626,7 +705,7 @@ impl Dock {
     /// The installed-apps scan finished: pins saved under their executable's name get their
     /// Start menu name, and web apps pinned as their browser get the web app's id.
     fn refresh_pin_names(&mut self, cx: &mut Context<Self>) {
-        Self::bg(cx, platform::apps::load_pinned_apps, |this, refreshed, cx| {
+        Self::bg(cx, load_pinned, |this, refreshed, cx| {
             if refreshed.len() != this.pins.len() {
                 return;
             }
@@ -649,6 +728,9 @@ impl Dock {
     }
 
     fn save_pins(&self, cx: &mut Context<Self>) {
+        if read_only() {
+            return;
+        }
         let pins: Vec<_> = self.pins.iter().map(to_platform_pin).collect();
         Self::fire(cx, move || {
             if let Err(e) = platform::apps::save_pinned_apps(&pins) {
@@ -668,7 +750,8 @@ impl Dock {
                     .collect::<HashMap<_, _>>()
             },
             |this, map, cx| {
-                this.retired.extend(this.custom_icons.drain().map(|(_, v)| v));
+                this.retired
+                    .extend(this.custom_icons.drain().map(|(_, v)| v));
                 this.custom_icons = map;
                 cx.notify();
             },
@@ -790,9 +873,7 @@ impl Dock {
         Self::bg(
             cx,
             move || {
-                platform::apps::get_app_icon(&p, n.as_deref(), hwnd.map(|h| h as isize))
-                    .ok()
-                    .flatten()
+                app_icon_png(&p, n.as_deref(), hwnd.map(|h| h as isize))
                     .and_then(|png| icons::decode(&png, icons::ICON_PX))
                     .map(|img| (p, img))
             },
@@ -905,8 +986,7 @@ impl Dock {
             platform::apps::open_app("start");
             return;
         }
-        if app.is_background == Some(true) && app.tray_ids.as_ref().is_some_and(|t| !t.is_empty())
-        {
+        if app.is_background == Some(true) && app.tray_ids.as_ref().is_some_and(|t| !t.is_empty()) {
             let ids = app.tray_ids.clone().unwrap_or_default();
             self.activate_tray(ids, cx);
             return;
@@ -1002,37 +1082,41 @@ impl Dock {
             return;
         }
         let app = app.clone();
-        Self::bg(cx, platform::apps::get_installed_apps, move |this, installed, cx| {
-            let installed: Vec<AppInfo> = installed.iter().map(from_platform).collect();
-            let pin = pinnable_app(&app, &installed);
-            if pin == app && items::is_browser_host(&app.path) {
-                Self::fire(cx, platform::apps::refresh_installed_apps);
-            }
-            if this.pins.iter().any(|p| items::is_same_app(p, &pin)) {
-                return;
-            }
-            let pin = AppInfo {
-                is_pinned: Some(true),
-                is_running: false,
-                hwnd: None,
-                all_hwnds: None,
-                tray_ids: None,
-                is_background: None,
-                icon_name: None,
-                icon_path: None,
-                ..pin
-            };
-            this.fetch_icon(&pin.path, Some(&pin.name), None, cx);
-            this.pins.push(pin);
-            this.save_pins(cx);
-            this.poll(cx);
-            cx.notify();
-        });
+        Self::bg(
+            cx,
+            platform::apps::get_installed_apps,
+            move |this, installed, cx| {
+                let installed: Vec<AppInfo> = installed.iter().map(from_platform).collect();
+                let pin = pinnable_app(&app, &installed);
+                if pin == app && items::is_browser_host(&app.path) && !read_only() {
+                    Self::fire(cx, platform::apps::refresh_installed_apps);
+                }
+                if this.pins.iter().any(|p| items::is_same_app(p, &pin)) {
+                    return;
+                }
+                let pin = AppInfo {
+                    is_pinned: Some(true),
+                    is_running: false,
+                    hwnd: None,
+                    all_hwnds: None,
+                    tray_ids: None,
+                    is_background: None,
+                    icon_name: None,
+                    icon_path: None,
+                    ..pin
+                };
+                this.fetch_icon(&pin.path, Some(&pin.name), None, cx);
+                this.pins.push(pin);
+                this.save_pins(cx);
+                this.poll(cx);
+                cx.notify();
+            },
+        );
     }
 
     fn save_hidden_background(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let value = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
-        if let Err(e) = Settings::set("bloom-dock-hidden-background-paths", Some(&value)) {
+        if let Err(e) = set_setting("bloom-dock-hidden-background-paths", Some(&value)) {
             self.action_error(Some(e), cx);
         }
     }
@@ -1049,7 +1133,9 @@ impl Dock {
     }
 
     fn clear_icon_cache(&mut self, cx: &mut Context<Self>) {
-        let _ = platform::apps::clear_icon_cache();
+        if !read_only() {
+            let _ = platform::apps::clear_icon_cache();
+        }
         self.icons.clear();
         for p in self.pins.clone() {
             self.fetch_icon(&p.path, Some(&p.name), None, cx);
@@ -1062,6 +1148,9 @@ impl Dock {
 
     /// Change Icon…: a file picker, then `set_custom_icon`.
     fn change_icon(&mut self, app: &AppInfo, cx: &mut Context<Self>) {
+        if read_only() {
+            return;
+        }
         let key = items::custom_icon_key(app);
         let label = i18n::t("dock.iconPicker.images");
         Self::bg(
@@ -1097,6 +1186,9 @@ impl Dock {
     }
 
     fn reset_icon(&mut self, app: &AppInfo, cx: &mut Context<Self>) {
+        if read_only() {
+            return;
+        }
         let app = app.clone();
         let (path, name) = (app.path.clone(), app.name.clone());
         Self::bg(
@@ -1153,11 +1245,9 @@ impl Dock {
         Self::bg(
             cx,
             move || platform::dock_extras::eject_dock_extra(&path).err(),
-            |this, err, cx| {
-                match err {
-                    Some(e) => this.action_error(Some(e), cx),
-                    None => this.load_extras(cx),
-                }
+            |this, err, cx| match err {
+                Some(e) => this.action_error(Some(e), cx),
+                None => this.load_extras(cx),
             },
         );
     }
@@ -1167,7 +1257,7 @@ impl Dock {
             .raw("bloom-dock-extras-custom-folders")
             .map(str::to_owned);
         let next = bloom_logic::dock_extras::remove_custom_folder(raw.as_deref(), &extra.path);
-        if let Err(e) = Settings::set("bloom-dock-extras-custom-folders", Some(&next)) {
+        if let Err(e) = set_setting("bloom-dock-extras-custom-folders", Some(&next)) {
             self.action_error(Some(e), cx);
         }
     }
@@ -1180,7 +1270,7 @@ impl Dock {
             .raw("bloom-dock-extras-hidden-drives")
             .map(str::to_owned);
         let next = bloom_logic::dock_extras::hide_drive(raw.as_deref(), &letter.to_string());
-        if let Err(e) = Settings::set("bloom-dock-extras-hidden-drives", Some(&next)) {
+        if let Err(e) = set_setting("bloom-dock-extras-hidden-drives", Some(&next)) {
             self.action_error(Some(e), cx);
         }
     }
@@ -1188,10 +1278,7 @@ impl Dock {
     fn open_task_view(&mut self, cx: &mut Context<Self>) {
         Self::bg(
             cx,
-            || {
-                platform::system::open_system_action(platform::system::SystemAction::TaskView)
-                    .err()
-            },
+            || platform::system::open_system_action(platform::system::SystemAction::TaskView).err(),
             |this, err, cx| {
                 if let Some(e) = err {
                     this.action_error(Some(e), cx);
@@ -1322,17 +1409,10 @@ impl Dock {
                             let (png, focused) =
                                 platform::windows_list::capture_window_thumbnail(hwnd, 320, 200)?;
                             let image = icons::decode(&png, 320)?;
-                            Some((
-                                focused,
-                                PreviewShot {
-                                    hwnd,
-                                    title,
-                                    image,
-                                },
-                            ))
+                            Some((focused, PreviewShot { hwnd, title, image }))
                         })
                         .collect();
-                    shots.sort_by(|a, b| b.0.cmp(&a.0));
+                    shots.sort_by_key(|s| std::cmp::Reverse(s.0));
                     shots.into_iter().map(|(_, s)| s).collect::<Vec<_>>()
                 })
                 .await;

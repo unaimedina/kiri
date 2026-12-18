@@ -6,9 +6,8 @@ use std::time::{Duration, Instant};
 use bloom_logic::dock_apps::AppInfo;
 use bloom_logic::window_region::RegionRect;
 use gpui::{
-    canvas, div, img, prelude::*, px, ClickEvent, Context, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, SharedString,
-    StyledImage, Window,
+    canvas, div, img, prelude::*, px, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, SharedString, StyledImage, Window,
 };
 
 use super::layout::{self, Slot};
@@ -30,6 +29,9 @@ pub(super) enum SlotContent {
     Tray,
     Divider,
 }
+
+/// Preview card: (left, top, width, height) plus each shot's (x, width).
+pub(super) type PreviewGeometry = (f32, f32, f32, f32, Vec<(f32, f32)>);
 
 /// Frame geometry shared by the render helpers (window logical px).
 #[derive(Clone, Copy)]
@@ -91,9 +93,7 @@ impl Dock {
             Self::bg(
                 cx,
                 move || {
-                    let custom = key
-                        .strip_prefix("custom:")
-                        .and_then(icons::data_uri_bytes);
+                    let custom = key.strip_prefix("custom:").and_then(icons::data_uri_bytes);
                     let bytes: &[u8] = match &custom {
                         Some(b) => b,
                         None => icons::start_preset_bytes(&key),
@@ -245,7 +245,11 @@ impl Dock {
             .flex_none();
         if !icon_only {
             tile = tile.rounded(px(14. * s * k)).shadow(glass::glass_shadows(
-                0.22, 0.18, 4. * s, 12. * s, 0.14,
+                0.22,
+                0.18,
+                4. * s,
+                12. * s,
+                0.14,
             ));
             tile = if p.is_light {
                 tile.bg(glass::vgradient(
@@ -281,13 +285,19 @@ impl Dock {
         match content {
             SlotContent::Start => {
                 let preset = Settings::global(cx).string("bloom-start-icon");
-                let radius = if preset.starts_with("custom:") { 8. } else { 0. };
+                let radius = if preset.starts_with("custom:") {
+                    8.
+                } else {
+                    0.
+                };
                 match self.start_icon.as_ref().and_then(|(_, _, i)| i.clone()) {
                     Some(image) => tile.child(picture(image, 34., radius)),
                     None => tile,
                 }
             }
-            SlotContent::TaskView => tile.child(super::surface::task_view_glyph(28. * s * k, glyph)),
+            SlotContent::TaskView => {
+                tile.child(super::surface::task_view_glyph(28. * s * k, glyph))
+            }
             SlotContent::Tray => {
                 let icon = if self.tray_open {
                     IconName::ChevronDown
@@ -320,10 +330,7 @@ impl Dock {
         let count = if background {
             1
         } else {
-            app.all_hwnds
-                .as_ref()
-                .map_or(1, |v| v.len())
-                .clamp(1, 3)
+            app.all_hwnds.as_ref().map_or(1, |v| v.len()).clamp(1, 3)
         };
         let s = f.s;
         let (color, glow) = if background {
@@ -350,7 +357,15 @@ impl Dock {
             }))
     }
 
-    fn tooltip_el(&self, text: String, center_x: f32, top: f32, alpha: f32, f: &Frame, p: &Palette) -> gpui::Div {
+    fn tooltip_el(
+        &self,
+        text: String,
+        center_x: f32,
+        top: f32,
+        alpha: f32,
+        f: &Frame,
+        p: &Palette,
+    ) -> gpui::Div {
         let s = f.s;
         let (bg, fg) = if p.is_light {
             (p.bg_expanded.hsla(), p.text.hsla())
@@ -394,7 +409,7 @@ impl Dock {
         center_x: f32,
         bottom: f32,
         f: &Frame,
-    ) -> Option<(f32, f32, f32, f32, Vec<(f32, f32)>)> {
+    ) -> Option<PreviewGeometry> {
         let p = self.preview.as_ref()?;
         let s = f.s;
         let sizes: Vec<(f32, f32)> = p
@@ -456,8 +471,7 @@ impl Dock {
                     gpui::transparent_black()
                 })
                 .when(hovered, |d| {
-                    d.bg(glass::rgba(255, 255, 255, 0.12))
-                        .top(px(-4. * s))
+                    d.bg(glass::rgba(255, 255, 255, 0.12)).top(px(-4. * s))
                 })
                 .cursor_pointer()
                 .on_hover(cx.listener(move |this, h: &bool, _, cx| {
@@ -818,7 +832,14 @@ impl Dock {
 
     // ---- drag ------------------------------------------------------------------------------
 
-    fn drag_move(&mut self, x: f32, f: &Frame, pins_start: f32, content_w: f32, cx: &mut Context<Self>) {
+    fn drag_move(
+        &mut self,
+        x: f32,
+        f: &Frame,
+        pins_start: f32,
+        content_w: f32,
+        cx: &mut Context<Self>,
+    ) {
         let s = f.s;
         if self.drag.is_none() {
             let Some(press) = self.press.clone() else {
@@ -874,12 +895,7 @@ impl Dock {
         let reordered: Vec<AppInfo> = drag
             .order
             .iter()
-            .filter_map(|k| {
-                self.pins
-                    .iter()
-                    .find(|p| &items::item_key(p) == k)
-                    .cloned()
-            })
+            .filter_map(|k| self.pins.iter().find(|p| &items::item_key(p) == k).cloned())
             .collect();
         if reordered.len() == self.pins.len() && reordered != self.pins {
             self.pins = reordered;
@@ -916,7 +932,10 @@ impl Render for Dock {
         let dt = self.clock.tick();
 
         // -- state --
-        let mode = settings.dock_mode();
+        let mode = match super::dev_mode_override() {
+            Some(m) => m,
+            None => settings.dock_mode(),
+        };
         let none = self.interaction_none(now, cx);
         let hidden = !self.startup_animating
             && !self.start_menu_open
@@ -924,7 +943,8 @@ impl Render for Dock {
                 || (mode == EdgeMode::Peek && none));
         let visible = self.system_visible || self.shell_interaction || self.start_menu_open;
         let shown = self.expanded && !hidden && visible;
-        let adaptive = settings.dock_adaptive() && mode == EdgeMode::Fixed && self.maximized && shown;
+        let adaptive =
+            settings.dock_adaptive() && mode == EdgeMode::Fixed && self.maximized && shown;
 
         // -- slots --
         let slots = self.build_slots(cx);
@@ -968,8 +988,10 @@ impl Render for Dock {
             150.
         });
         let rounded = (self.impacted || self.expanded) && !hidden && visible;
-        self.radius_top.set_target(if rounded { layout::RADIUS } else { 17. });
-        self.radius_bottom.set_target(if rounded { 0. } else { 17. });
+        self.radius_top
+            .set_target(if rounded { layout::RADIUS } else { 17. });
+        self.radius_bottom
+            .set_target(if rounded { 0. } else { 17. });
         self.opacity.set_target(if visible { 1. } else { 0. });
         self.content_opacity
             .set_target(if self.expanded { 1. } else { 0. });
@@ -1141,7 +1163,8 @@ impl Render for Dock {
                     && self.hovered.as_deref() == Some(key.as_str())
                     && self.preview.as_ref().is_some_and(|pv| pv.key == key);
                 if show {
-                    preview_el = self.preview_el(&app.name, center_x, f.bar_top + top - 20. * s, &f, cx);
+                    preview_el =
+                        self.preview_el(&app.name, center_x, f.bar_top + top - 20. * s, &f, cx);
                 }
             }
         }
@@ -1333,7 +1356,9 @@ impl Dock {
         let dpr = window.scale_factor();
         let hwnd = win::hwnd_of(window).0 as isize;
         let pad = |r: RegionRect, n: f32| bloom_logic::window_region::pad_rect(r, n as f64);
-        let rr = |x: f32, y: f32, w: f32, h: f32| RegionRect::new(x as f64, y as f64, w as f64, h as f64);
+        let rr = |x: f32, y: f32, w: f32, h: f32| {
+            RegionRect::new(x as f64, y as f64, w as f64, h as f64)
+        };
 
         // Window region.
         let band = (if self.band_h > 0. {
@@ -1396,7 +1421,15 @@ impl Dock {
         let region = update.send.map(|rects| {
             rects
                 .iter()
-                .map(|r| win::LogicalRect::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32, 0.))
+                .map(|r| {
+                    win::LogicalRect::new(
+                        r.x as f32,
+                        r.y as f32,
+                        r.width as f32,
+                        r.height as f32,
+                        0.,
+                    )
+                })
                 .collect::<Vec<_>>()
         });
 
@@ -1404,7 +1437,12 @@ impl Dock {
         let has_preview = self.preview.is_some();
         let mut dock = rr(f.bar_left, f.bar_top, f.bar_w, f.bar_h);
         if has_preview {
-            dock = rr(dock.x as f32 - 500., dock.y as f32 - 320., dock.width as f32 + 1000., dock.height as f32 + 320.);
+            dock = rr(
+                dock.x as f32 - 500.,
+                dock.y as f32 - 320.,
+                dock.width as f32 + 1000.,
+                dock.height as f32 + 320.,
+            );
         }
         let overlap = bloom_logic::dock_geometry::dock_overlap_span(
             f.vw as f64,
@@ -1454,7 +1492,10 @@ impl Dock {
             }
             let origin = platform::windows::window_rect(Role::Dock).unwrap_or_default();
             if dock_changed {
-                platform::shell::update_dock_rect(to_px(origin, dock), Some(to_px(origin, overlap)));
+                platform::shell::update_dock_rect(
+                    to_px(origin, dock),
+                    Some(to_px(origin, overlap)),
+                );
             }
             if menu_changed {
                 let rect = menu_input.map(|r| to_px(origin, r));
@@ -1468,8 +1509,8 @@ impl Dock {
     /// interaction must be kept), else after a dwell on an icon other than Start.
     fn sync_popup_active(&mut self, cx: &mut Context<Self>) {
         let requested = self.menu.is_some() || self.popup_open() || self.native_menu_open;
-        let keep = self.shell_interaction
-            && (self.dock_hovered || self.preview.is_some() || requested);
+        let keep =
+            self.shell_interaction && (self.dock_hovered || self.preview.is_some() || requested);
         let target = self
             .hovered
             .as_deref()

@@ -7,18 +7,18 @@ use std::time::Duration;
 use bloom_logic::dock_apps::{tray_icon_label, tray_interaction_ids, AppInfo};
 use bloom_logic::window_region::RegionRect;
 use gpui::{
-    div, img, Focusable, prelude::*, px, ClickEvent, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
-    ObjectFit, RenderImage, ScrollHandle, Subscription, Task, Window,
+    div, img, prelude::*, px, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
+    MouseDownEvent, ObjectFit, RenderImage, ScrollHandle, Subscription, Task, Window,
 };
 
 use super::layout;
 use super::render::Frame;
 use super::{icons, items, Dock};
+use crate::i18n;
 use crate::platform;
 use crate::state::theme::ColorExt;
 use crate::state::Palette;
 use crate::ui::{glass, Icon, IconName, TextInput, TextInputEvent};
-use crate::i18n;
 
 /// State of the open Add App popup.
 pub struct AddApp {
@@ -65,30 +65,33 @@ impl Dock {
         self.tray_hovered = None;
         self.close_menu(cx);
         let input = cx.new(|cx| TextInput::new(i18n::t("dock.addApp.searchPlaceholder"), cx));
-        let sub = cx.subscribe(&input, |this: &mut Self, _, ev: &TextInputEvent, cx| match ev {
-            TextInputEvent::Changed(text) => {
-                let text = text.to_string();
-                let Some(add) = &mut this.add else {
-                    return;
-                };
-                add.debounce = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(150))
-                        .await;
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(add) = &mut this.add {
-                            add.query = text;
-                            add.selected = 0;
-                            add.scroll.set_offset(gpui::point(px(0.), px(0.)));
-                        }
-                        this.fetch_list_icons(cx);
-                        cx.notify();
-                    });
-                }));
-            }
-            TextInputEvent::Submit(_) => this.submit_add_selection(cx),
-            TextInputEvent::Cancel => this.close_popups(cx),
-        });
+        let sub = cx.subscribe(
+            &input,
+            |this: &mut Self, _, ev: &TextInputEvent, cx| match ev {
+                TextInputEvent::Changed(text) => {
+                    let text = text.to_string();
+                    let Some(add) = &mut this.add else {
+                        return;
+                    };
+                    add.debounce = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(150))
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(add) = &mut this.add {
+                                add.query = text;
+                                add.selected = 0;
+                                add.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                            }
+                            this.fetch_list_icons(cx);
+                            cx.notify();
+                        });
+                    }));
+                }
+                TextInputEvent::Submit(_) => this.submit_add_selection(cx),
+                TextInputEvent::Cancel => this.close_popups(cx),
+            },
+        );
         if let Some(old) = self.add.take() {
             self.retired.extend(old.into_images());
         }
@@ -108,7 +111,9 @@ impl Dock {
         self.popup_anim.set_target(1.);
         self.load_installed(cx);
         // Apps installed since the list was made appear once a fresh scan finishes.
-        Self::fire(cx, platform::apps::refresh_installed_apps);
+        if !super::read_only() {
+            Self::fire(cx, platform::apps::refresh_installed_apps);
+        }
         self.focus_popup(window, cx);
         self.take_keyboard(window, cx);
         cx.notify();
@@ -165,9 +170,7 @@ impl Dock {
                 targets
                     .into_iter()
                     .map(|path| {
-                        let img = platform::apps::get_app_icon(&path, None, None)
-                            .ok()
-                            .flatten()
+                        let img = super::app_icon_png(&path, None, None)
                             .and_then(|png| icons::decode(&png, 64));
                         (path, img)
                     })
@@ -309,7 +312,10 @@ impl Dock {
                 w as f64,
                 h as f64,
             ));
-            return Some(self.render_add(left, bottom, w, h, k, p, s, cx).into_any_element());
+            return Some(
+                self.render_add(left, bottom, w, h, k, p, s, cx)
+                    .into_any_element(),
+            );
         }
         if self.tray_open {
             let apps = self.hidden_tray_apps(cx);
@@ -328,9 +334,12 @@ impl Dock {
             } else {
                 0.
             };
-            let empty_h = if count == 0 { 13. * s * 1.4 + 80. * s } else { 0. };
-            let h = (grid_h + empty_h + 34. * s)
-                .min((bottom - 46. * s).max(100. * s));
+            let empty_h = if count == 0 {
+                13. * s * 1.4 + 80. * s
+            } else {
+                0.
+            };
+            let h = (grid_h + empty_h + 34. * s).min((bottom - 46. * s).max(100. * s));
             self.popup_geo = Some(RegionRect::new(
                 left as f64,
                 (bottom - h) as f64,
@@ -422,7 +431,12 @@ impl Dock {
                     let pinned = self.pins.iter().any(|pin| items::is_same_app(pin, app));
                     let icon = add.icons.get(&app.path).cloned();
                     let pick = app.clone();
-                    let initial = app.name.chars().next().map(|c| c.to_string()).unwrap_or_default();
+                    let initial = app
+                        .name
+                        .chars()
+                        .next()
+                        .map(|c| c.to_string())
+                        .unwrap_or_default();
                     children.push(
                         div()
                             .id(("dock-add-row", gi))
@@ -543,7 +557,12 @@ impl Dock {
                             .items_center()
                             .gap(px(10. * s))
                             .child(Icon::new(IconName::Search).size(14. * s).color(muted))
-                            .child(div().flex_1().text_size(px(14. * s)).child(add.input.clone())),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(14. * s))
+                                    .child(add.input.clone()),
+                            ),
                     )
                     .child(
                         div()
@@ -591,7 +610,10 @@ impl Dock {
             let icon = self
                 .icons
                 .get(&bloom_logic::dock_apps::dock_icon_key(&probe, is_host))
-                .or_else(|| self.icons.get(&items::fetch_key(&app.path, Some(&app.name), None)))
+                .or_else(|| {
+                    self.icons
+                        .get(&items::fetch_key(&app.path, Some(&app.name), None))
+                })
                 .cloned();
             for (index, tray_id) in app.tray_ids.iter().enumerate() {
                 let name = tray_icon_label(app, index).to_owned();
@@ -638,7 +660,13 @@ impl Dock {
                                 .text_size(px(13. * s))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text_muted.hsla())
-                                .child(app.name.chars().next().map(|c| c.to_string()).unwrap_or_default())
+                                .child(
+                                    app.name
+                                        .chars()
+                                        .next()
+                                        .map(|c| c.to_string())
+                                        .unwrap_or_default(),
+                                )
                                 .into_any_element(),
                         }),
                 );
