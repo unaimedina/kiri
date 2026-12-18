@@ -6,6 +6,12 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 0.2.0 - 2026-12-18
+
+### Features
+
+- **native:** install updates from GitHub releases
+
 ## 0.1.0 - 2026-12-18
 
 First Kiri version. The shell runs on the native GPUI app in `native/`.
