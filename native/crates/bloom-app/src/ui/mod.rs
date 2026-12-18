@@ -6,6 +6,7 @@ pub mod file_dialog;
 pub mod glass;
 mod icon_names;
 pub mod select;
+pub mod sf_icons;
 pub mod stepper;
 pub mod text_input;
 
@@ -31,6 +32,9 @@ pub struct Assets;
 
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = sf_icons::lookup(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         let name = path
             .strip_prefix("icons/")
             .and_then(|p| p.strip_suffix(".svg"));

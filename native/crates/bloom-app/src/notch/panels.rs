@@ -25,6 +25,17 @@ use gpui::{AnyView, App, BorrowAppContext, Global, WeakEntity};
 pub use super::mode::PanelId;
 use super::Notch;
 
+pub mod calendar;
+pub mod controls;
+pub mod now_playing;
+
+/// Registers the panels implemented under `notch::panels` (deferred from `Notch::new`).
+pub fn register_builtin(cx: &mut App) {
+    now_playing::register(cx);
+    controls::register(cx);
+    calendar::register(cx);
+}
+
 /// The open size `(width, height)` in CSS px (the notch scales it).
 /// A bubble's click handler.
 pub type ClickFn = Rc<dyn Fn(&mut App)>;
@@ -168,6 +179,16 @@ pub fn set_pinned(cx: &mut App, pinned: bool) {
 /// In peek mode, shows the notch for `ms` (`triggerEventPeek`).
 pub fn peek(cx: &mut App, ms: u64) {
     with_notch(cx, |n, cx| n.event_peek(ms, cx));
+}
+
+/// Whether the open notch is showing `panel` right now (panels poll only while shown).
+pub fn is_shown(cx: &App, panel: PanelId) -> bool {
+    cx.try_global::<NotchSlots>()
+        .and_then(|s| s.notch.as_ref()?.upgrade())
+        .is_some_and(|n| {
+            let n = n.read(cx);
+            n.is_open() && n.mode.panel() == Some(panel)
+        })
 }
 
 /// Whether the notch is open (expanded by a click).
