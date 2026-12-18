@@ -226,3 +226,22 @@ panel's view out under the header. Until a panel is registered its slot shows it
 - `set_bubble(cx, Bubble { id, side, width, view, on_click })` / `remove_bubble(cx, id)` — 30 px
   tall bubbles beside the collapsed pill (shelf/agents on the left, music on the right); they
   join the window region automatically.
+- `set_drag_outline(cx, bool)` draws the dashed drag-hover outline around the pill; `mode(cx)`,
+  `opening_panel(cx)` and `release_hover(cx)` expose the notch's view, the panel a click opens
+  and the hover release (`releaseNotchHover`).
+
+Implemented slots:
+
+- `panels::shelf` (Shelf panel + `"shelf"` bubble): replaces GPUI's OLE drop target on the notch
+  window with `platform::shelf::register_drop_target` (files *and* text); `ShelfDragEnter` opens
+  the shelf and `ShelfDragLeave` restores the previous view; drops add items (max 10, newest
+  first), previews come from `shelf_preview` on the background executor, drag-out runs
+  `shelf::start_file_drag` from a task (its modal loop must not run inside an entity update).
+  Items persist in `shelf.json` (config dir; a dev instance uses `%TEMP%\bloom-shelf-<x>.json`)
+  when `bloom-shelf-persist` is on; missing files are pruned at startup.
+- `panels::agents` (live activity + `"agents"` bubble): `Event::AgentAlert` →
+  `bloom_logic::agent_alerts` reducer; presented unless `agent_alerts::quiet()`, hidden while the
+  notch is open or shows an announcement, device alert or the shelf. Logos are rasterized from
+  `public/agents/*.svg` with resvg (`agents::logos`, cached per size and rotation step).
+- Dev instances: `BLOOM_SHELF_DEMO=<path>|<path>` (or `text:<text>`) replays a drop,
+  `BLOOM_AGENT_DEMO=1` replays a few agent sessions.

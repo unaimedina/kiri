@@ -198,6 +198,9 @@ fn demo(cx: &mut App) {
             .timer(Duration::from_millis(1200))
             .await;
         platform::bus::emit(Event::ShelfDrop(payload));
+        // After the auto-collapse, show the pill (and its bubble) in peek mode.
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        cx.update(|cx| super::peek(cx, 8000));
     })
     .detach();
 }
