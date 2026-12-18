@@ -4,19 +4,19 @@
 
 | crate | role |
 | --- | --- |
-| `bloom-logic` | Pure logic ported from the TypeScript frontend (theme math, messages, geometry, start menu, …). No Win32, no GPUI. |
-| `bloom-platform` | Windows services ported from `src-tauri` (hooks, media, audio, settings IO, AppBars, taskbar). |
-| `bloom-app` | The GPUI binary `bloom`: windows, views, state. This document covers its shared core. |
+| `kiri-logic` | Pure logic ported from the TypeScript frontend (theme math, messages, geometry, start menu, …). No Win32, no GPUI. |
+| `kiri-platform` | Windows services ported from `src-tauri` (hooks, media, audio, settings IO, AppBars, taskbar). |
+| `kiri-app` | The GPUI binary `bloom`: windows, views, state. This document covers its shared core. |
 
-Run: `cargo run -p bloom-app` (or `BLOOM_INSTANCE=dev cargo run -p bloom-app` for a shell-only
-instance beside an installed Bloom; see `app`). Gates: `cargo clippy -p bloom-app --all-targets -- -D warnings`, `cargo test -p bloom-app`.
+Run: `cargo run -p kiri-app` (or `BLOOM_INSTANCE=dev cargo run -p kiri-app` for a shell-only
+instance beside an installed Bloom; see `app`). Gates: `cargo clippy -p kiri-app --all-targets -- -D warnings`, `cargo test -p kiri-app`.
 
 GPUI is `gpui 0.3.0` + `gpui_platform 0.3.0` with `default-features = false,
 features = ["font-kit", "windows-manifest"]` (from `spikes/gpui-spike`).
 
 ## Rules for feature ports (notch, dock, overlay, settings, Start menu)
 
-* Reach the platform only through `crate::platform::…` (`bloom_platform`).
+* Reach the platform only through `crate::platform::…` (`kiri_platform`).
 * Never call `window.activate_window()`; never `SetWindowRgn`/`SetWindowPos` from inside `render`
   (defer with `cx.spawn`). Create windows with `win::open_surface`.
 * All user-visible text goes through `i18n` (`t!`), with English in `src/i18n/locales/en.json`.
@@ -24,9 +24,9 @@ features = ["font-kit", "windows-manifest"]` (from `spikes/gpui-spike`).
 * Shape, material, type and motion come from `ui::kiri` and `anim::motion` (see `ui`).
 * Every exit path must call `app::shutdown`/`app::cleanup` (restores the taskbar, releases AppBars).
 
-## `platform` = `bloom_platform`
+## `platform` = `kiri_platform`
 
-`main.rs` has `use bloom_platform as platform;`; always go through `crate::platform::…`. Reuse it
+`main.rs` has `use kiri_platform as platform;`; always go through `crate::platform::…`. Reuse it
 instead of duplicating Win32 code: `windows::{register, handle, set_click_through,
 set_window_region (physical IntRects), clear_window_region, set_backdrop, set_rounded_corners,
 window_rect, scale_factor}`, `monitor::{active_monitor, available_monitors, monitor_from_point, cursor_position}`,
@@ -70,9 +70,9 @@ settings.dock_mode() -> EdgeMode, notch_mode(), dock_edge_delay(), scale(), lang
          theme_mode(), notch_default_panel() -> NotchPanel, module_mode(key) -> ModuleMode, …
          (one bool getter per boolean key; defaults table `settings::DEFAULTS` from SETTINGS.md)
 
-Theme::global(cx).palette : bloom_logic::theme::Palette   // observe: cx.observe_global::<Theme>
+Theme::global(cx).palette : kiri_logic::theme::Palette   // observe: cx.observe_global::<Theme>
 Theme::refresh(cx), Theme::set_accent(cx, hex)            // reacts to bloom-theme-* + SystemAccentChanged
-// palette = bloom_logic::theme::ThemeValues::from_cache(settings).palette(accent)
+// palette = kiri_logic::theme::ThemeValues::from_cache(settings).palette(accent)
 trait ColorExt for Rgba { fn hsla(self) -> Hsla; fn with_alpha(self, f32) -> Self }
 
 Locale::global(cx).code                                    // changes on bloom-language (windows refreshed)
@@ -177,7 +177,7 @@ ColorPicker::new(id, hex).on_change(|hex: &str, window, cx| ..)        // ui/col
 ```
 
 Icons: `native/scripts/gen-icons.mjs` scans `src/` for `lucide-react` imports and writes
-`crates/bloom-app/assets/icons/*.svg` plus `src/ui/icon_names.rs` (`IconName`, `ICONS`). Variants
+`crates/kiri-app/assets/icons/*.svg` plus `src/ui/icon_names.rs` (`IconName`, `ICONS`). Variants
 follow lucide file names (`Trash2` → `Trash`, `Music` → `EighthNotes`, `Music2` → `EighthNote`,
 `BatteryWarning` → `BatteryExclamationPoint`). Re-run with
 `bun native/scripts/gen-icons.mjs <path to node_modules/lucide-react>` after adding icons.
@@ -188,7 +188,7 @@ Native port of the web Settings window. `settings_window::init(cx)` (called from
 opens it on `Event::OpenSettings`; `settings_window::open(cx)` focuses an existing window instead
 of opening a second one. Closing destroys it (no hidden instance). In dev mode
 `BLOOM_OPEN_SETTINGS=1` opens it at startup. Start-menu icon thumbnails used by the Dock tab and
-About header are embedded from `crates/bloom-app/assets/start-icons/*.png` (96 px copies of
+About header are embedded from `crates/kiri-app/assets/start-icons/*.png` (96 px copies of
 `public/*.png`). The feature preview is a static glass mock; the web UI's animated scenes are not
 ported.
 
@@ -205,7 +205,7 @@ hand-over belongs to the dock port.
 Port of the `main` window (src/App.tsx). The window spans the active monitor's top edge
 (`appbar::NOTCH_WINDOW_HEIGHT` × `bloom-scale`, `notch::placement`); `bloom-notch-mode` goes
 through `shell::change_notch_mode` (a dev instance only places the window). A region cut from
-the pill's target box (`bloom_logic::window_region`, held 700 ms while shrinking) keeps the rest
+the pill's target box (`kiri_logic::window_region`, held 700 ms while shrinking) keeps the rest
 click-through; the pill rect goes to `shell::update_notch_rect` / `set_notch_visible`, hover to
 `set_notch_hovered`. `rems(n)` is CSS px × `bloom-scale` (the rem size is the scale).
 
@@ -249,7 +249,7 @@ scans, Bluetooth discovery and the System panel's 1 s sampling run only while it
 Connected devices snapshot lives while `bloom-notch-devices-enabled` is on (events + 60 s), and
 sizes the notch to its measured list (150–300 px). Device drawings are rasterized in colour with
 resvg by `quick::art::device_art` (cached per drawing, palette and pixel size) in the end state of
-their connect animation; the earbud cases come from `bloom_logic::devices::case_markup` (port of
+their connect animation; the earbud cases come from `kiri_logic::devices::case_markup` (port of
 `caseArt.ts`). "Looks like" picks go to `bloom-device-looks` (in memory for a dev instance).
 The Command Center's tray button opens **Background apps** (`quick::background`,
 `PanelId::Tray`): one tile per running app with a notification-area icon
@@ -287,7 +287,7 @@ Implemented slots:
   Items persist in `shelf.json` (config dir; a dev instance uses `%TEMP%\bloom-shelf-<x>.json`)
   when `bloom-shelf-persist` is on; missing files are pruned at startup.
 - `panels::agents` (live activity + `"agents"` bubble): `Event::AgentAlert` →
-  `bloom_logic::agent_alerts` reducer; presented unless `agent_alerts::quiet()`, hidden while the
+  `kiri_logic::agent_alerts` reducer; presented unless `agent_alerts::quiet()`, hidden while the
   notch is open or shows an announcement, device alert or the shelf. Logos are rasterized from
   `public/agents/*.svg` with resvg (`agents::logos`, cached per size and rotation step).
 - Dev instances: `BLOOM_SHELF_DEMO=<path>|<path>` (or `text:<text>`) replays a drop,

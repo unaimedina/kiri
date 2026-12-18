@@ -3,8 +3,8 @@
 //
 // Scans src/ for named imports from "lucide-react", resolves each component name
 // to its lucide icon module, and writes:
-//   native/crates/bloom-app/assets/icons/<kebab-name>.svg
-//   native/crates/bloom-app/src/ui/icon_names.rs
+//   native/crates/kiri-app/assets/icons/<kebab-name>.svg
+//   native/crates/kiri-app/src/ui/icon_names.rs
 //
 // Usage (from the repo root):
 //   bun native/scripts/gen-icons.mjs [path/to/node_modules/lucide-react]
@@ -21,7 +21,7 @@ const lucideDir = path.resolve(
   process.argv[2] || process.env.LUCIDE_DIR || path.join(repoRoot, "node_modules", "lucide-react"),
 );
 const srcDir = path.join(repoRoot, "src");
-const appDir = path.join(repoRoot, "native", "crates", "bloom-app");
+const appDir = path.join(repoRoot, "native", "crates", "kiri-app");
 const iconsOut = path.join(appDir, "assets", "icons");
 const rustOut = path.join(appDir, "src", "ui", "icon_names.rs");
 

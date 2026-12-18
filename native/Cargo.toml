@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bloom-logic", "crates/bloom-platform", "crates/bloom-app"]
+members = ["crates/kiri-logic", "crates/kiri-platform", "crates/kiri-app"]
 
 [workspace.package]
 version = "0.1.0"

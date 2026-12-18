@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "bloom",
+      "name": "kiri",
       "dependencies": {
         "@crabnebula/tauri-plugin-drag": "^2.1.0",
         "@dnd-kit/core": "^6.3.1",

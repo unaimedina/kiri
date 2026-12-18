@@ -490,53 +490,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bloom-app"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "base64 0.22.1",
- "bloom-logic",
- "bloom-platform",
- "gpui",
- "gpui_platform",
- "image",
- "raw-window-handle",
- "resvg",
- "rfd",
- "serde",
- "serde_json",
- "unicode-segmentation",
- "ureq",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bloom-logic"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bloom-platform"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "image",
- "rustfft",
- "serde",
- "serde_json",
- "windows 0.62.2",
- "windows-collections 0.3.2",
- "windows-core 0.62.2",
- "wmi",
- "zip",
-]
-
-[[package]]
 name = "built"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2523,6 +2476,53 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+
+[[package]]
+name = "kiri-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "base64 0.22.1",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "kiri-logic",
+ "kiri-platform",
+ "raw-window-handle",
+ "resvg",
+ "rfd",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "ureq",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "kiri-logic"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kiri-platform"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+ "windows-collections 0.3.2",
+ "windows-core 0.62.2",
+ "wmi",
+ "zip",
+]
 
 [[package]]
 name = "kurbo"

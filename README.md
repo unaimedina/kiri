@@ -122,7 +122,7 @@ Run the native app:
 ```powershell
 git clone https://github.com/unaimedina/kiri.git
 cd kiri/native
-cargo run -p bloom-app
+cargo run -p kiri-app
 ```
 
 > [!IMPORTANT]
@@ -131,10 +131,10 @@ cargo run -p bloom-app
 To work on the UI beside an installed copy, start a shell-only development instance. It opens its own windows but does not hide the taskbar, register AppBars, add a tray icon or start the background services:
 
 ```powershell
-$env:BLOOM_INSTANCE = "dev"; cargo run -p bloom-app
+$env:BLOOM_INSTANCE = "dev"; cargo run -p kiri-app
 ```
 
-[`native/ARCHITECTURE.md`](native/ARCHITECTURE.md) describes the crates, the development switches and the checks to run before a change (`cargo clippy -p bloom-app --all-targets -- -D warnings`, `cargo test -p bloom-app`).
+[`native/ARCHITECTURE.md`](native/ARCHITECTURE.md) describes the crates, the development switches and the checks to run before a change (`cargo clippy -p kiri-app --all-targets -- -D warnings`, `cargo test -p kiri-app`).
 
 The legacy Tauri app also needs [Bun](https://bun.sh/) 1.4: run `bun install`, then `bun run tauri dev` from the repository root. See [`AGENTS.md`](AGENTS.md) for its commands and checks.
 
@@ -150,9 +150,9 @@ Kiri is available in English, Spanish, French, Italian, Russian, and Brazilian a
 
 | Path | Contents |
 | --- | --- |
-| `native/crates/bloom-app` | The GPUI app: dock, notch, Start menu, overlays, Settings, onboarding |
-| `native/crates/bloom-platform` | Windows services: hooks, media, audio, AppBars, taskbar, settings file |
-| `native/crates/bloom-logic` | Pure logic shared by the app, with no Win32 or GPUI |
+| `native/crates/kiri-app` | The GPUI app: dock, notch, Start menu, overlays, Settings, onboarding |
+| `native/crates/kiri-platform` | Windows services: hooks, media, audio, AppBars, taskbar, settings file |
+| `native/crates/kiri-logic` | Pure logic shared by the app, with no Win32 or GPUI |
 | `src/` | The legacy React and TypeScript frontend, and the translation catalogs both apps use |
 | `src-tauri/` | The legacy Tauri backend |
 | `public/` | Logo and app images |

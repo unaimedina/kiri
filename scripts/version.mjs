@@ -18,7 +18,7 @@ export const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SEMVER = /^\d+\.\d+\.\d+$/;
 
 /** Workspace crates whose lockfile entries carry the app version. */
-const NATIVE_CRATES = ["bloom-app", "bloom-logic", "bloom-platform"];
+const NATIVE_CRATES = ["kiri-app", "kiri-logic", "kiri-platform"];
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -59,7 +59,7 @@ export const FIELDS = [
 	jsonField("package.json"),
 	jsonField("src-tauri/tauri.conf.json"),
 	tomlField("src-tauri/Cargo.toml", "package"),
-	...lockField("src-tauri/Cargo.lock", ["bloom"]),
+	...lockField("src-tauri/Cargo.lock", ["kiri"]),
 	tomlField("native/Cargo.toml", "workspace.package"),
 	...lockField("native/Cargo.lock", NATIVE_CRATES)
 ];
