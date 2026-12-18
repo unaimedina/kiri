@@ -8,75 +8,52 @@
 | `bloom-platform` | Windows services ported from `src-tauri` (hooks, media, audio, settings IO, AppBars, taskbar). |
 | `bloom-app` | The GPUI binary `bloom`: windows, views, state. This document covers its shared core. |
 
-Run: `cargo run -p bloom-app` (set `BLOOM_INSTANCE=dev` to run beside an installed Bloom; see
-`app`). Gates: `cargo clippy -p bloom-app --all-targets -- -D warnings`, `cargo test -p bloom-app`.
+Run: `cargo run -p bloom-app` (or `BLOOM_INSTANCE=dev cargo run -p bloom-app` for a shell-only
+instance beside an installed Bloom; see `app`). Gates: `cargo clippy -p bloom-app --all-targets -- -D warnings`, `cargo test -p bloom-app`.
 
 GPUI is `gpui 0.3.0` + `gpui_platform 0.3.0` with `default-features = false,
 features = ["font-kit", "windows-manifest"]` (from `spikes/gpui-spike`).
 
 ## Rules for feature ports (notch, dock, overlay, settings, Start menu)
 
-* Reach the platform only through `crate::platform::…` (today a shim, see below).
+* Reach the platform only through `crate::platform::…` (`bloom_platform`).
 * Never call `window.activate_window()`; never `SetWindowRgn`/`SetWindowPos` from inside `render`
   (defer with `cx.spawn`). Create windows with `win::open_surface`.
 * All user-visible text goes through `i18n` (`t!`), with English in `src/i18n/locales/en.json`.
 * Colours come from `Theme::global(cx).palette`; reuse `ui::glass` / `ui::controls`.
 * Every exit path must call `app::shutdown`/`app::cleanup` (restores the taskbar, releases AppBars).
 
-## `platform` (temporary `platform_shim.rs`)
+## `platform` = `bloom_platform`
 
-`main.rs` has `use platform_shim as platform;`. When bloom-platform lands: delete
-`src/platform_shim.rs` and change that line to `use bloom_platform as platform;`. The shim mirrors
-the agreed contract:
-
-```rust
-platform::bus::{Event, Edge, set_sink(impl Fn(Event) + Send + Sync + 'static), emit(Event)}
-platform::settings::{init() -> io::Result<()>, get(&str) -> Option<String>,
-                     set(&str, Option<&str>) -> Result<(), String>, all() -> BTreeMap<String, String>,
-                     config_dir() -> PathBuf}
-platform::windows::{Role { Notch, Dock, Overlay, Settings, Start }, register(Role, isize),
-                    unregister(Role), hwnd(Role) -> Option<isize>}
-// Not in the contract yet (needed by app::cleanup):
-platform::lifecycle::{restore_taskbar(), release_appbars(), hide_taskbar()}
-```
-
-Shim behaviour: settings read `%APPDATA%/com.unaimedina.bloom/settings.json`, writes stay in memory
-and are echoed as `SettingChanged`; the shell never hides the native taskbar.
-Match on `Event` with a `_ => {}` arm (the real enum has more variants/payloads).
+`main.rs` has `use bloom_platform as platform;`; always go through `crate::platform::…`. Reuse it
+instead of duplicating Win32 code: `windows::{register, handle, set_click_through,
+set_window_region (physical IntRects), clear_window_region, set_backdrop, set_rounded_corners,
+window_rect, scale_factor}`, `monitor::{active_monitor, available_monitors, monitor_from_point}`,
+`appbar::{place_notch_window, place_dock_bottom, …}`, `shell::{init_dock, update_dock_rect,
+update_notch_rect, set_notch_hovered, set_menu_open, …}`, `settings`, `bus`, `app_tray`,
+`accent`. Match on `bus::Event` with a `_ => {}` arm.
 
 ## `app` — lifecycle (`src/app.rs`)
 
 ```rust
-pub fn run()                              // main entry: single instance → settings → GPUI
-pub fn claim_single_instance() -> bool    // "BloomSingleInstance" mutex + "BloomOpenSettings" event
-pub fn release_single_instance()
-pub fn shutdown(cx: &mut App, restart: bool) // cleanup, remove tray, optional relaunch, cx.quit()
-pub fn cleanup()                          // idempotent: release AppBars + restore taskbar
+pub fn run()                               // main entry (order below)
+pub fn shutdown(cx: &mut App, restart: bool) // lifecycle::restart() or cleanup(), then cx.quit()
+pub fn cleanup()                           // idempotent: lifecycle::shutdown() + app_tray::stop()
+pub fn dev_instance() -> Option<&'static str>
 ```
 
-* Same mutex/event names as `src-tauri/src/main.rs`: native and Tauri builds are mutually
-  exclusive, and a second launch makes the first emit `Event::OpenSettings`.
-  `BLOOM_INSTANCE=<x>` suffixes both names (development only).
-* Platform bus → GPUI: `bus::set_sink` pushes into an `async_channel`; a foreground task calls
-  `state::dispatch(cx, &event)` for each event.
-* `cleanup` runs on tray Quit/Restart, `on_app_quit`, console Ctrl+C/close, panic hook and after
-  the GPUI loop returns.
+Order: `lifecycle::run_special_process()` → `lifecycle::init()` (single instance with the same
+`BloomSingleInstance`/`BloomOpenSettings` names as Tauri; false = exit) → panic hook (cleanup) →
+`bus::set_sink` into an `async_channel` drained on the GPUI thread by `state::dispatch` → GPUI:
+`ui::init`, `state::init`, `app_tray::start(32x32.png)` → `shell::open` → once the notch/dock HWNDs
+are registered `lifecycle::start_services()`. `Event::QuitRequested`/`RestartRequested` (tray menu)
+call `shutdown`; `bloom-language` changes update the tray language; `Event::OpenSettings` is left to
+the settings port (`state::on_event`). `cleanup` also runs from `on_app_quit` and after the GPUI
+loop returns.
 
-## `tray` (`src/tray.rs`)
-
-Win32 `Shell_NotifyIconW` on its own thread (no extra crates). Menu: Open Settings / Restart Bloom /
-Quit Bloom from `dock.options.*`; left click = Open Settings; re-added on `TaskbarCreated`.
-
-```rust
-pub enum TrayCommand { OpenSettings, Restart, Quit }
-pub struct TrayLabels { settings, restart, quit: String }  // TrayLabels::current()
-pub fn spawn(labels: TrayLabels, tx: async_channel::Sender<TrayCommand>) -> Tray
-impl Tray { fn set_labels(&self, TrayLabels); fn remove(&self) }
-pub const WM_TRAY_QUIT: u32  // post to the "BloomNativeTray" window = menu → Quit (smoke tests)
-```
-
-`OpenSettings` is dispatched as `Event::OpenSettings`: the settings port subscribes with
-`state::on_event`.
+Development: `BLOOM_INSTANCE=<x>` = shell-only instance: own mutex `BloomSingleInstance-<x>`,
+`settings::init` only (no `lifecycle::init`, services, tray, AppBars or taskbar changes). Setting the
+named event `BloomQuit-<x>` emits `QuitRequested` (used by smoke tests).
 
 ## `state` — GPUI globals (`src/state/`)
 
@@ -94,6 +71,7 @@ settings.dock_mode() -> EdgeMode, notch_mode(), dock_edge_delay(), scale(), lang
 
 Theme::global(cx).palette : bloom_logic::theme::Palette   // observe: cx.observe_global::<Theme>
 Theme::refresh(cx), Theme::set_accent(cx, hex)            // reacts to bloom-theme-* + SystemAccentChanged
+// palette = bloom_logic::theme::ThemeValues::from_cache(settings).palette(accent)
 trait ColorExt for Rgba { fn hsla(self) -> Hsla; fn with_alpha(self, f32) -> Self }
 
 Locale::global(cx).code                                    // changes on bloom-language (windows refreshed)
@@ -114,32 +92,34 @@ i18n::{set_locale, locale, resolve_language, normalize_language_setting, system_
        validate_catalog, placeholders, interpolate, LOCALES, Translator}
 ```
 
-## `win` — Win32 window helpers (`src/win.rs`)
+## `win` — GPUI-specific window helpers (`src/win.rs`)
+
+Generic Win32 lives in `platform::windows`/`monitor`; `win` only adds what GPUI needs.
 
 ```rust
-SurfaceOptions::{overlay(role, PxRect), popup(role, PxRect), panel(role, PxRect)}  // presets
+SurfaceOptions::{overlay(role, IntRect), popup(role, IntRect), panel(role, IntRect)}  // presets
   fields: role, rect (physical px), transparent, topmost, non_activating, focusable, show,
-          tool_window, backdrop: Backdrop { None, Mica, MicaAlt, Acrylic }
+          tool_window, backdrop: platform::windows::Backdrop
 open_surface<V>(cx, SurfaceOptions, build) -> Task<Result<WindowHandle<V>>>
-  // creates the GPUI window hidden, restyles to WS_POPUP (+TOOLWINDOW/NOACTIVATE/TOPMOST),
-  // subclasses (MA_NOACTIVATE, DPI/display notifications), registers HWND for the role,
-  // places it exactly, shows without activation if opts.show
-hwnd_of(&Window) -> HWND;  hwnd_for(Role) -> Option<HWND>
-place(HWND, PxRect, topmost);  place_on(HWND, &Monitor, x, y, w, h, topmost)  // logical rel. to monitor
-show(HWND, visible, activate);  is_visible;  focus(HWND) -> bool  // then window.focus(&handle, cx)
-set_click_through(HWND, bool)                       // WS_EX_LAYERED | WS_EX_TRANSPARENT
-set_region(HWND, &[LogicalRect], scale); clear_region(HWND); region_bounds(HWND)
-region_rects(&LogicalRect, scale) -> Vec<PxRect>    // rounded corners as conservative bands
-set_backdrop(HWND, Backdrop)                        // DWM system backdrop + dark frame + round corners
-monitors(), primary_monitor(), monitor_at(x, y), monitor_of(HWND), monitor_under_cursor()
-Monitor { handle, rect, work, dpi, primary } + scale(), px(f32), top_center/bottom_center/center(w, h)
-events() -> Receiver<WinEvent { DpiChanged { hwnd, dpi }, DisplayChanged }>
+  // GPUI window (PopUp, transparent/Mica, no frame throttling) → WS_POPUP restyle,
+  // TOOLWINDOW/NOACTIVATE/TOPMOST, subclass (MA_NOACTIVATE + WM_DPICHANGED), backdrop,
+  // platform::windows::register(role), exact SetWindowPos, show without activation
+hwnd_of(&Window) -> HWND; make_popup_style(HWND); style_surface(HWND, &SurfaceOptions)
+place(HWND, IntRect, topmost); show(HWND, visible, activate); focus(HWND) -> bool
+  // focus: ShowWindow + SetForegroundWindow, then window.focus(&handle, cx)
+LogicalRect { x, y, w, h, radius }   // logical, window-relative
+region_rects(&LogicalRect, scale) -> Vec<IntRect>   // rounded corners as conservative bands
+set_region(HWND, &[LogicalRect], scale)            // → platform::windows::set_window_region
+to_px(&Monitor, f32), top_center/bottom_center/center(&Monitor, w, h) -> IntRect
+events() -> Receiver<WinEvent::DpiChanged { hwnd, dpi }>
 ```
 
-A region clips painting *and* hit-testing: keep shadows inside it, or accept them clipped. For an
-edge-attached pill, extend the region rect past the screen edge by the radius so only the free
-corners are rounded (see `shell::notch`). Regions must be set outside `render`
-(`cx.spawn(async move |_, _| win::set_region(..)).detach()`).
+Surfaces that start visible are created shown (a GPUI window created hidden keeps a stale
+CW_USEDEFAULT viewport even after `SetWindowPos`); hidden popups must be placed before showing and
+should re-check `window.viewport_size()`. A region clips painting *and* hit-testing (and makes the
+window layered): keep shadows inside it. For an edge-attached pill, extend the region past the
+screen edge by the radius so only the free corners are rounded (see `shell::notch`). Never set
+regions from inside `render`: `cx.spawn(async move |_, _| win::set_region(..)).detach()`.
 
 ## `anim` (`src/anim.rs`)
 
@@ -184,7 +164,10 @@ follow lucide file names (`Trash2` → `Trash`, `Music` → `EighthNotes`, `Musi
 
 ## `shell` — placeholders (`src/shell/`)
 
-`shell::open(cx)` opens a notch (top centre, 440×140 window, 200×34 pill with the clock that springs
-to 380×104 on hover) and a dock (bottom centre, 520×96 window, 360×62 glass bar with tiles), both
-click-through outside their pills via regions, re-placed on DPI/display changes. The notch and dock
-ports replace these modules.
+`shell::open(cx, services)` opens a notch (top centre of the active monitor, 440×140 window,
+200×34 pill with the clock that springs to 380×104 on hover) and a dock (bottom centre, 520×96
+window, 360×62 glass bar with tiles), both click-through outside their pills via regions; they
+report their rects with `platform::shell::update_{notch,dock}_rect` and are re-placed on DPI,
+`DisplayChanged` and `ActiveMonitorChanged`. They do not call `shell::init_dock` /
+`appbar::place_notch_window`, so the native taskbar is not hidden and no AppBars are registered
+yet: that hand-over belongs to the dock/notch ports.
