@@ -53,3 +53,9 @@ pub mod updater;
 pub mod apps;
 pub mod tray;
 pub mod windows_list;
+// G5: shell
+pub mod appbar;
+pub mod display;
+pub mod hooks;
+pub mod shell;
+pub mod start_menu;
