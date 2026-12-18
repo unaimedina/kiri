@@ -215,7 +215,9 @@
 			"showInBackground": "Show in Dock when in Background",
 			"addApp": "Add App to Dock...",
 			"bloomOptions": "Bloom Options",
-			"quitApp": "Quit {{name}}"
+			"quitApp": "Quit {{name}}",
+			"closeWindow": "Close window",
+			"closeAllWindows": "Close all windows"
 		},
 		"options": {
 			"openSettings": "Open Settings",
@@ -241,6 +243,9 @@
 		"toast": {
 			"setIconFailed": "Failed to set icon",
 			"actionFailed": "Could not complete this action."
+		},
+		"iconPicker": {
+			"images": "Images"
 		}
 	},
 	"startMenu": {

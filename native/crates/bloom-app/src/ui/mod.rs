@@ -2,6 +2,7 @@
 //! styles ([`glass`]) and controls ([`controls`]), and the themed [`TextInput`].
 pub mod color_picker;
 pub mod controls;
+pub mod file_dialog;
 pub mod glass;
 mod icon_names;
 pub mod select;

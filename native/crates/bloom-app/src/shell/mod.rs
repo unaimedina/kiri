@@ -1,7 +1,6 @@
 //! Opens the shell surfaces: the notch (`crate::notch`, which places itself through
-//! `platform::appbar::place_notch_window`) and the placeholder dock (bottom centre glass
-//! bar, click-through outside its pill). The real dock port replaces the latter.
-pub mod dock;
+//! `platform::appbar::place_notch_window`) and the dock (`crate::dock`, which hands the
+//! taskbar over itself). Both are re-placed on DPI, display and active-monitor changes.
 
 use gpui::{prelude::*, App, AsyncApp};
 
@@ -22,11 +21,7 @@ pub fn open(cx: &mut App, services: bool) {
         win::SurfaceOptions::overlay(Role::Notch, notch::rect(&m)),
         |_, cx| cx.new(notch::Notch::new),
     );
-    let dock = win::open_surface(
-        cx,
-        win::SurfaceOptions::overlay(Role::Dock, dock::rect(&m)),
-        |_, cx| cx.new(|_| dock::Dock::new()),
-    );
+    let dock = crate::dock::open(cx);
     state::on_event(cx, |ev, _| {
         if matches!(
             ev,
@@ -55,11 +50,6 @@ pub fn open(cx: &mut App, services: bool) {
 
 /// Re-places the shell surfaces on the active monitor.
 pub fn replace_all() {
-    let Some(m) = platform::monitor::active_monitor() else {
-        return;
-    };
     notch::placement::replace();
-    if let Some(h) = platform::windows::handle(Role::Dock) {
-        win::place(h, dock::rect(&m), true);
-    }
+    crate::dock::replace();
 }
