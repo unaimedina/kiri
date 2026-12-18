@@ -50,6 +50,12 @@ use crate::t;
 use crate::ui::{self, glass, Icon, IconName};
 use crate::win::{self, LogicalRect};
 
+/// Whether the notch may persist settings and caches. A development instance
+/// (`BLOOM_INSTANCE`) shares the user's real config directory, so it never writes to it.
+pub fn may_write_settings() -> bool {
+    crate::app::dev_instance().is_none()
+}
+
 /// The notch window's rect on a monitor (physical px).
 pub fn rect(m: &Monitor) -> IntRect {
     placement::rect(m)
@@ -663,7 +669,7 @@ impl Notch {
 
     fn remember_panel(&mut self, cx: &mut Context<Self>) {
         let s = Settings::global(cx);
-        if !self.open || !s.notch_remember_panel() {
+        if !self.open || !s.notch_remember_panel() || !may_write_settings() {
             return;
         }
         if let Some(value) = self.mode.tab_panel().and_then(PanelId::setting_value) {
