@@ -1,10 +1,15 @@
-//! The startup splash (3.2 s Kiri logo animation) and the auto-update splash — the
+//! The startup splash (3.2 s Kiri mark animation) and the auto-update splash — the
 //! `splash-screen` / `update-splash` parts of src/Overlay.tsx. Both are small, centred,
 //! click-through windows instead of a full-screen overlay.
+//!
+//! The splash tells what Kiri is with its own mark: the screen outline appears, then the island
+//! and the dock leave the middle of the screen and slide to their edges, where they attach
+//! (their edge corners square up) — the notch hangs from the top, the dock rises from the
+//! bottom. Then the mark fades out as the shell takes over.
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, relative, size, svg, Context, FontWeight, Transformation, Window};
+use gpui::{div, prelude::*, px, relative, svg, Context, FontWeight, Window};
 use serde_json::{json, Value};
 
 use crate::anim::{Easing, FrameClock};
@@ -14,8 +19,7 @@ use crate::state::{Settings, Theme};
 use crate::t;
 use crate::ui::{self, glass};
 
-/// The Kiri mark (`public/kiri.svg`), painted as a tinted SVG so it can scale and rotate
-/// without resampling a bitmap.
+/// The Kiri mark (`public/kiri.svg`), painted as a tinted SVG (update splash).
 pub const LOGO_SVG: &[u8] = ui::MARK_SVG;
 
 /// Length of the logo animation.
@@ -25,7 +29,7 @@ pub const DONE_AFTER: Duration = Duration::from_millis(2800);
 /// After the animation completes, wait this long before closing (`onSplashComplete`).
 pub const CLOSE_DELAY: Duration = Duration::from_millis(300);
 
-/// Splash window (logical): the logo at its largest keyframe (1.2 × 120 px) plus margin.
+/// Splash window (logical): the mark (120 px) plus margin.
 pub const WINDOW: (f32, f32) = (180., 180.);
 const LOGO: f32 = 120.;
 /// Update splash window: logo, status line and progress bar.
@@ -86,39 +90,124 @@ pub fn save_record(record: &Record) {
     }
 }
 
-// ---- logo keyframes -----------------------------------------------------------------------
+// ---- mark animation ----------------------------------------------------------------------
 
-/// `scale: [0, 1.1, 1, 1.2, 1, 1, 0.2]`.
-const SCALE: [f32; 7] = [0., 1.1, 1., 1.2, 1., 1., 0.2];
-/// `opacity: [0, 1, 1, 1, 1, 1, 0]`.
-const OPACITY: [f32; 7] = [0., 1., 1., 1., 1., 1., 0.];
-/// `rotate: [0, 0, 0, 0, 0, 540, 1080]` (degrees).
-const ROTATE: [f32; 7] = [0., 0., 0., 0., 0., 540., 1080.];
-/// `times: [0, 0.17, 0.3, 0.43, 0.56, 0.78, 1]`.
-const TIMES: [f32; 7] = [0., 0.17, 0.3, 0.43, 0.56, 0.78, 1.];
-/// framer `easeOut`, `easeInOut` ×3, `linear` ×2.
-const EASE_OUT: Easing = Easing::CubicBezier(0., 0., 0.58, 1.);
-const EASE_IN_OUT: Easing = Easing::CubicBezier(0.42, 0., 0.58, 1.);
-const EASES: [Easing; 6] = [
-    EASE_OUT,
-    EASE_IN_OUT,
-    EASE_IN_OUT,
-    EASE_IN_OUT,
-    Easing::Linear,
-    Easing::Linear,
-];
+/// Geometry of `public/kiri.svg` in its 24-unit view box.
+mod mark {
+    /// The screen: outer box, outer corner, stroke (inner corner = outer − stroke).
+    pub const SCREEN: (f32, f32, f32, f32) = (2., 4., 20., 16.);
+    pub const CORNER: f32 = 3.5;
+    pub const STROKE: f32 = 1.75;
+    /// Island tab: x, width, height; it hangs from the inner top edge (y = 5.75).
+    pub const ISLAND: (f32, f32, f32) = (9., 6., 1.75);
+    /// Dock tab: x, width, height; it rises from the inner bottom edge (y = 18.25).
+    pub const DOCK: (f32, f32, f32) = (7., 10., 2.);
+    /// Free-corner radius of both tabs.
+    pub const TAB_CORNER: f32 = 1.25;
+    pub const INNER_TOP: f32 = SCREEN.1 + STROKE;
+    pub const INNER_BOTTOM: f32 = SCREEN.1 + SCREEN.3 - STROKE;
+    /// Where the tabs start: together in the middle of the screen.
+    pub const MIDDLE: f32 = SCREEN.1 + SCREEN.3 / 2.;
+}
 
-/// `(scale, opacity, rotation in degrees)` of the logo at `t` seconds.
-pub fn logo_frame(t: f32) -> (f32, f32, f32) {
-    let p = (t / DURATION.as_secs_f32()).clamp(0., 1.);
-    let mut i = 0;
-    while i < 5 && p > TIMES[i + 1] {
-        i += 1;
+/// The outline appears over this span (seconds)…
+const APPEAR: (f32, f32) = (0., 0.5);
+/// …then the tabs slide to their edges…
+const SLIDE: (f32, f32) = (0.45, 1.35);
+/// …squaring their edge corners over the last part of the slide (fraction of it)…
+const ATTACH_FROM: f32 = 0.75;
+/// …and the mark fades out at the end.
+const VANISH: (f32, f32) = (2.6, 3.2);
+
+/// One frame of the splash mark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkFrame {
+    pub opacity: f32,
+    pub scale: f32,
+    /// Top of the island tab and of the dock tab (view-box units).
+    pub island_y: f32,
+    pub dock_y: f32,
+    /// 0..1: how attached the tabs are (1 = edge corners square).
+    pub attach: f32,
+}
+
+fn span(t: f32, (a, b): (f32, f32)) -> f32 {
+    Easing::KIRI.apply(((t - a) / (b - a)).clamp(0., 1.))
+}
+
+/// The mark at `t` seconds.
+pub fn mark_frame(t: f32) -> MarkFrame {
+    let appear = span(t, APPEAR);
+    let vanish = span(t, VANISH);
+    let linear = ((t - SLIDE.0) / (SLIDE.1 - SLIDE.0)).clamp(0., 1.);
+    let slide = Easing::KIRI.apply(linear);
+    let island_start = mark::MIDDLE - mark::ISLAND.2 - 0.25;
+    let dock_start = mark::MIDDLE + 0.25;
+    let island_end = mark::INNER_TOP;
+    let dock_end = mark::INNER_BOTTOM - mark::DOCK.2;
+    MarkFrame {
+        opacity: appear * (1. - vanish),
+        scale: (0.96 + 0.04 * appear) * (1. - 0.04 * vanish),
+        island_y: island_start + (island_end - island_start) * slide,
+        dock_y: dock_start + (dock_end - dock_start) * slide,
+        attach: ((linear - ATTACH_FROM) / (1. - ATTACH_FROM)).clamp(0., 1.),
     }
-    let span = TIMES[i + 1] - TIMES[i];
-    let local = EASES[i].apply(((p - TIMES[i]) / span).clamp(0., 1.));
-    let mix = |k: &[f32; 7]| k[i] + (k[i + 1] - k[i]) * local;
-    (mix(&SCALE), mix(&OPACITY), mix(&ROTATE))
+}
+
+/// The mark drawn from its parts at `size` px (24 view-box units), white.
+fn mark_element(f: MarkFrame, size: f32) -> gpui::Div {
+    let u = size * f.scale / 24.;
+    let off = size * (1. - f.scale) / 2.;
+    let at = |v: f32| px(off + v * u);
+    let ink = glass::rgba(255, 255, 255, 1.);
+    let (sx, sy, sw, sh) = mark::SCREEN;
+    let free = mark::TAB_CORNER * u;
+    let edge = free * (1. - f.attach);
+    let (ix, iw, ih) = mark::ISLAND;
+    let (dx, dw, dh) = mark::DOCK;
+    div()
+        .relative()
+        .size(px(size))
+        .opacity(f.opacity.clamp(0., 1.))
+        .child(
+            div()
+                .absolute()
+                .left(at(sx))
+                .top(at(sy))
+                .w(px(sw * u))
+                .h(px(sh * u))
+                .rounded(px(mark::CORNER * u))
+                .border(px(mark::STROKE * u))
+                .border_color(ink),
+        )
+        .child(
+            // The island: its top corners square as it reaches the top edge.
+            div()
+                .absolute()
+                .left(at(ix))
+                .top(at(f.island_y))
+                .w(px(iw * u))
+                .h(px(ih * u))
+                .bg(ink)
+                .rounded_tl(px(edge))
+                .rounded_tr(px(edge))
+                .rounded_bl(px(free))
+                .rounded_br(px(free)),
+        )
+        .child(
+            // The dock: its bottom corners square as it reaches the bottom edge.
+            div()
+                .absolute()
+                .left(at(dx))
+                .top(at(f.dock_y))
+                .w(px(dw * u))
+                .h(px(dh * u))
+                .bg(ink)
+                .rounded_tl(px(free))
+                .rounded_tr(px(free))
+                .rounded_bl(px(edge))
+                .rounded_br(px(edge)),
+        )
 }
 
 /// The startup splash view.
@@ -149,25 +238,14 @@ impl Render for Splash {
         if t < DURATION {
             window.request_animation_frame();
         }
-        let (scale, opacity, rotate) = logo_frame(t.as_secs_f32());
+        let frame = mark_frame(t.as_secs_f32());
         let s = Settings::global(cx).scale();
-        // Rasterise at the largest keyframe and scale down, never up.
-        let box_size = LOGO * 1.2 * s;
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                svg()
-                    .data(LOGO_SVG)
-                    .size(px(box_size))
-                    .text_color(glass::rgba(255, 255, 255, opacity.clamp(0., 1.)))
-                    .with_transformation(
-                        Transformation::scale(size(scale / 1.2, scale / 1.2))
-                            .with_rotation(gpui::radians(rotate.to_radians())),
-                    ),
-            )
+            .child(mark_element(frame, LOGO * s))
     }
 }
 
@@ -192,7 +270,7 @@ impl UpdateSplash {
             progress: 0,
             shown_at: Instant::now(),
             hidden_at: None,
-            bar: crate::anim::Tween::new(0., Duration::from_millis(300), Easing::EASE),
+            bar: crate::anim::Tween::new(0., Duration::from_millis(300), Easing::KIRI),
         };
         this.apply(status);
         this
@@ -289,7 +367,7 @@ impl Render for UpdateSplash {
                                 .h_full()
                                 .w(relative(self.bar.value() / 100.))
                                 .rounded(px(2.))
-                                .bg(p.text.with_alpha(0.9).hsla()),
+                                .bg(p.accent.hsla()),
                         ),
                 )
             })
@@ -328,16 +406,37 @@ mod tests {
     }
 
     #[test]
-    fn logo_keyframes() {
-        let (s0, o0, r0) = logo_frame(0.);
-        assert_eq!((s0, o0, r0), (0., 0., 0.));
-        // times[1] = 0.17 → scale 1.1, fully opaque.
-        let (s1, o1, _) = logo_frame(0.17 * 3.2);
-        assert!((s1 - 1.1).abs() < 1e-3 && (o1 - 1.).abs() < 1e-3);
-        // Linear spin: halfway between 0.56 and 0.78 → 270°.
-        let (_, _, r) = logo_frame(0.67 * 3.2);
-        assert!((r - 270.).abs() < 1.);
-        let (s, o, r) = logo_frame(3.2);
-        assert!((s - 0.2).abs() < 1e-4 && o.abs() < 1e-4 && (r - 1080.).abs() < 1e-3);
+    fn the_tabs_slide_from_the_middle_to_their_edges() {
+        let start = mark_frame(0.);
+        assert_eq!(start.opacity, 0.);
+        assert_eq!(start.attach, 0.);
+        // Together in the middle, island above dock.
+        assert!(start.island_y < start.dock_y);
+        assert!((start.island_y + mark::ISLAND.2 - mark::MIDDLE).abs() < 0.5);
+        assert!((start.dock_y - mark::MIDDLE).abs() < 0.5);
+
+        // The island only moves up, the dock only down.
+        let mut prev = start;
+        for i in 1..=64 {
+            let f = mark_frame(i as f32 * 0.05);
+            assert!(f.island_y <= prev.island_y + 1e-4);
+            assert!(f.dock_y + 1e-4 >= prev.dock_y);
+            assert!(f.attach + 1e-6 >= prev.attach);
+            prev = f;
+        }
+
+        // Held: the mark as drawn in public/kiri.svg, fully shown.
+        let held = mark_frame(2.);
+        assert!((held.opacity - 1.).abs() < 1e-4 && (held.scale - 1.).abs() < 1e-4);
+        assert!((held.island_y - 5.75).abs() < 1e-3);
+        assert!((held.dock_y + mark::DOCK.2 - 18.25).abs() < 1e-3);
+        assert_eq!(held.attach, 1.);
+        // Not yet attached halfway through the slide.
+        assert_eq!(mark_frame(0.8).attach, 0.);
+
+        // Gone at the end; the shell starts before it is.
+        let end = mark_frame(DURATION.as_secs_f32());
+        assert!(end.opacity.abs() < 1e-4);
+        assert!(mark_frame(DONE_AFTER.as_secs_f32()).opacity > 0.);
     }
 }
