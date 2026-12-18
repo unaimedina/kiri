@@ -293,3 +293,64 @@ fn plural_rules() {
     assert_eq!(category("ru", 22), "few");
     assert_eq!(category("ru", 101), "one");
 }
+
+/// Every literal `t!("…")` / `t_count("…")` key in the native sources must exist in the
+/// English catalog; otherwise the UI shows the raw key.
+#[test]
+fn literal_native_keys_exist_in_english() {
+    fn present(catalog: &Value, key: &str) -> bool {
+        let mut node = catalog;
+        let parts: Vec<&str> = key.split('.').collect();
+        for (i, part) in parts.iter().enumerate() {
+            let Some(obj) = node.as_object() else {
+                return false;
+            };
+            match obj.get(*part) {
+                Some(next) => node = next,
+                None if i == parts.len() - 1 => {
+                    return obj.keys().any(|k| k.starts_with(&format!("{part}_")));
+                }
+                None => return false,
+            }
+        }
+        true
+    }
+
+    fn scan(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                scan(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                for marker in ["t!(\"", "t_count(\""] {
+                    for (at, _) in text.match_indices(marker) {
+                        let before = text[..at].chars().next_back();
+                        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                            continue; // format!(, assert!(, …
+                        }
+                        let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                        if text[line_start..at].trim_start().starts_with("//") {
+                            continue;
+                        }
+                        let rest = &text[at + marker.len()..];
+                        let key = &rest[..rest.find('"').unwrap_or(0)];
+                        if key.contains('.') && !key.contains(' ') && !key.contains('{') {
+                            out.push((key.to_string(), path.display().to_string()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let english: Value = serde_json::from_str(CATALOG_SOURCES[0].1).unwrap();
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut keys = Vec::new();
+    scan(&src, &mut keys);
+    let missing: Vec<_> = keys
+        .iter()
+        .filter(|(key, file)| !file.contains("i18n") && !present(&english, key))
+        .collect();
+    assert!(missing.is_empty(), "keys missing from en.json: {missing:?}");
+}

@@ -363,6 +363,21 @@
 			"title": "Background apps",
 			"empty": "No apps are running in the background",
 			"loading": "Loading…"
+		},
+		"updateCard": {
+			"available": "Kiri {{version}} is available",
+			"whatsNew": "What's new in Kiri {{version}}",
+			"installing": "Installing Kiri {{version}}…",
+			"failed": "Couldn't install Kiri {{version}}",
+			"install": "Install and restart",
+			"retry": "Try again",
+			"later": "Later",
+			"gotIt": "Got it",
+			"viewOnGitHub": "View on GitHub",
+			"preparing": "Preparing download…",
+			"downloading": "Downloading… {{percent}}%",
+			"restarting": "Restarting…",
+			"noNotes": "This release has no notes."
 		}
 	},
 	"weather": {
@@ -396,21 +411,6 @@
 			"checking": "Checking for updates…",
 			"downloading": "Downloading update… {{percent}}%",
 			"installing": "Installing update…"
-		},
-		"updateCard": {
-			"available": "Kiri {{version}} is available",
-			"whatsNew": "What's new in Kiri {{version}}",
-			"installing": "Installing Kiri {{version}}…",
-			"failed": "Couldn't install Kiri {{version}}",
-			"install": "Install and restart",
-			"retry": "Try again",
-			"later": "Later",
-			"gotIt": "Got it",
-			"viewOnGitHub": "View on GitHub",
-			"preparing": "Preparing download…",
-			"downloading": "Downloading… {{percent}}%",
-			"restarting": "Restarting…",
-			"noNotes": "This release has no notes."
 		}
 	},
 	"ui": {

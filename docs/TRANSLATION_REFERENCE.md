@@ -467,6 +467,24 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.backgroundApps.empty` | No apps are running in the background |
 | `notch.backgroundApps.loading` | Loading… |
 
+## Notch → Update Card
+
+| Reference key | English text |
+| --- | --- |
+| `notch.updateCard.available` | Kiri {{version}} is available |
+| `notch.updateCard.whatsNew` | What's new in Kiri {{version}} |
+| `notch.updateCard.installing` | Installing Kiri {{version}}… |
+| `notch.updateCard.failed` | Couldn't install Kiri {{version}} |
+| `notch.updateCard.install` | Install and restart |
+| `notch.updateCard.retry` | Try again |
+| `notch.updateCard.later` | Later |
+| `notch.updateCard.gotIt` | Got it |
+| `notch.updateCard.viewOnGitHub` | View on GitHub |
+| `notch.updateCard.preparing` | Preparing download… |
+| `notch.updateCard.downloading` | Downloading… {{percent}}% |
+| `notch.updateCard.restarting` | Restarting… |
+| `notch.updateCard.noNotes` | This release has no notes. |
+
 ## Weather → Conditions
 
 | Reference key | English text |
@@ -504,24 +522,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `overlay.update.checking` | Checking for updates… |
 | `overlay.update.downloading` | Downloading update… {{percent}}% |
 | `overlay.update.installing` | Installing update… |
-
-## Overlays → Update Card
-
-| Reference key | English text |
-| --- | --- |
-| `overlay.updateCard.available` | Kiri {{version}} is available |
-| `overlay.updateCard.whatsNew` | What's new in Kiri {{version}} |
-| `overlay.updateCard.installing` | Installing Kiri {{version}}… |
-| `overlay.updateCard.failed` | Couldn't install Kiri {{version}} |
-| `overlay.updateCard.install` | Install and restart |
-| `overlay.updateCard.retry` | Try again |
-| `overlay.updateCard.later` | Later |
-| `overlay.updateCard.gotIt` | Got it |
-| `overlay.updateCard.viewOnGitHub` | View on GitHub |
-| `overlay.updateCard.preparing` | Preparing download… |
-| `overlay.updateCard.downloading` | Downloading… {{percent}}% |
-| `overlay.updateCard.restarting` | Restarting… |
-| `overlay.updateCard.noNotes` | This release has no notes. |
 
 ## Notch and system controls
 
