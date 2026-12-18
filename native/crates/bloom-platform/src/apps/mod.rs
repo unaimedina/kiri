@@ -71,13 +71,13 @@ pub fn get_uwp_launch_cmd(exe_path: &str) -> Option<String> {
     None
 }
 
-/// Opens a dock item. `"start"` asks for the Start menu
-/// ([`Event::StartMenuToggle`]; the app chooses Bloom's or Windows' Start)
+/// Opens a dock item. `"start"` opens Bloom's Start menu (through
+/// [`Event::StartMenuToggle`]) or Windows' own, per the setting,
 /// and Bloom's own Settings entries emit [`Event::OpenSettings`]; anything
 /// else is launched through the shell. Blocking.
 pub fn open_app(target: &str) {
     if target == "start" {
-        emit(Event::StartMenuToggle);
+        crate::start_menu::open_start();
         return;
     }
     if is_bloom_launch_target(target, crate::settings::IDENTIFIER) {
