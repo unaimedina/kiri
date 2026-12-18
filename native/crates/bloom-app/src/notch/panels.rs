@@ -22,8 +22,12 @@ use std::rc::Rc;
 
 use gpui::{AnyView, App, BorrowAppContext, Global, WeakEntity};
 
+use super::mode::BloomMode;
 pub use super::mode::PanelId;
 use super::Notch;
+
+pub mod agents;
+pub mod shelf;
 
 /// The open size `(width, height)` in CSS px (the notch scales it).
 /// A bubble's click handler.
@@ -77,6 +81,8 @@ pub struct NotchSlots {
     pub clock: Option<ClockOverride>,
     pub live: Option<LiveActivity>,
     pub bubbles: Vec<Bubble>,
+    /// A file or text drag hovers the notch (`.bloom.drag-hover`): a dashed outline.
+    pub drag_outline: bool,
     pub(super) notch: Option<WeakEntity<Notch>>,
 }
 
@@ -175,4 +181,33 @@ pub fn is_open(cx: &App) -> bool {
     cx.try_global::<NotchSlots>()
         .and_then(|s| s.notch.as_ref()?.upgrade())
         .is_some_and(|n| n.read(cx).is_open())
+}
+
+/// Shows or hides the dashed drag-hover outline around the pill (shelf).
+pub fn set_drag_outline(cx: &mut App, on: bool) {
+    if cx
+        .try_global::<NotchSlots>()
+        .is_some_and(|s| s.drag_outline == on)
+    {
+        return;
+    }
+    update(cx, |s| s.drag_outline = on);
+}
+
+/// What the notch shows now (`None` before it exists).
+pub fn mode(cx: &App) -> Option<BloomMode> {
+    cx.try_global::<NotchSlots>()
+        .and_then(|s| s.notch.as_ref()?.upgrade())
+        .map(|n| n.read(cx).mode)
+}
+
+/// The panel a click opens (`openingPanel`).
+pub fn opening_panel(cx: &App) -> PanelId {
+    Notch::opening_panel(cx)
+}
+
+/// Releases the notch's hover state as if the pointer left it (`releaseNotchHover`): an
+/// open notch closes and a panel returns to the resting view.
+pub fn release_hover(cx: &mut App) {
+    with_notch(cx, |n, cx| n.release_hover(cx));
 }
