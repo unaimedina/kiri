@@ -50,8 +50,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("bloom-temp-unit", "celsius"),
     // Media
     ("bloom-media-layout", "classic"),
-    ("bloom-media-ambience-enabled", "true"),
-    ("bloom-media-compact-glow-enabled", "true"),
+    // Off: the notch stays the neutral surface; the artwork tints nothing around it.
+    ("bloom-media-ambience-enabled", "false"),
+    ("bloom-media-compact-glow-enabled", "false"),
     ("bloom-media-visualizer-enabled", "true"),
     ("bloom-media-album-art-enabled", "true"),
     // Overlays
