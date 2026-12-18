@@ -51,6 +51,10 @@ pub fn init() -> bool {
         .name("kiri-update-check".into())
         .spawn(crate::updater::run_startup_check)
         .ok();
+    std::thread::Builder::new()
+        .name("kiri-update-cleanup".into())
+        .spawn(crate::updater::remove_previous_version)
+        .ok();
     true
 }
 

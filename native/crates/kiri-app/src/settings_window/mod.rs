@@ -654,7 +654,8 @@ impl SettingsWindow {
                     .unwrap_or_else(|| Err("update install failed".into()));
                 let _ = this.update(cx, |this, cx| {
                     this.update = match result {
-                        Ok(()) => UpdateStatus::Idle,
+                        // Installed: the app is restarting into the new version.
+                        Ok(()) => UpdateStatus::Installing,
                         Err(e) => UpdateStatus::Error(e),
                     };
                     cx.notify();

@@ -321,8 +321,21 @@ pub fn prepare_exit() {
 /// Starts a new Kiri process (for restart). Call after [`prepare_exit`] and
 /// after releasing the single-instance handles, then exit.
 pub fn relaunch() -> std::io::Result<()> {
-    std::process::Command::new(std::env::current_exe()?).spawn()?;
-    Ok(())
+    // After an update the new executable sits at the path the old one had.
+    let exe = match crate::updater::installed_exe() {
+        Some(exe) => exe,
+        None => std::env::current_exe()?,
+    };
+    match std::process::Command::new(&exe).spawn() {
+        Ok(_) => Ok(()),
+        // The update does not start: put the previous version back and start that.
+        Err(error) if crate::updater::roll_back_install() => {
+            crate::diagnostics::record("restart", &format!("updated Kiri did not start: {error}"));
+            std::process::Command::new(&exe).spawn()?;
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 // ---- Overlap loop ----------------------------------------------------------

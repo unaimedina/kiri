@@ -1,45 +1,57 @@
-//! Update checks and the auto-install rollout gate.
+//! Update checks, the auto-install rollout gate and the self-replacing install.
 //!
-//! The persisted state (`update-state.json` in the config dir), caching,
-//! rollout gate and retry bookkeeping are ported from the Tauri app. The
-//! network transport (tauri-plugin-updater: signed manifest + NSIS installer)
-//! is not ported yet: [`fetch_update`] and [`install`] return `Err`.
+//! The feed is the GitHub releases API of `unaimedina/kiri` (see
+//! [`github`] for release selection and the prerelease policy). An install
+//! downloads `kiri-<version>-windows-x64.zip`, checks it against the
+//! release's `.sha256` asset, extracts `kiri.exe` next to the running one and
+//! swaps the two (see [`replace`]), then asks the app to restart through its
+//! normal path (`Event::RestartRequested`), which restores the taskbar and
+//! releases the AppBars. The persisted state (`update-state.json` in the
+//! config dir), caching, rollout gate and retry bookkeeping are unchanged
+//! from the Tauri app.
 
-use std::path::PathBuf;
+mod github;
+mod replace;
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::bus::{emit, Event};
 pub use crate::types::{AutoUpdateStatus, UpdateCheckResult};
+use github::Release;
 
 /// Minimum time between background update checks. Manual checks bypass this.
 const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
-/// Network timeout for a single manifest request. Generous on purpose: a
-/// stalled TCP connect to github.com can burn ~21s in SYN retries before
-/// succeeding, and the previous 10s cap made every check time out on such
-/// routes (no update found / no badge).
-#[allow(dead_code)] // Used once the transport is ported.
+/// Network timeout for a single feed or checksum request, and for the connect
+/// and each read of the download. Generous on purpose: a stalled TCP connect
+/// to github.com can burn ~21s in SYN retries before succeeding, and a 10s
+/// cap made every check time out on such routes (no update found / no badge).
 const CHECK_TIMEOUT_SECS: u64 = 60;
 /// A release must be at least this old before auto-update installs it, so a
 /// broken release cannot reach everyone within minutes of being published.
 const MIN_AUTO_INSTALL_AGE_SECS: i64 = 24 * 60 * 60;
-/// Minimum time before an auto-install retries a version whose installer was
-/// already launched. Without it, a failed install would re-download and exit
-/// on every startup, because the process exits from inside the install path.
+/// Minimum time before an auto-install retries a version it already tried to
+/// install. Without it, a failed install (or a release that does not start)
+/// would re-download and restart on every startup.
 const AUTO_INSTALL_RETRY_SECS: i64 = 24 * 60 * 60;
 const STATE_FILE: &str = "update-state.json";
-/// Kiri's update feed: the `latest.json` of the newest published GitHub release.
-#[allow(dead_code)] // Used once the transport is ported.
-pub const MANIFEST_URL: &str =
-    "https://github.com/unaimedina/kiri/releases/latest/download/latest.json";
+/// How long startup keeps retrying to delete the previous executable (the
+/// process that installed the update may still be exiting).
+const LEFTOVER_RETRIES: u32 = 60;
+const LEFTOVER_RETRY_DELAY: Duration = Duration::from_millis(500);
 
-/// Serializes manifest requests so concurrent callers share a single network hit.
+/// Serializes feed requests so concurrent callers share a single network hit.
 static CHECK_LOCK: Mutex<()> = Mutex::new(());
 static UPDATE_BUSY: AtomicBool = AtomicBool::new(false);
 static LAST_CHECK: Mutex<Option<UpdateCheckResult>> = Mutex::new(None);
+/// The executable path an install replaced this session (for the relaunch
+/// and its rollback).
+static INSTALLED_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// The running version (the workspace version mirrors the release version).
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -50,7 +62,7 @@ struct PersistedUpdateState {
     app_version: String,
     version: String,
     date: String,
-    /// Version whose installer was last launched, auto or manual.
+    /// Version last installed (or attempted), auto or manual.
     #[serde(default)]
     attempted_version: String,
     /// Unix seconds of the last install attempt.
@@ -124,24 +136,106 @@ pub fn release_is_old_enough(result: &UpdateCheckResult) -> bool {
     }
 }
 
-/// True when an installer was already launched for this exact version recently.
+/// True when this exact version was already installed (or attempted) recently.
 fn install_attempted_recently(state: &PersistedUpdateState, version: &str, now: i64) -> bool {
     state.attempted_version == version
         && state.attempted_at > 0
         && now - state.attempted_at < AUTO_INSTALL_RETRY_SECS
 }
 
-/// Queries the update feed.
-///
-/// TODO(gpui): port tauri-plugin-updater's transport (fetch the signed
-/// `latest.json` from [`MANIFEST_URL`], verify the minisign signature, pick the
-/// windows-x86_64 NSIS entry). Until then every check fails.
+/// An HTTP agent for GitHub. `total` bounds a whole request; the connect and
+/// every read are bounded by [`CHECK_TIMEOUT_SECS`] either way. SChannel with
+/// the Windows root store, like the settings window's requests.
+fn agent(total: Option<Duration>) -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    let step = Some(Duration::from_secs(CHECK_TIMEOUT_SECS));
+    ureq::Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .user_agent(format!("Kiri/{CURRENT_VERSION}"))
+        .http_status_as_error(false)
+        .timeout_global(total)
+        .timeout_connect(step)
+        .timeout_per_read(step)
+        .build()
+        .new_agent()
+}
+
+type Response = ureq::http::Response<ureq::Body>;
+
+/// GET `url`; non-2xx statuses become readable errors.
+fn get(agent: &ureq::Agent, url: &str, accept: &str) -> Result<Response, String> {
+    let response = agent
+        .get(url)
+        .header("Accept", accept)
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .call()
+        .map_err(|e| format!("cannot reach GitHub: {e}"))?;
+    let status = response.status().as_u16();
+    if (200..300).contains(&status) {
+        return Ok(response);
+    }
+    let rate_limited = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok())
+        == Some("0");
+    Err(status_error(status, rate_limited))
+}
+
+fn status_error(status: u16, rate_limited: bool) -> String {
+    if rate_limited || status == 429 {
+        "GitHub rate limit reached; try again later".to_string()
+    } else {
+        format!("GitHub returned HTTP {status}")
+    }
+}
+
+fn get_text(url: &str, accept: &str) -> Result<String, String> {
+    get(
+        &agent(Some(Duration::from_secs(CHECK_TIMEOUT_SECS))),
+        url,
+        accept,
+    )?
+    .body_mut()
+    .read_to_string()
+    .map_err(|e| format!("cannot read the response: {e}"))
+}
+
+/// The newest installable release newer than the running version.
+fn fetch_release() -> Result<Option<Release>, String> {
+    let result = get_text(github::RELEASES_URL, "application/vnd.github+json").and_then(|text| {
+        let releases: Vec<github::GhRelease> =
+            serde_json::from_str(&text).map_err(|e| format!("unexpected release feed: {e}"))?;
+        Ok(github::select_release(&releases, CURRENT_VERSION))
+    });
+    if let Err(error) = &result {
+        crate::diagnostics::record("update_check", error);
+    }
+    result
+}
+
+fn check_result(release: &Release) -> UpdateCheckResult {
+    UpdateCheckResult {
+        available: true,
+        version: Some(release.version.clone()),
+        date: release.date.clone(),
+        body: release.notes.clone(),
+    }
+}
+
+/// Queries the update feed. Offline, rate-limited or malformed responses are
+/// logged and returned as `Err`.
 fn fetch_update() -> Result<Option<UpdateCheckResult>, String> {
-    Err("update transport not ported yet".into())
+    Ok(fetch_release()?.as_ref().map(check_result))
 }
 
 /// Checks for an update at most once per day unless `force` is set. Debug
-/// builds skip the automatic check. Emits `Event::UpdateAvailable` with the
+/// builds skip the automatic check; a forced (manual) check always runs. Emits `Event::UpdateAvailable` with the
 /// outcome. Blocking.
 pub fn check(force: bool) -> Result<UpdateCheckResult, String> {
     if !force {
@@ -178,23 +272,143 @@ pub fn check(force: bool) -> Result<UpdateCheckResult, String> {
     Ok(result)
 }
 
-/// Downloads and installs the available update.
-///
-/// TODO(gpui): port the download (with `AutoUpdateStatus::Downloading`
-/// progress), record the attempt with [`record_install_attempt`], emit
-/// `Installing`, run the app's shutdown path (restore taskbar, release
-/// AppBars, unsuppress the OSD) and launch the NSIS installer.
+/// Downloads, verifies and installs the newest release, then emits
+/// `Event::RestartRequested` so the app restarts into it through its normal
+/// shutdown path. Blocking. On `Err` nothing was changed (or it was rolled
+/// back) and `AutoUpdateStatus::Done` has been emitted.
 pub fn install() -> Result<(), String> {
     if UPDATE_BUSY.swap(true, Ordering::SeqCst) {
         return Err("an update is already in progress".to_string());
     }
-    let result = Err("update install not ported yet".to_string());
+    let result = install_inner();
+    if let Err(error) = &result {
+        crate::diagnostics::record("update_install", error);
+        emit(Event::AutoUpdateStatus(AutoUpdateStatus::Done));
+    }
     UPDATE_BUSY.store(false, Ordering::SeqCst);
     result
 }
 
-/// Records that an installer for `version` is being launched, so a failed
-/// install is not retried on every startup.
+fn install_inner() -> Result<(), String> {
+    // Hold the check lock so a concurrent check cannot mutate state mid-install.
+    let _guard = CHECK_LOCK.lock().map_err(|e| e.to_string())?;
+    let release = fetch_release()?.ok_or("no update available")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Downloading(0)));
+
+    let checksum = get_text(&release.sha256_url, "application/octet-stream")?;
+    let expected = github::parse_sha256_file(&checksum, &release.zip_name)
+        .ok_or("the release checksum file is invalid")?;
+
+    let dir = std::env::temp_dir().join(format!("kiri-update-{}", release.version));
+    let new = replace::new_path(&exe);
+    let staged = (|| {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let zip = dir.join(&release.zip_name);
+        let digest = download(&release, &zip)?;
+        if digest != expected {
+            return Err(format!(
+                "checksum mismatch for {} (expected {expected}, got {digest})",
+                release.zip_name
+            ));
+        }
+        replace::extract_exe(&zip, &new)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    staged?;
+
+    record_install_attempt(&release.version);
+    if let Err(error) = replace::swap_exe(&exe, &new) {
+        let _ = std::fs::remove_file(&new);
+        return Err(error);
+    }
+    if let Ok(mut installed) = INSTALLED_EXE.lock() {
+        *installed = Some(exe);
+    }
+    crate::diagnostics::record(
+        "update_install",
+        &format!("installed {}; restarting", release.version),
+    );
+    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Installing));
+    emit(Event::RestartRequested);
+    Ok(())
+}
+
+/// Streams the release zip to `dest` with `Downloading` progress and returns
+/// its SHA-256.
+fn download(release: &Release, dest: &Path) -> Result<String, String> {
+    let mut response = get(&agent(None), &release.zip_url, "application/octet-stream")?;
+    let total = response
+        .body()
+        .content_length()
+        .filter(|&n| n > 0)
+        .unwrap_or(release.zip_size);
+    if total > replace::MAX_DOWNLOAD_BYTES {
+        return Err("the update is larger than expected".into());
+    }
+    let mut file = File::create(dest).map_err(|e| e.to_string())?;
+    let mut last = 0u8;
+    replace::copy_hashed(
+        &mut response.body_mut().as_reader(),
+        &mut file,
+        replace::MAX_DOWNLOAD_BYTES,
+        |done| {
+            if let Some(percent) = replace::percent(done, total) {
+                if percent != last {
+                    last = percent;
+                    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Downloading(
+                        percent,
+                    )));
+                }
+            }
+        },
+    )
+    .map_err(|e| format!("download failed: {e}"))
+}
+
+/// The executable to relaunch after an install this session, if any.
+pub fn installed_exe() -> Option<PathBuf> {
+    INSTALLED_EXE.lock().ok().and_then(|exe| exe.clone())
+}
+
+/// Puts the previous executable back after an install whose relaunch failed.
+/// Returns true when it was restored.
+pub fn roll_back_install() -> bool {
+    let Some(exe) = INSTALLED_EXE.lock().ok().and_then(|mut exe| exe.take()) else {
+        return false;
+    };
+    match replace::restore_exe(&exe) {
+        Ok(()) => {
+            crate::diagnostics::record("update_install", "relaunch failed; rolled back");
+            true
+        }
+        Err(error) => {
+            crate::diagnostics::record("update_install", &format!("rollback failed: {error}"));
+            false
+        }
+    }
+}
+
+/// Deletes the executable an update replaced (`kiri.exe.old`) and any
+/// half-staged `kiri.exe.new`. Retries while the previous process exits.
+/// Blocking; run it on a worker thread.
+pub fn remove_previous_version() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    for attempt in 0..LEFTOVER_RETRIES {
+        if replace::remove_leftovers(&exe) {
+            return;
+        }
+        if attempt + 1 < LEFTOVER_RETRIES {
+            std::thread::sleep(LEFTOVER_RETRY_DELAY);
+        }
+    }
+    crate::diagnostics::record("update_cleanup", "could not delete the previous version");
+}
+
+/// Records that `version` is being installed, so a failed install is not
+/// retried on every startup.
 pub fn record_install_attempt(version: &str) {
     let mut state = read_state();
     state.attempted_version = version.to_string();
@@ -293,8 +507,22 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 mod tests {
     use super::{
         days_from_civil, install_attempted_recently, parse_rfc3339_utc, state_is_current,
-        PersistedUpdateState,
+        status_error, PersistedUpdateState,
     };
+
+    #[test]
+    fn describes_http_failures() {
+        assert_eq!(
+            status_error(403, true),
+            "GitHub rate limit reached; try again later"
+        );
+        assert_eq!(
+            status_error(429, false),
+            "GitHub rate limit reached; try again later"
+        );
+        assert_eq!(status_error(403, false), "GitHub returned HTTP 403");
+        assert_eq!(status_error(404, false), "GitHub returned HTTP 404");
+    }
 
     #[test]
     fn parses_tauri_action_pub_date() {

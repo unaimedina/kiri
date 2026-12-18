@@ -2517,6 +2517,8 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "sha2",
+ "ureq",
  "windows 0.62.2",
  "windows-collections 0.3.2",
  "windows-core 0.62.2",
