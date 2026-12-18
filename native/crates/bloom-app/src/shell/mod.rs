@@ -1,16 +1,11 @@
-//! Placeholder shell surfaces proving the shared core end to end: a notch (top centre,
-//! collapsed pill with the clock, springs open on hover) and a dock (bottom centre glass
-//! bar). Both are click-through outside their pills via window regions and report their
-//! interactive rects to `platform::shell`. The real notch and dock ports replace these.
-//!
-//! They are placed on the active monitor here and do NOT yet call
-//! `platform::shell::init_dock` / `platform::appbar::place_notch_window` (which register
-//! AppBars and hide the native taskbar): that hand-over belongs to the dock/notch ports.
+//! Opens the shell surfaces: the notch (`crate::notch`, which places itself through
+//! `platform::appbar::place_notch_window`) and the placeholder dock (bottom centre glass
+//! bar, click-through outside its pill). The real dock port replaces the latter.
 pub mod dock;
-pub mod notch;
 
 use gpui::{prelude::*, App, AsyncApp};
 
+use crate::notch;
 use crate::platform::{self, bus::Event, windows::Role};
 use crate::state;
 use crate::win::{self, WinEvent};
@@ -63,9 +58,7 @@ pub fn replace_all() {
     let Some(m) = platform::monitor::active_monitor() else {
         return;
     };
-    if let Some(h) = platform::windows::handle(Role::Notch) {
-        win::place(h, notch::rect(&m), true);
-    }
+    notch::placement::replace();
     if let Some(h) = platform::windows::handle(Role::Dock) {
         win::place(h, dock::rect(&m), true);
     }
