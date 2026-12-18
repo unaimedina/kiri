@@ -249,26 +249,13 @@ pub fn import_label_key(s: FileStatus) -> &'static str {
 }
 
 /// Start-button presets (DockTab `START_ICON_PRESETS`): setting value, label key, thumbnail.
-pub const START_ICONS: [(&str, &str, &[u8]); 5] = [
+/// The coloured Bloom flowers are gone; their old ids map to `default`
+/// ([`crate::dock::icons::start_preset_key`]).
+pub const START_ICONS: [(&str, &str, &[u8]); 2] = [
     (
         "default",
         "settings.dock.iconBloom",
-        include_bytes!("../../assets/start-icons/bloom.png"),
-    ),
-    (
-        "bloom-colorful",
-        "settings.dock.iconColorful",
-        include_bytes!("../../assets/start-icons/bloom-colorful.png"),
-    ),
-    (
-        "bloom-golden",
-        "settings.dock.iconGolden",
-        include_bytes!("../../assets/start-icons/bloom-golden.png"),
-    ),
-    (
-        "bloom-biscuit",
-        "settings.dock.iconOrange",
-        include_bytes!("../../assets/start-icons/bloom-biscuit.png"),
+        include_bytes!("../../assets/start-icons/kiri.png"),
     ),
     (
         "windows",
