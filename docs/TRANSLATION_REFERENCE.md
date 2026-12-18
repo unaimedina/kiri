@@ -273,6 +273,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.menu.addApp` | Add App to Dock... |
 | `dock.menu.bloomOptions` | Bloom Options |
 | `dock.menu.quitApp` | Quit {{name}} |
+| `dock.menu.closeWindow` | Close window |
+| `dock.menu.closeAllWindows` | Close all windows |
 
 ## Dock → Options
 
@@ -313,6 +315,12 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | --- | --- |
 | `dock.toast.setIconFailed` | Failed to set icon |
 | `dock.toast.actionFailed` | Could not complete this action. |
+
+## Dock → Icon Picker
+
+| Reference key | English text |
+| --- | --- |
+| `dock.iconPicker.images` | Images |
 
 ## Start Menu
 

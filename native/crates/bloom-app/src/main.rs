@@ -3,6 +3,7 @@
 
 pub mod anim;
 pub mod app;
+pub mod dock;
 pub mod i18n;
 pub mod shell;
 pub mod state;
