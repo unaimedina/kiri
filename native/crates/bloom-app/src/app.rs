@@ -21,7 +21,7 @@ use windows::Win32::System::Threading::{
 };
 
 use crate::platform::{self, bus::Event};
-use crate::{shell, state, ui};
+use crate::{shell, start, state, ui};
 
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 static DEV_SUFFIX: OnceLock<Option<String>> = OnceLock::new();
@@ -163,6 +163,7 @@ pub fn run() {
 
             cx.on_app_quit(|_| async { cleanup() }).detach();
             shell::open(cx, dev.is_none());
+            start::init(cx);
         });
 
     cleanup();
