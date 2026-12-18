@@ -1,186 +1,126 @@
 <div align="center">
 
-<img 
-  src="https://github.com/user-attachments/assets/962887ec-636b-4e0f-90eb-0862c0feefca" 
-  width="72"
-/>
+<img src="public/kiri-aura.png" width="96" alt="Kiri logo: a small mist cloud with two eyes" />
 
-# Bloom
+# Kiri
 
-<br/>
-
-<!-- HERO SHOWCASE — full-width cinematic shot or video -->
-<!-- ![Hero](your-hero-url) -->
-<img width="1920" height="1080" alt="Bloom Hero" src="https://github.com/user-attachments/assets/22041f25-a69e-457d-80d9-7dfbfbed2d29" />
-
-<video width="1920" height="1080" src="https://github.com/user-attachments/assets/fa7f949b-d9c3-4a92-b00d-e1132c0f3ff1">
+A desktop shell for Windows that replaces the taskbar with a dock, a notch and a Start menu.
 
 </div>
 
----
+Kiri (霧, "mist") runs alongside Explorer and takes over the bottom and top edges of the screen. While it runs, the Windows taskbar is hidden: the dock holds your apps, the notch at the top holds media, status and quick controls, and the Win key opens Kiri's own Start menu. Quitting Kiri brings the taskbar back.
 
-Bloom makes your Windows desktop feel alive.
+Kiri is a fork of [Bloom](https://github.com/little-systems/bloom) by sehaz. It is being rebuilt as a native Rust app on GPUI, Zed's UI framework, in [`native/`](native/); the original Tauri and React app is still in the repository while the port is finished.
 
-Every transition is a physics simulation.
-Every element responds to touch.
-Every pixel is in motion.
+## Features
 
-Your desktop has been asleep for years.
-This wakes it up.
+### Dock
 
----
+- Pinned and running apps, with drag to reorder, window thumbnails on hover and context menus.
+- Three modes: fixed (reserves screen space like the taskbar), smart (hides when a full-screen window covers it) and peek (appears when the cursor rests on the bottom edge).
+- Optional full-width layout while a window is maximized, in fixed mode.
+- Win+1 to Win+9 open or switch to the matching pinned app.
+- An Add App popup to search running and installed apps and pin them.
+- Optional extras: drives, known folders, your own folders and the Recycle Bin.
+- Optional hidden-icons button for notification-area apps, and an optional Task View button.
 
-## The Island
+### Notch
 
-<!-- SHOWCASE: GIF or short clip — Island expanding, cycling through modes (3-5s) -->
-<!-- ![Island Demo](your-island-gif-url) -->
+A pill at the top of the screen that shows the clock and status, and expands into panels on hover. Scroll or use the arrows to switch panels.
 
-<p align="center">
-  <img width="430" height="70" alt="Bloom Island" src="https://github.com/user-attachments/assets/0d723558-9df4-4214-b20e-4a1f97eb1f22" />
-</p>
+- **Music:** album art, track info, playback controls and a visualizer.
+- **Command Center:** Wi-Fi, Bluetooth, Do Not Disturb, volume and brightness, and a list of background apps from the notification area.
+- **Calendar:** a month view with a timer.
+- **System:** processor, memory, storage, network and graphics usage.
+- **Connected devices:** Bluetooth and wired devices with their battery levels.
+- **Status widgets:** battery and weather in the collapsed pill.
+- **File shelf:** drop files or text on the notch to hold them, then drag them out where you need them.
+- **Coding agents:** live activity for Claude Code, Codex and OpenCode sessions, once connected in Settings → Integrations.
 
-A notch at the top of your screen that adapts to what you're doing.
+Like the dock, the notch can be fixed, smart or peek.
 
-Scroll or swipe to switch modes.
-Watch it transform.
+### Start menu
 
-**Music** — album art, track info, playback controls. A visualizer that reacts to five frequency bands with spring physics. It moves when the music plays.
+- Opens from the dock's Start button or a single press of the Win key.
+- Search, a Pinned tab you arrange yourself, and power options.
+- All apps can be filtered to desktop or Store apps and has an A–Z index to jump between letters.
 
-<!-- SHOWCASE: GIF — music mode reacting to a song -->
-<!-- ![Music Visualizer](your-music-gif-url) -->
+### Overlays
 
-**Command Center** — WiFi, Bluetooth, Do Not Disturb, volume, brightness. Everything you usually dig through settings for.
+- A volume HUD on the left edge of the screen with a per-app mixer.
+- A brightness HUD on the right edge.
 
-<!-- SHOWCASE: GIF — command center toggling controls -->
-<!-- ![Command Center](your-command-center-gif-url) -->
+### Settings
 
-**Status** — Battery, weather. Your desktop, summarized.
+- A Settings window with General, Appearance, Notch, Dock, Overlays, Integrations and About tabs.
+- A first-run tour that introduces the dock and notch.
+- Everything is stored in a plain JSON file. Edits to that file apply while Kiri is running.
 
-**Calendar** — A month view with a Pomodoro timer. Focus without switching apps.
+## Requirements
 
-Each transition is spring-loaded.
-Width, height, border-radius, position — all animate independently.
-It feels mechanical. In a good way.
+- Windows 11. Kiri is developed and checked on Windows 11. Some parts depend on it: notification-area discovery is not implemented for Windows 10, and the Mica backdrop needs Windows 11.
 
----
+## Install
 
-## The Dock
+Kiri has no release yet. Build it from source.
 
-<!-- SHOWCASE: GIF — dock appearing on hover, drag-reorder, window previews -->
-<!-- ![Dock Demo](your-dock-gif-url) -->
+## Build from source
 
-<p align="center">
-  <img width="576" height="102" alt="Bloom Dock" src="https://github.com/user-attachments/assets/96229f0e-1246-4baf-b8ad-3e8f77142a12" />
-</p>
+You need [rustup](https://rustup.rs/) and the Visual Studio C++ build tools. The Rust versions are pinned, so rustup installs the right one on first build:
 
-A taskbar that actually moves.
+| Path | Rust |
+| --- | --- |
+| `native/rust-toolchain.toml` | 1.100.0 (the native app; GPUI requires it) |
+| `rust-toolchain.toml` | 1.95.0 (the legacy Tauri app in `src-tauri/`) |
 
-Bloom replaces your native Windows taskbar.
-It sits at the bottom of your screen, always there when you need it.
+On Windows on ARM, also install the Visual Studio C++ ARM64 build tools and the Clang component, and put Clang on `PATH` (the `ring` crate needs it).
 
-Drag to reorder.
-Hover for window previews.
-Right-click for context menus.
+Run the native app:
 
-It's not an overlay.
-It _is_ your taskbar.
-
-<!-- SHOWCASE: GIF — dock hover previews in action -->
-<!-- ![Window Previews](your-preview-gif-url) -->
-
----
-
-## Under the Hood
-
-<!-- SHOWCASE: Optional — architecture diagram or visual of the 5-window system -->
-<!-- ![Architecture](your-arch-url) -->
-
-A Rust backend that speaks directly to the Windows shell.
-
-Global hooks intercepting keys before Windows sees them.
-WASAPI capturing system audio in real-time.
-COM controlling your media sessions.
-WMI monitoring your hardware.
-
-The whole thing sleeps when you don't need it.
-The audio visualizer pauses when nothing's playing.
-The cursor monitor hides when the dock is gone.
-Thumbnails only refresh on focus.
-
-It's fast because it has to be.
-
----
-
-<!-- SHOWCASE: Full-width cinematic video or GIF montage -->
-<!-- ![Bloom Montage](your-montage-url) -->
-
----
-
-## 🛡️ Microsoft Defender
-
-Some users may see a Microsoft Defender warning when installing Bloom.
-
-The executable was submitted directly to Microsoft for analysis. Microsoft reviewed the file and confirmed that it **does not meet their criteria for malware or potentially unwanted applications**, and **the detection has been removed**.
-
-<p align="center">
-  <img width="800" alt="Microsoft Security Intelligence" src="https://github.com/user-attachments/assets/67ddddde-9c68-4338-a0f2-c5645e416514" />
-</p>
-
-<details>
-<summary>Still seeing the detection?</summary>
-
-Your system may still have the previous Defender signature cached. Microsoft recommends updating your Defender security intelligence.
-
-Open **Command Prompt as Administrator** and run:
-
-```cmd
-cd "C:\Program Files\Windows Defender"
-MpCmdRun.exe -removedefinitions -dynamicsignatures
-MpCmdRun.exe -SignatureUpdate
+```powershell
+git clone <this repository>
+cd kiri/native
+cargo run -p bloom-app
 ```
 
-</details>
+> [!IMPORTANT]
+> Kiri hides the Windows taskbar while it runs and restores it when you quit. Quit from the tray icon (**Quit Kiri**), not by killing the process. If Kiri crashes, a watchdog process restores the taskbar, and the next launch checks for it again.
 
-## Get It Running
+To work on the UI beside an installed copy, start a shell-only development instance. It opens its own windows but does not hide the taskbar, register AppBars, add a tray icon or start the background services:
 
-**Download** the latest build from [Releases](https://github.com/SehajveerSingh2005/bloom/releases/latest). Pick `x64` for most PCs, or `arm64` for Windows on ARM (Snapdragon and other ARM64 PCs).
-
-Or build from source:
-
-```bash
-git clone https://github.com/SehajveerSingh2005/bloom.git
-cd bloom
-bun install
-bun run tauri dev
+```powershell
+$env:BLOOM_INSTANCE = "dev"; cargo run -p bloom-app
 ```
 
-You'll need [Rust](https://rustup.rs/) and [Bun](https://bun.sh/). That's it. On Windows on ARM, also install the Visual Studio C++ ARM64 build tools and the Clang component, and put Clang on `PATH` (the `ring` crate needs it).
+[`native/ARCHITECTURE.md`](native/ARCHITECTURE.md) describes the crates, the development switches and the checks to run before a change (`cargo clippy -p bloom-app --all-targets -- -D warnings`, `cargo test -p bloom-app`).
 
----
+The legacy Tauri app also needs [Bun](https://bun.sh/) 1.4: run `bun install`, then `bun run tauri dev` from the repository root. See [`AGENTS.md`](AGENTS.md) for its commands and checks.
 
-## Contributing
+## Settings
 
-Bloom is open source.
-Found a bug? Open an issue.
-Have an idea? Open a feature request first — we'll agree on the approach before you write code. See [CONTRIBUTING.md](CONTRIBUTING.md).
-Want to just say it's cool? A star goes a long way.
+Settings live in `%APPDATA%\com.unaimedina.bloom\settings.json`, a flat object of `bloom-` keys with string values. Kiri watches the file and applies changes made in a text editor. [`SETTINGS.md`](SETTINGS.md) lists every key.
 
-## Keep it blooming
+## Translating
 
-Bloom runs on spring physics. I run on coffee.
+Kiri is available in English, Spanish, French, Italian, Russian, and Brazilian and European Portuguese. Any message without a translation falls back to English, so partial translations are welcome. [`TRANSLATING.md`](TRANSLATING.md) explains how to contribute without setting up a development environment.
 
-[Buy me a coffee ↗](https://buymeacoffee.com/sehaz)
+## Project layout
 
-Licensed under [GPLv3](LICENSE).
+| Path | Contents |
+| --- | --- |
+| `native/crates/bloom-app` | The GPUI app: dock, notch, Start menu, overlays, Settings, onboarding |
+| `native/crates/bloom-platform` | Windows services: hooks, media, audio, AppBars, taskbar, settings file |
+| `native/crates/bloom-logic` | Pure logic shared by the app, with no Win32 or GPUI |
+| `src/` | The legacy React and TypeScript frontend, and the translation catalogs both apps use |
+| `src-tauri/` | The legacy Tauri backend |
+| `public/` | Logo and app images |
 
----
+The crates, binary and settings keys still use the `bloom` name from the original project.
 
-<div align="center">
+## Credits
 
-**Your desktop is waiting.**
+Kiri is forked from [Bloom](https://github.com/little-systems/bloom), created by [sehaz](https://github.com/SehajveerSingh2005) with its contributors. Most of what Kiri does was designed and built there first; the native app is a port of that work.
 
-</div>
+## License
 
-## Translations
-
-Help bring Bloom to your language—no coding needed. See [the translation guide](TRANSLATING.md). Partial translations are welcome; untranslated messages use English.
+[GPL-3.0](LICENSE).
