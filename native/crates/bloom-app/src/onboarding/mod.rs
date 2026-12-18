@@ -154,6 +154,8 @@ struct Guide {
     error: Hsla,
     toggle: Hsla,
     watermark: Hsla,
+    /// The theme accent (Windows accent when known): the one coloured element.
+    accent: Hsla,
 }
 
 fn hex(rgba: u32) -> Hsla {
@@ -179,6 +181,7 @@ impl Guide {
                 error: hex(0xa83225ff),
                 toggle: hex(0xa0a0a0ff),
                 watermark: hex(0x0000000e),
+                accent: p.accent.hsla(),
             }
         } else {
             Self {
@@ -196,6 +199,7 @@ impl Guide {
                 error: hex(0xffc4b9ff),
                 toggle: hex(0x686868ff),
                 watermark: hex(0xffffff0e),
+                accent: p.accent.hsla(),
             }
         };
         // Keep desktop accent colours, with an opaque panel for legibility.
@@ -665,13 +669,13 @@ impl Onboarding {
             .flex()
             .justify_between()
             .items_center()
-            .px(z(23.))
-            .py(z(17.))
+            .px(z(24.))
+            .py(z(16.))
             .child(
                 div()
-                    .text_size(z(21.))
+                    .text_size(z(20.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("bloom"),
+                    .child("Kiri"),
             )
             .child(
                 round_button("onboarding-close", IconName::X, 17., g, &z, busy).when(!busy, |b| {
@@ -700,9 +704,9 @@ impl Onboarding {
         col = col
             .child(center_text(
                 div()
-                    .text_size(z(if welcome { 32. } else { 27. }))
+                    .text_size(z(if welcome { 32. } else { 28. }))
                     .line_height(relative(1.16))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .mb(z(12.))
                     .child(t!(page.title)),
             ))
@@ -1181,7 +1185,7 @@ fn round_button(
         .child(Icon::new(icon).size(icon_px).color(g.muted))
 }
 
-/// `.onboarding-toggle`: a 35×20 switch.
+/// `.onboarding-toggle`: a 36×20 switch.
 fn switch(
     id: &'static str,
     on: bool,
@@ -1192,12 +1196,12 @@ fn switch(
     div()
         .id(id)
         .flex_none()
-        .w(z(35.))
+        .w(z(36.))
         .h(z(20.))
         .p(z(2.))
         .rounded_full()
         .flex()
-        .bg(if on { hex(0x397cefff) } else { g.toggle })
+        .bg(if on { g.accent } else { g.toggle })
         .when(on, |d| d.justify_end())
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| d.cursor_pointer())

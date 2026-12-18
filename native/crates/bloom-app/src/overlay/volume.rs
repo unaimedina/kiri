@@ -699,7 +699,7 @@ impl Render for VolumeHud {
                 layer()
                     .opacity(self.pct_op.value())
                     .text_size(px(10. * s))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(text)
                     .child(format!("{pct_value}%")),
             );
@@ -863,7 +863,7 @@ impl VolumeHud {
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(9. * s))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text)
                                 .child(
                                     tile.info
@@ -963,7 +963,7 @@ impl VolumeHud {
                                             .justify_center()
                                             .opacity(pct_op)
                                             .text_size(px(9. * s))
-                                            .font_weight(FontWeight::BOLD)
+                                            .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(text)
                                             .child(format!("{pct}%")),
                                     ),
