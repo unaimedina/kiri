@@ -23,8 +23,10 @@ serde = { version = "1", features = ["derive"] }
 base64 = "0.22"
 # Settings window: native file/message dialogs and the city search request.
 rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
-ureq = { version = "3.5", default-features = false, features = ["native-tls-no-default"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+# 3.6 switched the default rustls provider to aws-lc-rs (needs cmake/NASM); 3.5 uses ring.
+# Default rustls stays on for the notch's requests; native-tls is used by the settings window.
+ureq = { version = "=3.5.0", features = ["native-tls"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
