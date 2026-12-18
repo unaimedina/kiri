@@ -105,8 +105,15 @@ pub(crate) fn save_device_look(cx: &mut App, name: &str, art: Option<DeviceArtKe
     }
 }
 
+/// Development only (`BLOOM_INSTANCE` + `BLOOM_DEV_MOCK=1`): the Wi-Fi and Bluetooth panels
+/// show sample lists instead of reading the radios (for checking layouts on a machine
+/// without them). Their actions still go to the real radios, so don't use them.
+pub(crate) fn dev_mock() -> bool {
+    crate::app::dev_instance().is_some() && std::env::var_os("BLOOM_DEV_MOCK").is_some()
+}
+
 /// Development only (`BLOOM_INSTANCE` + `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system`):
-/// opens and pins that panel shortly after start, and starts the read-only Wi-Fi/Bluetooth/
+/// switches that tab on in memory, opens and pins it shortly after start, and starts the read-only Wi-Fi/Bluetooth/
 /// USB/jack watchers a shell-only instance otherwise skips, so the panels refresh live.
 fn dev_driver(cx: &mut App) {
     if crate::app::dev_instance().is_none() {
@@ -124,6 +131,17 @@ fn dev_driver(cx: &mut App) {
     else {
         return;
     };
+    // Tabs that are off in Settings are switched on in memory only (never saved).
+    let switch = match panel {
+        PanelId::Devices => Some("bloom-notch-devices-enabled"),
+        PanelId::System => Some("bloom-notch-system-enabled"),
+        _ => None,
+    };
+    if let Some(key) = switch {
+        cx.update_global::<Settings, _>(|s, _| {
+            s.apply(key, Some("true"));
+        });
+    }
     cx.background_executor()
         .spawn(async {
             crate::platform::wifi::start_notifications();

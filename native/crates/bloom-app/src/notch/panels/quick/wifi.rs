@@ -127,7 +127,9 @@ impl WifiPanel {
 
     fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
-        if shown {
+        if shown && super::dev_mock() {
+            self.mock(cx);
+        } else if shown {
             self.refresh_status(cx);
             self.refresh(cx);
             self.scan(cx);
@@ -138,6 +140,29 @@ impl WifiPanel {
             self.scan_fallback = None;
             self.debounce = None;
         }
+    }
+
+    fn mock(&mut self, cx: &mut Context<Self>) {
+        let net = |ssid: &str, signal, security, connected, saved| WifiNetwork {
+            ssid: ssid.into(),
+            signal,
+            security,
+            connected,
+            saved,
+        };
+        self.enabled = Some(true);
+        self.list = Some(WifiNetworkList {
+            networks: vec![
+                net("Home", 90, "wpa2", true, true),
+                net("Cafe Guest", 60, "open", false, false),
+                net("Neighbour 5G", 40, "wpa3", false, false),
+                net("Office", 20, "enterprise", false, false),
+            ],
+            location_denied: false,
+        });
+        self.selected = Some("Neighbour 5G".into());
+        self.error = Some(("Neighbour 5G".into(), error_text("wrong-password")));
+        cx.notify();
     }
 
     fn on_changed(&mut self, cx: &mut Context<Self>) {
