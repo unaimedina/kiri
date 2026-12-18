@@ -752,7 +752,7 @@ impl Render for AgentLive {
                         .border_color(p.text.with_alpha(0.32).hsla())
                         .text_color(text)
                         .text_size(rems(8.))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .child(count.to_string()),
                 )
             })

@@ -418,9 +418,9 @@ impl Dock {
                             .px(px(10. * s))
                             .pt(px(10. * s))
                             .text_size(px(11. * s))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(muted)
-                            .child(i18n::t(title).to_uppercase())
+                            .child(i18n::t(title))
                             .into_any_element(),
                     );
                 }

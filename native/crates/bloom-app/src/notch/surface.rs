@@ -1,6 +1,6 @@
 //! The notch's edge surface (port of src/components/EdgeSurface.tsx + EdgeSurface.css):
-//! the pill fill, the concave flares that bridge it to the screen edge, the Liquid Glass
-//! sheen and the reflective rim, painted with GPUI paths from
+//! the pill fill, the concave flares that bridge it to the screen edge
+//! and the reflective rim, painted with GPUI paths from
 //! `bloom_logic::edge_contour::edge_surface_segments`.
 //!
 //! CSS paints every piece opaque and fades the whole layer to the theme alpha with one mask;
@@ -194,18 +194,6 @@ pub fn surface(frame: SurfaceFrame, p: Palette) -> impl IntoElement {
                             window.paint_path(path, flare);
                         }
                     }
-                }
-            }
-
-            // Liquid Glass sheen: light gathering along the free (bottom) edge.
-            let sheen: Background = linear_gradient(
-                0.,
-                linear_color_stop(Rgba::new(255, 255, 255, 0.1 * alpha as f64).hsla(), 0.),
-                linear_color_stop(Rgba::new(255, 255, 255, 0.).hsla(), 0.34),
-            );
-            if f.top_radius < 0.5 {
-                if let Some(path) = fill_path(&f, false) {
-                    window.paint_path(path, sheen);
                 }
             }
 

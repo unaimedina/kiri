@@ -598,13 +598,7 @@ impl CommandCenter {
             .h_full()
             .w(relative(value.clamp(0., 1.)))
             .rounded(rems(4.))
-            .bg(glass::vgradient(p.text.hsla(), glass::text_mix(p, 0.8)))
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(1.),
-                glass::rgba(255, 255, 255, 0.5),
-            )
-            .inset()]);
+            .bg(p.text.hsla());
         let entity = cx.entity().downgrade();
         let hit = track::hit_area(("cc-slider-hit", row as usize), drag, move |v, _, _, cx| {
             let _ = entity.update(cx, |this, cx| {

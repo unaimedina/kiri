@@ -244,23 +244,12 @@ impl Dock {
             .justify_center()
             .flex_none();
         if !icon_only {
-            tile = tile.rounded(px(14. * s * k)).shadow(glass::glass_shadows(
-                0.22,
-                0.18,
-                4. * s,
-                12. * s,
-                0.14,
-            ));
+            // A flat tile one step above the dock: no gloss, no drop shadow.
+            tile = tile.rounded(px(12. * s * k));
             tile = if p.is_light {
-                tile.bg(glass::vgradient(
-                    glass::rgba(0, 0, 0, 0.04),
-                    glass::rgba(0, 0, 0, 0.01),
-                ))
+                tile.bg(glass::rgba(0, 0, 0, 0.04))
             } else {
-                tile.bg(glass::vgradient(
-                    glass::rgba(255, 255, 255, 0.2),
-                    glass::rgba(255, 255, 255, 0.05),
-                ))
+                tile.bg(glass::rgba(255, 255, 255, 0.10))
             };
         }
         let glyph = if p.is_light {

@@ -76,7 +76,7 @@ impl SettingsWindow {
             row(
                 &p,
                 "language",
-                IconName::Clock,
+                IconName::Type,
                 t!("settings.general.language"),
                 Some(t!("settings.general.languageFallbackDesc")),
                 Select::new("language-select", languages, language)
@@ -199,10 +199,11 @@ impl SettingsWindow {
         if let Some(err) = &self.setup_error {
             app.push(
                 gpui::div()
-                    .px(gpui::px(14.))
-                    .py(gpui::px(8.))
-                    .text_size(gpui::px(11.))
-                    .text_color(rows::danger_color())
+                    .pl(gpui::px(rows::LABEL_X))
+                    .pr(gpui::px(rows::ROW_X))
+                    .pb(gpui::px(12.))
+                    .text_size(gpui::px(12.))
+                    .text_color(rows::danger_color(&p))
                     .child(err.clone())
                     .into_any_element(),
             );

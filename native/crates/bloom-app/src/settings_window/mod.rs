@@ -42,8 +42,8 @@ use crate::win;
 use model::{FileStatus, Range, Tab, UpdateStatus};
 
 /// Logical size before `bloom-scale` (Settings.tsx `resize_settings_window`).
-const BASE_W: f32 = 740.;
-const BASE_H: f32 = 560.;
+const BASE_W: f32 = 800.;
+const BASE_H: f32 = 600.;
 
 /// GPUI global: the open settings window, if any.
 #[derive(Default)]
@@ -315,7 +315,7 @@ impl SettingsWindow {
         ];
         let mut sliders = Vec::new();
         for (key, range, value) in specs {
-            let entity = cx.new(|_| Slider::new(range.fraction(value)).with_height(8.));
+            let entity = cx.new(|_| Slider::new(range.fraction(value)).with_height(4.));
             subs.push(
                 cx.subscribe(&entity, move |this: &mut Self, _, ev: &SliderEvent, cx| {
                     this.on_slider(key, *ev, cx)
@@ -477,7 +477,7 @@ impl SettingsWindow {
 
     fn slider_element(&self, key: &str) -> AnyElement {
         match self.sliders.iter().find(|s| s.key == key) {
-            Some(s) => div().w(px(110.)).child(s.entity.clone()).into_any_element(),
+            Some(s) => div().w(px(128.)).child(s.entity.clone()).into_any_element(),
             None => div().into_any_element(),
         }
     }
@@ -702,19 +702,18 @@ impl SettingsWindow {
         div()
             .id("title-bar")
             .flex_none()
-            .h(px(48.))
+            .h(px(40.))
             .flex()
             .items_center()
             .justify_between()
-            .pl(px(18.))
-            .pr(px(14.))
+            .pl(px(16.))
+            .pr(px(4.))
             .window_control_area(WindowControlArea::Drag)
             .child(
                 div()
-                    .text_size(px(13.))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_size(px(12.))
                     .text_color(p.text_muted.hsla())
-                    .child(t!("settings.title").to_uppercase()),
+                    .child(t!("settings.title")),
             )
             .child(
                 div()
@@ -722,16 +721,16 @@ impl SettingsWindow {
                     // Without `occlude` the title bar's Drag hitbox is still under the pointer, so
                     // WM_NCHITTEST answers HTCAPTION and the click starts a window drag instead.
                     .occlude()
-                    .size(px(22.))
-                    .rounded_full()
+                    .w(px(40.))
+                    .h(px(32.))
+                    .rounded(px(6.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(glass::text_mix(&p, 0.08))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(glass::text_mix(&p, 0.16)))
+                    .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
                     .tooltip(tooltip(t!("settings.closeTitle")))
-                    .child(Icon::new(IconName::X).size(12.).color(p.text.hsla()))
+                    .child(Icon::new(IconName::X).size(16.).color(p.text_muted.hsla()))
                     .on_click(|_, window, _| window.remove_window()),
             )
     }
@@ -740,37 +739,24 @@ impl SettingsWindow {
         let p = Theme::global(cx).palette;
         div()
             .flex_none()
-            .w(px(170.))
+            .w(px(208.))
             .h_full()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(2.))
             .px(px(8.))
-            .py(px(12.))
-            .border_r_1()
-            .border_color(p.border.hsla())
-            .bg(glass::text_mix(&p, 0.015))
+            .pb(px(16.))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
+                    .h(px(36.))
+                    .mb(px(12.))
                     .px(px(12.))
-                    .pt(px(8.))
-                    .pb(px(18.))
-                    .child(
-                        div()
-                            .text_size(px(17.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(p.text.hsla())
-                            .child("Bloom"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.text_muted.hsla())
-                            .child(t!("ui.settings.makeItYours")),
-                    ),
+                    .flex()
+                    .items_center()
+                    .text_size(px(16.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(p.text.hsla())
+                    .child("Kiri"),
             )
             .children(Tab::ALL.into_iter().map(|tab| {
                 let active = tab == self.tab;
@@ -781,26 +767,35 @@ impl SettingsWindow {
                 };
                 div()
                     .id(tab.id())
+                    .relative()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(12.))
+                    .h(px(36.))
                     .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(8.))
+                    .rounded(px(6.))
                     .text_size(px(13.))
-                    .text_color(p.text.hsla())
-                    .font_weight(if active {
-                        gpui::FontWeight::SEMIBOLD
-                    } else {
-                        gpui::FontWeight::MEDIUM
-                    })
+                    .text_color(fg)
                     .cursor_pointer()
-                    .when(active, |d| d.bg(glass::text_mix(&p, 0.08)))
-                    .when(!active, |d| {
-                        d.opacity(0.85)
-                            .hover(move |s| s.bg(glass::text_mix(&p, 0.05)).opacity(1.0))
+                    .when(active, |d| {
+                        d.bg(glass::text_mix(&p, 0.07))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            // The signature: a short accent bar marks the current page.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top(px(10.))
+                                    .w(px(3.))
+                                    .h(px(16.))
+                                    .rounded_full()
+                                    .bg(p.accent.hsla()),
+                            )
                     })
-                    .child(Icon::new(tab.icon()).size(15.).color(fg))
+                    .when(!active, |d| {
+                        d.hover(move |s| s.bg(glass::text_mix(&p, 0.04)).text_color(p.text.hsla()))
+                    })
+                    .child(Icon::new(tab.icon()).size(16.).color(fg))
                     .child(t!(&tab.label_key()))
                     .on_click(cx.listener(move |this, _, _, cx| this.select_tab(tab, cx)))
             }))
@@ -813,27 +808,28 @@ impl SettingsWindow {
             div()
                 .flex()
                 .items_start()
-                .gap(px(10.))
-                .mb(px(14.))
-                .px(px(12.))
-                .py(px(10.))
-                .rounded(px(10.))
-                .bg(glass::rgba(255, 69, 58, 0.14))
+                .gap(px(12.))
+                .mb(px(16.))
+                .px(px(16.))
+                .py(px(12.))
+                .rounded(px(8.))
+                .bg(glass::danger(&p).opacity(0.10))
                 .border_1()
-                .border_color(glass::rgba(255, 69, 58, 0.4))
-                .text_size(px(12.))
+                .border_color(glass::danger(&p).opacity(0.36))
+                .text_size(px(13.))
                 .text_color(p.text.hsla())
                 .child(
                     div()
                         .flex_1()
                         .flex()
                         .flex_col()
+                        .gap(px(2.))
                         .child(t!(
                             "ui.settings.changesCouldNotBeSavedYourSavedSettingsHaveBeen"
                         ))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(p.text_muted.hsla())
                                 .child(detail),
                         ),
@@ -843,7 +839,7 @@ impl SettingsWindow {
                         .id("dismiss-save-error")
                         .cursor_pointer()
                         .tooltip(tooltip(t!("ui.settings.dismissSaveError")))
-                        .child(Icon::new(IconName::X).size(14.).color(p.text.hsla()))
+                        .child(Icon::new(IconName::X).size(16.).color(p.text_muted.hsla()))
                         .on_click(|_, _, cx| cx.set_global(SaveError(None))),
                 )
                 .into_any_element(),
@@ -855,19 +851,22 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Theme::global(cx).palette;
         let heading = div()
-            .mx(px(2.))
-            .mt(px(2.))
-            .mb(px(18.))
+            .mx(px(4.))
+            .mb(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
             .child(
                 div()
-                    .text_size(px(26.))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_size(px(24.))
+                    .line_height(px(32.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(p.text.hsla())
                     .child(t!(&self.tab.label_key())),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(13.))
                     .text_color(p.text_muted.hsla())
                     .child(t!(self.tab.copy_key())),
             );
@@ -900,9 +899,10 @@ impl Render for SettingsWindow {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .pt(px(12.))
-                                    .px(px(22.))
-                                    .pb(px(28.))
+                                    .max_w(px(760.))
+                                    .pt(px(8.))
+                                    .px(px(24.))
+                                    .pb(px(32.))
                                     .children(banner)
                                     .child(heading)
                                     .children(preview)

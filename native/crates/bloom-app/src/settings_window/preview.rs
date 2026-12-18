@@ -1,6 +1,8 @@
-//! Feature preview card (src/settings/FeaturePreview.tsx), simplified: a static glass mock of
-//! the notch, dock or HUD in the current theme plus the same live description text. The
-//! animated scenes of the web UI (device alert, music player, peek reveal) are not ported yet.
+//! Feature preview (src/settings/FeaturePreview.tsx), simplified: a miniature desktop with
+//! the notch, dock or overlay drawn in the current theme, plus a live summary of the settings
+//! it reflects. This is the one rich moment of the window: the wallpaper takes a dim tone of
+//! the accent, app tiles keep their own colours, the chrome around it stays neutral. The
+//! animated scenes of the web UI (device alert, music player, peek reveal) are not ported.
 use gpui::{div, prelude::*, px, AnyElement, Context, Hsla};
 
 use super::model::Tab;
@@ -9,7 +11,7 @@ use crate::state::settings::EdgeMode;
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Settings, Theme};
 use crate::t;
-use crate::ui::{glass, tooltip, Icon, IconName};
+use crate::ui::{glass, tooltip, Icon, IconName, Segmented};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Feature {
@@ -179,13 +181,13 @@ fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> Str
 
 /// The collapsed notch pill with the clock (and the widgets' icons).
 fn notch_mock(p: &Palette, content: AnyElement) -> AnyElement {
-    glass::edge_surface(p, true, 14.)
-        .h(px(34.))
+    glass::edge_surface(p, true, 12.)
+        .h(px(32.))
         .px(px(16.))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(10.))
+        .gap(px(8.))
         .child(content)
         .into_any_element()
 }
@@ -199,49 +201,47 @@ fn clock_text(s: &Settings) -> &'static str {
 }
 
 fn dock_mock(p: &Palette, s: &Settings) -> AnyElement {
-    let colors: [u32; 5] = [0x0a84ff, 0x30d158, 0xff9f0a, 0xbf5af2, 0xff375f];
+    // Stand-ins for app icons: content, so they keep their own (muted) colours.
+    let colors: [u32; 5] = [0x3b82c4, 0x3f9d6a, 0xd08a2e, 0x8a6cc2, 0xc4566a];
     let tile = |c: u32| {
         div()
-            .size(px(30.))
-            .rounded(px(9.))
-            .bg(glass::vgradient(
-                crate::state::theme::Rgba::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 0.95)
+            .size(px(28.))
+            .rounded(px(8.))
+            .bg(
+                crate::state::theme::Rgba::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 1.0)
                     .hsla(),
-                crate::state::theme::Rgba::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 0.65)
-                    .hsla(),
-            ))
-            .shadow(glass::glass_shadows(0.22, 0.18, 2., 6., 0.14))
+            )
     };
-    glass::edge_surface(p, false, 16.)
-        .h(px(46.))
-        .px(px(10.))
+    glass::edge_surface(p, false, 12.)
+        .h(px(44.))
+        .px(px(8.))
         .flex()
         .items_center()
         .gap(px(8.))
         .child(
             div()
-                .size(px(30.))
+                .size(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(
                     Icon::new(IconName::LayoutGrid)
-                        .size(18.)
+                        .size(16.)
                         .color(p.text.hsla()),
                 ),
         )
         .children(colors.into_iter().map(tile))
         .when(s.dock_separator_enabled(), |d| {
-            d.child(div().w(px(1.)).h(px(26.)).bg(glass::text_mix(p, 0.2)))
+            d.child(div().w(px(1.)).h(px(24.)).bg(glass::text_mix(p, 0.16)))
         })
         .child(tile(0x8e8e93))
         .into_any_element()
 }
 
 fn hud_mock(p: &Palette, icon: IconName, level: f32) -> AnyElement {
-    glass::panel(p, 18.)
+    glass::panel(p, 16.)
         .w(px(44.))
-        .h(px(130.))
+        .h(px(128.))
         .p(px(8.))
         .flex()
         .flex_col()
@@ -250,7 +250,7 @@ fn hud_mock(p: &Palette, icon: IconName, level: f32) -> AnyElement {
         .child(
             div()
                 .flex_1()
-                .w(px(10.))
+                .w(px(8.))
                 .rounded_full()
                 .bg(glass::text_mix(p, 0.12))
                 .flex()
@@ -268,6 +268,23 @@ fn hud_mock(p: &Palette, icon: IconName, level: f32) -> AnyElement {
         .into_any_element()
 }
 
+/// The miniature desktop's wallpaper: a dim tone of the accent shifting slightly darker
+/// toward the bottom (one hue, two lightness steps), so the theme's surfaces read on it.
+fn wallpaper(p: &Palette) -> (Hsla, Hsla) {
+    let accent = p.accent.hsla();
+    let tone = |s: f32, l: f32| Hsla {
+        h: accent.h,
+        s: accent.s * s,
+        l,
+        a: 1.0,
+    };
+    if p.is_light {
+        (tone(0.32, 0.86), tone(0.28, 0.78))
+    } else {
+        (tone(0.30, 0.20), tone(0.26, 0.12))
+    }
+}
+
 impl SettingsWindow {
     pub(super) fn preview(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choices = features(self.tab);
@@ -280,24 +297,42 @@ impl SettingsWindow {
         let (feature, _, fallback) = choices[index];
         let open = self.preview_open;
 
+        let this = cx.entity().downgrade();
+        let switcher = (open && choices.len() > 1).then(|| {
+            Segmented::new(
+                "preview-choice",
+                choices.iter().map(|(_, label, _)| t!(label)),
+                index,
+            )
+            .on_select(move |i, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.preview_feature = i;
+                    cx.notify();
+                });
+            })
+        });
         let header = div()
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(12.))
+            .h(px(28.))
             .child(
                 div()
-                    .text_size(px(13.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(p.text_muted.hsla())
                     .child(t!("ui.featurePreview.preview")),
             )
+            .children(switcher)
+            .child(div().flex_1())
             .child(
                 div()
                     .id("preview-toggle")
-                    .size(px(24.))
+                    .size(px(28.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(7.))
+                    .rounded(px(6.))
                     .cursor_pointer()
                     .hover(move |st| st.bg(glass::text_mix(&p, 0.08)))
                     .tooltip(tooltip(if open {
@@ -320,57 +355,27 @@ impl SettingsWindow {
                     })),
             );
 
-        let mut card = div()
-            .mb(px(6.))
+        let card = div()
             .p(px(12.))
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .rounded(px(14.))
+            .gap(px(12.))
+            .rounded(px(8.))
             .border_1()
-            .border_color(p.border.hsla())
-            .bg(glass::text_mix(&p, 0.03))
+            .border_color(glass::text_mix(&p, 0.07))
+            .bg(glass::text_mix(&p, 0.035))
             .child(header);
         if !open {
             return Some(card.into_any_element());
-        }
-
-        if choices.len() > 1 {
-            card = card.child(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .children(choices.iter().enumerate().map(|(i, (_, label, _))| {
-                        let active = i == index;
-                        div()
-                            .id(("preview-choice", i))
-                            .px(px(10.))
-                            .py(px(3.))
-                            .rounded_full()
-                            .text_size(px(11.))
-                            .cursor_pointer()
-                            .text_color(if active {
-                                p.text.hsla()
-                            } else {
-                                p.text_muted.hsla()
-                            })
-                            .when(active, |d| d.bg(glass::text_mix(&p, 0.10)))
-                            .child(t!(label))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.preview_feature = i;
-                                cx.notify();
-                            }))
-                    })),
-            );
         }
 
         let notch_content = |extra: Option<AnyElement>| -> AnyElement {
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(8.))
                 .text_size(px(12.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.text.hsla())
                 .children(extra)
                 .child(clock_text(&s))
@@ -390,8 +395,8 @@ impl SettingsWindow {
                 &p,
                 notch_content(Some(
                     Icon::new(IconName::BatteryExclamationPoint)
-                        .size(15.)
-                        .color(glass::rgba(255, 69, 58, 1.0))
+                        .size(14.)
+                        .color(glass::danger(&p))
                         .into_any_element(),
                 )),
             ),
@@ -424,22 +429,20 @@ impl SettingsWindow {
             Feature::Brightness => (false, Some(false)),
             _ => (true, None),
         };
-        let wallpaper: Hsla = if p.is_light {
-            glass::rgba(205, 214, 230, 1.0)
-        } else {
-            glass::rgba(28, 32, 44, 1.0)
-        };
+        let (wall_top, wall_bottom) = wallpaper(&p);
         let mut stage = div()
-            .h(px(160.))
-            .rounded(px(10.))
+            .h(px(168.))
+            .rounded(px(6.))
             .overflow_hidden()
-            .bg(glass::vgradient(wallpaper, glass::text_mix(&p, 0.04)))
+            .border_1()
+            .border_color(glass::text_mix(&p, 0.06))
+            .bg(glass::vgradient(wall_top, wall_bottom))
             .flex()
             .flex_col();
         stage = match side {
             Some(left) => stage
                 .justify_center()
-                .px(px(14.))
+                .px(px(16.))
                 .when(left, |d| d.items_start())
                 .when(!left, |d| d.items_end())
                 .child(stage_child),
@@ -454,7 +457,9 @@ impl SettingsWindow {
             card.child(stage)
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .px(px(4.))
+                        .text_size(px(12.))
+                        .line_height(px(16.))
                         .text_color(p.text_muted.hsla())
                         .child(text),
                 )

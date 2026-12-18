@@ -410,7 +410,7 @@ fn configure_opencode(v1_path: &Path, install: bool) -> Result<(), String> {
             Ok(old) if same_plugin(&old, source) || (index == 0 && same_plugin(&old, &legacy)) => {
                 originals.push(Some(old));
             }
-            Ok(_) => return Err(format!("The Bloom plugin at {} was modified. Move it aside before changing this integration.", path.display())),
+            Ok(_) => return Err(format!("The Kiri plugin at {} was modified. Move it aside before changing this integration.", path.display())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => originals.push(None),
             Err(error) => return Err(error.to_string()),
         }
@@ -687,7 +687,7 @@ pub fn test(agent: String, kind: String, activity: Option<String>) -> Result<(),
         agent,
         kind,
         session: "bloom-preview".into(),
-        project: "Bloom preview".into(),
+        project: "Kiri preview".into(),
         activity,
         at: None,
     };

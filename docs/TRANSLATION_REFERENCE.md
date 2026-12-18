@@ -70,7 +70,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.groups.weather` | Weather |
 | `settings.groups.widgets` | Widgets |
 | `settings.groups.overlays` | Overlays |
-| `settings.groups.updates` | Software Updates |
+| `settings.groups.updates` | Software updates |
 | `settings.groups.data` | Data |
 | `settings.groups.hardware` | Hardware |
 
@@ -79,25 +79,25 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `settings.general.language` | Language |
-| `settings.general.languageDesc` | Bloom's display language |
+| `settings.general.languageDesc` | Display language for Kiri |
 | `settings.general.languageSystem` | System default |
-| `settings.general.launchAtLogin` | Launch at Login |
-| `settings.general.launchAtLoginDesc` | Open Bloom automatically |
-| `settings.general.updateIndicator` | Update Indicator |
-| `settings.general.updateIndicatorDesc` | Show green dot when update available |
-| `settings.general.time24h` | 24-Hour Time |
-| `settings.general.time24hDesc` | Use 24-hour clock format |
-| `settings.general.lowBattery` | Low Battery Alert |
-| `settings.general.lowBatteryDesc` | Trigger at {{percent}}% |
-| `settings.general.reset` | Reset to Defaults |
-| `settings.general.resetDesc` | Restore all settings and restart Bloom |
-| `settings.general.restart` | Restart Bloom |
-| `settings.general.restartDesc` | Reinitialize all components |
-| `settings.general.quit` | Quit Bloom |
-| `settings.general.quitDesc` | Exit application completely |
+| `settings.general.launchAtLogin` | Launch at login |
+| `settings.general.launchAtLoginDesc` | Open Kiri when you sign in to Windows |
+| `settings.general.updateIndicator` | Update indicator |
+| `settings.general.updateIndicatorDesc` | Show a dot in the notch when an update is available |
+| `settings.general.time24h` | 24-hour time |
+| `settings.general.time24hDesc` | Use a 24-hour clock |
+| `settings.general.lowBattery` | Low battery alert |
+| `settings.general.lowBatteryDesc` | Alert at {{percent}}% |
+| `settings.general.reset` | Reset to defaults |
+| `settings.general.resetDesc` | Restore every setting and restart Kiri |
+| `settings.general.restart` | Restart Kiri |
+| `settings.general.restartDesc` | Reload the notch, dock and overlays |
+| `settings.general.quit` | Quit Kiri |
+| `settings.general.quitDesc` | Close Kiri and restore the Windows taskbar |
 | `settings.general.languageFallbackDesc` | Untranslated text uses English. Community translations may be incomplete. |
 | `settings.general.batteryModule` | Battery |
-| `settings.general.batteryModuleDesc` | Battery widget, charging and low-battery alerts, Energy Saver button |
+| `settings.general.batteryModuleDesc` | Battery widget, charging and low battery alerts, Energy saver button |
 | `settings.general.brightnessModule` | Brightness |
 | `settings.general.brightnessModuleDesc` | Brightness slider, HUD and right-edge hover |
 | `settings.general.moduleAutoDetected` | Auto (detected) |
@@ -111,52 +111,52 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `settings.appearance.themeMode` | Theme Mode |
-| `settings.appearance.themeModeDesc` | Configure visual styling |
-| `settings.appearance.themeDark` | Dark (Translucent) |
-| `settings.appearance.themeLight` | Light (Translucent) |
-| `settings.appearance.themeCustom` | Custom Color |
-| `settings.appearance.themeAdaptive` | Adaptive Accent |
-| `settings.appearance.customColor` | Custom Theme Color |
-| `settings.appearance.customColorDesc` | Choose layout background color |
-| `settings.appearance.opacity` | Background Opacity |
-| `settings.appearance.opacityDesc` | Adjust theme transparency ({{percent}}%) |
-| `settings.appearance.saturation` | Color Saturation |
-| `settings.appearance.saturationDesc` | Adjust theme color vibrancy ({{percent}}%) |
-| `settings.appearance.brightness` | Background Brightness |
-| `settings.appearance.brightnessDesc` | Adjust background lightness ({{percent}}%) |
-| `settings.appearance.corners` | Screen Corners |
-| `settings.appearance.cornersDesc` | Rounded top edges |
-| `settings.appearance.scale` | UI &amp; Font Scale |
-| `settings.appearance.scaleDesc` | Adjust desktop size ({{percent}}%) |
-| `settings.appearance.decreaseScale` | Decrease Scale |
-| `settings.appearance.increaseScale` | Increase Scale |
+| `settings.appearance.themeMode` | Theme |
+| `settings.appearance.themeModeDesc` | Colors of the notch, dock and overlays |
+| `settings.appearance.themeDark` | Dark (translucent) |
+| `settings.appearance.themeLight` | Light (translucent) |
+| `settings.appearance.themeCustom` | Custom color |
+| `settings.appearance.themeAdaptive` | Windows accent |
+| `settings.appearance.customColor` | Theme color |
+| `settings.appearance.customColorDesc` | Tints the background of every surface |
+| `settings.appearance.opacity` | Background opacity |
+| `settings.appearance.opacityDesc` | How see-through surfaces are ({{percent}}%) |
+| `settings.appearance.saturation` | Color saturation |
+| `settings.appearance.saturationDesc` | How strong the tint is ({{percent}}%) |
+| `settings.appearance.brightness` | Background brightness |
+| `settings.appearance.brightnessDesc` | How light the background is ({{percent}}%) |
+| `settings.appearance.corners` | Screen corners |
+| `settings.appearance.cornersDesc` | Round the top corners of the screen |
+| `settings.appearance.scale` | Interface scale |
+| `settings.appearance.scaleDesc` | Size of the notch, dock and their text ({{percent}}%) |
+| `settings.appearance.decreaseScale` | Decrease scale |
+| `settings.appearance.increaseScale` | Increase scale |
 
 ## Settings → Dock
 
 | Reference key | English text |
 | --- | --- |
-| `settings.dock.enabled` | Bloom Dock |
-| `settings.dock.enabledDesc` | Replace Windows taskbar |
+| `settings.dock.enabled` | Kiri dock |
+| `settings.dock.enabledDesc` | Replace the Windows taskbar |
 | `settings.dock.behavior` | Behavior |
-| `settings.dock.behaviorDesc` | Choose how the dock appears |
-| `settings.dock.previews` | Show App Previews |
+| `settings.dock.behaviorDesc` | When the dock stays on screen |
+| `settings.dock.previews` | App previews |
 | `settings.dock.previewsDesc` | Show window thumbnails on hover |
-| `settings.dock.showHiddenIcons` | Show Hidden Tray Icons |
+| `settings.dock.showHiddenIcons` | Hidden tray icons |
 | `settings.dock.showHiddenIconsDesc` | Add a dock button; unpinned background apps move there |
-| `settings.dock.iconOnly` | Icon Only |
-| `settings.dock.iconOnlyDesc` | Remove icon background and padding |
-| `settings.dock.winNumber` | Win+Number Shortcuts |
+| `settings.dock.iconOnly` | Icons only |
+| `settings.dock.iconOnlyDesc` | No tile behind app icons |
+| `settings.dock.winNumber` | Win+number shortcuts |
 | `settings.dock.winNumberDesc` | Open pinned apps with Win+1 through Win+9 |
-| `settings.dock.bloomStart` | Bloom Start Menu |
-| `settings.dock.bloomStartDesc` | Open a minimal Liquid Glass menu from Start and the Win key |
-| `settings.dock.adaptive` | Adaptive Mode |
+| `settings.dock.bloomStart` | Kiri Start menu |
+| `settings.dock.bloomStartDesc` | Open Kiri's Start menu from the Start button and the Win key |
+| `settings.dock.adaptive` | Adaptive width |
 | `settings.dock.adaptiveDesc` | Stretch to full width when a window is maximized |
-| `settings.dock.startIcon` | Start Menu Icon |
-| `settings.dock.startIconDesc` | Choose the dock start button icon |
+| `settings.dock.startIcon` | Start button icon |
+| `settings.dock.startIconDesc` | The icon on the dock's Start button |
 | `settings.dock.startIconCustom` | Custom icon |
 | `settings.dock.startIconReset` | Reset to default |
-| `settings.dock.iconBloom` | Bloom |
+| `settings.dock.iconBloom` | Default |
 | `settings.dock.iconColorful` | Colorful |
 | `settings.dock.iconGolden` | Golden |
 | `settings.dock.iconOrange` | Orange |
@@ -166,28 +166,28 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `settings.notch.behavior` | Notch Behavior |
-| `settings.notch.behaviorDesc` | Choose how the notch appears |
-| `settings.notch.peekDelay` | Peek Delay |
-| `settings.notch.peekInstant` | Reveal instantly on top-edge contact |
+| `settings.notch.behavior` | Notch behavior |
+| `settings.notch.behaviorDesc` | When the notch stays on screen |
+| `settings.notch.peekDelay` | Peek delay |
+| `settings.notch.peekInstant` | Reveal instantly on top edge contact |
 | `settings.notch.peekDelayed` | Rest on the top edge for {{ms}}ms to reveal |
-| `settings.notch.calendar` | Calendar &amp; Timer |
-| `settings.notch.calendarDesc` | Enable productivity split-view |
-| `settings.notch.timerSound` | Timer Sound |
+| `settings.notch.calendar` | Calendar and timer |
+| `settings.notch.calendarDesc` | A month view with a timer beside it |
+| `settings.notch.timerSound` | Timer sound |
 | `settings.notch.timerSoundDesc` | Play a chime when the timer finishes |
-| `settings.notch.music` | Music Mode |
-| `settings.notch.musicDesc` | Interactive live music widget |
-| `settings.notch.compact` | Compact Mode |
-| `settings.notch.compactDesc` | Show visualizer &amp; artwork when collapsed |
-| `settings.notch.mediaLayout` | Media Layout |
-| `settings.notch.mediaLayoutDesc` | Choose expanded player style |
-| `settings.notch.ambience` | Ambient Glow |
-| `settings.notch.ambienceDesc` | Colored glow behind expanded album art |
-| `settings.notch.compactGlow` | Compact Glow |
-| `settings.notch.compactGlowDesc` | Glow around collapsed thumbnail |
-| `settings.notch.weather` | Weather Status |
-| `settings.notch.weatherAuto` | Auto-detect location |
-| `settings.notch.cityPlaceholder` | Search city... |
+| `settings.notch.music` | Music |
+| `settings.notch.musicDesc` | Playback controls while a player is active |
+| `settings.notch.compact` | Compact player |
+| `settings.notch.compactDesc` | Show artwork and a visualizer while collapsed |
+| `settings.notch.mediaLayout` | Player layout |
+| `settings.notch.mediaLayoutDesc` | Style of the expanded player |
+| `settings.notch.ambience` | Ambient color |
+| `settings.notch.ambienceDesc` | Album art color behind the expanded player |
+| `settings.notch.compactGlow` | Artwork glow |
+| `settings.notch.compactGlowDesc` | Soft light around the collapsed artwork |
+| `settings.notch.weather` | Weather |
+| `settings.notch.weatherAuto` | Location detected automatically |
+| `settings.notch.cityPlaceholder` | City |
 | `settings.notch.cityClear` | Clear city |
 
 ## Settings → Widgets
@@ -205,14 +205,14 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `settings.overlays.volume` | Volume HUD |
-| `settings.overlays.volumeDesc` | Bloom volume overlay |
-| `settings.overlays.volumeEdge` | Show on Edge Hover |
-| `settings.overlays.volumeEdgeDesc` | Slide in from left edge |
-| `settings.overlays.brightness` | Brightness HUD |
-| `settings.overlays.brightnessDesc` | Bloom brightness overlay |
-| `settings.overlays.brightnessEdge` | Show on Edge Hover |
-| `settings.overlays.brightnessEdgeDesc` | Slide in from right edge |
+| `settings.overlays.volume` | Volume overlay |
+| `settings.overlays.volumeDesc` | Show volume changes on the left edge |
+| `settings.overlays.volumeEdge` | Show on edge hover |
+| `settings.overlays.volumeEdgeDesc` | Hover the left edge to adjust volume |
+| `settings.overlays.brightness` | Brightness overlay |
+| `settings.overlays.brightnessDesc` | Show brightness changes on the right edge |
+| `settings.overlays.brightnessEdge` | Show on edge hover |
+| `settings.overlays.brightnessEdgeDesc` | Hover the right edge to adjust brightness |
 
 ## Settings → About
 
@@ -222,35 +222,36 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.about.madeWith` | Made with |
 | `settings.about.by` | by |
 | `settings.about.authorTitle` | sehaz on GitHub |
-| `settings.about.checking` | Checking... |
-| `settings.about.available` | Update Available (v{{version}}) |
-| `settings.about.upToDate` | Bloom is up to date |
-| `settings.about.downloading` | Downloading Update... |
-| `settings.about.installing` | Installing... |
+| `settings.about.checking` | Checking… |
+| `settings.about.available` | Update available (v{{version}}) |
+| `settings.about.upToDate` | Kiri is up to date |
+| `settings.about.downloading` | Downloading update… |
+| `settings.about.installing` | Installing… |
 | `settings.about.noUpdates` | No updates found |
-| `settings.about.check` | Check for Updates |
-| `settings.about.installDesc` | Click to install and restart |
-| `settings.about.currentVersion` | Currently running v{{version}} |
-| `settings.about.autoUpdate` | Auto Update |
-| `settings.about.autoUpdateDesc` | Update automatically on startup |
-| `settings.about.export` | Export Settings |
-| `settings.about.exporting` | Exporting... |
-| `settings.about.exported` | Exported! |
+| `settings.about.check` | Check for updates |
+| `settings.about.installDesc` | Install and restart |
+| `settings.about.currentVersion` | Running v{{version}} |
+| `settings.about.autoUpdate` | Automatic updates |
+| `settings.about.autoUpdateDesc` | Install updates when Kiri starts |
+| `settings.about.export` | Export settings |
+| `settings.about.exporting` | Exporting… |
+| `settings.about.exported` | Exported |
 | `settings.about.exportDesc` | Save settings to a file |
-| `settings.about.import` | Import Settings |
-| `settings.about.importing` | Importing... |
-| `settings.about.imported` | Imported! |
+| `settings.about.import` | Import settings |
+| `settings.about.importing` | Importing… |
+| `settings.about.imported` | Imported |
 | `settings.about.importDesc` | Load settings from a file |
+| `settings.about.madeBy` | Made by |
 
 ## Settings → Dialogs
 
 | Reference key | English text |
 | --- | --- |
-| `settings.dialogs.resetTitle` | Reset Bloom to Defaults |
-| `settings.dialogs.resetBody` | All settings return to their defaults and Bloom restarts. Pinned apps and custom icons are kept. |
-| `settings.dialogs.resetConfirm` | Reset and Restart |
-| `settings.dialogs.exportTitle` | Export Bloom Settings |
-| `settings.dialogs.importTitle` | Import Bloom Settings |
+| `settings.dialogs.resetTitle` | Reset Kiri to defaults |
+| `settings.dialogs.resetBody` | All settings return to their defaults and Kiri restarts. Pinned apps and custom icons are kept. |
+| `settings.dialogs.resetConfirm` | Reset and restart |
+| `settings.dialogs.exportTitle` | Export Kiri settings |
+| `settings.dialogs.importTitle` | Import Kiri settings |
 
 ## Dock → Tray
 
@@ -264,15 +265,15 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `dock.menu.openNewInstance` | Open New Instance |
-| `dock.menu.pin` | Pin to Dock |
-| `dock.menu.unpin` | Unpin from Dock |
-| `dock.menu.changeIcon` | Change Icon... |
-| `dock.menu.resetIcon` | Reset Icon |
-| `dock.menu.hideInBackground` | Hide from Dock when in Background |
-| `dock.menu.showInBackground` | Show in Dock when in Background |
-| `dock.menu.addApp` | Add App to Dock... |
-| `dock.menu.bloomOptions` | Bloom Options |
+| `dock.menu.openNewInstance` | Open new instance |
+| `dock.menu.pin` | Pin to dock |
+| `dock.menu.unpin` | Unpin from dock |
+| `dock.menu.changeIcon` | Change icon… |
+| `dock.menu.resetIcon` | Reset icon |
+| `dock.menu.hideInBackground` | Hide from dock when in background |
+| `dock.menu.showInBackground` | Show in dock when in background |
+| `dock.menu.addApp` | Add app to dock… |
+| `dock.menu.bloomOptions` | Kiri options |
 | `dock.menu.quitApp` | Quit {{name}} |
 | `dock.menu.closeWindow` | Close window |
 | `dock.menu.closeAllWindows` | Close all windows |
@@ -281,17 +282,17 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `dock.options.openSettings` | Open Settings |
-| `dock.options.restart` | Restart Bloom |
-| `dock.options.clearIconCache` | Clear Icon Cache |
-| `dock.options.showHiddenBackground` | Show Hidden Background Apps |
-| `dock.options.quit` | Quit Bloom |
+| `dock.options.openSettings` | Open settings |
+| `dock.options.restart` | Restart Kiri |
+| `dock.options.clearIconCache` | Clear icon cache |
+| `dock.options.showHiddenBackground` | Show hidden background apps |
+| `dock.options.quit` | Quit Kiri |
 
 ## Dock → Add App
 
 | Reference key | English text |
 | --- | --- |
-| `dock.addApp.searchPlaceholder` | Search apps... |
+| `dock.addApp.searchPlaceholder` | Search apps |
 | `dock.addApp.noResults` | No results |
 | `dock.addApp.emptyHint` | Running apps show up here — search to pin anything else |
 | `dock.addApp.running` | Running |
@@ -302,7 +303,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `dock.tooltip.start` | Start |
-| `dock.tooltip.closeWindow` | Close Window |
+| `dock.tooltip.closeWindow` | Close window |
 
 ## Dock → Settings previews
 
@@ -358,14 +359,14 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `notch.status.weatherTooltip` | {{condition}} — {{city}} |
-| `notch.status.cpuUsage` | CPU Usage |
-| `notch.status.ramUsage` | RAM Usage |
-| `notch.status.freeDiskSpace` | Free Disk Space |
-| `notch.status.networkSpeed` | Network Speed |
-| `notch.status.updateAvailable` | Update Available |
-| `notch.status.lowBattery` | Low Battery |
+| `notch.status.cpuUsage` | CPU usage |
+| `notch.status.ramUsage` | RAM usage |
+| `notch.status.freeDiskSpace` | Free disk space |
+| `notch.status.networkSpeed` | Network speed |
+| `notch.status.updateAvailable` | Update available |
+| `notch.status.lowBattery` | Low battery |
 | `notch.status.charging` | Charging |
-| `notch.status.onBattery` | On Battery |
+| `notch.status.onBattery` | On battery |
 
 ## Notch → Music controls
 
@@ -373,7 +374,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | --- | --- |
 | `notch.music.artAlt` | Art |
 | `notch.music.volume` | Volume |
-| `notch.music.audioOutput` | Audio Output |
+| `notch.music.audioOutput` | Audio output |
 
 ## Notch → Calendar and timer
 
@@ -397,23 +398,23 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `notch.commandCenter.toggleHint` | Left-click to toggle, Right-click for Settings |
+| `notch.commandCenter.toggleHint` | Click to toggle, right-click for settings |
 | `notch.commandCenter.wifi` | Wi-Fi |
 | `notch.commandCenter.on` | On |
 | `notch.commandCenter.off` | Off |
 | `notch.commandCenter.connected` | Connected |
 | `notch.commandCenter.notConnected` | Not connected |
-| `notch.commandCenter.dockMode` | Dock Mode |
+| `notch.commandCenter.dockMode` | Dock mode |
 | `notch.commandCenter.cycleDockMode` | Cycle dock mode: {{fixed}} / {{smart}} / {{peek}} |
 | `notch.commandCenter.bluetooth` | Bluetooth |
-| `notch.commandCenter.notchMode` | Notch Mode |
+| `notch.commandCenter.notchMode` | Notch mode |
 | `notch.commandCenter.cycleNotchMode` | Cycle notch mode: {{fixed}} / {{smart}} / {{peek}} |
 | `notch.commandCenter.focusDnd` | Focus / DND: {{state}} |
-| `notch.commandCenter.energySaver` | Energy Saver: {{state}} — Click to open Settings |
-| `notch.commandCenter.systemTray` | System Tray |
-| `notch.commandCenter.notificationCenter` | Notification Center |
-| `notch.commandCenter.bloomSettings` | Bloom Settings |
-| `notch.commandCenter.restartBloom` | Restart Bloom |
+| `notch.commandCenter.energySaver` | Energy saver: {{state}} — click to open Settings |
+| `notch.commandCenter.systemTray` | System tray |
+| `notch.commandCenter.notificationCenter` | Notification center |
+| `notch.commandCenter.bloomSettings` | Kiri settings |
+| `notch.commandCenter.restartBloom` | Restart Kiri |
 | `notch.commandCenter.volume` | Volume |
 | `notch.commandCenter.brightness` | Brightness |
 | `notch.commandCenter.ethernet` | Ethernet |
@@ -453,17 +454,17 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `weather.conditions.clear` | Clear |
-| `weather.conditions.mostlyClear` | Mostly Clear |
-| `weather.conditions.partlyCloudy` | Partly Cloudy |
+| `weather.conditions.mostlyClear` | Mostly clear |
+| `weather.conditions.partlyCloudy` | Partly cloudy |
 | `weather.conditions.overcast` | Overcast |
 | `weather.conditions.fog` | Foggy |
 | `weather.conditions.drizzle` | Drizzle |
-| `weather.conditions.freezingDrizzle` | Freezing Drizzle |
+| `weather.conditions.freezingDrizzle` | Freezing drizzle |
 | `weather.conditions.rain` | Rainy |
-| `weather.conditions.freezingRain` | Freezing Rain |
+| `weather.conditions.freezingRain` | Freezing rain |
 | `weather.conditions.snow` | Snowy |
-| `weather.conditions.showers` | Rain Showers |
-| `weather.conditions.snowShowers` | Snow Showers |
+| `weather.conditions.showers` | Rain showers |
+| `weather.conditions.snowShowers` | Snow showers |
 | `weather.conditions.thunderstorm` | Stormy |
 | `weather.conditions.unknown` | Unknown |
 
@@ -474,7 +475,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `overlay.volume.mute` | Mute |
 | `overlay.volume.unmute` | Unmute |
 | `overlay.volume.mixer` | App volume mixer |
-| `overlay.volume.loading` | Loading... |
+| `overlay.volume.loading` | Loading… |
 | `overlay.volume.sessionsError` | Couldn't read audio sessions |
 | `overlay.volume.noApps` | No apps with audio |
 
@@ -482,9 +483,9 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `overlay.update.checking` | Checking for updates... |
-| `overlay.update.downloading` | Downloading update... {{percent}}% |
-| `overlay.update.installing` | Installing update... |
+| `overlay.update.checking` | Checking for updates… |
+| `overlay.update.downloading` | Downloading update… {{percent}}% |
+| `overlay.update.installing` | Installing update… |
 
 ## Notch and system controls
 
@@ -495,13 +496,13 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.previousPanel` | Previous panel |
 | `ui.app.nextPanel` | Next panel |
 | `ui.app.openMusic` | Open music |
-| `ui.app.leftClickToToggleRightClickForNetworks` | Left-click to toggle, Right-click for networks |
+| `ui.app.leftClickToToggleRightClickForNetworks` | Click to toggle, right-click for networks |
 | `ui.app.wiFiNetworks` | Wi-Fi networks |
-| `ui.app.leftClickToToggleRightClickForDevices` | Left-click to toggle, Right-click for devices |
+| `ui.app.leftClickToToggleRightClickForDevices` | Click to toggle, right-click for devices |
 | `ui.app.connectedCount_one` | {{count}} connected |
 | `ui.app.connectedCount_other` | {{count}} connected |
 | `ui.app.bluetoothDevices` | Bluetooth devices |
-| `ui.app.doNotDisturbOpenWindowsNotificationSettings` | Do Not Disturb — Open Windows notification settings |
+| `ui.app.doNotDisturbOpenWindowsNotificationSettings` | Do not disturb — open Windows notification settings |
 | `ui.app.muteVolume` | Mute volume |
 | `ui.app.restoreVolume` | Restore volume |
 | `ui.app.minimizeBrightness` | Minimize brightness |
@@ -551,7 +552,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.bluetoothPanel.bluetoothIsOff` | Bluetooth is off |
 | `ui.bluetoothPanel.moreBluetoothSettings` | More Bluetooth settings |
 | `ui.bluetoothPanel.refreshAndTryAgain` | Refresh and try again |
-| `ui.bluetoothPanel.bloomCanConnectHeadphonesAndSpeakersOnly` | Bloom can connect headphones and speakers only |
+| `ui.bluetoothPanel.bloomCanConnectHeadphonesAndSpeakersOnly` | Kiri can connect headphones and speakers only |
 | `ui.bluetoothPanel.theDeviceDidnTAnswerInTime` | The device didn't answer in time |
 | `ui.bluetoothPanel.pairingWasCancelled` | Pairing was cancelled |
 | `ui.bluetoothPanel.couldnTPairWithThisDevice` | Couldn't pair with this device |
@@ -604,27 +605,27 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.onboarding.theIsland` | The Island |
 | `ui.onboarding.theDock` | The Dock |
 | `ui.onboarding.default` | Default:  |
-| `ui.onboarding.welcomeToBloom` | Welcome to Bloom. |
-| `ui.onboarding.bloomMakesYourWindowsDesktopFeelAlive` | Bloom makes your Windows desktop feel alive. |
-| `ui.onboarding.meetTheIsland` | Meet the Island. |
+| `ui.onboarding.welcomeToBloom` | Welcome to Kiri |
+| `ui.onboarding.bloomMakesYourWindowsDesktopFeelAlive` | A dock, a notch and quick controls for your Windows desktop. |
+| `ui.onboarding.meetTheIsland` | Meet the Island |
 | `ui.onboarding.musicWidgetsAndQuickControlsTogetherAtTheTopOf` | Music, widgets and quick controls, together at the top of your screen. |
-| `ui.onboarding.keepItInReach` | Keep it in reach. |
+| `ui.onboarding.keepItInReach` | Keep it in reach |
 | `ui.onboarding.chooseWhenYourIslandStaysOnScreen` | Choose when your Island stays on screen. |
-| `ui.onboarding.meetTheDock` | Meet the Dock. |
+| `ui.onboarding.meetTheDock` | Meet the Dock |
 | `ui.onboarding.yourAppsLiveDownHereNowInPlaceOfThe` | Your apps live down here now, in place of the Windows taskbar. |
-| `ui.onboarding.giveYourAppsSomeSpace` | Give your apps some space. |
+| `ui.onboarding.giveYourAppsSomeSpace` | Give your apps some space |
 | `ui.onboarding.chooseWhenYourDockStaysOnScreen` | Choose when your Dock stays on screen. |
-| `ui.onboarding.aLittleLessInterruption` | A little less interruption. |
-| `ui.onboarding.bloomBringsVolumeAndBrightnessControlsToTheSidesOf` | Bloom brings volume and brightness controls to the sides of your screen. |
-| `ui.onboarding.makeYourselfAtHome` | Make yourself at home. |
+| `ui.onboarding.aLittleLessInterruption` | A little less interruption |
+| `ui.onboarding.bloomBringsVolumeAndBrightnessControlsToTheSidesOf` | Kiri puts volume and brightness controls on the sides of your screen. |
+| `ui.onboarding.makeYourselfAtHome` | Make yourself at home |
 | `ui.onboarding.aFewSmallChoicesYourWay` | A few small choices, your way. |
-| `ui.onboarding.alreadyBlooming` | Already blooming. |
-| `ui.onboarding.bloomIsAlreadyWorkingGoOnTryItOut` | Bloom is already working. Go on, try it out. |
+| `ui.onboarding.alreadyBlooming` | Already set up |
+| `ui.onboarding.bloomIsAlreadyWorkingGoOnTryItOut` | Kiri is running. Try the notch and the dock. |
 | `ui.onboarding.closeSetup` | Close setup |
 | `ui.onboarding.dark` | Dark |
 | `ui.onboarding.light` | Light |
 | `ui.onboarding.customCurrent` | Custom (current) |
-| `ui.onboarding.adaptiveColor` | Adaptive Color |
+| `ui.onboarding.adaptiveColor` | Windows accent |
 | `ui.onboarding.startWithWindows` | Start with Windows |
 | `ui.onboarding.automaticUpdates` | Automatic updates |
 | `ui.onboarding.gettingThingsReady` | Getting things ready… |
@@ -633,7 +634,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.onboarding.skip` | Skip |
 | `ui.onboarding.saving` | Saving… |
 | `ui.onboarding.showMeAround` | Show me around |
-| `ui.onboarding.letSBloom` | Let's bloom |
+| `ui.onboarding.letSBloom` | Get started |
 | `ui.onboarding.continue` | Continue |
 | `ui.onboarding.hoverToRevealWidgets` | Hover to reveal widgets. |
 | `ui.onboarding.whileHoveringClickSwipeOrScrollToOpenAndSwitch` | While hovering, click, swipe or scroll to open and switch modes. |
@@ -643,8 +644,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.onboarding.useYourKeyboardControlsAsUsual` | Use your keyboard controls as usual. |
 | `ui.onboarding.enableEdgeHoverInSettings` | Enable edge hover in Settings. |
 | `ui.onboarding.openSettingsFromCommandCenter` | Open Settings from Command Center. |
-| `ui.onboarding.orRightClickTheDockForBloomOptions` | Or right-click the Dock for Bloom Options. |
-| `ui.onboarding.quitBloomToRestoreTheWindowsTaskbar` | Quit Bloom to restore the Windows taskbar. |
+| `ui.onboarding.orRightClickTheDockForBloomOptions` | Or right-click the dock for Kiri options. |
+| `ui.onboarding.quitBloomToRestoreTheWindowsTaskbar` | Quit Kiri to restore the Windows taskbar. |
 | `ui.onboarding.couldnTLoadSetupValue1` | Couldn't load setup: {{value1}} |
 | `ui.onboarding.couldnTFinishSetupPleaseTryAgainValue1` | Couldn't finish setup. Please try again. {{value1}} |
 | `ui.onboarding.couldnTChangeAppearancePleaseTryAgainValue1` | Couldn't change appearance. Please try again. {{value1}} |
@@ -716,12 +717,12 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.dock.runningInBackground` | Running in background |
 | `ui.dock.countOpenWindows_one` | {{count}} open window |
 | `ui.dock.countOpenWindows_other` | {{count}} open windows |
-| `ui.dock.taskView` | Task View |
+| `ui.dock.taskView` | Task view |
 | `ui.dock.open` | Open |
 | `ui.dock.eject` | Eject |
 | `ui.dock.removeFromDock` | Remove from Dock |
-| `ui.dock.openTaskView` | Open Task View |
-| `ui.dock.hideTaskView` | Hide Task View |
+| `ui.dock.openTaskView` | Open task view |
+| `ui.dock.hideTaskView` | Hide task view |
 | `ui.dock.trayMenuValue1` | Tray menu {{value1}} |
 | `ui.dock.appTrayMenu` | App tray menu |
 | `ui.dock.close` | Close |
@@ -751,7 +752,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `ui.aboutTab.bloomLogo` | Bloom Logo |
+| `ui.aboutTab.bloomLogo` | Kiri logo |
 | `ui.aboutTab.sehaz` | sehaz |
 | `ui.aboutTab.exportFailedTryAgain` | Export failed. Try again. |
 | `ui.aboutTab.importFailedCheckTheFileAndTryAgain` | Import failed. Check the file and try again. |
@@ -767,27 +768,27 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `ui.dockTab.revealInstantlyOnBottomEdgeContact` | Reveal instantly on bottom-edge contact |
+| `ui.dockTab.revealInstantlyOnBottomEdgeContact` | Reveal instantly on bottom edge contact |
 | `ui.dockTab.restOnTheBottomEdgeForDockedgedelayMsToReveal` | Rest on the bottom edge for {{dockEdgeDelay}}ms to reveal |
-| `ui.dockTab.showBackgroundApps` | Show Background Apps |
+| `ui.dockTab.showBackgroundApps` | Background apps |
 | `ui.dockTab.keepAppsInTheDockWhenTheyCloseToThe` | Keep apps in the dock when they close to the system tray |
-| `ui.dockTab.appSeparator` | App Separator |
+| `ui.dockTab.appSeparator` | App separator |
 | `ui.dockTab.showADividerBeforeUnpinnedApps` | Show a divider before unpinned apps |
-| `ui.dockTab.showTheTaskViewButtonBesideStart` | Show the Task View button beside Start |
-| `ui.dockTab.dockExtras` | Dock Extras |
+| `ui.dockTab.showTheTaskViewButtonBesideStart` | Show the Task view button beside Start |
+| `ui.dockTab.dockExtras` | Dock extras |
 | `ui.dockTab.showDrivesFoldersAndTheRecycleBinBesideTheApps` | Show drives, folders and the Recycle Bin beside the apps |
-| `ui.dockTab.manageDockExtras` | Manage dock extras  |
+| `ui.dockTab.manageDockExtras` | Manage dock extras |
 | `ui.dockTab.drivesFoldersAndRecycleBin` | Drives, folders and Recycle Bin |
 | `ui.dockTab.drives` | Drives |
 | `ui.dockTab.fixedRemovableAndConnectedNetworkDrives` | Fixed, removable and connected network drives |
 | `ui.dockTab.recycleBin` | Recycle Bin |
 | `ui.dockTab.showTheRecycleBinInTheExtras` | Show the Recycle Bin in the extras |
-| `ui.dockTab.specialFolders` | Special Folders |
+| `ui.dockTab.specialFolders` | Special folders |
 | `ui.dockTab.pickTheFoldersThatAppearInTheExtras` | Pick the folders that appear in the extras |
-| `ui.dockTab.customFolders` | Custom Folders |
+| `ui.dockTab.customFolders` | Custom folders |
 | `ui.dockTab.addAnyFolderToTheExtrasSection` | Add any folder to the extras section |
 | `ui.dockTab.removeFolder` | Remove folder |
-| `ui.dockTab.addFolder` | Add Folder... |
+| `ui.dockTab.addFolder` | Add folder… |
 | `ui.dockTab.driveNotConnected` | {{letter}}: (not connected) |
 
 ## Settings previews
@@ -798,15 +799,15 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.featurePreview.timeFormatAndUpdateStatusAsTheyAppearInThe` | Time format and update status as they appear in the notch. |
 | `ui.featurePreview.batteryAlert` | Battery alert |
 | `ui.featurePreview.theAlertThresholdControlsWhenTheLowBatteryPulseAppears` | The alert threshold controls when the low-battery pulse appears. |
-| `ui.featurePreview.yourCurrentThemeAppliedToBloomSActualNotchAnd` | Your current theme applied to Bloom's actual notch and dock surfaces. |
+| `ui.featurePreview.yourCurrentThemeAppliedToBloomSActualNotchAnd` | Your theme on the notch and dock. |
 | `ui.featurePreview.resting` | Resting |
 | `ui.featurePreview.theSameCompactNotchShownOnYourDesktop` | The same compact notch shown on your desktop. |
 | `ui.featurePreview.deviceAlert` | Device alert |
-| `ui.featurePreview.bloomSUsbAlertWakesTheNotchEvenWhenIt` | Bloom's USB alert wakes the notch, even when it was hidden. |
+| `ui.featurePreview.bloomSUsbAlertWakesTheNotchEvenWhenIt` | A USB alert wakes the notch, even when it is hidden. |
 | `ui.featurePreview.musicControlsAppearWhenAPlayerIsActive` | Music controls appear when a player is active. |
-| `ui.featurePreview.theBloomDockRisesFromTheBottomEdge` | The Bloom dock rises from the bottom edge. |
-| `ui.featurePreview.bloomSVolumeHudSlidesInFromTheLeftEdge` | Bloom's volume HUD slides in from the left edge. |
-| `ui.featurePreview.theBrightnessHudAppearsOnTheRightEdge` | The brightness HUD appears on the right edge. |
+| `ui.featurePreview.theBloomDockRisesFromTheBottomEdge` | The dock rises from the bottom edge. |
+| `ui.featurePreview.bloomSVolumeHudSlidesInFromTheLeftEdge` | The volume overlay slides in from the left edge. |
+| `ui.featurePreview.theBrightnessHudAppearsOnTheRightEdge` | The brightness overlay appears on the right edge. |
 | `ui.featurePreview.1mb` | 1MB |
 | `ui.featurePreview.musicModeIsOff` | Music mode is off |
 | `ui.featurePreview.flashDrive` | Flash drive |
@@ -834,7 +835,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `ui.generalTab.welcomeToBloom` | Welcome to Bloom |
+| `ui.generalTab.welcomeToBloom` | Setup guide |
 | `ui.generalTab.replaySetupAndTheQuickGuide` | Replay setup and the quick guide |
 | `ui.generalTab.openSetup` | Open setup |
 | `ui.generalTab.saveBeforeSetup` | Save your settings successfully before opening setup. |
@@ -846,24 +847,24 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.notchTab.atLeastOnePanel` | The notch needs at least one panel |
 | `ui.notchTab.restOnTheTopEdgeForNotchedgedelayMsToReveal` | Rest on the top edge for {{notchEdgeDelay}}ms to reveal |
 | `ui.notchTab.panels` | Panels |
-| `ui.notchTab.mondayFirstCalendar` | Monday-first Calendar |
+| `ui.notchTab.mondayFirstCalendar` | Week starts on Monday |
 | `ui.notchTab.startEachWeekOnMondayInsteadOfSunday` | Start each week on Monday instead of Sunday |
 | `ui.notchTab.commandCenter` | Command Center |
 | `ui.notchTab.quickTogglesWiFiAndBluetooth` | Quick toggles, Wi-Fi and Bluetooth |
 | `ui.notchTab.system` | System |
 | `ui.notchTab.systemPanelDesc` | Live CPU, memory, storage, network and graphics. System widgets open it. |
-| `ui.notchTab.connectedDevices` | Connected Devices |
+| `ui.notchTab.connectedDevices` | Connected devices |
 | `ui.notchTab.batteriesAndAudioOfYourConnectedDevices` | Batteries and audio of your connected devices |
-| `ui.notchTab.rememberLastPanel` | Remember Last Panel |
+| `ui.notchTab.rememberLastPanel` | Remember last panel |
 | `ui.notchTab.reopenThePanelYouLastUsedTurnOffToChoose` | Reopen the panel you last used; turn off to choose a fixed default |
-| `ui.notchTab.defaultPanel` | Default Panel |
+| `ui.notchTab.defaultPanel` | Default panel |
 | `ui.notchTab.openThisPanelWhenYouClickTheNotch` | Open this panel when you click the notch |
-| `ui.notchTab.musicOptions` | Music options  |
+| `ui.notchTab.musicOptions` | Music options |
 | `ui.notchTab.layoutAndVisualEffects` | Layout and visual effects |
 | `ui.notchTab.shelf` | Shelf |
-| `ui.notchTab.keepItems` | Keep Items |
-| `ui.notchTab.keepShelfItemsAfterBloomCloses` | Keep shelf items after Bloom closes |
-| `ui.notchTab.chooseStatusWidgets` | Choose status widgets  |
+| `ui.notchTab.keepItems` | Keep items |
+| `ui.notchTab.keepShelfItemsAfterBloomCloses` | Keep shelf items after Kiri closes |
+| `ui.notchTab.chooseStatusWidgets` | Status widgets |
 | `ui.notchTab.arrangeWhatAppearsBesideTheClock` | Arrange what appears beside the clock |
 
 ## Dock preview
@@ -880,7 +881,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `ui.previewMediaPlayer.sampleTrack` | Sample track |
-| `ui.previewMediaPlayer.bloomPreview` | Bloom preview |
+| `ui.previewMediaPlayer.bloomPreview` | Kiri preview |
 | `ui.previewMediaPlayer.nextTrack` | Next track |
 | `ui.previewMediaPlayer.anotherTrack` | Another track |
 | `ui.previewMediaPlayer.previousSampleTrack` | Previous sample track |
@@ -909,13 +910,13 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `ui.settings.theEssentialsForHowBloomStartsAndRuns` | The essentials for how Bloom starts and runs. |
-| `ui.settings.makeEverySurfaceFeelAtHomeOnYourDesktop` | Make every surface feel at home on your desktop. |
-| `ui.settings.chooseWhatAppearsAtTheTopOfYourScreen` | Choose what appears at the top of your screen. |
-| `ui.settings.shapeTheTaskbarReplacementAroundYourWorkflow` | Shape the taskbar replacement around your workflow. |
-| `ui.settings.keepQuickControlsVisibleOnlyWhenYouNeedThem` | Keep quick controls visible only when you need them. |
-| `ui.settings.connectYourAppsAndServicesToBloom` | Connect your apps and services to Bloom. |
-| `ui.settings.versionUpdatesAndYourSettingsData` | Version, updates and your settings data. |
+| `ui.settings.theEssentialsForHowBloomStartsAndRuns` | Startup, language and hardware |
+| `ui.settings.makeEverySurfaceFeelAtHomeOnYourDesktop` | Theme, transparency and scale |
+| `ui.settings.chooseWhatAppearsAtTheTopOfYourScreen` | What the notch shows at the top of the screen |
+| `ui.settings.shapeTheTaskbarReplacementAroundYourWorkflow` | The dock that replaces the Windows taskbar |
+| `ui.settings.keepQuickControlsVisibleOnlyWhenYouNeedThem` | Volume and brightness on the screen edges |
+| `ui.settings.connectYourAppsAndServicesToBloom` | Agents and calendars connected to Kiri |
+| `ui.settings.versionUpdatesAndYourSettingsData` | Version, updates and settings data |
 | `ui.settings.makeItYours` | Make it yours |
 | `ui.settings.changesCouldNotBeSavedYourSavedSettingsHaveBeen` | Changes could not be saved. Your saved settings have been restored. |
 | `ui.settings.dismissSaveError` | Dismiss save error |
@@ -988,7 +989,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `agentIntegrations.group` | Agent alerts |
-| `agentIntegrations.title` | Notch Notifications |
+| `agentIntegrations.title` | Notch notifications |
 | `agentIntegrations.description` | A live activity while your agent works, with alerts when it needs you |
 | `agentIntegrations.toggleLabel` | Agent notch notifications |
 | `agentIntegrations.previewLabel` | Agent notification preview |
@@ -1009,21 +1010,21 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `agentIntegrations.setup` | Set up |
 | `agentIntegrations.connect` | Connect |
 | `agentIntegrations.loading` | Loading integrations… |
-| `agentIntegrations.verifyDescription` | Bloom will mark this connection as verified when it receives an event. |
-| `agentIntegrations.allowHooks` | Allow Bloom’s hooks |
-| `agentIntegrations.reviewHooks` | Review the Bloom hooks in Codex Settings or use /hooks in the CLI. |
+| `agentIntegrations.verifyDescription` | Kiri marks this connection as verified when it receives an event. |
+| `agentIntegrations.allowHooks` | Allow Kiri’s hooks |
+| `agentIntegrations.reviewHooks` | Review the Kiri hooks in Codex Settings or use /hooks in the CLI. |
 | `agentIntegrations.restartOpenCode` | Restart OpenCode. If you use OpenCode 2’s shared service, stop it with opencode service stop, then reopen OpenCode. |
 | `agentIntegrations.restartDescription` | Restart the agent to load the integration. |
 | `agentIntegrations.openCodex` | Open Codex settings |
 | `agentIntegrations.sendPrompt` | Send a new prompt |
-| `agentIntegrations.watch` | Watch for the activity in Bloom’s notch. |
+| `agentIntegrations.watch` | Watch for the activity in Kiri’s notch. |
 | `agentIntegrations.close` | Close |
 | `agentIntegrations.previewSent` | Preview sent to the notch. It waits until the notch is free and Windows allows notifications. |
 | `agentIntegrations.disconnected` | {{agent}} disconnected. Restart the agent to apply. |
 | `agentIntegrations.setupLabel` | {{agent}} setup |
 | `agentIntegrations.verify` | Verify {{agent}} |
 | `agentIntegrations.restart` | Restart {{agent}} |
-| `agentIntegrations.configurationNote` | Connecting adds Bloom hooks or a plugin to your agent’s user configuration. Existing hooks are preserved. Restart the agent after connecting or disconnecting; Codex also requires hook review. Start a new prompt after setup. “Test notch” checks Bloom’s display only; “Connected” means Bloom has received an event from the agent. Local Windows sessions only. |
+| `agentIntegrations.configurationNote` | Connecting adds Kiri hooks or a plugin to your agent’s user configuration. Existing hooks are preserved. Restart the agent after connecting or disconnecting; Codex also requires hook review. Start a new prompt after setup. “Test notch” checks Kiri’s display only; “Connected” means Kiri has received an event from the agent. Local Windows sessions only. |
 | `agentIntegrations.activityNote` | The activity stays in the notch while your agent works. The logo and status sit on the left, with elapsed time on the right. Click to open your usual notch panel. Completion appears for four seconds. Prompts, responses and tool arguments are never forwarded. Attention alerts leave a badge until dismissed or work resumes. |
 | `agentIntegrations.genericAgent` | Agent |
 
@@ -1056,6 +1057,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `integrations.agents` | AI agents |
 | `integrations.agentsDescription` | Follow your agents’ progress and get notified when they need you. |
 | `integrations.calendars` | Calendars |
-| `integrations.calendarsDescription` | Bring your schedule into Bloom. |
+| `integrations.calendarsDescription` | Bring your schedule into Kiri. |
 | `integrations.calendarPlanned` | Calendar connections are planned for a future update. |
 | `integrations.planned` | Planned |
