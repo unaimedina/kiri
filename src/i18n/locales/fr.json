@@ -113,7 +113,7 @@
       "version": "Version {{version}}",
       "madeWith": "Fait avec",
       "by": "par",
-      "authorTitle": "sehaz sur GitHub",
+      "authorTitle": "Unai Medina sur GitHub",
       "checking": "Vérification…",
       "available": "Mise à jour disponible (v{{version}})",
       "upToDate": "Kiri est à jour",
@@ -549,7 +549,6 @@
     },
     "aboutTab": {
       "appLogo": "Logo de Kiri",
-      "sehaz": "sehaz",
       "exportFailedTryAgain": "Échec de l’exportation. Réessayez.",
       "importFailedCheckTheFileAndTryAgain": "Échec de l’importation. Vérifiez le fichier et réessayez."
     },

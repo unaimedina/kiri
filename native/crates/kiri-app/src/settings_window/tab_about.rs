@@ -13,7 +13,9 @@ use crate::t;
 use crate::ui::kiri;
 use crate::ui::{self, glass, tooltip, IconName};
 
-const AUTHOR_URL: &str = "https://github.com/SehajveerSingh2005";
+const AUTHOR_URL: &str = "https://github.com/unaimedina";
+/// The GPL's legal notice, linked from the header.
+const LICENSE_URL: &str = "https://github.com/unaimedina/kiri/blob/main/LICENSE";
 
 impl SettingsWindow {
     /// Shows a finished export/import state, then returns to idle.
@@ -112,7 +114,7 @@ impl SettingsWindow {
         let p = Theme::global(cx).palette;
         let version = platform::updater::CURRENT_VERSION;
         // The lockup (mark and name, one colour), the version in mono figures, and the
-        // author as a quiet link.
+        // author and license as quiet links.
         let header = div()
             .flex()
             .flex_col()
@@ -160,9 +162,26 @@ impl SettingsWindow {
                             .text_color(p.text.hsla())
                             .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
                             .tooltip(tooltip(t!("settings.about.authorTitle")))
-                            .child(t!("ui.aboutTab.sehaz"))
+                            .child(t!("ui.aboutTab.author"))
                             .on_click(|_, _, _| {
                                 if let Err(e) = open_url(AUTHOR_URL) {
+                                    eprintln!("kiri: {e}");
+                                }
+                            }),
+                    )
+                    .child("\u{00b7}")
+                    .child(
+                        div()
+                            .id("license")
+                            .px(px(2.))
+                            .rounded(px(kiri::R_TAB))
+                            .cursor_pointer()
+                            .text_color(p.text.hsla())
+                            .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
+                            .tooltip(tooltip(t!("settings.about.licenseTitle")))
+                            .child(t!("settings.about.license"))
+                            .on_click(|_, _, _| {
+                                if let Err(e) = open_url(LICENSE_URL) {
                                     eprintln!("kiri: {e}");
                                 }
                             }),

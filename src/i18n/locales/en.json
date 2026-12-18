@@ -177,7 +177,7 @@
 			"version": "Version {{version}}",
 			"madeWith": "Made with",
 			"by": "by",
-			"authorTitle": "sehaz on GitHub",
+			"authorTitle": "Unai Medina on GitHub",
 			"checking": "Checking…",
 			"available": "Update available (v{{version}})",
 			"upToDate": "Kiri is up to date",
@@ -197,7 +197,9 @@
 			"importing": "Importing…",
 			"imported": "Imported",
 			"importDesc": "Load settings from a file",
-			"madeBy": "Made by"
+			"madeBy": "Made by",
+			"license": "GPL-3.0 license",
+			"licenseTitle": "Read the license on GitHub"
 		},
 		"dialogs": {
 			"resetTitle": "Reset Kiri to defaults",
@@ -624,7 +626,7 @@
 		},
 		"aboutTab": {
 			"appLogo": "Kiri logo",
-			"sehaz": "sehaz",
+			"author": "Unai Medina",
 			"exportFailedTryAgain": "Export failed. Try again.",
 			"importFailedCheckTheFileAndTryAgain": "Import failed. Check the file and try again."
 		},

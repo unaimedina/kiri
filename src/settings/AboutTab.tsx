@@ -86,11 +86,20 @@ export function AboutTab({
 					{t("settings.about.by")}{" "}
 					<button
 						className="about-author"
-						onClick={() => openUrl("https://github.com/SehajveerSingh2005")}
+						onClick={() => openUrl("https://github.com/unaimedina")}
 						title={t("settings.about.authorTitle")}
 					>
 						<GithubIcon size={12} />
-						<span>{t("ui.aboutTab.sehaz")}</span>
+						<span>{t("ui.aboutTab.author")}</span>
+					</button>
+				</p>
+				<p className="about-credit">
+					<button
+						className="about-author"
+						onClick={() => openUrl("https://github.com/unaimedina/kiri/blob/main/LICENSE")}
+						title={t("settings.about.licenseTitle")}
+					>
+						<span>{t("settings.about.license")}</span>
 					</button>
 				</p>
 			</div>

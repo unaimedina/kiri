@@ -113,7 +113,7 @@
 			"version": "Версия {{version}}",
 			"madeWith": "Сделано с",
 			"by": "от",
-			"authorTitle": "sehaz на GitHub",
+			"authorTitle": "Unai Medina на GitHub",
 			"checking": "Проверка…",
 			"available": "Доступно обновление (v{{version}})",
 			"upToDate": "У вас последняя версия Kiri",
@@ -553,7 +553,6 @@
 		},
 		"aboutTab": {
 			"appLogo": "Логотип Kiri",
-			"sehaz": "sehaz",
 			"exportFailedTryAgain": "Не удалось экспортировать. Повторите попытку.",
 			"importFailedCheckTheFileAndTryAgain": "Не удалось импортировать. Проверьте файл и повторите попытку."
 		},

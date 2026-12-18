@@ -234,7 +234,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.about.version` | Version {{version}} |
 | `settings.about.madeWith` | Made with |
 | `settings.about.by` | by |
-| `settings.about.authorTitle` | sehaz on GitHub |
+| `settings.about.authorTitle` | Unai Medina on GitHub |
 | `settings.about.checking` | Checking… |
 | `settings.about.available` | Update available (v{{version}}) |
 | `settings.about.upToDate` | Kiri is up to date |
@@ -255,6 +255,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.about.imported` | Imported |
 | `settings.about.importDesc` | Load settings from a file |
 | `settings.about.madeBy` | Made by |
+| `settings.about.license` | GPL-3.0 license |
+| `settings.about.licenseTitle` | Read the license on GitHub |
 
 ## Settings → Dialogs
 
@@ -766,7 +768,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `ui.aboutTab.appLogo` | Kiri logo |
-| `ui.aboutTab.sehaz` | sehaz |
+| `ui.aboutTab.author` | Unai Medina |
 | `ui.aboutTab.exportFailedTryAgain` | Export failed. Try again. |
 | `ui.aboutTab.importFailedCheckTheFileAndTryAgain` | Import failed. Check the file and try again. |
 
