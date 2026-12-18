@@ -54,6 +54,20 @@ Run from the repo root unless noted. Bun 1.4.0; Rust 1.100.0 for `native/` (`nat
 - Commit messages and pull request descriptions never carry AI attribution: no `Co-Authored-By` trailer for an assistant and no "Generated with" line.
 - If a commit accidentally gets the wrong identity, stop and ask before rewriting any published branch or `main`.
 
+## Subagents
+
+Pick the cheapest model that can do the task well. Opus orchestrates: it splits the work, writes each brief and reviews every delegated diff before it is committed. In T3 Code, start OpenCode children with `delegate_task` (provider `opencode`) and Claude children with the native `Agent` tool.
+
+| Tier | Model | Use it for |
+| --- | --- | --- |
+| Light | DeepSeek V4.1 Flash — `opencode-go/deepseek-v4.1-flash` (variant `low`/`high`) | Searching and reading code, summarizing files or logs, running the gates and reporting their output, mechanical edits (renames, formatting, moving code, adding `en.json` entries, updating docs such as `SETTINGS.md`), regenerating `docs/TRANSLATION_REFERENCE.md` |
+| Medium | Qwen3.8 Flash — `opencode-go/qwen3.8-flash` (variant `medium`, `xhigh` for harder ones) | Well-specified changes inside one area: a React/TypeScript component, a `kiri-logic` function with its unit tests, scripts in `scripts/`, CI workflow edits, writing tests for existing behavior, a first-pass code review |
+| Heavy | Opus — `claude-opus-5-5` | Orchestration and design across crates; Win32/`unsafe` code, AppBars, hiding/restoring the taskbar and any exit/restart path; GPUI architecture; the installer (`installer/kiri.wxs`), versioning and the release workflow; settings migration and `legacy.rs`; hard debugging; final review |
+
+- A brief for a Light or Medium child names the exact files, the expected result and the gates it must pass; it never asks the child to decide architecture.
+- Escalate one tier when a child fails the same task twice, the change turns out to touch a Heavy area, or the diff grows beyond the files in the brief.
+- Children don't commit, push, bump versions or tag. Opus runs the gates on the final diff and commits it.
+
 ## Gotchas
 
 - Names from before the rename (old config folders, the old settings key prefix, autostart value and agent hook paths) appear only in `native/crates/kiri-platform/src/legacy.rs` and `src-tauri/src/legacy.rs`, which migrate them. Don't add new uses elsewhere
