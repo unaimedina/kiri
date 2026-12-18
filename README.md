@@ -56,7 +56,7 @@ A pill at the top of the screen that shows the clock and status, and expands int
 - **Connected devices:** Bluetooth and wired devices with their battery levels.
 - **Status widgets:** battery and weather in the collapsed pill.
 - **File shelf:** drop files or text on the notch to hold them, then drag them out where you need them.
-- **Coding agents:** live activity for Claude Code, Codex and OpenCode sessions, once connected in Settings → Integrations.
+- **Coding agents:** live activity for Codex and OpenCode sessions, once connected in Settings → Integrations.
 
 Like the dock, the notch can be fixed, smart or peek.
 

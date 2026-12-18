@@ -46,8 +46,8 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 
 ## Git identity
 
-- Never override the Git author or committer identity. Every commit, amend, rebase, merge and squash must use the repository's configured identity: `SehajveerSingh2005 <sehajveersingh2005@gmail.com>`. Do not pass `-c user.name` or `-c user.email`, do not use a placeholder, and do not use a GitHub noreply address.
-- The GitHub profile display name may be "sehaz"; that is not the commit identity. Use the username `SehajveerSingh2005` and the configured email above.
+- Never override the Git author or committer identity. Every commit, amend, rebase, merge and squash uses the repository's configured identity. Do not pass `-c user.name` or `-c user.email`.
+- Commit messages and pull request descriptions never carry AI attribution: no `Co-Authored-By` trailer for an assistant and no "Generated with" line.
 - If a commit accidentally gets the wrong identity, stop and ask before rewriting any published branch or `main`.
 
 ## Gotchas
