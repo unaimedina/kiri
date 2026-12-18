@@ -32,3 +32,8 @@ pub mod windows;
 pub mod bluetooth;
 pub mod devices;
 pub mod wifi;
+// G4: media & audio
+pub mod audio;
+pub mod brightness;
+pub mod media;
+pub mod osd;
