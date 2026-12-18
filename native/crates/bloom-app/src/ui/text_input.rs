@@ -273,6 +273,11 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Puts the field in the window's Tab order (`Window::focus_next` / `focus_prev`).
+    pub fn set_tab_stop(&mut self, tab_stop: bool) {
+        self.focus_handle = self.focus_handle.clone().tab_stop(tab_stop);
+    }
+
     /// Text size and line height (e.g. `rems(11.)` in the notch, where rems scale).
     pub fn set_text_size(
         &mut self,

@@ -17,8 +17,9 @@
 //!
 //! An edge-attached surface or indicator is a *tab*: square where it meets its edge, rounded on
 //! its free corners, never a floating pill and never flared into the edge. The selection marker
-//! everywhere (current page, current panel, running app, chosen filter) is [`edge_tab`]: a short
-//! accent bar hanging from the edge of what it marks.
+//! on surfaces (current panel, running app, chosen filter) is [`edge_tab`]: a short accent bar
+//! hanging from the edge of what it marks. In a list of pages (the Settings sidebar) the current
+//! row is a quiet neutral fill instead.
 //!
 //! **Material** is one recipe: the palette's tinted neutral (`bg` for edge surfaces, `bg_expanded`
 //! for floating ones) with a hairline of the text colour at [`HAIRLINE`], and one of three

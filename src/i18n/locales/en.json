@@ -21,6 +21,16 @@
 	"settings": {
 		"title": "Settings",
 		"closeTitle": "Close Settings",
+		"nav": {
+			"search": "Search settings",
+			"clearSearch": "Clear search",
+			"noResults": "No results",
+			"groups": {
+				"app": "App",
+				"desktop": "Desktop",
+				"more": "More"
+			}
+		},
 		"tabs": {
 			"general": "General",
 			"appearance": "Appearance",
