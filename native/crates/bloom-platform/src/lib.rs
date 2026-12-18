@@ -27,3 +27,8 @@ pub mod types;
 pub mod util;
 #[path = "window_registry.rs"]
 pub mod windows;
+
+// G1: devices
+pub mod bluetooth;
+pub mod devices;
+pub mod wifi;
