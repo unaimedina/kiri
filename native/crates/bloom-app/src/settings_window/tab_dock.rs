@@ -1,4 +1,4 @@
-//! Dock tab (src/settings/DockTab.tsx), including the new "Bloom Start menu" toggle, dock
+//! Dock tab (src/settings/DockTab.tsx), including the Start menu toggle, dock
 //! extras (drives, special and custom folders) and the Start button icon picker.
 use std::sync::Arc;
 
@@ -303,9 +303,9 @@ impl SettingsWindow {
             }
             body.push(
                 div()
-                    .pl(px(54.))
-                    .pr(px(14.))
-                    .pb(px(12.))
+                    .pl(px(super::rows::LABEL_X))
+                    .pr(px(super::rows::ROW_X))
+                    .pb(px(16.))
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
@@ -383,13 +383,8 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(12.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(folder.name),
-                    )
+                    .h(px(28.))
+                    .child(div().flex_none().text_size(px(13.)).child(folder.name))
                     .child(
                         div()
                             .flex_1()
@@ -397,19 +392,22 @@ impl SettingsWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(p.text_muted.hsla())
                             .child(folder.path),
                     )
                     .child(
                         div()
                             .id(("remove-folder", i))
-                            .p(px(3.))
-                            .rounded(px(6.))
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
                             .cursor_pointer()
                             .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
                             .tooltip(tooltip(t!("ui.dockTab.removeFolder")))
-                            .child(Icon::new(IconName::X).size(14.).color(p.text_muted.hsla()))
+                            .child(Icon::new(IconName::X).size(12.).color(p.text_muted.hsla()))
                             .on_click(move |_, _, cx| {
                                 let raw =
                                     Settings::global(cx).string("bloom-dock-extras-custom-folders");
@@ -444,9 +442,9 @@ impl SettingsWindow {
             div()
                 .id(id)
                 .size(px(48.))
-                .p(px(6.))
-                .rounded(px(12.))
-                .border_2()
+                .p(px(8.))
+                .rounded(px(8.))
+                .border_1()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -454,11 +452,11 @@ impl SettingsWindow {
                 .map(|d| {
                     if active {
                         d.border_color(p.accent.hsla())
-                            .bg(p.accent.with_alpha(0.15).hsla())
+                            .bg(p.accent.with_alpha(0.12).hsla())
                     } else {
                         d.border_color(glass::text_mix(&p, 0.10))
-                            .bg(glass::text_mix(&p, 0.05))
-                            .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
+                            .bg(glass::text_mix(&p, 0.04))
+                            .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
                     }
                 })
         };
@@ -484,10 +482,10 @@ impl SettingsWindow {
             tile("start-icon-custom".into(), custom)
                 .tooltip(tooltip(t!("settings.dock.startIconCustom")))
                 .map(|d| match custom_image {
-                    Some(image) => d.child(img(image).size_full().rounded(px(8.))),
+                    Some(image) => d.child(img(image).size_full().rounded(px(4.))),
                     None => d.child(
                         Icon::new(IconName::Plus)
-                            .size(20.)
+                            .size(16.)
                             .color(p.text_muted.hsla()),
                     ),
                 })
@@ -500,7 +498,7 @@ impl SettingsWindow {
                     .tooltip(tooltip(t!("settings.dock.startIconReset")))
                     .child(
                         Icon::new(IconName::RotateCcw)
-                            .size(18.)
+                            .size(16.)
                             .color(p.text_muted.hsla()),
                     )
                     .on_click(|_, _, cx| set(cx, "bloom-start-icon", Some("default")))
@@ -510,7 +508,7 @@ impl SettingsWindow {
         stacked_row(
             &p,
             "start-menu-icon",
-            IconName::Sparkles,
+            IconName::AppWindow,
             t!("settings.dock.startIcon"),
             Some(t!("settings.dock.startIconDesc")),
             div().flex().flex_wrap().gap(px(8.)).children(tiles),

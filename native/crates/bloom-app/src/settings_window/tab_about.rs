@@ -1,7 +1,7 @@
 //! About tab (src/settings/AboutTab.tsx): version, updates, export/import.
 use std::time::Duration;
 
-use gpui::{div, img, prelude::*, px, AnyElement, AsyncApp, Context, WeakEntity, Window};
+use gpui::{div, prelude::*, px, AnyElement, AsyncApp, Context, WeakEntity, Window};
 
 use super::model::{self, FileStatus, UpdateStatus};
 use super::rows::{action_row, group, group_label};
@@ -110,47 +110,40 @@ impl SettingsWindow {
     pub(super) fn about_tab(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Theme::global(cx).palette;
         let version = platform::updater::CURRENT_VERSION;
-        let logo = self.preset_image(0);
+        // The wordmark alone (the old flower logo belonged to Bloom), the version in mono
+        // figures, and the author as a quiet link.
         let header = div()
             .flex()
             .flex_col()
-            .items_center()
             .gap(px(4.))
-            .pt(px(6.))
-            .pb(px(10.))
-            .child(img(logo).size(px(64.)))
+            .px(px(16.))
+            .py(px(16.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(glass::text_mix(&p, 0.07))
+            .bg(glass::text_mix(&p, 0.035))
             .child(
                 div()
-                    .text_size(px(24.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child("Bloom"),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(p.text_muted.hsla())
-                    .child(t!("settings.about.version", version = version)),
+                    .text_size(px(20.))
+                    .line_height(px(28.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Kiri"),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .text_size(px(11.))
+                    .gap(px(8.))
+                    .text_size(px(12.))
                     .text_color(p.text_muted.hsla())
-                    .child(t!("settings.about.madeWith"))
-                    .child(
-                        div()
-                            .text_color(glass::rgba(255, 69, 58, 1.0))
-                            .child("\u{2764}"),
-                    )
-                    .child(t!("settings.about.by"))
+                    .child(t!("settings.about.version", version = version))
+                    .child("\u{00b7}")
+                    .child(t!("settings.about.madeBy"))
                     .child(
                         div()
                             .id("author")
-                            .px(px(6.))
-                            .py(px(1.))
-                            .rounded(px(6.))
+                            .px(px(2.))
+                            .rounded(px(4.))
                             .cursor_pointer()
                             .text_color(p.text.hsla())
                             .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
@@ -223,7 +216,6 @@ impl SettingsWindow {
             header.into_any_element(),
             group_label(&p, t!("settings.groups.updates")),
             group(&p, updates),
-            div().h(px(6.)).into_any_element(),
             group_label(&p, t!("settings.groups.data")),
             group(&p, data),
         ]
