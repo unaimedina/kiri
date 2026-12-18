@@ -396,6 +396,17 @@ impl Overlay {
                     self.hide_after(EDGE_LEAVE, false, cx);
                 }
             }
+            Event::SettingChanged { key, .. }
+                if key == "bloom-volume-overlay-enabled"
+                    || key == "bloom-brightness-overlay-enabled" =>
+            {
+                // Give the native flyout back (or take it) right away, not at the next
+                // periodic `osd::sync`.
+                if !dev() {
+                    cx.background_spawn(async { platform::osd::sync() })
+                        .detach();
+                }
+            }
             Event::AutoUpdateStatus(status) => self.on_update_status(status.clone(), cx),
             Event::OpenOnboarding => self.begin_onboarding(cx),
             Event::DisplayChanged | Event::ActiveMonitorChanged { .. } => {
@@ -563,7 +574,7 @@ impl Overlay {
     }
 }
 
-/// Development aid (`BLOOM_INSTANCE` only): `BLOOM_OVERLAY_DEMO=volume|mixer|brightness|update`
+/// Development aid (`BLOOM_INSTANCE` only): `BLOOM_OVERLAY_DEMO=key|volume|mixer|brightness|update|onboarding`
 /// replays bus events so the surfaces can be exercised without the platform services.
 fn demo(cx: &mut Context<Overlay>) {
     let Some(kind) = crate::app::dev_instance()
@@ -577,15 +588,17 @@ fn demo(cx: &mut Context<Overlay>) {
         wait(4000).await;
         let emit = platform::bus::emit;
         match kind.as_str() {
-            "volume" | "mixer" => {
+            "volume" | "mixer" | "key" => {
                 emit(Event::VolumeChange {
                     volume: 0.62,
                     muted: false,
                 });
-                emit(Event::EdgeHover {
-                    edge: Edge::Volume,
-                    hovered: true,
-                });
+                if kind != "key" {
+                    emit(Event::EdgeHover {
+                        edge: Edge::Volume,
+                        hovered: true,
+                    });
+                }
                 if kind == "mixer" {
                     wait(600).await;
                     let _ = this.update(cx, |o, cx| {
@@ -594,12 +607,13 @@ fn demo(cx: &mut Context<Overlay>) {
                 }
             }
             "brightness" => {
-                emit(Event::BrightnessChange(70.));
-                emit(Event::EdgeHover {
-                    edge: Edge::Brightness,
-                    hovered: true,
+                // Shown directly: the brightness overlay may be off on a desktop monitor.
+                let _ = this.update(cx, |o, cx| {
+                    o.with_brightness(cx, |v, _, cx| v.set_brightness(70., cx));
+                    o.set_mode(Mode::Brightness, cx);
                 });
             }
+            "onboarding" => emit(Event::OpenOnboarding),
             "update" => {
                 emit(Event::AutoUpdateStatus(AutoUpdateStatus::Checking));
                 for p in [10u8, 45, 80, 100] {

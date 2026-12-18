@@ -402,20 +402,20 @@ impl Onboarding {
         self.error.clear();
         cx.notify();
         let job = cx.background_executor().spawn(async move {
-            save_onboarding_choice(
-                choice,
-                |key, value| Settings::set(key, Some(value)),
-                |wanted| {
-                    if platform::autostart::is_enabled()? != wanted {
-                        if wanted {
-                            platform::autostart::enable()?;
-                        } else {
-                            platform::autostart::disable()?;
-                        }
+            save_onboarding_choice(choice, save_setting, |wanted| {
+                if dev_instance() {
+                    eprintln!("bloom (dev): not changing autostart to {wanted}");
+                    return Ok(());
+                }
+                if platform::autostart::is_enabled()? != wanted {
+                    if wanted {
+                        platform::autostart::enable()?;
+                    } else {
+                        platform::autostart::disable()?;
                     }
-                    Ok(())
-                },
-            )
+                }
+                Ok(())
+            })
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
@@ -457,10 +457,10 @@ impl Onboarding {
             if mode == ThemeMode::Adaptive {
                 let accent = platform::accent::system_accent_color()?;
                 let hsl = hex_to_hsl(&accent);
-                Settings::set("bloom-theme-saturation", Some(&(hsl.s / 100.).to_string()))?;
-                Settings::set("bloom-theme-brightness", Some(&(hsl.l / 100.).to_string()))?;
+                save_setting("bloom-theme-saturation", &(hsl.s / 100.).to_string())?;
+                save_setting("bloom-theme-brightness", &(hsl.l / 100.).to_string())?;
             }
-            Settings::set("bloom-theme-mode", Some(mode.as_str()))
+            save_setting("bloom-theme-mode", mode.as_str())
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
@@ -1210,4 +1210,18 @@ fn switch(
                     BoxShadow::new(px(0.), px(1.), hex(0x00000055)).blur_radius(px(3.))
                 ]),
         )
+}
+
+fn dev_instance() -> bool {
+    crate::app::dev_instance().is_some()
+}
+
+/// Persists a setting; a development instance (`BLOOM_INSTANCE`) shares the installed
+/// Bloom's settings file, so it only logs.
+fn save_setting(key: &str, value: &str) -> Result<(), String> {
+    if dev_instance() {
+        eprintln!("bloom (dev): not saving {key}={value}");
+        return Ok(());
+    }
+    Settings::set(key, Some(value))
 }
