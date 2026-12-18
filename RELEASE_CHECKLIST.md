@@ -10,7 +10,7 @@ silently. Run this checklist for every release, every time.
 
 ## 1. Before tagging (on `main`)
 
-- [ ] CI green on `main` (Build, CodeQL) and `bun run build` passes locally.
+- [ ] CI green on `main` (CI, Build) and `bun run build` passes locally.
 - [ ] `bun run version --check` passes and `bun run changelog` lists what you
       expect to ship.
 - [ ] In `src-tauri`: `cargo check --locked`, `cargo clippy --locked --all-targets`, `cargo test --locked`.
@@ -43,8 +43,7 @@ silently. Run this checklist for every release, every time.
       files, plus one `latest.json` with `windows-x86_64*` and
       `windows-aarch64*` entries. Until it is published, `releases/latest` and
       the updater do not see it.
-- [ ] Publish the draft only after the assets are final. Once SignPath signing
-      is wired, that means signed installers and a regenerated `latest.json`.
+- [ ] Publish the draft only after the assets are final.
 
 ## 3. After publishing
 

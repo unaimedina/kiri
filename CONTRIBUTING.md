@@ -40,8 +40,6 @@ Search open and closed issues for the symptom, feature area, and likely tracker 
 - Completed issues close with a fix/reference. Duplicates link to the canonical thread. Not-planned proposals close with a reason and can be revisited if the direction changes.
 - Bugs are not automatically closed for inactivity. A missing local reproduction is not proof that a bug is fixed.
 
-Automated intake is advisory: it may label a feature PR and leave one updated reminder, but it does not close work, approve features, or add a required merge gate. Editing the PR description or pushing an update refreshes the reminder.
-
 ## Setup
 
 Windows 10 or 11, Bun 1.4+, Rust stable, and Visual Studio C++ build tools are required.
