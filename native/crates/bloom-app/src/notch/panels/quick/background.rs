@@ -70,6 +70,23 @@ pub struct BackgroundPanel {
     error: Option<String>,
     icons: IconCache,
     ticker: Option<Task<()>>,
+    /// A tray click or menu is in progress (Windows handles one at a time).
+    busy: bool,
+}
+
+/// Tries `action` on each id in turn: `None` once one works, else the last error.
+pub fn first_success(
+    ids: &[String],
+    mut action: impl FnMut(&str) -> Result<(), String>,
+) -> Option<String> {
+    let mut last = None;
+    for id in ids {
+        match action(id) {
+            Ok(()) => return None,
+            Err(e) => last = Some(e),
+        }
+    }
+    last
 }
 
 impl BackgroundPanel {
@@ -122,26 +139,35 @@ impl BackgroundPanel {
             error: None,
             icons,
             ticker: None,
+            busy: false,
         }
     }
 
-    /// Clicks the app's tray icon (the next id when a registry entry is stale).
+    /// Clicks the app's tray icon (the next id when a registry entry is stale). The notch
+    /// stays pinned while Windows exposes the icon and the app comes forward (the hidden
+    /// taskbar's tray and the app's window can take the pointer's hover meanwhile), and
+    /// closes only once the app was activated, so it never collapses ahead of the app.
     fn activate(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
         self.error = None;
-        let task = cx.background_executor().spawn(async move {
-            let mut last = None;
-            for id in &ids {
-                match platform::tray::activate_tray_icon(id) {
-                    Ok(()) => return None,
-                    Err(e) => last = Some(e),
-                }
-            }
-            last
-        });
+        panels::set_pinned(cx, true);
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { first_success(&ids, platform::tray::activate_tray_icon) });
         cx.spawn(async move |this, cx| {
             let error = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                let done = error.is_none();
                 this.error = error;
+                panels::set_pinned(cx, false);
+                if done {
+                    panels::close(cx);
+                }
                 cx.notify();
             });
         })
@@ -150,21 +176,20 @@ impl BackgroundPanel {
 
     /// Opens the app's native tray menu; the notch stays open while it shows.
     fn open_menu(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
         self.error = None;
         panels::set_pinned(cx, true);
-        let task = cx.background_executor().spawn(async move {
-            let mut last = None;
-            for id in &ids {
-                match platform::tray::show_tray_context_menu(id) {
-                    Ok(()) => return None,
-                    Err(e) => last = Some(e),
-                }
-            }
-            last
-        });
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { first_success(&ids, platform::tray::show_tray_context_menu) });
         cx.spawn(async move |this, cx| {
             let error = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.busy = false;
                 panels::set_pinned(cx, false);
                 this.error = error;
                 cx.notify();
@@ -213,6 +238,7 @@ impl BackgroundPanel {
             .px(rems(2.))
             .rounded(rems(10.))
             .cursor_pointer()
+            .when(self.busy, |d| d.opacity(0.6))
             .hover(move |s| s.bg(hover_bg))
             .tooltip(crate::ui::tooltip(entry.tooltip.clone()))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -328,5 +354,24 @@ mod tests {
         assert_eq!(list[0].tooltip, "discord");
         assert_eq!(list[1].tooltip, "Steam - Online");
         assert_eq!(list[1].ids, vec!["s1".to_string(), "s2".to_string()]);
+    }
+
+    #[test]
+    fn first_success_stops_at_the_first_working_id() {
+        let ids = vec!["stale".to_string(), "live".to_string(), "never".to_string()];
+        let mut tried = Vec::new();
+        let result = first_success(&ids, |id| {
+            tried.push(id.to_string());
+            if id == "live" {
+                Ok(())
+            } else {
+                Err(format!("{id} failed"))
+            }
+        });
+        assert_eq!(result, None);
+        assert_eq!(tried, vec!["stale", "live"]);
+        let all_fail = first_success(&ids, |id| Err(format!("{id} failed")));
+        assert_eq!(all_fail.as_deref(), Some("never failed"));
+        assert_eq!(first_success(&[], |_| Ok(())), None);
     }
 }

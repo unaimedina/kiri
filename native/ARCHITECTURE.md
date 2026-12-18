@@ -240,8 +240,10 @@ their connect animation; the earbud cases come from `bloom_logic::devices::case_
 `caseArt.ts`). "Looks like" picks go to `bloom-device-looks` (in memory for a dev instance).
 The Command Center's tray button opens **Background apps** (`quick::background`,
 `PanelId::Tray`): one tile per running app with a notification-area icon
-(`platform::tray::get_tray_apps`, every 3 s while shown); click activates the tray icon, right
-click opens its native menu (the notch stays pinned meanwhile). Icons reuse the Start menu's
+(`platform::tray::get_tray_apps`, every 3 s while shown); click activates the tray icon and,
+once the app came forward, closes the notch; right click opens its native menu (the notch stays
+pinned during both). `tray::interact` passes Bloom's foreground right on (`ASFW_ANY`) and, after
+a click, raises what the app opened or restores its hidden main window if it ignored the click. Icons reuse the Start menu's
 `start::icons::IconCache`.
 Development: `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system|tray` opens and pins that panel (tabs
 switched on in memory only) and starts the read-only device watchers; `BLOOM_DEV_MOCK=1` gives
