@@ -165,7 +165,15 @@ fn shipping_catalogs() {
     );
     assert_eq!(
         t.translate("ru", "ui.dock.countOpenWindows", Some(21), &[]),
-        "21 open windows"
+        "21 открытое окно"
+    );
+    assert_eq!(
+        t.translate("ru", "ui.dock.countOpenWindows", Some(3), &[]),
+        "3 открытых окна"
+    );
+    assert_eq!(
+        t.translate("ru", "ui.dock.countOpenWindows", Some(5), &[]),
+        "5 открытых окон"
     );
     // Tray labels exist in every locale (native tray parity with src-tauri/src/i18n.rs).
     for (code, _) in LOCALES {
