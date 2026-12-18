@@ -359,8 +359,9 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
             })
             .child(
                 div()
-                    .w(px(44.))
+                    .w(px(64.))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_size(px(10.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(p.text_muted.hsla())
