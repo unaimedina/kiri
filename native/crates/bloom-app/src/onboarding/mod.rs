@@ -34,8 +34,8 @@ use crate::win::{self, LogicalRect};
 
 use steps::{Anchor, ArrowPath, Kind, Rect, STEPS};
 
-/// The Bloom flower (`public/bloom.svg`), painted as a tinted mask.
-const LOGO_SVG: &[u8] = include_bytes!("../../../../../public/bloom.svg");
+/// The Kiri mark, painted as a tinted mask.
+const LOGO_SVG: &[u8] = ui::MARK_SVG;
 
 /// Which real surface the tour is introducing (`onboarding-surface`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

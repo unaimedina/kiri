@@ -48,28 +48,30 @@ fn decode_inner(bytes: &[u8], max: u32, light_glyph: bool) -> Option<Arc<RenderI
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
 }
 
-/// Start button presets (`bloom-start-icon`), embedded from `public/`.
-pub fn start_preset_bytes(preset: &str) -> &'static [u8] {
+/// The Start preset a `bloom-start-icon` value shows. The coloured Bloom flowers
+/// (`bloom-colorful`, `bloom-golden`, `bloom-biscuit`) are gone with the rebrand; settings
+/// files that still name them get the default Kiri mark.
+pub fn start_preset_key(preset: &str) -> &str {
     match preset {
-        "bloom-colorful" => include_bytes!("../../../../../public/bloom-colorful.png"),
-        "bloom-golden" => include_bytes!("../../../../../public/bloom-golden.png"),
-        "bloom-biscuit" => include_bytes!("../../../../../public/bloom-biscuit.png"),
-        "windows" => include_bytes!("../../../../../public/windows-11.png"),
-        _ => include_bytes!("../../../../../public/bloom.png"),
+        "bloom-colorful" | "bloom-golden" | "bloom-biscuit" => "default",
+        other => other,
     }
 }
 
-/// `/bloom-settings-sliders.png`, the fallback of the `bloom-settings` item.
-pub const SETTINGS_SLIDERS: &[u8] =
-    include_bytes!("../../../../../public/bloom-settings-sliders.png");
+/// Start button presets (`bloom-start-icon`), embedded from `public/`.
+pub fn start_preset_bytes(preset: &str) -> &'static [u8] {
+    match start_preset_key(preset) {
+        "windows" => include_bytes!("../../../../../public/windows-11.png"),
+        _ => include_bytes!("../../../../../public/kiri.png"),
+    }
+}
+
+/// `/kiri-settings.png`, the fallback of the `bloom-settings` item.
+pub const SETTINGS_SLIDERS: &[u8] = include_bytes!("../../../../../public/kiri-settings.png");
 
 /// Whether the Start icon is a monochrome glyph that inverts in light mode (`.bloom-icon-img`).
 pub fn start_icon_is_glyph(preset: &str) -> bool {
-    !preset.starts_with("custom:")
-        && !matches!(
-            preset,
-            "bloom-colorful" | "bloom-golden" | "bloom-biscuit" | "windows"
-        )
+    !preset.starts_with("custom:") && start_preset_key(preset) != "windows"
 }
 
 /// A `custom:` start icon is a data URI (`data:image/png;base64,…`); returns its bytes.
@@ -209,6 +211,13 @@ mod tests {
         assert!(decode(start_preset_bytes("default"), ICON_PX).is_some());
         assert!(start_icon_is_glyph("default"));
         assert!(!start_icon_is_glyph("windows"));
+        // Old Bloom flower presets still load, as the default mark.
+        for old in ["bloom-colorful", "bloom-golden", "bloom-biscuit"] {
+            assert_eq!(start_preset_key(old), "default");
+            assert!(start_icon_is_glyph(old));
+            assert_eq!(start_preset_bytes(old), start_preset_bytes("default"));
+        }
+        assert_eq!(start_preset_key("windows"), "windows");
         assert_eq!(
             data_uri_bytes("data:image/png;base64,aGVsbG8=").unwrap(),
             b"hello"

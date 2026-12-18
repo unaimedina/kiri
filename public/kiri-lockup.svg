@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="24" viewBox="0 0 96 24">
+<!-- Kiri lockup: the mark and the name in Segoe UI Variable (the app font), one colour. -->
+<path fill="#1f1f1f" fill-rule="evenodd" d="M5.5 4H18.5A3.5 3.5 0 0 1 22 7.5V16.5A3.5 3.5 0 0 1 18.5 20H5.5A3.5 3.5 0 0 1 2 16.5V7.5A3.5 3.5 0 0 1 5.5 4ZM5.5 5.75H9V6.25A1.25 1.25 0 0 0 10.25 7.5H13.75A1.25 1.25 0 0 0 15 6.25V5.75H18.5A1.75 1.75 0 0 1 20.25 7.5V16.5A1.75 1.75 0 0 1 18.5 18.25H17V17.5A1.25 1.25 0 0 0 15.75 16.25H8.25A1.25 1.25 0 0 0 7 17.5V18.25H5.5A1.75 1.75 0 0 1 3.75 16.5V7.5A1.75 1.75 0 0 1 5.5 5.75Z"/>
+<text x="30" y="18.5" fill="#1f1f1f" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, sans-serif" font-size="19" font-weight="600">Kiri</text>
+</svg>
