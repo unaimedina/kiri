@@ -14,7 +14,7 @@ use gpui::App;
 
 use crate::notch::panels::{self, PanelId};
 use crate::platform::bus::Event;
-use crate::platform::types::{Artwork, MediaInfo};
+use crate::platform::types::{Artwork, MediaInfo, MediaSource};
 use crate::state;
 
 fn demo() -> Option<String> {
@@ -66,6 +66,22 @@ fn track() -> MediaInfo {
         duration_ms: 215_000,
         seek_enabled: true,
         position_updated_at: now,
+        // Two apps with media: the panel offers a choice between them.
+        source: "Spotify.exe".into(),
+        sources: vec![
+            MediaSource {
+                key: "Spotify.exe".into(),
+                name: "Spotify".into(),
+                title: "A Remarkably Long Song Title That Needs To Scroll".into(),
+                is_playing: true,
+            },
+            MediaSource {
+                key: "Chrome".into(),
+                name: "Google Chrome".into(),
+                title: "A video".into(),
+                is_playing: false,
+            },
+        ],
     }
 }
 

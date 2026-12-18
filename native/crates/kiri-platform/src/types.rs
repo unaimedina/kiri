@@ -56,6 +56,22 @@ pub struct MediaInfo {
     pub seek_enabled: bool,
     /// Unix ms at which `position_ms` was sampled.
     pub position_updated_at: u64,
+    /// [`MediaSource::key`] of the session shown, which the transport commands control.
+    pub source: String,
+    /// Every session with a track, in the order Windows lists them.
+    pub sources: Vec<MediaSource>,
+}
+
+/// One app's media session, for choosing which one the Music panel shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaSource {
+    /// The session's app id (`Spotify.exe`), with `#2`, `#3`… on later sessions of the
+    /// same app (one per browser tab).
+    pub key: String,
+    /// The app's name as the Start menu shows it.
+    pub name: String,
+    pub title: String,
+    pub is_playing: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
