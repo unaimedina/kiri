@@ -27,3 +27,16 @@ pub mod types;
 pub mod util;
 #[path = "window_registry.rs"]
 pub mod windows;
+
+// G2: misc
+pub mod agent_alerts;
+pub mod app_tray;
+pub mod autostart;
+pub mod dock_extras;
+pub mod i18n;
+pub mod instance;
+pub mod onboarding;
+pub mod shelf;
+pub mod shelf_preview;
+pub mod system;
+pub mod updater;
