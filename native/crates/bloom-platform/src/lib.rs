@@ -1,1 +1,29 @@
 //! Windows services for Bloom: hooks, media, audio, radios, apps, settings IO.
+//!
+//! A plain Rust library with no Tauri and no UI-toolkit dependency. The app
+//! calls these functions (blocking ones off its UI thread) and receives
+//! [`bus::Event`]s through the sink it installs with [`bus::set_sink`].
+//!
+//! Geometry is in physical pixels throughout.
+//!
+//! Note: [`windows`] (the window registry) shadows the `windows` crate at
+//! the crate root only; modules use the crate as usual, and code inside
+//! `window_registry.rs` refers to it as `::windows`.
+
+// Most unsafe functions here wrap Win32 calls whose only requirement is a
+// valid handle from the caller.
+#![allow(clippy::missing_safety_doc)]
+
+pub mod accent;
+pub mod app_names;
+pub mod bus;
+pub mod diagnostics;
+pub mod modules;
+pub mod monitor;
+pub mod settings;
+pub mod state;
+pub mod taskbar;
+pub mod types;
+pub mod util;
+#[path = "window_registry.rs"]
+pub mod windows;
