@@ -1,20 +1,32 @@
 <div align="center">
 
-<img src="public/kiri-aura.png" width="96" alt="Kiri logo: a small mist cloud with two eyes" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.png">
+  <img src="docs/readme/hero-light.png" width="100%" alt="Kiri: a small mist cloud above the word Kiri, on a desktop with the notch at the top edge and the dock at the bottom edge">
+</picture>
 
-# Kiri
+<br>
 
 A desktop shell for Windows that replaces the taskbar with a dock, a notch and a Start menu.
 
+[Features](#features) · [Requirements](#requirements) · [Build from source](#build-from-source) · [Settings file](#settings-file) · [Translating](#translating) · [License](#license)
+
 </div>
+
+<br>
 
 Kiri (霧, "mist") runs alongside Explorer and takes over the bottom and top edges of the screen. While it runs, the Windows taskbar is hidden: the dock holds your apps, the notch at the top holds media, status and quick controls, and the Win key opens Kiri's own Start menu. Quitting Kiri brings the taskbar back.
 
-Kiri is a fork of [Bloom](https://github.com/little-systems/bloom) by sehaz. It is being rebuilt as a native Rust app on GPUI, Zed's UI framework, in [`native/`](native/); the original Tauri and React app is still in the repository while the port is finished.
+Kiri is being rebuilt as a native Rust app on GPUI, Zed's UI framework, in [`native/`](native/). The original Tauri and React app is still in the repository while the port is finished.
 
 ## Features
 
-### Dock
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-dock-dark.png">
+  <img src="docs/readme/banner-dock-light.png" width="100%" alt="Dock">
+</picture>
+
+<img src="docs/readme/dock.png" width="100%" alt="The dock at the bottom edge with pinned and running apps, and a window thumbnail above the Terminal tile">
 
 - Pinned and running apps, with drag to reorder, window thumbnails on hover and context menus.
 - Three modes: fixed (reserves screen space like the taskbar), smart (hides when a full-screen window covers it) and peek (appears when the cursor rests on the bottom edge).
@@ -24,7 +36,16 @@ Kiri is a fork of [Bloom](https://github.com/little-systems/bloom) by sehaz. It 
 - Optional extras: drives, known folders, your own folders and the Recycle Bin.
 - Optional hidden-icons button for notification-area apps, and an optional Task View button.
 
-### Notch
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-notch-dark.png">
+  <img src="docs/readme/banner-notch-light.png" width="100%" alt="Notch">
+</picture>
+
+<img src="docs/readme/notch.png" width="100%" alt="Two expanded notches: the Music panel with album art and playback controls, and Command Center with Wi-Fi, Bluetooth and Do not disturb tiles, volume and brightness sliders and background apps">
+
+<p align="center"><sub>The Music panel and Command Center</sub></p>
 
 A pill at the top of the screen that shows the clock and status, and expands into panels on hover. Scroll or use the arrows to switch panels.
 
@@ -39,18 +60,39 @@ A pill at the top of the screen that shows the clock and status, and expands int
 
 Like the dock, the notch can be fixed, smart or peek.
 
-### Start menu
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-start-dark.png">
+  <img src="docs/readme/banner-start-light.png" width="100%" alt="Start menu">
+</picture>
+
+<img src="docs/readme/start-menu.png" width="100%" alt="The Start menu above the dock, showing the search field, the power button, the Pinned and All apps tabs, the All, Desktop and Store filter and apps grouped by letter with an A to Z index">
 
 - Opens from the dock's Start button or a single press of the Win key.
 - Search, a Pinned tab you arrange yourself, and power options.
 - All apps can be filtered to desktop or Store apps and has an A–Z index to jump between letters.
 
-### Overlays
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-overlays-dark.png">
+  <img src="docs/readme/banner-overlays-light.png" width="100%" alt="Overlays">
+</picture>
+
+<img src="docs/readme/overlays.png" width="100%" alt="The volume HUD with its per-app mixer on the left edge of the screen and the brightness HUD on the right edge">
 
 - A volume HUD on the left edge of the screen with a per-app mixer.
 - A brightness HUD on the right edge.
 
-### Settings
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-settings-dark.png">
+  <img src="docs/readme/banner-settings-light.png" width="100%" alt="Settings">
+</picture>
+
+<img src="docs/readme/settings.png" width="100%" alt="The Settings window on the General page, with a searchable sidebar grouped into App, Desktop and More">
 
 - A Settings window with General, Appearance, Notch, Dock, Overlays, Integrations and About tabs.
 - A first-run tour that introduces the dock and notch.
@@ -78,7 +120,7 @@ On Windows on ARM, also install the Visual Studio C++ ARM64 build tools and the 
 Run the native app:
 
 ```powershell
-git clone <this repository>
+git clone https://github.com/unaimedina/kiri.git
 cd kiri/native
 cargo run -p bloom-app
 ```
@@ -96,7 +138,7 @@ $env:BLOOM_INSTANCE = "dev"; cargo run -p bloom-app
 
 The legacy Tauri app also needs [Bun](https://bun.sh/) 1.4: run `bun install`, then `bun run tauri dev` from the repository root. See [`AGENTS.md`](AGENTS.md) for its commands and checks.
 
-## Settings
+## Settings file
 
 Settings live in `%APPDATA%\com.unaimedina.bloom\settings.json`, a flat object of `bloom-` keys with string values. Kiri watches the file and applies changes made in a text editor. [`SETTINGS.md`](SETTINGS.md) lists every key.
 
@@ -114,13 +156,8 @@ Kiri is available in English, Spanish, French, Italian, Russian, and Brazilian a
 | `src/` | The legacy React and TypeScript frontend, and the translation catalogs both apps use |
 | `src-tauri/` | The legacy Tauri backend |
 | `public/` | Logo and app images |
-
-The crates, binary and settings keys still use the `bloom` name from the original project.
-
-## Credits
-
-Kiri is forked from [Bloom](https://github.com/little-systems/bloom), created by [sehaz](https://github.com/SehajveerSingh2005) with its contributors. Most of what Kiri does was designed and built there first; the native app is a port of that work.
+| `docs/readme/` | The illustrations in this file, with their SVG sources |
 
 ## License
 
-[GPL-3.0](LICENSE).
+Kiri is licensed under the [GPL-3.0](LICENSE).

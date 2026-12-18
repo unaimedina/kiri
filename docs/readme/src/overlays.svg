@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="320" viewBox="0 0 800 320">
+<defs>
+<filter id="edgeDown" x="-20%" y="-40%" width="140%" height="180%"><feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#000" flood-opacity="0.24"/></filter>
+<filter id="edgeUp" x="-20%" y="-40%" width="140%" height="180%"><feDropShadow dx="0" dy="-2" stdDeviation="4" flood-color="#000" flood-opacity="0.24"/></filter>
+<filter id="edgeSide" x="-40%" y="-20%" width="180%" height="140%"><feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#000" flood-opacity="0.24"/></filter>
+<filter id="float" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000" flood-opacity="0.36"/></filter>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141924"/><stop offset="1" stop-color="#232b3d"/></linearGradient>
+<radialGradient id="mist" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#9db8ff" stop-opacity="0.16"/><stop offset="1" stop-color="#9db8ff" stop-opacity="0"/></radialGradient>
+<clipPath id="screen"><rect width="800" height="320" rx="14"/></clipPath>
+</defs>
+<g clip-path="url(#screen)">
+<rect width="800" height="320" fill="url(#sky)"/>
+<ellipse cx="400" cy="120" rx="440.00000000000006" ry="308" fill="url(#mist)"/>
+<path d="M0 320V198.4Q66.7 204.4 133.3 214.3Q200.0 185.2 266.7 200.7Q333.3 176.0 400.0 183.7Q466.7 183.8 533.3 188.3Q600.0 202.6 666.7 207.7Q733.3 218.2 800.0 213.5V320Z" fill="#1b2131"/>
+<path d="M0 320V236.8Q66.7 219.1 133.3 233.5Q200.0 223.8 266.7 224.0Q333.3 238.4 400.0 233.2Q466.7 251.8 533.3 247.7Q600.0 253.8 666.7 246.2Q733.3 243.0 800.0 230.9V320Z" fill="#171c29"/>
+<path d="M0 320V275.2Q66.7 280.3 133.3 268.4Q200.0 288.1 266.7 279.9Q333.3 286.2 400.0 284.5Q466.7 275.9 533.3 275.4Q600.0 265.1 666.7 266.0Q733.3 262.0 800.0 270.0V320Z" fill="#121620"/><g filter="url(#float)"><rect x="230" y="40" width="340" height="236" rx="8" fill="#282828"/></g>
+<rect x="230.5" y="40.5" width="339" height="235" rx="7.5" fill="none" stroke="rgba(255,255,255,0.10)"/>
+<rect x="240" y="49" width="14" height="14" rx="3.36" fill="#d06a3a"/><text x="247" y="59.5" font-family="Segoe Fluent Icons" font-size="7" fill="#fff" text-anchor="middle">&#xE768;</text><text xml:space="preserve" x="262" y="61" font-family="Segoe UI Variable Text" font-size="12" font-weight="400" fill="#ffffff">Media Player</text>
+<text x="554" y="61" font-family="Segoe Fluent Icons" font-size="10" fill="rgba(255,255,255,0.62)" text-anchor="middle">&#xE8BB;</text><text x="524" y="61" font-family="Segoe Fluent Icons" font-size="10" fill="rgba(255,255,255,0.62)" text-anchor="middle">&#xE922;</text><text x="494" y="61" font-family="Segoe Fluent Icons" font-size="10" fill="rgba(255,255,255,0.62)" text-anchor="middle">&#xE921;</text>
+<clipPath id="vid"><rect x="238" y="72" width="324" height="154" rx="4"/></clipPath>
+<g clip-path="url(#vid)"><g transform="translate(238 72) translate(0 -85) scale(3.375)"><rect width="96" height="96" fill="#3c5b80"/><circle cx="64" cy="46" r="7" fill="#f0d9a8"/><rect y="56" width="96" height="40" fill="#1f3550"/><path d="M0 64q12-4 24 0t24 0 24 0 24 0V96H0Z" fill="#2b4a6e"/><path d="M0 76q12-4 24 0t24 0 24 0 24 0V96H0Z" fill="#203a58"/></g></g>
+<rect x="246" y="238" width="308" height="4" rx="2" fill="rgba(255,255,255,0.18)"/>
+<rect x="246" y="238" width="110.88" height="4" rx="2" fill="#0078d4"/>
+<circle cx="400" cy="260" r="10" fill="#ffffff"/><rect x="396.4" y="256" width="2.6" height="8" rx="1" fill="#282828"/><rect x="401" y="256" width="2.6" height="8" rx="1" fill="#282828"/><path d="M0 62H185A14 14 0 0 1 199 76V244A14 14 0 0 1 185 258H0Z" fill="#202020" filter="url(#edgeSide)"/>
+<path d="M-1 62.5H185A13.5 13.5 0 0 1 198.5 76V244A13.5 13.5 0 0 1 185 257.5H-1Z" fill="none" stroke="rgba(255,255,255,0.10)"/>
+<rect x="18" y="82" width="6" height="136" rx="3" fill="rgba(255,255,255,0.18)"/>
+<rect x="18" y="130.96" width="6" height="87.04" rx="3" fill="#0078d4"/>
+<text x="21" y="245.5" font-family="Segoe Fluent Icons" font-size="15" fill="#ffffff" text-anchor="middle">&#xE767;</text>
+<rect x="42" y="76" width="1" height="168" fill="rgba(255,255,255,0.10)"/><rect x="71" y="82" width="4" height="136" rx="2" fill="rgba(255,255,255,0.18)"/>
+<rect x="71" y="109.19999999999999" width="4" height="108.80000000000001" rx="2" fill="rgba(255,255,255,0.7)"/><rect x="63" y="228" width="20" height="20" rx="4.8" fill="#c8504c"/><text x="73" y="243" font-family="Segoe Fluent Icons" font-size="10" fill="#fff" text-anchor="middle">&#xE8D6;</text><rect x="119" y="82" width="4" height="136" rx="2" fill="rgba(255,255,255,0.18)"/>
+<rect x="119" y="156.8" width="4" height="61.2" rx="2" fill="rgba(255,255,255,0.7)"/><g transform="translate(111 228) scale(0.625)"><circle cx="16" cy="16" r="13" fill="#2f7fd1"/><ellipse cx="16" cy="16" rx="5.5" ry="13" fill="none" stroke="#bfe0ff" stroke-width="1.6"/><path d="M3.5 12h25M3.5 20h25" stroke="#bfe0ff" stroke-width="1.6"/><circle cx="16" cy="16" r="13" fill="none" stroke="#bfe0ff" stroke-width="1.6"/></g><rect x="167" y="82" width="4" height="136" rx="2" fill="rgba(255,255,255,0.18)"/>
+<rect x="167" y="177.2" width="4" height="40.8" rx="2" fill="rgba(255,255,255,0.7)"/><rect x="159" y="228" width="20" height="20" rx="4.8" fill="#3f8a4a"/><text x="169" y="243" font-family="Segoe Fluent Icons" font-size="10" fill="#fff" text-anchor="middle">&#xE7FC;</text><path d="M800 62H772A14 14 0 0 0 758 76V244A14 14 0 0 0 772 258H800Z" fill="#202020" filter="url(#edgeSide)"/>
+<path d="M801 62.5H771A13.5 13.5 0 0 0 757.5 76V244A13.5 13.5 0 0 0 771 257.5H801Z" fill="none" stroke="rgba(255,255,255,0.10)"/>
+<rect x="776" y="82" width="6" height="136" rx="3" fill="rgba(255,255,255,0.18)"/>
+<rect x="776" y="120.08000000000001" width="6" height="97.92" rx="3" fill="#0078d4"/>
+<text x="779" y="245.5" font-family="Segoe Fluent Icons" font-size="15" fill="#ffffff" text-anchor="middle">&#xE706;</text>
+</g>
+<rect x="0.5" y="0.5" width="799" height="319" rx="13.5" fill="none" stroke="rgba(255,255,255,0.08)"/>
+</svg>
