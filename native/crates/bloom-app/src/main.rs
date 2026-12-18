@@ -6,6 +6,7 @@ pub mod app;
 pub mod i18n;
 pub mod settings_window;
 pub mod shell;
+pub mod start;
 pub mod state;
 pub mod ui;
 pub mod win;
