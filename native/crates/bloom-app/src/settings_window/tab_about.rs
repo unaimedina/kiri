@@ -1,7 +1,7 @@
 //! About tab (src/settings/AboutTab.tsx): version, updates, export/import.
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, AnyElement, AsyncApp, Context, WeakEntity, Window};
+use gpui::{div, prelude::*, px, svg, AnyElement, AsyncApp, Context, WeakEntity, Window};
 
 use super::model::{self, FileStatus, UpdateStatus};
 use super::rows::{action_row, group, group_label};
@@ -10,7 +10,7 @@ use crate::platform;
 use crate::state::theme::ColorExt;
 use crate::state::Theme;
 use crate::t;
-use crate::ui::{glass, tooltip, IconName};
+use crate::ui::{self, glass, tooltip, IconName};
 
 const AUTHOR_URL: &str = "https://github.com/SehajveerSingh2005";
 
@@ -110,8 +110,8 @@ impl SettingsWindow {
     pub(super) fn about_tab(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Theme::global(cx).palette;
         let version = platform::updater::CURRENT_VERSION;
-        // The wordmark alone (the old flower logo belonged to Bloom), the version in mono
-        // figures, and the author as a quiet link.
+        // The lockup (mark and name, one colour), the version in mono figures, and the
+        // author as a quiet link.
         let header = div()
             .flex()
             .flex_col()
@@ -124,10 +124,23 @@ impl SettingsWindow {
             .bg(glass::text_mix(&p, 0.035))
             .child(
                 div()
-                    .text_size(px(20.))
-                    .line_height(px(28.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Kiri"),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        svg()
+                            .data(ui::MARK_SVG)
+                            .size(px(24.))
+                            .flex_none()
+                            .text_color(p.text.hsla()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .line_height(px(28.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Kiri"),
+                    ),
             )
             .child(
                 div()

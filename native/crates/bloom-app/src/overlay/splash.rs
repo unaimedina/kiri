@@ -1,4 +1,4 @@
-//! The startup splash (3.2 s Bloom logo animation) and the auto-update splash — the
+//! The startup splash (3.2 s Kiri logo animation) and the auto-update splash — the
 //! `splash-screen` / `update-splash` parts of src/Overlay.tsx. Both are small, centred,
 //! click-through windows instead of a full-screen overlay.
 use std::path::PathBuf;
@@ -14,9 +14,9 @@ use crate::state::{Settings, Theme};
 use crate::t;
 use crate::ui::{self, glass};
 
-/// public/bloom.svg: the white flower of public/bloom.png, painted as a tinted SVG so it
-/// can scale and rotate without resampling a bitmap.
-pub const LOGO_SVG: &[u8] = include_bytes!("../../../../../public/bloom.svg");
+/// The Kiri mark (`public/kiri.svg`), painted as a tinted SVG so it can scale and rotate
+/// without resampling a bitmap.
+pub const LOGO_SVG: &[u8] = ui::MARK_SVG;
 
 /// Length of the logo animation.
 pub const DURATION: Duration = Duration::from_millis(3200);

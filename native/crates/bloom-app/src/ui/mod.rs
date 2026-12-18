@@ -27,6 +27,10 @@ use crate::state::Theme;
 /// UI font family (Windows 11 system font; GPUI falls back to the default if missing).
 pub const FONT: &str = "Segoe UI Variable Text";
 
+/// The Kiri mark (`public/kiri.svg`): a screen with the island hanging from its top edge and
+/// the dock rising from its bottom edge. One solid shape, painted as a mask in `text_color`.
+pub const MARK_SVG: &[u8] = include_bytes!("../../../../../public/kiri.svg");
+
 /// Embedded assets for GPUI (`Application::with_assets(ui::Assets)`): `icons/<name>.svg`.
 pub struct Assets;
 
