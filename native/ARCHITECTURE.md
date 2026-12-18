@@ -238,7 +238,12 @@ sizes the notch to its measured list (150–300 px). Device drawings are rasteri
 resvg by `quick::art::device_art` (cached per drawing, palette and pixel size) in the end state of
 their connect animation; the earbud cases come from `bloom_logic::devices::case_markup` (port of
 `caseArt.ts`). "Looks like" picks go to `bloom-device-looks` (in memory for a dev instance).
-Development: `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system` opens and pins that panel (tabs
+The Command Center's tray button opens **Background apps** (`quick::background`,
+`PanelId::Tray`): one tile per running app with a notification-area icon
+(`platform::tray::get_tray_apps`, every 3 s while shown); click activates the tray icon, right
+click opens its native menu (the notch stays pinned meanwhile). Icons reuse the Start menu's
+`start::icons::IconCache`.
+Development: `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system|tray` opens and pins that panel (tabs
 switched on in memory only) and starts the read-only device watchers; `BLOOM_DEV_MOCK=1` gives
 Wi-Fi/Bluetooth sample lists.
 
