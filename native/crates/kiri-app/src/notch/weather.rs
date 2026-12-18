@@ -129,14 +129,6 @@ pub fn fetch(cfg: &WeatherConfig) -> Result<WeatherData, String> {
     Ok(data)
 }
 
-/// Fetch for explicit coordinates (the Settings "weather-refresh" path): no geolocation and
-/// no city update, but the reading is still cached.
-pub fn fetch_at(lat: f64, lon: f64, unit: TempUnit) -> Result<WeatherData, String> {
-    let data = fetch_for_coords(&agent(), lat, lon, unit)?;
-    persist(&data);
-    Ok(data)
-}
-
 /// Status widget text, e.g. `21°C` (`{temperature}°{ui.app.c|ui.app.f}` in App.tsx).
 /// Converts when `fahrenheit` disagrees with the reading's unit.
 pub fn format_temp(data: &WeatherData, fahrenheit: bool) -> String {

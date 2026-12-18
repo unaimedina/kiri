@@ -161,10 +161,6 @@ impl VolumeHud {
         }
     }
 
-    pub fn is_expanded(&self) -> bool {
-        self.expanded
-    }
-
     /// Live volume from the platform (ignored while the user drags the main bar).
     pub fn set_volume(&mut self, volume: f32, muted: bool, cx: &mut Context<Self>) {
         if self.drag == Some(Drag::Main) {

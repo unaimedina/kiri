@@ -62,11 +62,6 @@ impl PendingSaves {
             CloseStatus::Wait
         }
     }
-
-    /// Forgets an earlier failure (after the user saw it).
-    pub fn clear_failure(&mut self) {
-        self.failure = None;
-    }
 }
 
 #[cfg(test)]

@@ -28,6 +28,9 @@ const rustOut = path.join(appDir, "src", "ui", "icon_names.rs");
 // Icons the native UI always wants, even if the React app does not import them.
 const ALWAYS = ["x", "check", "chevron-right", "chevron-down", "search", "settings", "power", "rotate-ccw"];
 
+// Icons the React app imports that the native UI never draws (it uses its own media glyphs).
+const SKIP = new Set(["pause", "play", "sparkles"]);
+
 // Type-only / non-icon exports of lucide-react.
 const NON_ICONS = new Set([
   "LucideIcon",
@@ -93,6 +96,7 @@ for (const name of [...imported].sort()) {
     unresolved.push(name);
     continue;
   }
+  if (SKIP.has(kebab)) continue;
   if (!files.has(kebab)) files.set(kebab, new Set());
   files.get(kebab).add(name);
 }

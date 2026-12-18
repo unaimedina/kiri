@@ -169,11 +169,6 @@ pub fn set_click_through(hwnd: HWND, ignore: bool) -> bool {
     update_window_ex_style(hwnd, |style| click_through_style(style, ignore))
 }
 
-/// [`set_click_through`] on a registered window.
-pub fn set_role_click_through(role: Role, ignore: bool) -> bool {
-    handle(role).is_some_and(|h| set_click_through(h, ignore))
-}
-
 /// The extended style with WS_EX_LAYERED set and WS_EX_TRANSPARENT set only
 /// when ignoring input, every other bit kept.
 pub(crate) fn click_through_style(style: u32, ignore: bool) -> u32 {

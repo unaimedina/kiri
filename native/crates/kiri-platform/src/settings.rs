@@ -131,16 +131,6 @@ pub fn get(key: &str) -> Option<String> {
     guard.get(key)?.as_str().map(str::to_string)
 }
 
-/// A boolean setting stored as `"true"`/`"false"`, or `default` when absent
-/// or anything else.
-pub fn get_bool(key: &str, default: bool) -> bool {
-    match get(key).as_deref() {
-        Some("true") => true,
-        Some("false") => false,
-        _ => default,
-    }
-}
-
 /// Every setting as strings (non-string JSON values as their JSON text).
 pub fn all() -> BTreeMap<String, String> {
     cache()
@@ -176,13 +166,6 @@ pub fn set(key: &str, value: Option<&str>) -> Result<(), String> {
         external: false,
     });
     Ok(())
-}
-
-/// Whether settings.json exists and parses (a missing and a damaged file
-/// both load as an empty map).
-pub fn file_readable() -> bool {
-    let path = settings_path();
-    path.exists() && read_settings_file(&path).is_ok()
 }
 
 /// `kiri-scale`, 1.0 by default.
@@ -365,21 +348,6 @@ fn remove_setting_file(path: &Path, key: &str) -> Result<SettingsMap, String> {
 pub(crate) fn replace_cache(new_settings: SettingsMap) {
     if let Ok(mut cache) = cache().lock() {
         *cache = new_settings;
-    }
-}
-
-/// Test hook: sets a cached value without touching the file or emitting.
-#[doc(hidden)]
-pub fn set_cached_for_tests(key: &str, value: Option<&str>) {
-    if let Ok(mut cache) = cache().lock() {
-        match value {
-            Some(v) => {
-                cache.insert(key.to_string(), Value::String(v.to_string()));
-            }
-            None => {
-                cache.remove(key);
-            }
-        }
     }
 }
 

@@ -304,10 +304,6 @@ impl Settings {
         NotchPanel::parse(self.get("kiri-notch-default-panel").unwrap_or_default())
     }
 
-    pub fn notch_last_panel(&self) -> Option<NotchPanel> {
-        self.raw("kiri-notch-last-panel").map(NotchPanel::parse)
-    }
-
     pub fn dock_mode(&self) -> EdgeMode {
         EdgeMode::parse(
             self.get("kiri-dock-mode").unwrap_or_default(),

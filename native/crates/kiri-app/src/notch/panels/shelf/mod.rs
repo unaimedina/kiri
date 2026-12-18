@@ -161,9 +161,8 @@ fn register_drop_target(cx: &mut App) {
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         for _ in 0..50 {
             if let Some(hwnd) = platform::windows::hwnd(Role::Notch) {
-                match platform::shelf::register_drop_target(hwnd) {
-                    Ok(()) => eprintln!("kiri: shelf drop target registered"),
-                    Err(e) => eprintln!("kiri: shelf drop target: {e}"),
+                if let Err(e) = platform::shelf::register_drop_target(hwnd) {
+                    eprintln!("kiri: shelf drop target: {e}");
                 }
                 return;
             }
