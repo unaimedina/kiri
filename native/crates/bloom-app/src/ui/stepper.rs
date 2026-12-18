@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, SharedString, Window};
 
 use super::controls::tooltip;
+use super::glass;
 use crate::state::theme::ColorExt;
 use crate::state::Theme;
 
@@ -83,22 +84,22 @@ impl RenderOnce for Stepper {
                     std::sync::Arc::new(self.id.clone()),
                     suffix.into(),
                 ))
-                .size(px(24.))
+                .size(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
-                .bg(p.group_bg.hsla())
+                .bg(glass::text_mix(&p, 0.06))
                 .border_1()
-                .border_color(p.border.hsla())
-                .text_size(px(13.))
+                .border_color(glass::text_mix(&p, 0.10))
+                .text_size(px(14.))
                 .text_color(p.text.hsla())
                 .child(glyph)
                 .when_some(title, |d, t| d.tooltip(tooltip(t)))
                 .when(!enabled, |d| d.opacity(0.35))
                 .when(enabled, move |d| {
                     d.cursor_pointer()
-                        .hover(move |s| s.bg(p.border.hsla()))
+                        .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
                         .when_some(handler, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
                 })
         };
@@ -109,18 +110,18 @@ impl RenderOnce for Stepper {
             .gap(px(8.))
             .child(button(
                 "dec",
-                "\u{2014}",
+                "\u{2212}",
                 self.can_decrement,
                 self.decrement_title.clone(),
                 self.on_decrement.clone(),
             ))
             .child(
                 div()
-                    .min_w(px(40.))
+                    .min_w(px(44.))
                     .flex()
                     .justify_center()
                     .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(p.text.hsla())
                     .child(self.value.clone()),
             )

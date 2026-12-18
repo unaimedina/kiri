@@ -255,6 +255,11 @@ pub fn palette(
     brightness: f64,
 ) -> Palette {
     let expanded = (opacity + 0.12).min(1.0);
+    // Dark and light take the Windows accent when it is known, so the one accent
+    // in the chrome matches the rest of the system.
+    let accent = system_accent
+        .map(|hex| hex_to_rgba(hex, 1.0))
+        .unwrap_or(IOS_BLUE);
     match (mode, system_accent) {
         (ThemeMode::Light, _) => Palette {
             mode,
@@ -265,7 +270,7 @@ pub fn palette(
             text_muted: Rgba::new(28, 28, 30, 0.65),
             border: Rgba::new(0, 0, 0, 0.12),
             group_bg: Rgba::new(0, 0, 0, 0.04),
-            accent: IOS_BLUE,
+            accent,
             scrollbar_thumb: Rgba::new(0, 0, 0, 0.15),
         },
         (ThemeMode::Custom, _) => tinted(mode, custom_color, opacity, saturation, brightness),
@@ -281,7 +286,7 @@ pub fn palette(
             text_muted: Rgba::new(255, 255, 255, 0.6),
             border: Rgba::new(255, 255, 255, 0.1),
             group_bg: Rgba::new(255, 255, 255, 0.04),
-            accent: IOS_BLUE,
+            accent,
             scrollbar_thumb: Rgba::new(255, 255, 255, 0.1),
         },
     }
@@ -433,6 +438,16 @@ mod tests {
         assert_eq!(dark.text_muted.to_css(), "rgba(255, 255, 255, 0.6)");
         assert_eq!(dark.border.to_css(), "rgba(255, 255, 255, 0.1)");
         assert_eq!(dark.accent.to_hex(), "#007aff");
+        let windows = palette(
+            ThemeMode::Dark,
+            DEFAULT_ACCENT,
+            Some("#0078d4"),
+            0.8,
+            0.5,
+            0.15,
+        );
+        assert_eq!(windows.accent.to_hex(), "#0078d4");
+        assert_eq!(windows.bg, dark.bg);
         assert!(!dark.is_light);
         let light = palette(ThemeMode::Light, DEFAULT_ACCENT, None, 0.95, 0.5, 0.15);
         assert_eq!(light.bg_expanded.to_css(), "rgba(245, 245, 247, 1)");

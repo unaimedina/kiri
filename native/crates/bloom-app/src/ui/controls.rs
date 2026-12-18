@@ -168,7 +168,8 @@ impl RenderOnce for RoundButton {
 
 // ---- toggle ----------------------------------------------------------------------------------
 
-/// An iOS-style switch (settings rows). Calls `on_toggle(new_value)`.
+/// A switch (settings rows): an outlined track when off, the accent when on.
+/// Calls `on_toggle(new_value)`.
 #[derive(IntoElement)]
 pub struct Toggle {
     id: ElementId,
@@ -194,29 +195,35 @@ impl RenderOnce for Toggle {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = palette(cx);
         let on = self.on;
-        let track = if on {
-            p.accent.hsla()
+        let (track, edge, knob) = if on {
+            (
+                p.accent.hsla(),
+                p.accent.hsla(),
+                glass::rgba(255, 255, 255, 1.0),
+            )
         } else {
-            glass::text_mix(&p, 0.16)
+            (
+                glass::text_mix(&p, 0.04),
+                glass::text_mix(&p, 0.36),
+                glass::text_mix(&p, 0.72),
+            )
         };
         let mut el = div()
             .id(self.id)
             .w(px(40.))
-            .h(px(24.))
+            .h(px(20.))
             .flex_none()
             .rounded_full()
             .bg(track)
-            .p(px(2.))
+            .border_1()
+            .border_color(edge)
+            .p(px(3.))
             .flex()
+            .items_center()
             .cursor_pointer()
             .when(on, |d| d.justify_end())
-            .child(
-                div()
-                    .size(px(20.))
-                    .rounded_full()
-                    .bg(glass::rgba(255, 255, 255, 1.0))
-                    .shadow(glass::glass_shadows(0.0, 0.0, 1., 3., 0.3)),
-            );
+            .hover(move |s| s.border_color(if on { edge } else { glass::text_mix(&p, 0.5) }))
+            .child(div().size(px(12.)).rounded_full().bg(knob));
         if let Some(f) = self.on_toggle {
             el = el.on_click(move |_, w, cx| f(!on, w, cx));
         }
@@ -226,7 +233,7 @@ impl RenderOnce for Toggle {
 
 // ---- segmented control -----------------------------------------------------------------------
 
-/// `.start-tabs`: a sunken track with one raised selected segment.
+/// A segmented control: a flat recessed track with one raised selected segment.
 #[derive(IntoElement)]
 pub struct Segmented {
     id: ElementId,
@@ -262,8 +269,8 @@ impl RenderOnce for Segmented {
             .id(self.id)
             .flex()
             .gap(px(2.))
-            .p(px(3.))
-            .rounded(px(14.))
+            .p(px(2.))
+            .rounded(px(8.))
             .children(self.options.into_iter().enumerate().map(|(i, label)| {
                 let active = i == self.selected;
                 let cb = self.on_select.clone();
@@ -272,22 +279,22 @@ impl RenderOnce for Segmented {
                         std::sync::Arc::new(id.clone()),
                         format!("seg-{i}").into(),
                     ))
-                    .px(px(14.))
-                    .py(px(5.))
-                    .rounded(px(11.))
-                    .text_size(px(12.5))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .h(px(24.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .text_size(px(12.))
                     .cursor_pointer()
                     .child(label);
                 let seg = if active {
                     seg.text_color(p.text.hsla())
-                        .bg(glass::vgradient(
-                            glass::text_mix(&p, 0.16),
-                            glass::text_mix(&p, 0.07),
-                        ))
-                        .shadow(glass::glass_shadows(0.16, 0.0, 2., 6., 0.14))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .bg(glass::text_mix(&p, 0.12))
+                        .shadow(glass::glass_shadows(0.08, 0.0, 1., 2., 0.10))
                 } else {
                     seg.text_color(p.text_muted.hsla())
+                        .hover(move |s| s.text_color(p.text.hsla()))
                 };
                 seg.when_some(cb, |s, cb| s.on_click(move |_, w, cx| cb(i, w, cx)))
             }))
@@ -305,7 +312,7 @@ pub enum SliderEvent {
     Committed(f32),
 }
 
-/// `.cc-classic-slider`: a sunken track with a bright fill; value in 0..=1.
+/// A flat track with a solid fill in the primary text colour; value in 0..=1.
 pub struct Slider {
     value: f32,
     dragging: bool,
@@ -376,14 +383,7 @@ impl Render for Slider {
             .h(px(h))
             .rounded_full()
             .overflow_hidden()
-            .bg(glass::text_mix(&p, 0.10))
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(1.),
-                glass::rgba(0, 0, 0, 0.3),
-            )
-            .blur_radius(px(2.))
-            .inset()])
+            .bg(glass::text_mix(&p, 0.12))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -400,7 +400,7 @@ impl Render for Slider {
                     .h_full()
                     .w(relative(self.value))
                     .rounded_full()
-                    .bg(glass::vgradient(p.text.hsla(), glass::text_mix(&p, 0.8))),
+                    .bg(p.text.hsla()),
             )
             .when_some(self.icon, |d, icon| {
                 d.child(
@@ -500,7 +500,7 @@ impl MenuEntry {
     }
 }
 
-/// A glass context menu (`.start-context-menu` / dock menus). Render it inside a
+/// A context menu (`.start-context-menu` / dock menus). Render it inside a
 /// [`popover`] or its own popup surface.
 #[derive(IntoElement)]
 pub struct Menu {
@@ -527,13 +527,13 @@ impl RenderOnce for Menu {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = palette(cx);
         let id = self.id.clone();
-        glass::panel(&p, 14.)
+        glass::panel(&p, 12.)
             .id(self.id)
             .min_w(px(self.min_width))
-            .p(px(5.))
+            .p(px(4.))
             .flex()
             .flex_col()
-            .gap(px(1.))
+            .gap(px(2.))
             .text_size(px(13.))
             .children(self.entries.into_iter().enumerate().map(|(i, e)| {
                 match e {
@@ -545,7 +545,7 @@ impl RenderOnce for Menu {
                         .h(px(1.))
                         .mx(px(8.))
                         .my(px(4.))
-                        .bg(glass::text_mix(&p, 0.12)),
+                        .bg(glass::text_mix(&p, 0.08)),
                     MenuEntry::Item {
                         label,
                         icon,
@@ -553,7 +553,7 @@ impl RenderOnce for Menu {
                         on_click,
                     } => {
                         let color: Hsla = if danger {
-                            glass::rgba(255, 99, 99, 1.0)
+                            glass::danger(&p)
                         } else {
                             p.text.hsla()
                         };
@@ -566,13 +566,17 @@ impl RenderOnce for Menu {
                             .items_center()
                             .gap(px(10.))
                             .h(px(32.))
-                            .px(px(10.))
-                            .rounded(px(9.))
+                            .px(px(8.))
+                            .rounded(px(8.))
                             .text_color(color)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(glass::text_mix(&p, 0.09)))
+                            .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
                             .when_some(icon, |d, icon| {
-                                d.child(Icon::new(icon).size(16.).color(color))
+                                d.child(Icon::new(icon).size(16.).color(if danger {
+                                    color
+                                } else {
+                                    p.text_muted.hsla()
+                                }))
                             })
                             .child(label)
                             .on_click(move |e, w, cx| on_click(e, w, cx))
@@ -595,13 +599,17 @@ pub struct TooltipView {
 }
 
 impl Render for TooltipView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
         div()
-            .px(px(10.))
+            .px(px(8.))
             .py(px(4.))
             .rounded(px(6.))
-            .bg(glass::rgba(0, 0, 0, 0.7))
-            .text_color(glass::rgba(255, 255, 255, 1.0))
+            .bg(p.bg_expanded.with_alpha(0.97).hsla())
+            .border_1()
+            .border_color(glass::text_mix(&p, 0.10))
+            .shadow(glass::glass_shadows(0.0, 0.0, 2., 8., 0.16))
+            .text_color(p.text.hsla())
             .text_size(px(12.))
             .child(self.text.clone())
     }

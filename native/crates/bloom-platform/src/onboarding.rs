@@ -57,7 +57,7 @@ pub fn complete() -> Result<(), String> {
 /// Asks the overlay to show setup (emits `Event::OpenOnboarding`).
 pub fn open() -> Result<(), String> {
     if crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
-        return Err("Please wait for Bloom's startup or update to finish.".into());
+        return Err("Please wait for Kiri's startup or update to finish.".into());
     }
     crate::bus::emit(crate::bus::Event::OpenOnboarding);
     Ok(())

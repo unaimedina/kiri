@@ -13,7 +13,7 @@ use crate::state::theme::ColorExt;
 use crate::state::{Settings, Theme};
 use crate::t;
 use crate::ui::select::{Select, SelectOption};
-use crate::ui::{glass, tooltip, Icon, IconName, Toggle};
+use crate::ui::{glass, tooltip, IconName, Toggle};
 
 const AGENTS: [(&str, &str); 3] = [
     ("claude", "Claude Code"),
@@ -48,7 +48,7 @@ fn logo(agent: &str, light: bool) -> impl IntoElement {
         ImageFormat::Svg,
         logo_bytes(agent, light).to_vec(),
     ));
-    img(image).size(px(22.)).flex_none()
+    img(image).size(px(20.)).flex_none()
 }
 
 /// Status line for one integration (AgentIntegrations.tsx).
@@ -177,21 +177,22 @@ impl SettingsWindow {
         let enabled = Settings::global(cx).agent_alerts_enabled();
         let heading = |title: String, desc: String| {
             div()
-                .mt(px(8.))
-                .mb(px(4.))
+                .mt(px(24.))
+                .mb(px(8.))
                 .mx(px(4.))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(17.))
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_size(px(16.))
+                        .line_height(px(24.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .child(title),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(13.))
                         .text_color(p.text_muted.hsla())
                         .child(desc),
                 )
@@ -224,23 +225,24 @@ impl SettingsWindow {
         let pill = div()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(8.))
             .h(px(36.))
-            .px(px(14.))
-            .rounded_full()
+            .px(px(16.))
+            .rounded_b(px(12.))
             .bg(p.bg.hsla())
             .border_1()
-            .border_color(glass::text_mix(&p, 0.14))
+            .border_t_0()
+            .border_color(glass::text_mix(&p, 0.10))
             .child(logo(&agent, p.is_light))
             .child(
                 div()
                     .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .child(activity_label),
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(p.text_muted.hsla())
                     .child("your-project"),
             );
@@ -254,16 +256,16 @@ impl SettingsWindow {
             .map(|e| SelectOption::new(*e, t!(&format!("agentActivity.{e}"))))
             .collect();
         let preview = div()
-            .mt(px(10.))
-            .p(px(14.))
+            .mt(px(8.))
+            .pb(px(16.))
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(12.))
-            .rounded(px(12.))
+            .gap(px(16.))
+            .rounded(px(8.))
             .border_1()
-            .border_color(p.border.hsla())
-            .bg(glass::text_mix(&p, 0.03))
+            .border_color(glass::text_mix(&p, 0.07))
+            .bg(glass::text_mix(&p, 0.035))
             .child(pill)
             .child(
                 div()
@@ -328,10 +330,11 @@ impl SettingsWindow {
                         .id(gpui::SharedString::from(format!("agent-{id}")))
                         .flex()
                         .items_center()
-                        .gap(px(12.))
-                        .px(px(14.))
-                        .py(px(10.))
-                        .child(logo(&id, p.is_light))
+                        .gap(px(8.))
+                        .min_h(px(56.))
+                        .px(px(rows::ROW_X))
+                        .py(px(12.))
+                        .child(div().w(px(20.)).mr(px(4.)).child(logo(&id, p.is_light)))
                         .child(
                             div()
                                 .id(gpui::SharedString::from(format!("agent-info-{id}")))
@@ -340,15 +343,11 @@ impl SettingsWindow {
                                 .flex()
                                 .flex_col()
                                 .tooltip(tooltip(integration.path.clone()))
+                                .gap(px(2.))
+                                .child(div().text_size(px(13.)).child(agent_name(&id)))
                                 .child(
                                     div()
-                                        .text_size(px(13.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(agent_name(&id)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
+                                        .text_size(px(12.))
                                         .text_color(p.text_muted.hsla())
                                         .child(t!(status_key(&integration))),
                                 ),
@@ -414,8 +413,8 @@ impl SettingsWindow {
             };
             out.push(
                 div()
-                    .px(px(6.))
-                    .pt(px(10.))
+                    .px(px(4.))
+                    .pt(px(12.))
                     .text_size(px(12.))
                     .text_color(p.text.hsla())
                     .child(text)
@@ -425,10 +424,10 @@ impl SettingsWindow {
         if let Some(e) = self.agents.error.clone().or(bridge_error) {
             out.push(
                 div()
-                    .px(px(6.))
-                    .pt(px(10.))
+                    .px(px(4.))
+                    .pt(px(12.))
                     .text_size(px(12.))
-                    .text_color(rows::danger_color())
+                    .text_color(rows::danger_color(&p))
                     .child(e)
                     .into_any_element(),
             );
@@ -441,47 +440,17 @@ impl SettingsWindow {
         ));
         out.push(group(
             &p,
-            vec![div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(14.))
-                .py(px(12.))
-                .child(
-                    Icon::new(IconName::CalendarDays)
-                        .size(22.)
-                        .color(p.text_muted.hsla()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Google Calendar"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(p.text_muted.hsla())
-                                .child(t!("integrations.calendarPlanned")),
-                        ),
-                )
-                .child(
-                    div()
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded_full()
-                        .bg(glass::text_mix(&p, 0.08))
-                        .text_size(px(10.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.text_muted.hsla())
-                        .child(t!("integrations.planned")),
-                )
-                .into_any_element()],
+            vec![row(
+                &p,
+                "google-calendar",
+                IconName::CalendarDays,
+                "Google Calendar",
+                Some(t!("integrations.calendarPlanned")),
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.text_muted.hsla())
+                    .child(t!("integrations.planned")),
+            )],
         ));
         out
     }
@@ -495,19 +464,22 @@ impl SettingsWindow {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .px(px(14.))
-                .py(px(10.))
+                .min_h(px(56.))
+                .px(px(rows::ROW_X))
+                .py(px(12.))
                 .child(
                     div()
-                        .size(px(22.))
+                        .size(px(20.))
                         .flex_none()
                         .rounded_full()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(glass::text_mix(&p, 0.10))
+                        .border_1()
+                        .border_color(glass::text_mix(&p, 0.20))
                         .text_size(px(11.))
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(p.text_muted.hsla())
                         .child(n),
                 )
                 .child(
@@ -515,15 +487,11 @@ impl SettingsWindow {
                         .flex_1()
                         .flex()
                         .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_size(px(13.)).child(title))
                         .child(
                             div()
-                                .text_size(px(13.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(p.text_muted.hsla())
                                 .child(desc),
                         ),
@@ -576,24 +544,26 @@ impl SettingsWindow {
             )),
         );
         div()
-            .mt(px(10.))
             .flex()
             .flex_col()
             .child(
                 div()
-                    .mx(px(6.))
-                    .mb(px(6.))
+                    .mt(px(24.))
+                    .mx(px(4.))
+                    .mb(px(8.))
                     .flex()
                     .flex_col()
+                    .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(12.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.text_muted.hsla())
                             .child(t!("agentIntegrations.verify", agent = name)),
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(p.text_muted.hsla())
                             .child(t!("agentIntegrations.verifyDescription")),
                     ),

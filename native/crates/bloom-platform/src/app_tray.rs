@@ -63,7 +63,7 @@ fn notify_data(hwnd: HWND) -> NOTIFYICONDATAW {
         hIcon: HICON(ICON.load(Ordering::Relaxed) as *mut _),
         ..Default::default()
     };
-    for (slot, unit) in data.szTip.iter_mut().zip("Bloom".encode_utf16()) {
+    for (slot, unit) in data.szTip.iter_mut().zip("Kiri".encode_utf16()) {
         *slot = unit;
     }
     data

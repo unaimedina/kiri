@@ -76,11 +76,11 @@ impl RenderOnce for ColorPicker {
         let toggle = state.clone();
         let swatch = div()
             .id(self.id.clone())
-            .w(px(36.))
-            .h(px(24.))
+            .w(px(40.))
+            .h(px(28.))
             .rounded(px(6.))
             .border_1()
-            .border_color(glass::text_mix(&p, 0.25))
+            .border_color(glass::text_mix(&p, 0.16))
             .bg(color_of(&current))
             .cursor_pointer()
             .on_click(move |_, _, cx| {
@@ -102,8 +102,8 @@ impl RenderOnce for ColorPicker {
                         std::sync::Arc::new(id.clone()),
                         format!("c-{i}").into(),
                     ))
-                    .size(px(22.))
-                    .rounded(px(6.))
+                    .size(px(24.))
+                    .rounded(px(4.))
                     .bg(color_of(hex))
                     .border_2()
                     .border_color(if selected {
@@ -132,10 +132,10 @@ impl RenderOnce for ColorPicker {
                                 "grid".into(),
                             ))
                             .p(px(8.))
-                            .w(px(6. * 22. + 5. * 6. + 18.))
+                            .w(px(6. * 24. + 5. * 8. + 18.))
                             .flex()
                             .flex_wrap()
-                            .gap(px(6.))
+                            .gap(px(8.))
                             .occlude()
                             .on_mouse_down_out(move |_, _, cx| {
                                 close.update(cx, |s, cx| {
