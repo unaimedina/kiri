@@ -1,4 +1,0 @@
-[toolchain]
-# gpui 0.3.0 uses std APIs stabilised after 1.99 (DropGuard, str::trim_prefix); 1.95 (repo pin) cannot build it.
-channel = "1.100.0"
-components = ["clippy", "rustfmt"]

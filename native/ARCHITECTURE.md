@@ -12,7 +12,7 @@ Run: `cargo run -p kiri-app` (or `KIRI_INSTANCE=dev cargo run -p kiri-app` for a
 instance beside an installed Kiri; see `app`). Gates: `cargo clippy -p kiri-app --all-targets -- -D warnings`, `cargo test -p kiri-app`.
 
 GPUI is `gpui 0.3.0` + `gpui_platform 0.3.0` with `default-features = false,
-features = ["font-kit", "windows-manifest"]` (from `spikes/gpui-spike`).
+features = ["font-kit", "windows-manifest"]`.
 
 ## Rules for feature ports (notch, dock, overlay, settings, Start menu)
 

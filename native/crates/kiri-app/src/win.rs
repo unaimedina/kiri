@@ -1,4 +1,4 @@
-//! GPUI-specific window helpers (hardened from spikes/gpui-spike/src/win.rs). Generic Win32
+//! GPUI-specific window helpers. Generic Win32
 //! work — regions, click-through, DWM backdrops, monitors, AppBars, placement of the notch and
 //! dock — lives in `kiri_platform` (`platform::windows`, `platform::monitor`,
 //! `platform::appbar`, `platform::shell`); this module only covers what GPUI needs on top:
