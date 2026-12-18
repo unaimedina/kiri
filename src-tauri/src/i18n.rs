@@ -27,7 +27,7 @@ fn message<'a>(english: &'a Value, translated: &'a Value, key: &str) -> &'a str 
         .and_then(Value::as_str)
         .filter(|text| !text.trim().is_empty() && !text.contains(['{', '}']))
         .or_else(|| english.pointer(key).and_then(Value::as_str))
-        .unwrap_or("Bloom")
+        .unwrap_or("Kiri")
 }
 
 #[tauri::command]
@@ -89,7 +89,7 @@ mod tests {
             ] {
                 let text = message(&english, &translated, key);
                 assert!(!text.is_empty());
-                assert_ne!(text, "Bloom");
+                assert_ne!(text, "Kiri");
             }
         }
     }

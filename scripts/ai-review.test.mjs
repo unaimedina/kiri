@@ -151,7 +151,7 @@ function harness() {
 		options: {
 			event,
 			gh,
-			repo: "owner/bloom",
+			repo: "owner/kiri",
 			ask: async () => {
 				asks++;
 				return response;
@@ -168,7 +168,7 @@ test("posts validated findings with model attribution, exact commit and scope", 
 	assert.match(result.body, /blob\/abc123\/src\/app.ts#L3/);
 	assert.match(result.body, /not executed/);
 	assert.equal(h.writes.length, 1);
-	assert.equal(h.writes[0].path, "/repos/owner/bloom/issues/42/comments");
+	assert.equal(h.writes[0].path, "/repos/owner/kiri/issues/42/comments");
 });
 
 test("repeat request on unchanged commit avoids model call and duplicate comments", async () => {

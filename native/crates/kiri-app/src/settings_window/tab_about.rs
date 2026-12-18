@@ -59,7 +59,7 @@ impl SettingsWindow {
                             this.reset_file_status_later(true, Duration::from_secs(2), cx);
                         }
                         Some(Err(e)) => {
-                            eprintln!("bloom: export failed: {e}");
+                            eprintln!("kiri: export failed: {e}");
                             this.export = FileStatus::Error;
                             this.reset_file_status_later(true, Duration::from_secs(3), cx);
                         }
@@ -96,7 +96,7 @@ impl SettingsWindow {
                             this.reset_file_status_later(false, Duration::from_secs(2), cx);
                         }
                         Some(Err(e)) => {
-                            eprintln!("bloom: import failed: {e}");
+                            eprintln!("kiri: import failed: {e}");
                             this.import = FileStatus::Error;
                             this.reset_file_status_later(false, Duration::from_secs(3), cx);
                         }
@@ -163,7 +163,7 @@ impl SettingsWindow {
                             .child(t!("ui.aboutTab.sehaz"))
                             .on_click(|_, _, _| {
                                 if let Err(e) = open_url(AUTHOR_URL) {
-                                    eprintln!("bloom: {e}");
+                                    eprintln!("kiri: {e}");
                                 }
                             }),
                     ),
@@ -185,7 +185,7 @@ impl SettingsWindow {
         let updates = vec![
             self.toggle_row(
                 cx,
-                "bloom-auto-update",
+                "kiri-auto-update",
                 IconName::Download,
                 "settings.about.autoUpdate",
                 "settings.about.autoUpdateDesc",

@@ -87,9 +87,6 @@
 			"adaptiveDesc": "Ocupar toda a largura quando uma janela estiver maximizada",
 			"startIconCustom": "Ícone personalizado",
 			"startIconReset": "Restaurar padrão",
-			"iconColorful": "Colorido",
-			"iconGolden": "Dourado",
-			"iconOrange": "Laranja",
 			"iconWindows": "Windows"
 		},
 		"notch": {

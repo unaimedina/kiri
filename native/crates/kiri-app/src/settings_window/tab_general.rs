@@ -40,7 +40,7 @@ impl SettingsWindow {
     /// Whether the battery module is active (General → Hardware).
     pub(super) fn battery_module(&self, cx: &Context<Self>) -> bool {
         model::module_active(
-            Settings::global(cx).raw("bloom-module-battery"),
+            Settings::global(cx).raw("kiri-module-battery"),
             self.caps.battery,
         )
     }
@@ -48,7 +48,7 @@ impl SettingsWindow {
     /// Whether the brightness module is active.
     pub(super) fn brightness_module(&self, cx: &Context<Self>) -> bool {
         model::module_active(
-            Settings::global(cx).raw("bloom-module-brightness"),
+            Settings::global(cx).raw("kiri-module-brightness"),
             self.caps.brightness,
         )
     }
@@ -83,7 +83,7 @@ impl SettingsWindow {
                     .min_width(120.)
                     .on_change(|v, _, cx| {
                         let next = i18n::normalize_language_setting(Some(v));
-                        set(cx, "bloom-language", Some(next));
+                        set(cx, "kiri-language", Some(next));
                     }),
             ),
             row(
@@ -101,7 +101,7 @@ impl SettingsWindow {
                             platform::autostart::disable()
                         };
                         if let Err(e) = result {
-                            eprintln!("bloom: autostart: {e}");
+                            eprintln!("kiri: autostart: {e}");
                         }
                         let _ = this.update(cx, |this, cx| {
                             this.autostart = platform::autostart::is_enabled().unwrap_or(on);
@@ -112,21 +112,21 @@ impl SettingsWindow {
             ),
             self.toggle_row(
                 cx,
-                "bloom-show-update-indicator",
+                "kiri-show-update-indicator",
                 IconName::Download,
                 "settings.general.updateIndicator",
                 "settings.general.updateIndicatorDesc",
             ),
             self.toggle_row(
                 cx,
-                "bloom-time-format-24h",
+                "kiri-time-format-24h",
                 IconName::Clock,
                 "settings.general.time24h",
                 "settings.general.time24hDesc",
             ),
         ];
         if self.battery_module(cx) {
-            let threshold = self.slider_value("bloom-low-battery-threshold", cx);
+            let threshold = self.slider_value("kiri-low-battery-threshold", cx);
             system.push(row(
                 &p,
                 "low-battery-alert",
@@ -136,7 +136,7 @@ impl SettingsWindow {
                     "settings.general.lowBatteryDesc",
                     percent = threshold.round() as i64
                 )),
-                self.slider_element("bloom-low-battery-threshold"),
+                self.slider_element("kiri-low-battery-threshold"),
             ));
         }
 
@@ -144,7 +144,7 @@ impl SettingsWindow {
         let hardware = vec![
             self.toggle_row(
                 cx,
-                "bloom-follow-cursor-monitor",
+                "kiri-follow-cursor-monitor",
                 IconName::MonitorSmartphone,
                 "settings.general.followCursorMonitor",
                 "settings.general.followCursorMonitorDesc",
@@ -155,7 +155,7 @@ impl SettingsWindow {
                 IconName::BatteryFull,
                 t!("settings.general.batteryModule"),
                 Some(t!("settings.general.batteryModuleDesc")),
-                self.module_select(cx, "bloom-module-battery", self.caps.battery),
+                self.module_select(cx, "kiri-module-battery", self.caps.battery),
             ),
             row(
                 &p,
@@ -163,7 +163,7 @@ impl SettingsWindow {
                 IconName::Sun,
                 t!("settings.general.brightnessModule"),
                 Some(t!("settings.general.brightnessModuleDesc")),
-                self.module_select(cx, "bloom-module-brightness", self.caps.brightness),
+                self.module_select(cx, "kiri-module-brightness", self.caps.brightness),
             ),
         ];
 
@@ -171,7 +171,7 @@ impl SettingsWindow {
         let opening = self.opening_setup;
         let mut app = vec![row(
             &p,
-            "welcome-to-bloom",
+            "welcome-to-kiri",
             IconName::Compass,
             t!("ui.generalTab.setupGuide"),
             Some(t!("ui.generalTab.replaySetupAndTheQuickGuide")),
@@ -219,7 +219,7 @@ impl SettingsWindow {
         ));
         app.push(action_row(
             &p,
-            "restart-bloom",
+            "restart-kiri",
             IconName::RefreshCw,
             t!("settings.general.restart"),
             Some(t!("settings.general.restartDesc")),
@@ -228,7 +228,7 @@ impl SettingsWindow {
         ));
         app.push(action_row(
             &p,
-            "quit-bloom",
+            "quit-kiri",
             IconName::LogOut,
             t!("settings.general.quit"),
             Some(t!("settings.general.quitDesc")),
@@ -246,7 +246,7 @@ impl SettingsWindow {
         ]
     }
 
-    /// Confirms, clears every `bloom-*` preference and restarts Bloom.
+    /// Confirms, clears every `kiri-*` preference and restarts Kiri.
     fn reset_to_defaults(&mut self, cx: &mut Context<Self>) {
         let owner = self.owner();
         let (title, body, ok, cancel) = (

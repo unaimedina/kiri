@@ -1,4 +1,4 @@
-//! Bloom's own Start menu (port of src/StartMenu.tsx; backend in `platform::start_menu`).
+//! Kiri's own Start menu (port of src/StartMenu.tsx; backend in `platform::start_menu`).
 //!
 //! A focusable, topmost popup with no taskbar entry ([`Role::Start`]) placed by
 //! `platform::start_menu::placement()` just above the dock on the dock's monitor. It
@@ -16,15 +16,15 @@
 //! `window.focus`. When it closes on Escape, a toggle or a click outside, the window that
 //! was active before gets the focus back explicitly.
 //!
-//! One Win press must open it focused. The press is swallowed by Bloom's hook, so the
+//! One Win press must open it focused. The press is swallowed by Kiri's hook, so the
 //! app in front keeps the right to the foreground; `force_foreground` takes it (and is
 //! retried once, [`FOCUS_RETRY_AFTER`]), and losing the focus only closes the menu once
 //! a later check confirms another window is in front (`BlurGuard`), never on the
 //! activation churn of the open itself.
 //!
-//! Development: in a `BLOOM_INSTANCE=<x>` instance, setting the named event
-//! `BloomStart-<x>` toggles the menu (the installed Bloom owns the Win key), and
-//! `BLOOM_START_KEEP_OPEN=1` keeps it open when it loses the focus (to drive it with
+//! Development: in a `KIRI_INSTANCE=<x>` instance, setting the named event
+//! `KiriStart-<x>` toggles the menu (the installed Kiri owns the Win key), and
+//! `KIRI_START_KEEP_OPEN=1` keeps it open when it loses the focus (to drive it with
 //! posted messages while another window is active).
 //!
 //! "All apps" can be narrowed to desktop or Store apps (`model::Filter`) and has an A–Z
@@ -126,7 +126,7 @@ pub fn close(cx: &mut App, reason: Close) {
 /// else it is hidden until the first open.
 fn create(cx: &mut App, open: bool) {
     let Some(rect) = platform::start_menu::placement() else {
-        eprintln!("bloom: no monitor for the Start menu");
+        eprintln!("kiri: no monitor for the Start menu");
         return;
     };
     {
@@ -160,7 +160,7 @@ fn create(cx: &mut App, open: bool) {
                         win::show(hwnd, false, false);
                     }
                 }
-                Err(e) => eprintln!("bloom: Start menu window failed: {e:#}"),
+                Err(e) => eprintln!("kiri: Start menu window failed: {e:#}"),
             }
         });
     })
@@ -229,7 +229,7 @@ fn show(
                 let focus = win32_focus_of_foreground() == hwnd;
                 let viewport = window.viewport_size();
                 eprintln!(
-                    "bloom: start menu open={} foreground={foreground} win32_focus={focus} input_focused={} active={} viewport={}x{} scale={}",
+                    "kiri: start menu open={} foreground={foreground} win32_focus={focus} input_focused={} active={} viewport={}x{} scale={}",
                     view.is_open(),
                     view.input_focused(window, cx),
                     window.is_window_active(),
@@ -280,12 +280,12 @@ pub(crate) fn restore_foreground(hwnd: isize) {
     }
 }
 
-/// `BloomStart-<suffix>` (auto-reset) → `start_menu::request_toggle`, like the Win key.
+/// `KiriStart-<suffix>` (auto-reset) → `start_menu::request_toggle`, like the Win key.
 fn start_dev_trigger(suffix: &str) {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
-    let name: Vec<u16> = format!("BloomStart-{suffix}")
+    let name: Vec<u16> = format!("KiriStart-{suffix}")
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
@@ -294,7 +294,7 @@ fn start_dev_trigger(suffix: &str) {
     };
     let raw = event.0 as isize;
     let _ = std::thread::Builder::new()
-        .name("bloom-dev-start".into())
+        .name("kiri-dev-start".into())
         .spawn(move || loop {
             let event = HANDLE(raw as *mut _);
             if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {

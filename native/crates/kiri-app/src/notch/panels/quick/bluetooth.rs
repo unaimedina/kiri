@@ -4,11 +4,11 @@
 //! them, answering PIN prompts.
 use std::time::Duration;
 
-use kiri_logic::devices::{
-    device_art_for, parse_device_looks, DeviceArtKey, DeviceIdentity, DEVICE_LOOKS,
-};
 use gpui::{
     div, prelude::*, rems, App, Context, Entity, Focusable, FontWeight, SharedString, Task, Window,
+};
+use kiri_logic::devices::{
+    device_art_for, parse_device_looks, DeviceArtKey, DeviceIdentity, DEVICE_LOOKS,
 };
 
 use super::{device_looks_raw, save_device_look, style, watch_shown};
@@ -49,7 +49,7 @@ pub fn kind_icon(kind: &str) -> IconName {
     }
 }
 
-/// The drawing Bloom guesses for a paired device.
+/// The drawing Kiri guesses for a paired device.
 pub fn guess(d: &BtDevice) -> DeviceArtKey {
     device_art_for(DeviceIdentity {
         kind: d.kind,
@@ -202,7 +202,7 @@ impl BluetoothPanel {
         cx.background_executor()
             .spawn(async move {
                 if let Err(e) = bluetooth::discovery(want) {
-                    eprintln!("bloom: bluetooth discovery failed: {e}");
+                    eprintln!("kiri: bluetooth discovery failed: {e}");
                 }
             })
             .detach();
@@ -233,7 +233,7 @@ impl BluetoothPanel {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.devices = Some(list.unwrap_or_else(|e| {
-                    eprintln!("bloom: bluetooth list failed: {e}");
+                    eprintln!("kiri: bluetooth list failed: {e}");
                     Vec::new()
                 }));
                 cx.notify();
@@ -254,7 +254,7 @@ impl BluetoothPanel {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(e) = result {
-                    eprintln!("bloom: bluetooth toggle failed: {e}");
+                    eprintln!("kiri: bluetooth toggle failed: {e}");
                     this.enabled = Some(!next);
                     this.sync_discovery(cx);
                 } else if next {
@@ -538,7 +538,7 @@ impl BluetoothPanel {
                     t!(look.label_key),
                     shown == art,
                     cx.listener(move |_, _, _, cx| {
-                        // Picking what Bloom would guess anyway clears the pick, so a
+                        // Picking what Kiri would guess anyway clears the pick, so a
                         // later, better guess still applies.
                         save_device_look(cx, &name, (art != guessed).then_some(art));
                         cx.notify();
@@ -722,7 +722,7 @@ impl Render for BluetoothPanel {
                 |_, _, _: &mut App| {
                     std::thread::spawn(|| {
                         if let Err(e) = bluetooth::open_settings() {
-                            eprintln!("bloom: opening Bluetooth settings failed: {e}");
+                            eprintln!("kiri: opening Bluetooth settings failed: {e}");
                         }
                     });
                 },

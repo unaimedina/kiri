@@ -11,17 +11,17 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui::{
+    div, img, prelude::*, px, rems, AnyElement, App, Context, Entity, FontWeight, Global,
+    HighlightStyle, Hsla, Rgba, ScrollEvent, SharedString, StyledText, TextRun, WeakEntity, Window,
+};
 use kiri_logic::agent_alerts::{
     agent_activity_width, agent_alert_reducer, agent_sessions, format_agent_elapsed,
     should_hold_sole_attention, unread_sessions, Agent, AgentActivity, AgentAlert, AgentAlertKind,
     AlertAction, AlertState, QueuedAlert,
 };
-use gpui::{
-    div, img, prelude::*, px, rems, AnyElement, App, Context, Entity, FontWeight, Global,
-    HighlightStyle, Hsla, Rgba, ScrollEvent, SharedString, StyledText, TextRun, WeakEntity, Window,
-};
 
-use super::{BloomMode, Bubble, BubbleSide, LiveActivity, NotchSlots};
+use super::{Bubble, BubbleSide, KiriMode, LiveActivity, NotchSlots};
 use crate::platform::{self, bus::Event};
 use crate::state::theme::{ColorExt, Palette};
 use crate::state::{self, Settings, Theme};
@@ -104,10 +104,10 @@ pub fn init(cx: &mut App) {
     }
 }
 
-/// Development only (`BLOOM_AGENT_DEMO=1` in a `BLOOM_INSTANCE`, which runs no bridge):
+/// Development only (`KIRI_AGENT_DEMO=1` in a `KIRI_INSTANCE`, which runs no bridge):
 /// replays a few sessions through the bus.
 fn demo(cx: &mut App) {
-    if std::env::var_os("BLOOM_AGENT_DEMO").is_none() {
+    if std::env::var_os("KIRI_AGENT_DEMO").is_none() {
         return;
     }
     let alert = |agent: &str, session: &str, project: &str, kind: &str, activity: Option<&str>| {
@@ -121,7 +121,7 @@ fn demo(cx: &mut App) {
         }
     };
     let script = vec![
-        (3, alert("claude", "a", "bloom", "working", Some("editing"))),
+        (3, alert("claude", "a", "kiri", "working", Some("editing"))),
         (
             1,
             alert("codex", "b", "website", "working", Some("running")),
@@ -215,7 +215,7 @@ impl Agents {
             || super::is_open(cx)
             || matches!(
                 super::mode(cx),
-                Some(BloomMode::Announcement | BloomMode::Device | BloomMode::Shelf)
+                Some(KiriMode::Announcement | KiriMode::Device | KiriMode::Shelf)
             )
     }
 

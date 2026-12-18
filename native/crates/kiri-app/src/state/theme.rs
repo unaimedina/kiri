@@ -81,11 +81,11 @@ mod tests {
         let dark = Theme::from_settings(&Settings::from_map(map.clone()), None);
         assert!(!dark.palette.is_light);
         assert_eq!(dark.palette.bg, Rgba::new(32, 32, 32, 0.8));
-        map.insert("bloom-theme-mode".into(), "light".into());
+        map.insert("kiri-theme-mode".into(), "light".into());
         let light = Theme::from_settings(&Settings::from_map(map), None);
         assert!(light.palette.is_light);
-        assert!(Theme::is_theme_key("bloom-theme-opacity"));
-        assert!(!Theme::is_theme_key("bloom-scale"));
+        assert!(Theme::is_theme_key("kiri-theme-opacity"));
+        assert!(!Theme::is_theme_key("kiri-scale"));
     }
 
     #[test]

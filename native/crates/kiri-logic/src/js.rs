@@ -6,7 +6,7 @@ pub fn round(x: f64) -> f64 {
     (x + 0.5).floor()
 }
 
-/// `String(number)` for the finite values Bloom produces: no `-0`, integers
+/// `String(number)` for the finite values Kiri produces: no `-0`, integers
 /// without a fraction, otherwise the shortest round-trip form.
 pub fn num(x: f64) -> String {
     if x == 0.0 {

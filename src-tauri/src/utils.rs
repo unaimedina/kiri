@@ -71,7 +71,7 @@ pub fn init_taskbar_marker(app: &tauri::AppHandle) {
     }
 }
 
-/// A separate Bloom process restores Explorer's taskbar when this process is
+/// A separate Kiri process restores Explorer's taskbar when this process is
 /// terminated without running Tauri's exit handlers.
 pub fn start_taskbar_watchdog() -> std::io::Result<()> {
     let mut started = TASKBAR_WATCHDOG_STARTED
@@ -106,7 +106,7 @@ pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
         OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
     };
     // Only treat a missing PID as an already-exited parent. Access denied or
-    // another wait failure must not restore the taskbar over a live Bloom.
+    // another wait failure must not restore the taskbar over a live Kiri.
     unsafe {
         match OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid) {
             Ok(parent) => {
@@ -124,7 +124,7 @@ pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
     }
     let _ = TASKBAR_MARKER.set(marker.clone());
     // Explorer can be restarting at the same time. Retry briefly, but never
-    // act on a marker owned by a replacement Bloom process.
+    // act on a marker owned by a replacement Kiri process.
     for _ in 0..120 {
         if std::fs::read_to_string(&marker)
             .ok()
@@ -141,13 +141,13 @@ pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
     }
 }
 
-/// True if a previous Bloom session died without restoring the native taskbar.
+/// True if a previous Kiri session died without restoring the native taskbar.
 pub fn taskbar_marker_exists() -> bool {
     TASKBAR_MARKER.get().is_some_and(|p| p.exists())
 }
 
 /// The marker records the user's own taskbar state (`ABM_GETSTATE`) from
-/// before Bloom forced auto-hide, so a crash can't lose it. Markers written by
+/// before Kiri forced auto-hide, so a crash can't lose it. Markers written by
 /// older versions only contain "1" and carry no state.
 fn marker_contents(
     original_state: i32,
@@ -226,7 +226,7 @@ fn parse_marker_secondaries(
 
 /// Restores the native taskbar after a previous session died with it hidden.
 /// The state saved in the marker becomes the original to restore; without it,
-/// the current state would be captured instead, and that is Bloom's own
+/// the current state would be captured instead, and that is Kiri's own
 /// auto-hide.
 pub fn restore_taskbar_after_crash() {
     let saved = TASKBAR_MARKER
@@ -301,7 +301,7 @@ fn reset_taskbar_rects_after_shell_restart() {
     }
 }
 
-/// Explorer can recreate the tray windows while Bloom remains active. A new
+/// Explorer can recreate the tray windows while Kiri remains active. A new
 /// owner or primary HWND invalidates the saved tray rectangles; a DPI broadcast
 /// with the same HWND must not discard them while the taskbar is parked offscreen.
 pub fn refresh_taskbar_owner() -> bool {
@@ -394,7 +394,7 @@ pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) -> bool {
         let secondary_trays = secondary_taskbar_windows();
 
         // Legacy crash markers did not save the original window rectangle.
-        // Explorer's AppBar position can still recover it after Bloom moved the
+        // Explorer's AppBar position can still recover it after Kiri moved the
         // taskbar window off-screen.
         if visible {
             if let Ok(mut guard) = ORIGINAL_TRAY_RECT.lock() {
@@ -460,7 +460,7 @@ pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) -> bool {
                 .unwrap_or_default();
             let contents = marker_contents(original, std::process::id(), primary, &secondaries);
             let existing = std::fs::read_to_string(p).ok();
-            // Never take over a marker that another running Bloom process owns.
+            // Never take over a marker that another running Kiri process owns.
             // One left by a process that is gone (force-killed while its restore
             // could not finish) is inherited, or no later session could ever
             // hide the taskbar again.
@@ -1207,7 +1207,7 @@ pub fn atomic_write_file(path: &std::path::Path, content: &[u8]) -> Result<(), S
         "{}.tmp-{}-{}",
         path.file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("bloom"),
+            .unwrap_or("kiri"),
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
@@ -1295,8 +1295,8 @@ pub fn replace_settings_cache(new_settings: std::collections::HashMap<String, se
     }
 }
 
-pub fn get_bloom_scale(_app: &tauri::AppHandle) -> f64 {
-    get_setting_str(_app, "bloom-scale")
+pub fn get_kiri_scale(_app: &tauri::AppHandle) -> f64 {
+    get_setting_str(_app, "kiri-scale")
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(1.0)
 }
@@ -1318,12 +1318,12 @@ pub fn dock_enabled() -> bool {
     crate::state::SETTINGS_CACHE.get().is_none_or(|cache| {
         cache
             .lock()
-            .map(|settings| dock_setting_enabled(settings.get("bloom-dock-enabled")))
+            .map(|settings| dock_setting_enabled(settings.get("kiri-dock-enabled")))
             .unwrap_or(false)
     })
 }
 
-/// Serializes read-modify-write updates of Bloom windows' `GWL_EXSTYLE`. The
+/// Serializes read-modify-write updates of Kiri windows' `GWL_EXSTYLE`. The
 /// cursor worker, watchdogs, AppBar setup and commands rewrite it from several
 /// threads, and `refresh_layered_window_surface` briefly clears
 /// `WS_EX_LAYERED`.
@@ -1390,7 +1390,7 @@ fn click_through_style(style: u32, ignore: bool) -> u32 {
     }
 }
 
-/// Applies `update` to a Bloom window's `GWL_EXSTYLE` under `EX_STYLE_LOCK`
+/// Applies `update` to a Kiri window's `GWL_EXSTYLE` under `EX_STYLE_LOCK`
 /// and writes the result when it differs. Returns whether it changed anything.
 pub fn update_window_ex_style(hwnd: HWND, update: impl FnOnce(u32) -> u32) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -1711,7 +1711,7 @@ mod tests {
 
     #[test]
     fn finds_a_squirrel_app_after_an_update() {
-        let root = std::env::temp_dir().join(format!("bloom-squirrel-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("kiri-squirrel-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for version in ["app-1.0.9264", "app-1.0.10000"] {
             std::fs::create_dir_all(root.join(version)).unwrap();
@@ -1797,7 +1797,7 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "bloom-settings-test-{}-{}",
+            "kiri-settings-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -1809,16 +1809,16 @@ mod tests {
     fn settings_bom_is_read_and_a_damaged_file_is_never_overwritten() {
         let _guard = TEST_SETTINGS_LOCK.lock().unwrap();
         let path = test_settings_path();
-        std::fs::write(&path, "\u{feff}{\"bloom-existing\":\"true\"}").unwrap();
+        std::fs::write(&path, "\u{feff}{\"kiri-existing\":\"true\"}").unwrap();
         let settings = super::read_settings_file(&path).unwrap();
-        assert_eq!(settings["bloom-existing"], "true");
+        assert_eq!(settings["kiri-existing"], "true");
 
-        super::save_setting_file(&path, "bloom-new".into(), "false".into()).unwrap();
+        super::save_setting_file(&path, "kiri-new".into(), "false".into()).unwrap();
         let settings = super::read_settings_file(&path).unwrap();
         assert_eq!(settings.len(), 2);
 
         std::fs::write(&path, "{invalid").unwrap();
-        assert!(super::save_setting_file(&path, "bloom-another".into(), "true".into()).is_err());
+        assert!(super::save_setting_file(&path, "kiri-another".into(), "true".into()).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{invalid");
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
@@ -1834,7 +1834,7 @@ mod tests {
                 std::thread::spawn(move || {
                     super::save_setting_file(
                         &path,
-                        format!("bloom-key-{index}"),
+                        format!("kiri-key-{index}"),
                         serde_json::json!(index.to_string()),
                     )
                     .unwrap();
@@ -1854,7 +1854,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let _guard = TEST_SETTINGS_LOCK.lock().unwrap();
         let path = test_settings_path();
-        std::fs::write(&path, "{\"bloom-existing\":\"true\"}").unwrap();
+        std::fs::write(&path, "{\"kiri-existing\":\"true\"}").unwrap();
         // Allow reads and writes, but withhold FILE_SHARE_DELETE as an editor
         // or scanner can do. Replacing this file fails until the handle closes.
         let held = std::fs::OpenOptions::new()
@@ -1866,11 +1866,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
             drop(held);
         });
-        super::save_setting_file(&path, "bloom-new".into(), "false".into()).unwrap();
+        super::save_setting_file(&path, "kiri-new".into(), "false".into()).unwrap();
         release.join().unwrap();
         let settings = super::read_settings_file(&path).unwrap();
-        assert_eq!(settings["bloom-existing"], "true");
-        assert_eq!(settings["bloom-new"], "false");
+        assert_eq!(settings["kiri-existing"], "true");
+        assert_eq!(settings["kiri-new"], "false");
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
     }
@@ -1897,18 +1897,18 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let _guard = TEST_SETTINGS_LOCK.lock().unwrap();
         let path = test_settings_path();
-        super::save_setting_file(&path, "bloom-theme-mode".into(), "dark".into()).unwrap();
+        super::save_setting_file(&path, "kiri-theme-mode".into(), "dark".into()).unwrap();
         let original = std::fs::read(&path).unwrap();
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(3)
             .open(&path)
             .unwrap();
-        let result = super::save_setting_file(&path, "bloom-theme-mode".into(), "light".into());
+        let result = super::save_setting_file(&path, "kiri-theme-mode".into(), "light".into());
         assert!(result.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original);
         assert_eq!(
-            crate::state::SETTINGS_CACHE.get().unwrap().lock().unwrap()["bloom-theme-mode"],
+            crate::state::SETTINGS_CACHE.get().unwrap().lock().unwrap()["kiri-theme-mode"],
             "dark"
         );
         assert_eq!(
@@ -1916,13 +1916,13 @@ mod tests {
             1
         );
         drop(held);
-        super::save_setting_file(&path, "bloom-theme-mode".into(), "light".into()).unwrap();
+        super::save_setting_file(&path, "kiri-theme-mode".into(), "light".into()).unwrap();
         assert_eq!(
-            super::read_settings_file(&path).unwrap()["bloom-theme-mode"],
+            super::read_settings_file(&path).unwrap()["kiri-theme-mode"],
             "light"
         );
         assert_eq!(
-            crate::state::SETTINGS_CACHE.get().unwrap().lock().unwrap()["bloom-theme-mode"],
+            crate::state::SETTINGS_CACHE.get().unwrap().lock().unwrap()["kiri-theme-mode"],
             "light"
         );
         std::fs::remove_file(&path).unwrap();
@@ -1968,7 +1968,7 @@ mod tests {
         };
         assert!(is_placed_rect(&rect(0, 1020, 1920, 1080)));
         assert!(is_placed_rect(&rect(-1920, 1032, 0, 1080)));
-        // A taskbar Explorer hasn't placed yet, and one Bloom parked off-screen.
+        // A taskbar Explorer hasn't placed yet, and one Kiri parked off-screen.
         assert!(!is_placed_rect(&rect(0, 0, 0, 0)));
         assert!(!is_placed_rect(&rect(-10000, -10000, -8080, -9952)));
     }
@@ -1981,8 +1981,8 @@ mod tests {
 
         // Unknown variables stay verbatim
         assert_eq!(
-            expand_env_vars("%BLOOM_NOT_A_REAL_VAR%\\x"),
-            "%BLOOM_NOT_A_REAL_VAR%\\x"
+            expand_env_vars("%KIRI_NOT_A_REAL_VAR%\\x"),
+            "%KIRI_NOT_A_REAL_VAR%\\x"
         );
 
         // Unclosed percent is left alone
@@ -2009,7 +2009,7 @@ mod tests {
         // Already-qualified paths and nonsense are not resolved
         assert_eq!(resolve_executable_path("C:\\Windows\\notepad.exe"), None);
         assert_eq!(
-            resolve_executable_path("bloom-definitely-not-installed"),
+            resolve_executable_path("kiri-definitely-not-installed"),
             None
         );
         assert_eq!(resolve_executable_path(""), None);
@@ -2024,13 +2024,13 @@ mod tests {
         // Mirrors a webview invoking save_setting before the setup hook has
         // initialized the cache.
         let mut settings = std::collections::HashMap::new();
-        settings.insert("bloom-test".to_string(), serde_json::json!("true"));
+        settings.insert("kiri-test".to_string(), serde_json::json!("true"));
         replace_settings_cache(settings);
 
         let cache = SETTINGS_CACHE.get().expect("cache initialized");
         let guard = cache.lock().expect("cache lock");
         assert_eq!(
-            guard.get("bloom-test").and_then(|value| value.as_str()),
+            guard.get("kiri-test").and_then(|value| value.as_str()),
             Some("true")
         );
     }
@@ -2166,7 +2166,7 @@ mod tests {
 
         unsafe {
             let instance = GetModuleHandleW(None).expect("module handle");
-            let class = windows::core::w!("BloomLayeredRefreshTest");
+            let class = windows::core::w!("KiriLayeredRefreshTest");
             let window_class = WNDCLASSW {
                 lpfnWndProc: Some(count_events),
                 hInstance: instance.into(),

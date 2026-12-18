@@ -1,4 +1,4 @@
-//! CLDR cardinal plural rules (integer counts) for Bloom's locales, as `Intl.PluralRules`
+//! CLDR cardinal plural rules (integer counts) for Kiri's locales, as `Intl.PluralRules`
 //! reports them to i18next.
 
 /// The categories `Intl.PluralRules(locale)` can produce (without `zero`).

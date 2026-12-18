@@ -13,12 +13,12 @@ test("new installs select Fixed Island and Smart Dock without opting into update
 test("replaying setup keeps existing choices and handles legacy modes", () => {
 	expect(
 		onboardingChoices(
-			{ "bloom-notch-mode": "peek", "bloom-dock-mode": "auto-hide", "bloom-auto-update": "true" },
+			{ "kiri-notch-mode": "peek", "kiri-dock-mode": "auto-hide", "kiri-auto-update": "true" },
 			true
 		)
 	).toEqual({ island: "peek", dock: "smart", autostart: true, autoUpdate: true });
 	expect(
-		onboardingChoices({ "bloom-notch-mode": "invalid", "bloom-dock-mode": null }, false).island
+		onboardingChoices({ "kiri-notch-mode": "invalid", "kiri-dock-mode": null }, false).island
 	).toBe("fixed");
 });
 
@@ -33,13 +33,13 @@ test("each live choice saves only its setting; startup uses the plugin", async (
 		}
 	};
 	await saveOnboardingChoice("dock", "peek", operations);
-	expect(writes).toEqual([["bloom-dock-mode", "peek"]]);
+	expect(writes).toEqual([["kiri-dock-mode", "peek"]]);
 	await saveOnboardingChoice("island", "smart", operations);
 	await saveOnboardingChoice("autoUpdate", true, operations);
 	await saveOnboardingChoice("autostart", true, operations);
 	expect(writes.slice(1)).toEqual([
-		["bloom-notch-mode", "smart"],
-		["bloom-auto-update", "true"],
+		["kiri-notch-mode", "smart"],
+		["kiri-auto-update", "true"],
 		["autostart-plugin", "true"]
 	]);
 });

@@ -87,9 +87,6 @@
       "adaptiveDesc": "S’étendre sur toute la largeur quand une fenêtre est agrandie",
       "startIconCustom": "Icône personnalisée",
       "startIconReset": "Rétablir l’icône par défaut",
-      "iconColorful": "Colorée",
-      "iconGolden": "Dorée",
-      "iconOrange": "Orange",
       "iconWindows": "Windows"
     },
     "notch": {

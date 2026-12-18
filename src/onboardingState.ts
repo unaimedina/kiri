@@ -17,10 +17,10 @@ export function onboardingChoices(
 	autostart: boolean
 ): OnboardingChoices {
 	return {
-		island: mode(settings["bloom-notch-mode"], "fixed"),
-		dock: mode(settings["bloom-dock-mode"], "smart"),
+		island: mode(settings["kiri-notch-mode"], "fixed"),
+		dock: mode(settings["kiri-dock-mode"], "smart"),
 		autostart,
-		autoUpdate: settings["bloom-auto-update"] === "true"
+		autoUpdate: settings["kiri-auto-update"] === "true"
 	};
 }
 
@@ -37,9 +37,9 @@ export async function saveOnboardingChoice<K extends keyof OnboardingChoices>(
 		return;
 	}
 	const settingKeys = {
-		island: "bloom-notch-mode",
-		dock: "bloom-dock-mode",
-		autoUpdate: "bloom-auto-update"
+		island: "kiri-notch-mode",
+		dock: "kiri-dock-mode",
+		autoUpdate: "kiri-auto-update"
 	};
 	await operations.saveSetting(settingKeys[key as keyof typeof settingKeys], String(value));
 }

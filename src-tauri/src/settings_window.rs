@@ -6,14 +6,14 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 static CREATION_LOCK: Mutex<()> = Mutex::new(());
 
 fn settings_icon() -> Result<tauri::image::Image<'static>, String> {
-    tauri::image::Image::from_bytes(include_bytes!("../../public/bloom-settings-sliders.png"))
+    tauri::image::Image::from_bytes(include_bytes!("../../public/kiri-settings.png"))
         .map_err(|e| e.to_string())
 }
 
 /// Use the internal launch target for our own settings HWND, never a title match.
 pub fn identify_running_window(app: &mut crate::types::AppInfo, settings_hwnd: Option<isize>) {
     if settings_hwnd.is_some() && app.hwnd == settings_hwnd {
-        app.path = "bloom-settings".into();
+        app.path = "kiri-settings".into();
         app.name = "Settings".into();
         app.executable = None;
         app.icon = None;
@@ -27,7 +27,7 @@ pub fn with_window<R: Runtime, T>(
     // Tray clicks, dock clicks and the second-instance signal can arrive together.
     let _guard = CREATION_LOCK.lock().map_err(|e| e.to_string())?;
     if crate::state::SHUTTING_DOWN.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err("Bloom is shutting down".into());
+        return Err("Kiri is shutting down".into());
     }
     if let Some(window) = app.get_webview_window("settings") {
         window
@@ -78,27 +78,27 @@ mod tests {
     #[test]
     fn running_settings_uses_its_pin_identity_without_matching_other_windows() {
         let mut settings = crate::types::AppInfo {
-            name: "Bloom Settings".into(),
-            path: "C:\\Apps\\bloom.exe".into(),
+            name: "Kiri Settings".into(),
+            path: "C:\\Apps\\kiri.exe".into(),
             icon: Some("old executable icon".into()),
             is_running: true,
             hwnd: Some(42),
-            executable: Some("bloom.exe".into()),
+            executable: Some("kiri.exe".into()),
             all_hwnds: None,
         };
         let mut other = settings.clone();
         other.hwnd = Some(43);
         identify_running_window(&mut other, Some(42));
-        assert_eq!(other.path, "C:\\Apps\\bloom.exe");
+        assert_eq!(other.path, "C:\\Apps\\kiri.exe");
         identify_running_window(&mut settings, Some(42));
-        assert_eq!(settings.path, "bloom-settings");
+        assert_eq!(settings.path, "kiri-settings");
         assert_eq!(settings.name, "Settings");
         assert!(settings.executable.is_none());
         assert!(settings.icon.is_none());
         assert_eq!(settings.hwnd, Some(42));
         assert!(settings.is_running);
         identify_running_window(&mut other, None);
-        assert_eq!(other.path, "C:\\Apps\\bloom.exe");
+        assert_eq!(other.path, "C:\\Apps\\kiri.exe");
     }
 
     #[test]
@@ -128,12 +128,12 @@ mod tests {
     }
 
     // This uses real WebView2, but only hidden about:blank windows in a separate
-    // application profile. It never opens or clicks the user's Bloom windows.
+    // application profile. It never opens or clicks the user's Kiri windows.
     #[test]
     #[ignore = "real hidden WebView2 lifecycle; run explicitly"]
     fn settings_can_be_created_reused_destroyed_and_reopened() {
         let mut context = tauri::generate_context!();
-        context.config_mut().identifier = "com.sehaz.bloom.settings-lifecycle-test".into();
+        context.config_mut().identifier = "com.unaimedina.kiri.settings-lifecycle-test".into();
         context
             .config_mut()
             .app

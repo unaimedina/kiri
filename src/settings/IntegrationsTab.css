@@ -60,8 +60,8 @@
 	height: 36px;
 	border-radius: 0 0 20px 20px;
 	background: #111;
-	--bloom-text: #fff;
-	--bloom-text-muted: #999;
+	--kiri-text: #fff;
+	--kiri-text-muted: #999;
 	box-shadow: 0 10px 24px #0002;
 }
 .agent-preview-controls {

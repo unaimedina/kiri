@@ -74,12 +74,12 @@ export function AboutTab({
 		<div className="about-tab-container">
 			<div className="about-header">
 				<img
-					src="/bloom.png"
+					src="/kiri.png"
 					className="about-logo"
 					alt={t("ui.aboutTab.appLogo")}
 					draggable={false}
 				/>
-				<h1 className="about-title">Bloom</h1>
+				<h1 className="about-title">Kiri</h1>
 				<p className="about-version">{t("settings.about.version", { version: appVersion })}</p>
 				<p className="about-credit">
 					{t("settings.about.madeWith")} <span className="about-heart">❤️</span>{" "}

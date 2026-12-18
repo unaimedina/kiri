@@ -445,7 +445,7 @@ mod tests {
     fn alert_of(session: &str, kind: K, agent: Agent) -> AgentAlert {
         AgentAlert {
             agent,
-            project: "bloom".into(),
+            project: "kiri".into(),
             session: session.into(),
             kind,
             activity: None,

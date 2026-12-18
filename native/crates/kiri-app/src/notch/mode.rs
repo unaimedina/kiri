@@ -1,9 +1,9 @@
-//! The notch's view state machine and target geometry (port of the `BloomMode` logic and
+//! The notch's view state machine and target geometry (port of the `KiriMode` logic and
 //! `getDynamicWidth`/`getDynamicHeight` in src/App.tsx). Pure: no GPUI, no platform.
 
 /// What the notch shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BloomMode {
+pub enum KiriMode {
     Music,
     Calendar,
     CommandCenter,
@@ -42,21 +42,21 @@ pub const TAB_PANELS: [PanelId; 4] = [
 ];
 
 impl PanelId {
-    pub fn mode(self) -> BloomMode {
+    pub fn mode(self) -> KiriMode {
         match self {
-            Self::Music => BloomMode::Music,
-            Self::Calendar => BloomMode::Calendar,
-            Self::CommandCenter => BloomMode::CommandCenter,
-            Self::System => BloomMode::System,
-            Self::Devices => BloomMode::Devices,
-            Self::Wifi => BloomMode::Wifi,
-            Self::Bluetooth => BloomMode::Bluetooth,
-            Self::Tray => BloomMode::Tray,
-            Self::Shelf => BloomMode::Shelf,
+            Self::Music => KiriMode::Music,
+            Self::Calendar => KiriMode::Calendar,
+            Self::CommandCenter => KiriMode::CommandCenter,
+            Self::System => KiriMode::System,
+            Self::Devices => KiriMode::Devices,
+            Self::Wifi => KiriMode::Wifi,
+            Self::Bluetooth => KiriMode::Bluetooth,
+            Self::Tray => KiriMode::Tray,
+            Self::Shelf => KiriMode::Shelf,
         }
     }
 
-    /// The `bloom-notch-*-panel` setting value of a tab panel.
+    /// The `kiri-notch-*-panel` setting value of a tab panel.
     pub fn setting_value(self) -> Option<&'static str> {
         Some(match self {
             Self::Calendar => "calendar",
@@ -93,7 +93,7 @@ impl PanelId {
     }
 }
 
-impl BloomMode {
+impl KiriMode {
     pub fn panel(self) -> Option<PanelId> {
         Some(match self {
             Self::Music => PanelId::Music,
@@ -261,7 +261,7 @@ pub fn default_panel_size(panel: PanelId, d: &PanelDefaults) -> (f32, f32) {
 /// Everything the pill's target size depends on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SizeInput {
-    pub mode: BloomMode,
+    pub mode: KiriMode,
     pub open: bool,
     pub hovered: bool,
     /// Startup: the tab has come out of the edge and may widen.
@@ -293,14 +293,14 @@ pub fn target_width(i: &SizeInput) -> f32 {
     if let Some((w, _)) = i.live {
         return w;
     }
-    if i.mode == BloomMode::Announcement && i.announcement.is_some() {
+    if i.mode == KiriMode::Announcement && i.announcement.is_some() {
         return 380.;
     }
-    if i.mode == BloomMode::Device && i.device_alert {
+    if i.mode == KiriMode::Device && i.device_alert {
         return 330.;
     }
     if let Some((w, _)) = i.panel {
-        let open_only = matches!(i.mode, BloomMode::CommandCenter | BloomMode::Music);
+        let open_only = matches!(i.mode, KiriMode::CommandCenter | KiriMode::Music);
         if !open_only || i.open {
             return w;
         }
@@ -308,7 +308,7 @@ pub fn target_width(i: &SizeInput) -> f32 {
     if i.music_on_status_hover {
         return 170. + if i.visualizer { 30. } else { 0. };
     }
-    if i.mode == BloomMode::Status && i.hovered {
+    if i.mode == KiriMode::Status && i.hovered {
         let n = i.widget_count as f32;
         return ((200. + n * 50.).min(380.) - trim).max(i.status_fit);
     }
@@ -335,16 +335,16 @@ pub fn target_height(i: &SizeInput) -> f32 {
     if let Some((_, h)) = i.live {
         return h;
     }
-    if i.mode == BloomMode::Announcement {
+    if i.mode == KiriMode::Announcement {
         if let Some(url) = i.announcement {
             return if url { 168. } else { 148. };
         }
     }
-    if i.mode == BloomMode::Device && i.device_alert {
+    if i.mode == KiriMode::Device && i.device_alert {
         return 76.;
     }
     if let Some((_, h)) = i.panel {
-        let open_only = matches!(i.mode, BloomMode::CommandCenter | BloomMode::Music);
+        let open_only = matches!(i.mode, KiriMode::CommandCenter | KiriMode::Music);
         if !open_only || i.open {
             return h;
         }
@@ -390,7 +390,7 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// The status strip's widget ids (`bloom-status-widgets`), or the default.
+/// The status strip's widget ids (`kiri-status-widgets`), or the default.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusWidgets {
     pub left: Vec<String>,
@@ -429,7 +429,7 @@ impl StatusWidgets {
 mod tests {
     use super::*;
 
-    fn input(mode: BloomMode) -> SizeInput {
+    fn input(mode: KiriMode) -> SizeInput {
         SizeInput {
             mode,
             open: false,
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn collapsed_and_hovered_status_widths() {
-        let mut i = input(BloomMode::Status);
+        let mut i = input(KiriMode::Status);
         assert_eq!(target_width(&i), 140.);
         i.time_24h = true;
         assert_eq!(target_width(&i), 124.);
@@ -467,7 +467,7 @@ mod tests {
 
     #[test]
     fn music_activity_grows_for_art_and_visualizer() {
-        let mut i = input(BloomMode::Music);
+        let mut i = input(KiriMode::Music);
         i.music_mode = true;
         assert_eq!(target_width(&i), 170.);
         i.playing = true;
@@ -481,13 +481,13 @@ mod tests {
 
     #[test]
     fn special_views_and_startup() {
-        let mut i = input(BloomMode::Announcement);
+        let mut i = input(KiriMode::Announcement);
         i.announcement = Some(true);
         assert_eq!((target_width(&i), target_height(&i)), (380., 168.));
-        let mut d = input(BloomMode::Device);
+        let mut d = input(KiriMode::Device);
         d.device_alert = true;
         assert_eq!((target_width(&d), target_height(&d)), (330., 76.));
-        let mut s = input(BloomMode::Status);
+        let mut s = input(KiriMode::Status);
         s.expanded = false;
         // The tab slides down out of the top edge, then widens.
         assert_eq!(target_box(true, true, false, &s), (0., TAB_W, TAB_H));
@@ -495,7 +495,7 @@ mod tests {
         s.expanded = true;
         s.shown = false;
         assert_eq!(target_box(true, true, true, &s), (-100., TAB_W, TAB_H));
-        let mut p = input(BloomMode::Status);
+        let mut p = input(KiriMode::Status);
         p.pulse = true;
         assert_eq!(target_width(&p), 200.);
     }

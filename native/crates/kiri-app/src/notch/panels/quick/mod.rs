@@ -16,8 +16,8 @@ mod wifi;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use kiri_logic::devices::{set_device_look, DeviceArtKey, DEVICE_LOOKS_KEY};
 use gpui::{App, AppContext, BorrowAppContext, Context, Entity};
+use kiri_logic::devices::{set_device_look, DeviceArtKey, DEVICE_LOOKS_KEY};
 
 use super::{NotchSlots, PanelId};
 use crate::state::Settings;
@@ -83,7 +83,7 @@ thread_local! {
     static DEV_LOOKS: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// The saved "Looks like" picks (`bloom-device-looks`).
+/// The saved "Looks like" picks (`kiri-device-looks`).
 pub(crate) fn device_looks_raw(cx: &App) -> Option<String> {
     DEV_LOOKS.with(|l| l.borrow().clone()).or_else(|| {
         Settings::global(cx)
@@ -97,7 +97,7 @@ pub(crate) fn save_device_look(cx: &mut App, name: &str, art: Option<DeviceArtKe
     let value = set_device_look(device_looks_raw(cx).as_deref(), name, art);
     if super::super::may_write_settings() {
         if let Err(e) = Settings::set(DEVICE_LOOKS_KEY, Some(&value)) {
-            eprintln!("bloom: saving device looks failed: {e}");
+            eprintln!("kiri: saving device looks failed: {e}");
         }
         // The global follows on the settings echo; apply it now so the row redraws.
         cx.update_global::<Settings, _>(|s, _| {
@@ -108,21 +108,21 @@ pub(crate) fn save_device_look(cx: &mut App, name: &str, art: Option<DeviceArtKe
     }
 }
 
-/// Development only (`BLOOM_INSTANCE` + `BLOOM_DEV_MOCK=1`): the Wi-Fi and Bluetooth panels
+/// Development only (`KIRI_INSTANCE` + `KIRI_DEV_MOCK=1`): the Wi-Fi and Bluetooth panels
 /// show sample lists instead of reading the radios (for checking layouts on a machine
 /// without them). Their actions still go to the real radios, so don't use them.
 pub(crate) fn dev_mock() -> bool {
-    crate::app::dev_instance().is_some() && std::env::var_os("BLOOM_DEV_MOCK").is_some()
+    crate::app::dev_instance().is_some() && std::env::var_os("KIRI_DEV_MOCK").is_some()
 }
 
-/// Development only (`BLOOM_INSTANCE` + `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system|tray`):
+/// Development only (`KIRI_INSTANCE` + `KIRI_DEV_PANEL=wifi|bluetooth|devices|system|tray`):
 /// switches that tab on in memory, opens and pins it shortly after start, and starts the read-only Wi-Fi/Bluetooth/
 /// USB/jack watchers a shell-only instance otherwise skips, so the panels refresh live.
 fn dev_driver(cx: &mut App) {
     if crate::app::dev_instance().is_none() {
         return;
     }
-    let Some(panel) = std::env::var("BLOOM_DEV_PANEL")
+    let Some(panel) = std::env::var("KIRI_DEV_PANEL")
         .ok()
         .and_then(|v| match v.as_str() {
             "wifi" => Some(PanelId::Wifi),
@@ -137,8 +137,8 @@ fn dev_driver(cx: &mut App) {
     };
     // Tabs that are off in Settings are switched on in memory only (never saved).
     let switch = match panel {
-        PanelId::Devices => Some("bloom-notch-devices-enabled"),
-        PanelId::System => Some("bloom-notch-system-enabled"),
+        PanelId::Devices => Some("kiri-notch-devices-enabled"),
+        PanelId::System => Some("kiri-notch-system-enabled"),
         _ => None,
     };
     if let Some(key) = switch {

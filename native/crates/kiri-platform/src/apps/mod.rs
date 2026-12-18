@@ -71,28 +71,31 @@ pub fn get_uwp_launch_cmd(exe_path: &str) -> Option<String> {
     None
 }
 
-/// Opens a dock item. `"start"` opens Bloom's Start menu (through
+/// Opens a dock item. `"start"` opens Kiri's Start menu (through
 /// [`Event::StartMenuToggle`]) or Windows' own, per the setting,
-/// and Bloom's own Settings entries emit [`Event::OpenSettings`]; anything
+/// and Kiri's own Settings entries emit [`Event::OpenSettings`]; anything
 /// else is launched through the shell. Blocking.
 pub fn open_app(target: &str) {
     if target == "start" {
         crate::start_menu::open_start();
         return;
     }
-    if is_bloom_launch_target(target, crate::settings::IDENTIFIER) {
+    if is_kiri_launch_target(target, crate::settings::IDENTIFIER) {
         emit(Event::OpenSettings);
         return;
     }
     launch_path(target);
 }
 
-pub fn is_bloom_launch_target(target: &str, identifier: &str) -> bool {
-    target == "bloom-settings"
+/// The dock item of Kiri's own Settings window.
+pub const SETTINGS_ITEM: &str = "kiri-settings";
+
+pub fn is_kiri_launch_target(target: &str, identifier: &str) -> bool {
+    target == SETTINGS_ITEM
         || target.eq_ignore_ascii_case(identifier)
         || std::path::Path::new(target)
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("bloom.exe"))
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("kiri.exe"))
 }
 
 /// Launches another instance of an app instead of focusing an existing window.
@@ -353,7 +356,7 @@ pub fn load_pinned_apps() -> Vec<AppInfo> {
         },
         AppInfo {
             name: "Settings".into(),
-            path: "bloom-settings".into(),
+            path: "kiri-settings".into(),
             icon: None,
             is_running: false,
             hwnd: None,
@@ -436,16 +439,16 @@ mod tests {
     }
 
     #[test]
-    fn bloom_launch_targets_reuse_the_running_settings_window() {
-        let identifier = "com.sehaz.bloom";
-        assert!(is_bloom_launch_target(identifier, identifier));
-        assert!(is_bloom_launch_target("bloom-settings", identifier));
-        assert!(is_bloom_launch_target(
-            "C:\\Users\\test\\AppData\\Local\\bloom\\bloom.exe",
+    fn kiri_launch_targets_reuse_the_running_settings_window() {
+        let identifier = "com.unaimedina.kiri";
+        assert!(is_kiri_launch_target(identifier, identifier));
+        assert!(is_kiri_launch_target("kiri-settings", identifier));
+        assert!(is_kiri_launch_target(
+            "C:\\Users\\test\\AppData\\Local\\kiri\\kiri.exe",
             identifier
         ));
-        assert!(!is_bloom_launch_target("C:\\Apps\\Discord.exe", identifier));
-        assert!(!is_bloom_launch_target("com.other.app", identifier));
+        assert!(!is_kiri_launch_target("C:\\Apps\\Discord.exe", identifier));
+        assert!(!is_kiri_launch_target("com.other.app", identifier));
     }
 
     #[test]

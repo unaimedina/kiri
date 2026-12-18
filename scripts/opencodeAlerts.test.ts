@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 test("OpenCode plugin forwards metadata, resolves attention and ignores child sessions", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "bloom-opencode-"));
+	const dir = await mkdtemp(join(tmpdir(), "kiri-opencode-"));
 	const payloads: Record<string, string>[] = [];
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
@@ -20,14 +20,14 @@ test("OpenCode plugin forwards metadata, resolves attention and ignores child se
 		const bridge = join(dir, "bridge.json");
 		await writeFile(bridge, JSON.stringify({ port: server.port, token: "test-token" }));
 		const source = await readFile(
-			new URL("../integrations/opencode-bloom.js", import.meta.url),
+			new URL("../integrations/opencode-kiri.js", import.meta.url),
 			"utf8"
 		);
 		const pluginFile = join(dir, "plugin.mjs");
-		await writeFile(pluginFile, source.replace('"__BLOOM_BRIDGE_FILE__"', JSON.stringify(bridge)));
-		const { BloomNotifications } = await import(pathToFileURL(pluginFile).href);
-		const plugin = await BloomNotifications({
-			directory: "C:\\work\\bloom",
+		await writeFile(pluginFile, source.replace('"__KIRI_BRIDGE_FILE__"', JSON.stringify(bridge)));
+		const { KiriNotifications } = await import(pathToFileURL(pluginFile).href);
+		const plugin = await KiriNotifications({
+			directory: "C:\\work\\kiri",
 			client: {
 				session: {
 					get: async ({ path }: { path: { id: string } }) => ({
@@ -60,7 +60,7 @@ test("OpenCode plugin forwards metadata, resolves attention and ignores child se
 		expect(payloads[0]).toEqual({
 			agent: "opencode",
 			session: "root",
-			project: "bloom",
+			project: "kiri",
 			kind: "ready"
 		});
 		await plugin.event({
@@ -86,7 +86,7 @@ test("OpenCode plugin forwards metadata, resolves attention and ignores child se
 });
 
 test("OpenCode 2 maps server events and filters child sessions and other locations", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "bloom-opencode-v2-"));
+	const dir = await mkdtemp(join(tmpdir(), "kiri-opencode-v2-"));
 	const directory = join(dir, "project");
 	const payloads: Record<string, string>[] = [];
 	let finish!: () => void;
@@ -104,9 +104,9 @@ test("OpenCode 2 maps server events and filters child sessions and other locatio
 	try {
 		const bridge = join(dir, "bridge.json");
 		await writeFile(bridge, JSON.stringify({ port: server.port, token: "test-token" }));
-		const source = await readFile(new URL("../integrations/opencode-bloom-v2.js", import.meta.url), "utf8");
+		const source = await readFile(new URL("../integrations/opencode-kiri-v2.js", import.meta.url), "utf8");
 		const pluginFile = join(dir, "plugin.mjs");
-		await writeFile(pluginFile, source.replace('"__BLOOM_BRIDGE_FILE__"', JSON.stringify(bridge)));
+		await writeFile(pluginFile, source.replace('"__KIRI_BRIDGE_FILE__"', JSON.stringify(bridge)));
 		const { default: plugin } = await import(pathToFileURL(pluginFile).href);
 		const cleanup = plugin.setup({
 			location: { directory },

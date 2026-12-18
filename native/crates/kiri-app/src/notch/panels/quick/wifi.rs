@@ -205,7 +205,7 @@ impl WifiPanel {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.list = Some(list.unwrap_or_else(|e| {
-                    eprintln!("bloom: wifi list failed: {e}");
+                    eprintln!("kiri: wifi list failed: {e}");
                     WifiNetworkList {
                         networks: Vec::new(),
                         location_denied: false,
@@ -230,7 +230,7 @@ impl WifiPanel {
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async { wifi::scan() }).await;
             if let Err(e) = result {
-                eprintln!("bloom: wifi scan failed: {e}");
+                eprintln!("kiri: wifi scan failed: {e}");
                 let _ = this.update(cx, |this, cx| {
                     this.scanning = false;
                     cx.notify();
@@ -254,7 +254,7 @@ impl WifiPanel {
                 .spawn(async move { wifi::set_enabled(next) })
                 .await;
             if let Err(e) = result {
-                eprintln!("bloom: wifi toggle failed: {e}");
+                eprintln!("kiri: wifi toggle failed: {e}");
                 let _ = this.update(cx, |this, cx| {
                     this.enabled = Some(previous);
                     cx.notify();
@@ -364,7 +364,7 @@ impl WifiPanel {
                 .await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => this.collapse(cx),
-                Err(e) => eprintln!("bloom: wifi disconnect failed: {e}"),
+                Err(e) => eprintln!("kiri: wifi disconnect failed: {e}"),
             });
         })
         .detach();
@@ -563,7 +563,7 @@ impl WifiPanel {
 fn open_page(page: &'static str) {
     std::thread::spawn(move || {
         if let Err(e) = wifi::open_settings_page(page.to_owned()) {
-            eprintln!("bloom: opening Wi-Fi settings failed: {e}");
+            eprintln!("kiri: opening Wi-Fi settings failed: {e}");
         }
     });
 }

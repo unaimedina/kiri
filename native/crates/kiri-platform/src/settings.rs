@@ -1,9 +1,9 @@
-//! Bloom's settings: `settings.json` in the app config dir, a flat object of
-//! `bloom-*` keys with string values (`"true"`/`"false"` for booleans).
+//! Kiri's settings: `settings.json` in the app config dir, a flat object of
+//! `kiri-*` keys with string values (`"true"`/`"false"` for booleans).
 //!
 //! Same file, same semantics as the Tauri app: an in-memory cache, atomic
 //! writes serialized by a file lock, and a directory watcher that reports
-//! edits made outside Bloom as `SettingChanged { external: true }`.
+//! edits made outside Kiri as `SettingChanged { external: true }`.
 
 use crate::bus::{emit, Event};
 use serde_json::Value;
@@ -11,11 +11,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-/// Tauri's `app_config_dir()` for the identifier `com.unaimedina.bloom`.
-pub const IDENTIFIER: &str = "com.unaimedina.bloom";
+/// Tauri's `app_config_dir()` for the identifier `com.unaimedina.kiri`.
+pub const IDENTIFIER: &str = "com.unaimedina.kiri";
+
+/// Prefix of every Kiri setting key.
+pub const KEY_PREFIX: &str = "kiri-";
 
 /// Keys `reset` and imports keep: lifecycle markers, not preferences.
-const LIFECYCLE_KEYS: [&str; 2] = ["bloom-first-run", "bloom-app-version"];
+const LIFECYCLE_KEYS: [&str; 2] = ["kiri-first-run", "kiri-app-version"];
 
 /// Largest settings file `import_from` accepts.
 pub const MAX_SETTINGS_IMPORT_BYTES: u64 = 1024 * 1024;
@@ -34,13 +37,39 @@ fn cache() -> &'static Mutex<SettingsMap> {
     SETTINGS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// `%APPDATA%\com.unaimedina.bloom`, where Tauri kept settings, pinned apps
+/// `%APPDATA%\com.unaimedina.kiri`, where Tauri kept settings, pinned apps
 /// and the icon cache.
 pub fn config_dir() -> PathBuf {
     roaming_app_data().join(IDENTIFIER)
 }
 
-fn roaming_app_data() -> PathBuf {
+/// Brings data over from the app's name before the rename (see [`crate::legacy`]):
+/// copies an old config folder when Kiri has no settings yet, then renames old
+/// keys in settings.json. Writes files, so only the installed instance calls it,
+/// before [`init`].
+pub fn migrate_legacy() {
+    let dir = config_dir();
+    match crate::legacy::migrate_config_dir(&roaming_app_data(), &dir) {
+        Ok(Some(source)) => {
+            crate::diagnostics::record("legacy_config_copied", &source.display().to_string())
+        }
+        Ok(None) => {}
+        Err(error) => crate::diagnostics::record("legacy_config_copy_failed", &error.to_string()),
+    }
+    let path = dir.join("settings.json");
+    let Ok(_guard) = SETTINGS_FILE_LOCK.lock() else {
+        return;
+    };
+    if let Ok(mut settings) = read_settings_file(&path) {
+        if crate::legacy::migrate_keys(&mut settings) {
+            if let Err(error) = write_settings_file(&path, &settings) {
+                crate::diagnostics::record("legacy_keys_save_failed", &error);
+            }
+        }
+    }
+}
+
+pub(crate) fn roaming_app_data() -> PathBuf {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{
         FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
@@ -71,7 +100,12 @@ pub fn init() -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("settings.json");
     match read_settings_file(&path) {
-        Ok(settings) => replace_cache(settings),
+        Ok(mut settings) => {
+            // A development instance never writes the file; it reads old keys
+            // under their new names.
+            crate::legacy::migrate_keys(&mut settings);
+            replace_cache(settings)
+        }
         Err(error) => {
             // Keep an empty cache; the damaged file is never overwritten by a
             // save (save_setting_file re-reads and fails).
@@ -151,9 +185,9 @@ pub fn file_readable() -> bool {
     path.exists() && read_settings_file(&path).is_ok()
 }
 
-/// `bloom-scale`, 1.0 by default.
-pub fn bloom_scale() -> f64 {
-    get("bloom-scale")
+/// `kiri-scale`, 1.0 by default.
+pub fn kiri_scale() -> f64 {
+    get("kiri-scale")
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|s| s.is_finite() && *s > 0.0)
         .unwrap_or(1.0)
@@ -169,7 +203,7 @@ pub fn dock_enabled() -> bool {
     SETTINGS_CACHE.get().is_none_or(|cache| {
         cache
             .lock()
-            .map(|settings| dock_setting_enabled(settings.get("bloom-dock-enabled")))
+            .map(|settings| dock_setting_enabled(settings.get("kiri-dock-enabled")))
             .unwrap_or(false)
     })
 }
@@ -217,8 +251,10 @@ fn read_settings_import(reader: impl std::io::Read) -> Result<String, String> {
 }
 
 fn apply_imported_settings(settings: &str) -> Result<(), String> {
-    let imported: SettingsMap = serde_json::from_str(settings.trim_start_matches('\u{feff}'))
+    let mut imported: SettingsMap = serde_json::from_str(settings.trim_start_matches('\u{feff}'))
         .map_err(|e| format!("Invalid JSON: {}", e))?;
+    // Exports from before the rename still import.
+    crate::legacy::migrate_keys(&mut imported);
     let path = settings_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -238,7 +274,7 @@ fn apply_imported_settings(settings: &str) -> Result<(), String> {
     }
     // Keys the imported file doesn't have are removed (lifecycle keys kept).
     for key in previous.keys().filter(|key| {
-        key.starts_with("bloom-")
+        key.starts_with(KEY_PREFIX)
             && !LIFECYCLE_KEYS.contains(&key.as_str())
             && !imported.contains_key(*key)
     }) {
@@ -251,7 +287,7 @@ fn apply_imported_settings(settings: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes every `bloom-*` preference, keeping non-Bloom keys (the file is
+/// Removes every `kiri-*` preference, keeping non-Kiri keys (the file is
 /// user-editable) and the first-run/version sentinels.
 pub fn reset() -> Result<(), String> {
     let path = settings_path();
@@ -262,7 +298,7 @@ pub fn reset() -> Result<(), String> {
     let mut settings = read_settings_file(&path)?;
     let removed: Vec<String> = settings
         .keys()
-        .filter(|key| key.starts_with("bloom-") && !LIFECYCLE_KEYS.contains(&key.as_str()))
+        .filter(|key| key.starts_with(KEY_PREFIX) && !LIFECYCLE_KEYS.contains(&key.as_str()))
         .cloned()
         .collect();
     for key in &removed {
@@ -349,7 +385,7 @@ pub fn set_cached_for_tests(key: &str, value: Option<&str>) {
 
 fn start_watcher(config_dir: PathBuf, settings_path: PathBuf) {
     std::thread::Builder::new()
-        .name("bloom-settings-watcher".into())
+        .name("kiri-settings-watcher".into())
         .spawn(move || unsafe { watch(config_dir, settings_path) })
         .ok();
 }
@@ -449,7 +485,7 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "bloom-settings-test-{}-{}",
+            "kiri-settings-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -468,16 +504,16 @@ mod tests {
     fn settings_bom_is_read_and_a_damaged_file_is_never_overwritten() {
         let _guard = TEST_SETTINGS_LOCK.lock().unwrap();
         let path = test_settings_path();
-        std::fs::write(&path, "\u{feff}{\"bloom-existing\":\"true\"}").unwrap();
+        std::fs::write(&path, "\u{feff}{\"kiri-existing\":\"true\"}").unwrap();
         let settings = read_settings_file(&path).unwrap();
-        assert_eq!(settings["bloom-existing"], "true");
+        assert_eq!(settings["kiri-existing"], "true");
 
-        save_setting_file(&path, "bloom-new".into(), "false".into()).unwrap();
+        save_setting_file(&path, "kiri-new".into(), "false".into()).unwrap();
         let settings = read_settings_file(&path).unwrap();
         assert_eq!(settings.len(), 2);
 
         std::fs::write(&path, "{invalid").unwrap();
-        assert!(save_setting_file(&path, "bloom-another".into(), "true".into()).is_err());
+        assert!(save_setting_file(&path, "kiri-another".into(), "true".into()).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{invalid");
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
@@ -493,7 +529,7 @@ mod tests {
                 std::thread::spawn(move || {
                     save_setting_file(
                         &path,
-                        format!("bloom-key-{index}"),
+                        format!("kiri-key-{index}"),
                         serde_json::json!(index.to_string()),
                     )
                     .unwrap();
@@ -513,7 +549,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let _guard = TEST_SETTINGS_LOCK.lock().unwrap();
         let path = test_settings_path();
-        std::fs::write(&path, "{\"bloom-existing\":\"true\"}").unwrap();
+        std::fs::write(&path, "{\"kiri-existing\":\"true\"}").unwrap();
         // Withhold FILE_SHARE_DELETE as an editor or scanner can do.
         let held = std::fs::OpenOptions::new()
             .read(true)
@@ -524,11 +560,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
             drop(held);
         });
-        save_setting_file(&path, "bloom-new".into(), "false".into()).unwrap();
+        save_setting_file(&path, "kiri-new".into(), "false".into()).unwrap();
         release.join().unwrap();
         let settings = read_settings_file(&path).unwrap();
-        assert_eq!(settings["bloom-existing"], "true");
-        assert_eq!(settings["bloom-new"], "false");
+        assert_eq!(settings["kiri-existing"], "true");
+        assert_eq!(settings["kiri-new"], "false");
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
     }
@@ -538,28 +574,28 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let _guard = TEST_SETTINGS_LOCK.lock().unwrap();
         let path = test_settings_path();
-        save_setting_file(&path, "bloom-theme-mode".into(), "dark".into()).unwrap();
+        save_setting_file(&path, "kiri-theme-mode".into(), "dark".into()).unwrap();
         let original = std::fs::read(&path).unwrap();
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(3)
             .open(&path)
             .unwrap();
-        let result = save_setting_file(&path, "bloom-theme-mode".into(), "light".into());
+        let result = save_setting_file(&path, "kiri-theme-mode".into(), "light".into());
         assert!(result.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original);
-        assert_eq!(get("bloom-theme-mode").as_deref(), Some("dark"));
+        assert_eq!(get("kiri-theme-mode").as_deref(), Some("dark"));
         assert_eq!(
             std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
             1
         );
         drop(held);
-        save_setting_file(&path, "bloom-theme-mode".into(), "light".into()).unwrap();
+        save_setting_file(&path, "kiri-theme-mode".into(), "light".into()).unwrap();
         assert_eq!(
-            read_settings_file(&path).unwrap()["bloom-theme-mode"],
+            read_settings_file(&path).unwrap()["kiri-theme-mode"],
             "light"
         );
-        assert_eq!(get("bloom-theme-mode").as_deref(), Some("light"));
+        assert_eq!(get("kiri-theme-mode").as_deref(), Some("light"));
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
     }
@@ -568,9 +604,9 @@ mod tests {
     fn replace_cache_before_init_does_not_panic() {
         let _guard = TEST_SETTINGS_LOCK.lock().unwrap();
         let mut settings = HashMap::new();
-        settings.insert("bloom-test".to_string(), serde_json::json!("true"));
+        settings.insert("kiri-test".to_string(), serde_json::json!("true"));
         replace_cache(settings);
-        assert_eq!(get("bloom-test").as_deref(), Some("true"));
+        assert_eq!(get("kiri-test").as_deref(), Some("true"));
     }
 
     #[test]
@@ -584,7 +620,7 @@ mod tests {
 
     #[test]
     fn accepts_utf8_settings_at_the_size_limit() {
-        let mut content = String::from("{\"bloom-weather-city\":\"Montréal\"}");
+        let mut content = String::from("{\"kiri-weather-city\":\"Montréal\"}");
         content.extend(std::iter::repeat_n(
             ' ',
             MAX_SETTINGS_IMPORT_BYTES as usize - content.len(),

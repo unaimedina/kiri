@@ -10,8 +10,8 @@ import { useSettingsSync } from "./useSettingsSync";
 export type ModuleMode = "auto" | "true" | "false";
 
 export const MODULE_KEYS = {
-	battery: "bloom-module-battery",
-	brightness: "bloom-module-brightness"
+	battery: "kiri-module-battery",
+	brightness: "kiri-module-brightness"
 } as const;
 
 export type HardwareModule = keyof typeof MODULE_KEYS;
@@ -34,7 +34,7 @@ export function resolveModule(mode: ModuleMode, detected: boolean): boolean {
 	return mode === "auto" ? detected : mode === "true";
 }
 
-// Hardware does not change while Bloom runs; ask the backend once per window.
+// Hardware does not change while Kiri runs; ask the backend once per window.
 let capsPromise: Promise<HardwareCaps> | null = null;
 export function loadHardwareCaps(): Promise<HardwareCaps> {
 	capsPromise ??= invoke<HardwareCaps>("get_hardware_caps").catch(() => ({

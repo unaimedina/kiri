@@ -117,7 +117,7 @@ impl VolumeHud {
     pub fn new(overlay: WeakEntity<Overlay>, cx: &mut Context<Self>) -> Self {
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Settings>(|this, cx| {
-            // `bloom-scale` changes the window size: re-place while visible.
+            // `kiri-scale` changes the window size: re-place while visible.
             if this.window_shown {
                 this.last_region = None;
                 cx.notify();
@@ -219,7 +219,7 @@ impl VolumeHud {
         }
     }
 
-    /// Places the window at the active monitor's left edge for the current `bloom-scale`.
+    /// Places the window at the active monitor's left edge for the current `kiri-scale`.
     fn place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = platform::monitor::active_monitor() else {
             return;
@@ -278,7 +278,7 @@ impl VolumeHud {
                 list
             }
             Err(e) => {
-                eprintln!("bloom: audio sessions: {e}");
+                eprintln!("kiri: audio sessions: {e}");
                 self.sessions_error = true;
                 cx.notify();
                 return;
@@ -436,7 +436,7 @@ impl VolumeHud {
         cx.background_spawn(async move {
             for (pid, volume) in pending {
                 if let Err(e) = platform::audio::set_app_volume(pid, volume) {
-                    eprintln!("bloom: set_app_volume({pid}): {e}");
+                    eprintln!("kiri: set_app_volume({pid}): {e}");
                 }
             }
         })
@@ -454,7 +454,7 @@ impl VolumeHud {
         tile.pct_until = Some(Instant::now() + hud::PERCENT_FLASH);
         cx.background_spawn(async move {
             if let Err(e) = platform::audio::set_app_mute(pid, muted) {
-                eprintln!("bloom: set_app_mute({pid}): {e}");
+                eprintln!("kiri: set_app_mute({pid}): {e}");
             }
         })
         .detach();

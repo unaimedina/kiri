@@ -121,17 +121,17 @@ export async function applyTheme(
 	const root = document.documentElement;
 
 	if (opacity === undefined || opacity === null) {
-		const cachedOpacity = localStorage.getItem("bloom-theme-opacity");
+		const cachedOpacity = localStorage.getItem("kiri-theme-opacity");
 		opacity = cachedOpacity !== null ? parseFloat(cachedOpacity) : 0.8;
 	}
 
 	if (saturation === undefined || saturation === null) {
-		const cachedSaturation = localStorage.getItem("bloom-theme-saturation");
+		const cachedSaturation = localStorage.getItem("kiri-theme-saturation");
 		saturation = cachedSaturation !== null ? parseFloat(cachedSaturation) : 0.5;
 	}
 
 	if (brightness === undefined || brightness === null) {
-		const cachedBrightness = localStorage.getItem("bloom-theme-brightness");
+		const cachedBrightness = localStorage.getItem("kiri-theme-brightness");
 		brightness = cachedBrightness !== null ? parseFloat(cachedBrightness) : 0.15;
 	}
 
@@ -139,14 +139,14 @@ export async function applyTheme(
 	const opExpanded = Math.min(1.0, opacity + 0.12);
 
 	if (mode === "light") {
-		root.style.setProperty("--bloom-bg", `rgba(255, 255, 255, ${op})`);
-		root.style.setProperty("--bloom-bg-expanded", `rgba(245, 245, 247, ${opExpanded})`);
-		root.style.setProperty("--bloom-text", "#1c1c1e");
-		root.style.setProperty("--bloom-text-muted", "rgba(28, 28, 30, 0.65)");
-		root.style.setProperty("--bloom-border", "rgba(0, 0, 0, 0.12)");
-		root.style.setProperty("--bloom-group-bg", "rgba(0, 0, 0, 0.04)");
-		root.style.setProperty("--bloom-accent", "#007aff");
-		root.style.setProperty("--bloom-scrollbar-thumb", "rgba(0, 0, 0, 0.15)");
+		root.style.setProperty("--kiri-bg", `rgba(255, 255, 255, ${op})`);
+		root.style.setProperty("--kiri-bg-expanded", `rgba(245, 245, 247, ${opExpanded})`);
+		root.style.setProperty("--kiri-text", "#1c1c1e");
+		root.style.setProperty("--kiri-text-muted", "rgba(28, 28, 30, 0.65)");
+		root.style.setProperty("--kiri-border", "rgba(0, 0, 0, 0.12)");
+		root.style.setProperty("--kiri-group-bg", "rgba(0, 0, 0, 0.04)");
+		root.style.setProperty("--kiri-accent", "#007aff");
+		root.style.setProperty("--kiri-scrollbar-thumb", "rgba(0, 0, 0, 0.15)");
 		root.classList.add("light-mode");
 		root.classList.remove("dark-mode");
 		root.classList.add("theme-light");
@@ -158,24 +158,24 @@ export async function applyTheme(
 		const finalBgColor = hslToHex(hsl.h, hsl.s, hsl.l);
 		const isLight = brightness > 0.55;
 
-		root.style.setProperty("--bloom-bg", hexToRgba(finalBgColor, op));
-		root.style.setProperty("--bloom-bg-expanded", hexToRgba(finalBgColor, opExpanded));
-		root.style.setProperty("--bloom-text", isLight ? "#1c1c1e" : "#ffffff");
+		root.style.setProperty("--kiri-bg", hexToRgba(finalBgColor, op));
+		root.style.setProperty("--kiri-bg-expanded", hexToRgba(finalBgColor, opExpanded));
+		root.style.setProperty("--kiri-text", isLight ? "#1c1c1e" : "#ffffff");
 		root.style.setProperty(
-			"--bloom-text-muted",
+			"--kiri-text-muted",
 			isLight ? "rgba(28, 28, 30, 0.65)" : "rgba(255, 255, 255, 0.65)"
 		);
 		root.style.setProperty(
-			"--bloom-border",
+			"--kiri-border",
 			isLight ? "rgba(0, 0, 0, 0.12)" : "rgba(255, 255, 255, 0.12)"
 		);
 		root.style.setProperty(
-			"--bloom-group-bg",
+			"--kiri-group-bg",
 			isLight ? "rgba(0, 0, 0, 0.04)" : "rgba(255, 255, 255, 0.04)"
 		);
-		root.style.setProperty("--bloom-accent", customColor);
+		root.style.setProperty("--kiri-accent", customColor);
 		root.style.setProperty(
-			"--bloom-scrollbar-thumb",
+			"--kiri-scrollbar-thumb",
 			isLight ? "rgba(0, 0, 0, 0.15)" : "rgba(255, 255, 255, 0.15)"
 		);
 		root.classList.add("theme-custom");
@@ -197,24 +197,24 @@ export async function applyTheme(
 			const finalBgColor = hslToHex(hsl.h, hsl.s, hsl.l);
 			const isLight = brightness > 0.55;
 
-			root.style.setProperty("--bloom-bg", hexToRgba(finalBgColor, op));
-			root.style.setProperty("--bloom-bg-expanded", hexToRgba(finalBgColor, opExpanded));
-			root.style.setProperty("--bloom-text", isLight ? "#1c1c1e" : "#ffffff");
+			root.style.setProperty("--kiri-bg", hexToRgba(finalBgColor, op));
+			root.style.setProperty("--kiri-bg-expanded", hexToRgba(finalBgColor, opExpanded));
+			root.style.setProperty("--kiri-text", isLight ? "#1c1c1e" : "#ffffff");
 			root.style.setProperty(
-				"--bloom-text-muted",
+				"--kiri-text-muted",
 				isLight ? "rgba(28, 28, 30, 0.65)" : "rgba(255, 255, 255, 0.65)"
 			);
 			root.style.setProperty(
-				"--bloom-border",
+				"--kiri-border",
 				isLight ? "rgba(0, 0, 0, 0.12)" : "rgba(255, 255, 255, 0.12)"
 			);
 			root.style.setProperty(
-				"--bloom-group-bg",
+				"--kiri-group-bg",
 				isLight ? "rgba(0, 0, 0, 0.04)" : "rgba(255, 255, 255, 0.04)"
 			);
-			root.style.setProperty("--bloom-accent", accentHex);
+			root.style.setProperty("--kiri-accent", accentHex);
 			root.style.setProperty(
-				"--bloom-scrollbar-thumb",
+				"--kiri-scrollbar-thumb",
 				isLight ? "rgba(0, 0, 0, 0.15)" : "rgba(255, 255, 255, 0.15)"
 			);
 			root.classList.add("theme-adaptive");
@@ -233,14 +233,14 @@ export async function applyTheme(
 		}
 	} else {
 		// default/dark
-		root.style.setProperty("--bloom-bg", `rgba(0, 0, 0, ${op})`);
-		root.style.setProperty("--bloom-bg-expanded", `rgba(0, 0, 0, ${opExpanded})`);
-		root.style.setProperty("--bloom-text", "#ffffff");
-		root.style.setProperty("--bloom-text-muted", "rgba(255, 255, 255, 0.6)");
-		root.style.setProperty("--bloom-border", "rgba(255, 255, 255, 0.1)");
-		root.style.setProperty("--bloom-group-bg", "rgba(255, 255, 255, 0.04)");
-		root.style.setProperty("--bloom-accent", "#007aff");
-		root.style.setProperty("--bloom-scrollbar-thumb", "rgba(255, 255, 255, 0.1)");
+		root.style.setProperty("--kiri-bg", `rgba(0, 0, 0, ${op})`);
+		root.style.setProperty("--kiri-bg-expanded", `rgba(0, 0, 0, ${opExpanded})`);
+		root.style.setProperty("--kiri-text", "#ffffff");
+		root.style.setProperty("--kiri-text-muted", "rgba(255, 255, 255, 0.6)");
+		root.style.setProperty("--kiri-border", "rgba(255, 255, 255, 0.1)");
+		root.style.setProperty("--kiri-group-bg", "rgba(255, 255, 255, 0.04)");
+		root.style.setProperty("--kiri-accent", "#007aff");
+		root.style.setProperty("--kiri-scrollbar-thumb", "rgba(255, 255, 255, 0.1)");
 		root.classList.add("dark-mode");
 		root.classList.remove("light-mode");
 		root.classList.add("theme-dark");
@@ -249,11 +249,11 @@ export async function applyTheme(
 }
 
 const THEME_DEFAULTS: Record<string, string> = {
-	"bloom-theme-mode": "dark",
-	"bloom-theme-color": "#007aff",
-	"bloom-theme-opacity": "0.8",
-	"bloom-theme-saturation": "0.5",
-	"bloom-theme-brightness": "0.15"
+	"kiri-theme-mode": "dark",
+	"kiri-theme-color": "#007aff",
+	"kiri-theme-opacity": "0.8",
+	"kiri-theme-saturation": "0.5",
+	"kiri-theme-brightness": "0.15"
 };
 
 export function initTheme() {
@@ -267,11 +267,11 @@ export function initTheme() {
 	let disposed = false;
 	const applyCurrentTheme = () =>
 		applyTheme(
-			values["bloom-theme-mode"],
-			values["bloom-theme-color"],
-			parseFloat(values["bloom-theme-opacity"]),
-			parseFloat(values["bloom-theme-saturation"]),
-			parseFloat(values["bloom-theme-brightness"])
+			values["kiri-theme-mode"],
+			values["kiri-theme-color"],
+			parseFloat(values["kiri-theme-opacity"]),
+			parseFloat(values["kiri-theme-saturation"]),
+			parseFloat(values["kiri-theme-brightness"])
 		);
 
 	// Paint the startup mirror, then use committed values in memory. Painting
@@ -306,7 +306,7 @@ export function initTheme() {
 	const settingsPromise = listen("settings-changed", onSetting);
 	const externalPromise = listen("settings-external-changed", onSetting);
 	const accentPromise = listen<string>("system-accent-changed", () => {
-		if (!disposed && values["bloom-theme-mode"] === "adaptive") applyCurrentTheme();
+		if (!disposed && values["kiri-theme-mode"] === "adaptive") applyCurrentTheme();
 	});
 
 	return () => {

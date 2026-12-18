@@ -6,14 +6,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use gpui::{
+    canvas, div, img, point, prelude::*, px, rems, Hsla, Image, ImageFormat, PathBuilder,
+    SharedString,
+};
 use kiri_logic::devices::{
     device_art_document, device_art_for, is_wired_audio, parse_device_looks, usb_art_for,
     usb_display_name, DeviceArtKey, DeviceIdentity, UsbIdentity, DEVICE_ART_GRAPHITE,
     DEVICE_ART_LIGHT, DEVICE_LOOKS_KEY,
-};
-use gpui::{
-    canvas, div, img, point, prelude::*, px, rems, Hsla, Image, ImageFormat, PathBuilder,
-    SharedString,
 };
 
 use crate::platform::types::{

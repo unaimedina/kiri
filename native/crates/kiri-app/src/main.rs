@@ -1,4 +1,4 @@
-//! Bloom's native GPUI shell. See native/ARCHITECTURE.md for the module APIs.
+//! Kiri's native GPUI shell. See native/ARCHITECTURE.md for the module APIs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod anim;

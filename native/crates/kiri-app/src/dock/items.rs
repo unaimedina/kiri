@@ -11,8 +11,8 @@ use crate::platform;
 
 /// The synthetic Start item's path.
 pub const START: &str = "start";
-/// Bloom's own Settings window item (`windows_list::active_windows`).
-pub const BLOOM_SETTINGS: &str = "bloom-settings";
+/// Kiri's own Settings window item (`windows_list::active_windows`).
+pub const KIRI_SETTINGS: &str = "kiri-settings";
 
 /// Host processes (Edge/Chrome/Brave/ApplicationFrameHost) run every PWA/UWP window, so the
 /// window title is part of their identity.
@@ -297,11 +297,11 @@ pub fn fetch_key(path: &str, name: Option<&str>, hwnd: Option<i64>) -> String {
     }
 }
 
-/// Whether the app shows the (inverted in light mode) Bloom glyph.
-pub fn is_bloom_or_settings(app: &AppInfo) -> bool {
+/// Whether the app shows the (inverted in light mode) Kiri glyph.
+pub fn is_kiri_or_settings(app: &AppInfo) -> bool {
     let n = app.name.to_lowercase();
-    (n == "settings" || n == "bloom" || app.path.to_lowercase().contains("bloom.exe"))
-        && app.path != BLOOM_SETTINGS
+    (n == "settings" || n == "kiri" || app.path.to_lowercase().contains("kiri.exe"))
+        && app.path != KIRI_SETTINGS
 }
 
 /// One Add App section (title key, items).
@@ -586,7 +586,7 @@ mod tests {
             r"C:\chrome.exe:gmail"
         );
         assert_eq!(custom_icon_key(&app("A", r"C:\a.exe")), r"C:\a.exe");
-        assert!(is_bloom_or_settings(&app("Bloom", r"C:\bloom.exe")));
-        assert!(!is_bloom_or_settings(&app("Settings", BLOOM_SETTINGS)));
+        assert!(is_kiri_or_settings(&app("Kiri", r"C:\kiri.exe")));
+        assert!(!is_kiri_or_settings(&app("Settings", KIRI_SETTINGS)));
     }
 }

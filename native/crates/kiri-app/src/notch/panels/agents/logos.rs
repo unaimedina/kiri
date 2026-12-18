@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use kiri_logic::agent_alerts::Agent;
 use gpui::RenderImage;
+use kiri_logic::agent_alerts::Agent;
 use resvg::{tiny_skia, usvg};
 
 /// Rotation steps of a full turn (5° each).
@@ -45,7 +45,7 @@ fn tree(agent: Agent, light: bool) -> Option<Arc<usvg::Tree>> {
             .or_insert_with(|| {
                 usvg::Tree::from_data(source(agent, light), &usvg::Options::default())
                     .map(Arc::new)
-                    .map_err(|e| eprintln!("bloom: agent logo: {e}"))
+                    .map_err(|e| eprintln!("kiri: agent logo: {e}"))
                     .ok()
             })
             .clone()

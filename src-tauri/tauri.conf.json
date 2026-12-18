@@ -3,7 +3,7 @@
   "productName": "Kiri",
   "mainBinaryName": "kiri",
   "version": "0.1.0",
-  "identifier": "com.unaimedina.bloom",
+  "identifier": "com.unaimedina.kiri",
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "bloom",
+        "title": "kiri",
         "width": 1920,
         "height": 420,
         "x": 0,
@@ -97,7 +97,7 @@
       },
       {
         "label": "dock",
-        "title": "Bloom Dock",
+        "title": "Kiri Dock",
         "url": "dock.html",
         "width": 1920,
         "height": 600,
@@ -118,7 +118,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ipc: http://ipc.localhost https://api.open-meteo.com https://geocoding-api.open-meteo.com https://ipapi.co http://ip-api.com https://bloom.sehaz.space"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ipc: http://ipc.localhost https://api.open-meteo.com https://geocoding-api.open-meteo.com https://ipapi.co http://ip-api.com"
     }
   },
   "bundle": {
@@ -129,7 +129,7 @@
     "copyright": "Copyright © 2026 Sehajveer Singh",
     "category": "Utility",
     "shortDescription": "A notch and dock for Windows",
-    "longDescription": "Bloom replaces the Windows taskbar with a dock and adds a notch for media, quick controls and status.",
+    "longDescription": "Kiri replaces the Windows taskbar with a dock and adds a notch for media, quick controls and status.",
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"

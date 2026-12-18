@@ -18,7 +18,7 @@ pub fn decode(bytes: &[u8], max: u32) -> Option<Arc<RenderImage>> {
     decode_inner(bytes, max, false)
 }
 
-/// Like [`decode`], with light mode's `.bloom-icon-img` filter applied
+/// Like [`decode`], with light mode's `.kiri-icon-img` filter applied
 /// (`invert(1) brightness(0.15) contrast(1.2)`): a white glyph becomes near black.
 pub fn decode_light_glyph(bytes: &[u8], max: u32) -> Option<Arc<RenderImage>> {
     decode_inner(bytes, max, true)
@@ -48,17 +48,16 @@ fn decode_inner(bytes: &[u8], max: u32, light_glyph: bool) -> Option<Arc<RenderI
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
 }
 
-/// The Start preset a `bloom-start-icon` value shows. The coloured Bloom flowers
-/// (`bloom-colorful`, `bloom-golden`, `bloom-biscuit`) are gone with the rebrand; settings
-/// files that still name them get the default Kiri mark.
+/// The Start preset a `kiri-start-icon` value shows. `kiri` and the presets of older
+/// builds ([`crate::platform::legacy::START_ICON_PRESETS`]) are the default Kiri mark.
 pub fn start_preset_key(preset: &str) -> &str {
-    match preset {
-        "bloom-colorful" | "bloom-golden" | "bloom-biscuit" => "default",
-        other => other,
+    if preset == "kiri" || crate::platform::legacy::START_ICON_PRESETS.contains(&preset) {
+        return "default";
     }
+    preset
 }
 
-/// Start button presets (`bloom-start-icon`), embedded from `public/`.
+/// Start button presets (`kiri-start-icon`), embedded from `public/`.
 pub fn start_preset_bytes(preset: &str) -> &'static [u8] {
     match start_preset_key(preset) {
         "windows" => include_bytes!("../../../../../public/windows-11.png"),
@@ -66,10 +65,10 @@ pub fn start_preset_bytes(preset: &str) -> &'static [u8] {
     }
 }
 
-/// `/kiri-settings.png`, the fallback of the `bloom-settings` item.
+/// `/kiri-settings.png`, the fallback of the `kiri-settings` item.
 pub const SETTINGS_SLIDERS: &[u8] = include_bytes!("../../../../../public/kiri-settings.png");
 
-/// Whether the Start icon is a monochrome glyph that inverts in light mode (`.bloom-icon-img`).
+/// Whether the Start icon is a monochrome glyph that inverts in light mode (`.kiri-icon-img`).
 pub fn start_icon_is_glyph(preset: &str) -> bool {
     !preset.starts_with("custom:") && start_preset_key(preset) != "windows"
 }
@@ -211,8 +210,11 @@ mod tests {
         assert!(decode(start_preset_bytes("default"), ICON_PX).is_some());
         assert!(start_icon_is_glyph("default"));
         assert!(!start_icon_is_glyph("windows"));
-        // Old Bloom flower presets still load, as the default mark.
-        for old in ["bloom-colorful", "bloom-golden", "bloom-biscuit"] {
+        // `kiri` and the old presets still load, as the default mark.
+        for old in ["kiri"]
+            .into_iter()
+            .chain(crate::platform::legacy::START_ICON_PRESETS)
+        {
             assert_eq!(start_preset_key(old), "default");
             assert!(start_icon_is_glyph(old));
             assert_eq!(start_preset_bytes(old), start_preset_bytes("default"));

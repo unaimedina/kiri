@@ -119,7 +119,7 @@ pub const STEPS: [Step; 8] = [
     },
 ];
 
-/// `fitScale`: `bloom-scale`, shrunk so the card fits the monitor (logical px), min 0.4.
+/// `fitScale`: `kiri-scale`, shrunk so the card fits the monitor (logical px), min 0.4.
 pub fn fit_scale(scale: f32, monitor_w: f32, monitor_h: f32) -> f32 {
     scale
         .min((monitor_w - 40.) / CARD_W)

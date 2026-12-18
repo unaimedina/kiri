@@ -3,7 +3,7 @@
 //! at the edges of the active monitor.
 //!
 //! Registering an AppBar reserves screen space, so maximized windows stop
-//! short of Bloom. All geometry is physical pixels.
+//! short of Kiri. All geometry is physical pixels.
 
 use crate::state::{
     DOCK_APPBAR_REGISTERED, MAIN_APPBAR_REGISTERED, NATIVE_TASKBAR_HIDDEN, SHUTTING_DOWN,
@@ -48,7 +48,7 @@ fn window_height(hwnd: HWND) -> i32 {
     window_rect(hwnd).map_or(0, |r| r.bottom - r.top)
 }
 
-/// Shows a Bloom window without activating it.
+/// Shows a Kiri window without activating it.
 pub(crate) fn show_window(hwnd: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() {
@@ -124,7 +124,7 @@ pub fn place_notch_window() {
         return;
     };
     let height =
-        (NOTCH_WINDOW_HEIGHT * crate::settings::bloom_scale() * monitor.scale_factor) as i32;
+        (NOTCH_WINDOW_HEIGHT * crate::settings::kiri_scale() * monitor.scale_factor) as i32;
     place_window(
         hwnd,
         monitor.rect.x,
@@ -150,9 +150,9 @@ fn register_notch(hwnd: HWND) {
         return;
     };
     let scale = monitor.scale_factor;
-    let bloom_scale = crate::settings::bloom_scale();
-    let ph = (NOTCH_WINDOW_HEIGHT * bloom_scale * scale) as i32;
-    let pr = (NOTCH_RESERVED_HEIGHT * bloom_scale * scale) as i32;
+    let kiri_scale = crate::settings::kiri_scale();
+    let ph = (NOTCH_WINDOW_HEIGHT * kiri_scale * scale) as i32;
+    let pr = (NOTCH_RESERVED_HEIGHT * kiri_scale * scale) as i32;
     update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
     unsafe {
         let mut abd = APPBARDATA {
@@ -205,11 +205,11 @@ fn set_notch_reservation(hwnd: HWND, reserve: bool) {
     }
 }
 
-/// Brings the notch AppBar in line with the configured `bloom-notch-mode`.
+/// Brings the notch AppBar in line with the configured `kiri-notch-mode`.
 /// Deciding from the mode makes every re-registration path self-healing.
 pub fn reconcile_notch() {
     let _guard = lock(&MAIN_APPBAR_LOCK);
-    let mode = crate::settings::get("bloom-notch-mode");
+    let mode = crate::settings::get("kiri-notch-mode");
     if let Some(hwnd) = crate::windows::handle(Role::Notch) {
         set_notch_reservation(hwnd, notch_mode_reserves_work_area(mode.as_deref()));
     }
@@ -277,7 +277,7 @@ fn register_dock_inner(attempt: i32) {
         }
         return;
     }
-    let pr = (DOCK_RESERVED_HEIGHT * crate::settings::bloom_scale() * monitor.scale_factor) as i32;
+    let pr = (DOCK_RESERVED_HEIGHT * crate::settings::kiri_scale() * monitor.scale_factor) as i32;
 
     // Serialize with disable_dock, then check the setting again.
     let _guard = lock(&DOCK_APPBAR_LOCK);
@@ -287,7 +287,7 @@ fn register_dock_inner(attempt: i32) {
     update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
-        let callback_message = RegisterWindowMessageW(windows::core::w!("BloomDockAppBar"));
+        let callback_message = RegisterWindowMessageW(windows::core::w!("KiriDockAppBar"));
         if callback_message == 0 {
             return;
         }

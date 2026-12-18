@@ -1,6 +1,6 @@
-//! Single-instance enforcement: a named mutex (`BloomSingleInstance`) and a
-//! named event (`BloomOpenSettings`). A second launch signals the event, so the
-//! running Bloom opens Settings, and then exits.
+//! Single-instance enforcement: a named mutex (`KiriSingleInstance`) and a
+//! named event (`KiriOpenSettings`). A second launch signals the event, so the
+//! running Kiri opens Settings, and then exits.
 
 use crate::bus::{emit, Event};
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -14,19 +14,19 @@ use windows::Win32::System::Threading::{
 static MUTEX: AtomicIsize = AtomicIsize::new(0);
 static EVENT: AtomicIsize = AtomicIsize::new(0);
 
-/// Becomes the single Bloom instance. Returns `false` when another instance
+/// Becomes the single Kiri instance. Returns `false` when another instance
 /// already runs: it has been asked to open Settings and the caller should
 /// exit. When `true`, a waiter thread emits `Event::OpenSettings` whenever a
 /// later launch signals.
 pub fn acquire() -> bool {
     unsafe {
-        let mutex = CreateMutexW(None, true, w!("BloomSingleInstance")).ok();
+        let mutex = CreateMutexW(None, true, w!("KiriSingleInstance")).ok();
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // EVENT_MODIFY_STATE | SYNCHRONIZE
             if let Ok(event) = OpenEventW(
                 SYNCHRONIZATION_ACCESS_RIGHTS(0x0010_0002),
                 false,
-                w!("BloomOpenSettings"),
+                w!("KiriOpenSettings"),
             ) {
                 let _ = SetEvent(event);
                 let _ = CloseHandle(event);
@@ -39,11 +39,11 @@ pub fn acquire() -> bool {
         if let Some(mutex) = mutex {
             MUTEX.store(mutex.0 as isize, Ordering::Relaxed);
         }
-        if let Ok(event) = CreateEventW(None, false, false, w!("BloomOpenSettings")) {
+        if let Ok(event) = CreateEventW(None, false, false, w!("KiriOpenSettings")) {
             let raw = event.0 as isize;
             EVENT.store(raw, Ordering::Relaxed);
             let _ = std::thread::Builder::new()
-                .name("bloom-single-instance".into())
+                .name("kiri-single-instance".into())
                 .spawn(move || loop {
                     let current = EVENT.load(Ordering::Relaxed);
                     if current != raw {
@@ -62,7 +62,7 @@ pub fn acquire() -> bool {
     true
 }
 
-/// Releases the mutex and event, so a restarted Bloom can take over before
+/// Releases the mutex and event, so a restarted Kiri can take over before
 /// this process has fully exited.
 pub fn close_handles() {
     for slot in [&MUTEX, &EVENT] {

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { advise, isFeature, issueNumbers } from "./contribution-intake.mjs";
 
-const repo = "owner/bloom";
+const repo = "owner/kiri";
 const pr = overrides => ({
   repository: { full_name: repo },
   pull_request: { number: 4, title: "feat: new panel", body: "Closes #12",
@@ -12,7 +12,7 @@ const mock = ({ accepted = false, comments = [] } = {}) => {
   const writes = [];
   const request = async (path, method = "GET", data) => {
     if (method !== "GET") { writes.push({ path, method, data }); return {}; }
-    if (path === "/repos/owner/bloom/issues/12")
+    if (path === "/repos/owner/kiri/issues/12")
       return { labels: accepted ? [{ name: "accepted" }] : [] };
     if (path.includes("/comments?")) return comments;
     throw new Error("Unexpected read: " + path);
@@ -33,7 +33,7 @@ test("feature detection accepts template and conventional title, not unchecked b
 });
 
 test("only local and same-repository issue references count", () => {
-  assert.deepEqual(issueNumbers("Closes #12; https://github.com/owner/bloom/issues/13; " +
+  assert.deepEqual(issueNumbers("Closes #12; https://github.com/owner/kiri/issues/13; " +
     "other/repo#14; https://github.com/other/repo/issues/15", repo), [13, 12]);
 });
 
@@ -49,18 +49,18 @@ test("unapproved feature gets an advisory, never approval or closure", async () 
 test("accepted issue resolves the advisory label without implying merge approval", async () => {
   const m = mock({ accepted: true, comments: [{
     id: 99, user: { login: "github-actions[bot]", type: "Bot" },
-    body: "<!-- bloom-contribution-intake --> old reminder"
+    body: "<!-- kiri-contribution-intake --> old reminder"
   }] });
   await advise(pr({ labels: [{ name: "needs-discussion" }] }), m.request);
   assert.equal(m.writes[0].method, "DELETE");
-  assert.equal(m.writes[1].path, "/repos/owner/bloom/issues/comments/99");
+  assert.equal(m.writes[1].path, "/repos/owner/kiri/issues/comments/99");
   assert.match(m.writes[1].data.body, /not merge approval/);
 });
 
 test("never edits a contributor comment with a copied marker", async () => {
   const m = mock({ comments: [{
     id: 88, user: { login: "contributor", type: "User" },
-    body: "<!-- bloom-contribution-intake -->"
+    body: "<!-- kiri-contribution-intake -->"
   }] });
   await advise(pr({}), m.request);
   assert.equal(m.writes[1].method, "POST");

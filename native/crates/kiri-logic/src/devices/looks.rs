@@ -64,7 +64,7 @@ pub const WIRED_DEVICE_LOOKS: [DeviceLook; 5] = [
 ];
 
 /// The setting holding the picks, a JSON object of device name to drawing.
-pub const DEVICE_LOOKS_KEY: &str = "bloom-device-looks";
+pub const DEVICE_LOOKS_KEY: &str = "kiri-device-looks";
 
 fn pickable(art: DeviceArtKey) -> bool {
     DEVICE_LOOKS

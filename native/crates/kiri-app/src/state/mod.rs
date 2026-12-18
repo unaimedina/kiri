@@ -66,7 +66,7 @@ pub fn dispatch(cx: &mut App, event: &Event) {
                 if Theme::is_theme_key(key) {
                     Theme::refresh(cx);
                 }
-                if key == "bloom-language" {
+                if key == "kiri-language" {
                     let code = i18n::apply_language_setting(value.as_deref());
                     cx.set_global(Locale { code });
                     cx.refresh_windows();

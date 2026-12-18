@@ -6,7 +6,7 @@ use serde_json::Value;
 
 /// Tiles per row in the grid; Up/Down move by this many.
 pub const COLUMNS: usize = 6;
-pub const PINNED_KEY: &str = "bloom-start-pinned";
+pub const PINNED_KEY: &str = "kiri-start-pinned";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {

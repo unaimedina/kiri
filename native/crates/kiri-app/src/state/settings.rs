@@ -1,4 +1,4 @@
-//! Typed view of Bloom's flat `bloom-*` string settings with today's defaults
+//! Typed view of Kiri's flat `kiri-*` string settings with today's defaults
 //! (SETTINGS.md, src/settings/useSettings.ts). Values come from `platform::settings`; writes go
 //! through [`Settings::set`] and come back as `Event::SettingChanged`, which updates the
 //! global and notifies observers (`cx.observe_global::<Settings>`).
@@ -11,80 +11,80 @@ use crate::platform;
 /// Default string values for keys whose fallback is not "absent".
 pub const DEFAULTS: &[(&str, &str)] = &[
     // Dock
-    ("bloom-dock-enabled", "true"),
-    ("bloom-dock-mode", "smart"),
-    ("bloom-dock-edge-delay", "200"),
-    ("bloom-dock-preview-enabled", "true"),
-    ("bloom-dock-show-background-apps", "true"),
-    ("bloom-dock-show-hidden-icons", "false"),
-    ("bloom-dock-hidden-background-paths", "[]"),
-    ("bloom-dock-icon-only", "false"),
-    ("bloom-dock-separator-enabled", "true"),
-    ("bloom-start-icon", "default"),
-    ("bloom-dock-task-view", "false"),
-    ("bloom-dock-adaptive", "false"),
-    ("bloom-start-menu-enabled", "true"),
-    ("bloom-dock-win-number-enabled", "true"),
-    ("bloom-dock-extras-position", "off"),
-    ("bloom-dock-extras-drives", "true"),
-    ("bloom-dock-extras-hidden-drives", ""),
-    ("bloom-dock-extras-recycle-bin", "true"),
-    ("bloom-dock-extras-folders", "downloads"),
-    ("bloom-dock-extras-custom-folders", "[]"),
+    ("kiri-dock-enabled", "true"),
+    ("kiri-dock-mode", "smart"),
+    ("kiri-dock-edge-delay", "200"),
+    ("kiri-dock-preview-enabled", "true"),
+    ("kiri-dock-show-background-apps", "true"),
+    ("kiri-dock-show-hidden-icons", "false"),
+    ("kiri-dock-hidden-background-paths", "[]"),
+    ("kiri-dock-icon-only", "false"),
+    ("kiri-dock-separator-enabled", "true"),
+    ("kiri-start-icon", "default"),
+    ("kiri-dock-task-view", "false"),
+    ("kiri-dock-adaptive", "false"),
+    ("kiri-start-menu-enabled", "true"),
+    ("kiri-dock-win-number-enabled", "true"),
+    ("kiri-dock-extras-position", "off"),
+    ("kiri-dock-extras-drives", "true"),
+    ("kiri-dock-extras-hidden-drives", ""),
+    ("kiri-dock-extras-recycle-bin", "true"),
+    ("kiri-dock-extras-folders", "downloads"),
+    ("kiri-dock-extras-custom-folders", "[]"),
     // Notch
-    ("bloom-notch-mode", "fixed"),
-    ("bloom-notch-edge-delay", "200"),
-    ("bloom-calendar-enabled", "true"),
-    ("bloom-calendar-monday-first", "false"),
-    ("bloom-notch-command-center-enabled", "true"),
-    ("bloom-notch-devices-enabled", "false"),
-    ("bloom-notch-system-enabled", "false"),
-    ("bloom-music-mode-enabled", "true"),
-    ("bloom-music-compact-notch", "true"),
-    ("bloom-notch-default-panel", "calendar"),
-    ("bloom-shelf-persist", "false"),
-    ("bloom-timer-sound-enabled", "true"),
+    ("kiri-notch-mode", "fixed"),
+    ("kiri-notch-edge-delay", "200"),
+    ("kiri-calendar-enabled", "true"),
+    ("kiri-calendar-monday-first", "false"),
+    ("kiri-notch-command-center-enabled", "true"),
+    ("kiri-notch-devices-enabled", "false"),
+    ("kiri-notch-system-enabled", "false"),
+    ("kiri-music-mode-enabled", "true"),
+    ("kiri-music-compact-notch", "true"),
+    ("kiri-notch-default-panel", "calendar"),
+    ("kiri-shelf-persist", "false"),
+    ("kiri-timer-sound-enabled", "true"),
     // Weather
-    ("bloom-weather-enabled", "true"),
-    ("bloom-weather-city", ""),
-    ("bloom-temp-unit", "celsius"),
+    ("kiri-weather-enabled", "true"),
+    ("kiri-weather-city", ""),
+    ("kiri-temp-unit", "celsius"),
     // Media
-    ("bloom-media-layout", "classic"),
+    ("kiri-media-layout", "classic"),
     // Off: the notch stays the neutral surface; the artwork tints nothing around it.
-    ("bloom-media-ambience-enabled", "false"),
-    ("bloom-media-compact-glow-enabled", "false"),
-    ("bloom-media-visualizer-enabled", "true"),
-    ("bloom-media-album-art-enabled", "true"),
+    ("kiri-media-ambience-enabled", "false"),
+    ("kiri-media-compact-glow-enabled", "false"),
+    ("kiri-media-visualizer-enabled", "true"),
+    ("kiri-media-album-art-enabled", "true"),
     // Overlays
-    ("bloom-volume-overlay-enabled", "true"),
-    ("bloom-volume-edge-enabled", "true"),
-    ("bloom-brightness-overlay-enabled", "true"),
-    ("bloom-brightness-edge-enabled", "true"),
+    ("kiri-volume-overlay-enabled", "true"),
+    ("kiri-volume-edge-enabled", "true"),
+    ("kiri-brightness-overlay-enabled", "true"),
+    ("kiri-brightness-edge-enabled", "true"),
     // Hardware modules / monitors
-    ("bloom-module-battery", "auto"),
-    ("bloom-module-brightness", "auto"),
-    ("bloom-follow-cursor-monitor", "true"),
+    ("kiri-module-battery", "auto"),
+    ("kiri-module-brightness", "auto"),
+    ("kiri-follow-cursor-monitor", "true"),
     // Appearance
-    ("bloom-theme-mode", "dark"),
-    ("bloom-theme-color", "#007aff"),
-    ("bloom-theme-opacity", "0.8"),
-    ("bloom-theme-saturation", "0.5"),
-    ("bloom-theme-brightness", "0.15"),
-    ("bloom-corners-enabled", "false"),
-    ("bloom-edge-shine-enabled", "true"),
+    ("kiri-theme-mode", "dark"),
+    ("kiri-theme-color", "#007aff"),
+    ("kiri-theme-opacity", "0.8"),
+    ("kiri-theme-saturation", "0.5"),
+    ("kiri-theme-brightness", "0.15"),
+    ("kiri-corners-enabled", "false"),
+    ("kiri-edge-shine-enabled", "true"),
     (
-        "bloom-status-widgets",
+        "kiri-status-widgets",
         r#"{"left":["weather"],"right":["battery"]}"#,
     ),
     // System
-    ("bloom-language", "system"),
-    ("bloom-scale", "1.0"),
-    ("bloom-low-battery-threshold", "20"),
-    ("bloom-auto-update", "false"),
-    ("bloom-show-update-indicator", "true"),
-    ("bloom-announcement-dismissed", ""),
-    ("bloom-time-format-24h", "false"),
-    ("bloom-agent-alerts-enabled", "true"),
+    ("kiri-language", "system"),
+    ("kiri-scale", "1.0"),
+    ("kiri-low-battery-threshold", "20"),
+    ("kiri-auto-update", "false"),
+    ("kiri-show-update-indicator", "true"),
+    ("kiri-announcement-dismissed", ""),
+    ("kiri-time-format-24h", "false"),
+    ("kiri-agent-alerts-enabled", "true"),
 ];
 
 /// The default for `key`, if it has one.
@@ -247,93 +247,93 @@ impl Settings {
     // ---- typed getters ----------------------------------------------------------------
 
     bool_getters! {
-        dock_enabled => "bloom-dock-enabled",
-        dock_preview_enabled => "bloom-dock-preview-enabled",
-        dock_show_background_apps => "bloom-dock-show-background-apps",
-        dock_show_hidden_icons => "bloom-dock-show-hidden-icons",
-        dock_icon_only => "bloom-dock-icon-only",
-        dock_separator_enabled => "bloom-dock-separator-enabled",
-        dock_task_view => "bloom-dock-task-view",
-        dock_adaptive => "bloom-dock-adaptive",
-        start_menu_enabled => "bloom-start-menu-enabled",
-        dock_win_number_enabled => "bloom-dock-win-number-enabled",
-        dock_extras_drives => "bloom-dock-extras-drives",
-        dock_extras_recycle_bin => "bloom-dock-extras-recycle-bin",
-        calendar_enabled => "bloom-calendar-enabled",
-        calendar_monday_first => "bloom-calendar-monday-first",
-        command_center_enabled => "bloom-notch-command-center-enabled",
-        devices_panel_enabled => "bloom-notch-devices-enabled",
-        system_panel_enabled => "bloom-notch-system-enabled",
-        music_mode_enabled => "bloom-music-mode-enabled",
-        music_compact_notch => "bloom-music-compact-notch",
-        shelf_persist => "bloom-shelf-persist",
-        timer_sound_enabled => "bloom-timer-sound-enabled",
-        weather_enabled => "bloom-weather-enabled",
-        media_ambience_enabled => "bloom-media-ambience-enabled",
-        media_compact_glow_enabled => "bloom-media-compact-glow-enabled",
-        media_album_art_enabled => "bloom-media-album-art-enabled",
-        volume_overlay_enabled => "bloom-volume-overlay-enabled",
-        volume_edge_enabled => "bloom-volume-edge-enabled",
-        brightness_overlay_enabled => "bloom-brightness-overlay-enabled",
-        brightness_edge_enabled => "bloom-brightness-edge-enabled",
-        follow_cursor_monitor => "bloom-follow-cursor-monitor",
-        corners_enabled => "bloom-corners-enabled",
-        edge_shine_enabled => "bloom-edge-shine-enabled",
-        auto_update => "bloom-auto-update",
-        show_update_indicator => "bloom-show-update-indicator",
-        time_format_24h => "bloom-time-format-24h",
-        agent_alerts_enabled => "bloom-agent-alerts-enabled",
+        dock_enabled => "kiri-dock-enabled",
+        dock_preview_enabled => "kiri-dock-preview-enabled",
+        dock_show_background_apps => "kiri-dock-show-background-apps",
+        dock_show_hidden_icons => "kiri-dock-show-hidden-icons",
+        dock_icon_only => "kiri-dock-icon-only",
+        dock_separator_enabled => "kiri-dock-separator-enabled",
+        dock_task_view => "kiri-dock-task-view",
+        dock_adaptive => "kiri-dock-adaptive",
+        start_menu_enabled => "kiri-start-menu-enabled",
+        dock_win_number_enabled => "kiri-dock-win-number-enabled",
+        dock_extras_drives => "kiri-dock-extras-drives",
+        dock_extras_recycle_bin => "kiri-dock-extras-recycle-bin",
+        calendar_enabled => "kiri-calendar-enabled",
+        calendar_monday_first => "kiri-calendar-monday-first",
+        command_center_enabled => "kiri-notch-command-center-enabled",
+        devices_panel_enabled => "kiri-notch-devices-enabled",
+        system_panel_enabled => "kiri-notch-system-enabled",
+        music_mode_enabled => "kiri-music-mode-enabled",
+        music_compact_notch => "kiri-music-compact-notch",
+        shelf_persist => "kiri-shelf-persist",
+        timer_sound_enabled => "kiri-timer-sound-enabled",
+        weather_enabled => "kiri-weather-enabled",
+        media_ambience_enabled => "kiri-media-ambience-enabled",
+        media_compact_glow_enabled => "kiri-media-compact-glow-enabled",
+        media_album_art_enabled => "kiri-media-album-art-enabled",
+        volume_overlay_enabled => "kiri-volume-overlay-enabled",
+        volume_edge_enabled => "kiri-volume-edge-enabled",
+        brightness_overlay_enabled => "kiri-brightness-overlay-enabled",
+        brightness_edge_enabled => "kiri-brightness-edge-enabled",
+        follow_cursor_monitor => "kiri-follow-cursor-monitor",
+        corners_enabled => "kiri-corners-enabled",
+        edge_shine_enabled => "kiri-edge-shine-enabled",
+        auto_update => "kiri-auto-update",
+        show_update_indicator => "kiri-show-update-indicator",
+        time_format_24h => "kiri-time-format-24h",
+        agent_alerts_enabled => "kiri-agent-alerts-enabled",
     }
 
-    /// `bloom-media-visualizer-enabled`, honouring the legacy `bloom-visualizer-enabled`.
+    /// `kiri-media-visualizer-enabled`, honouring the legacy `kiri-visualizer-enabled`.
     pub fn media_visualizer_enabled(&self) -> bool {
-        match self.raw("bloom-media-visualizer-enabled") {
+        match self.raw("kiri-media-visualizer-enabled") {
             Some(v) => v == "true",
-            None => self.raw("bloom-visualizer-enabled").unwrap_or("true") == "true",
+            None => self.raw("kiri-visualizer-enabled").unwrap_or("true") == "true",
         }
     }
 
-    /// `bloom-notch-remember-panel`, falling back to the legacy `bloom-notch-click-to-open`.
+    /// `kiri-notch-remember-panel`, falling back to the legacy `kiri-notch-click-to-open`.
     pub fn notch_remember_panel(&self) -> bool {
-        self.raw("bloom-notch-remember-panel")
-            .or_else(|| self.raw("bloom-notch-click-to-open"))
+        self.raw("kiri-notch-remember-panel")
+            .or_else(|| self.raw("kiri-notch-click-to-open"))
             != Some("false")
     }
 
     pub fn notch_default_panel(&self) -> NotchPanel {
-        NotchPanel::parse(self.get("bloom-notch-default-panel").unwrap_or_default())
+        NotchPanel::parse(self.get("kiri-notch-default-panel").unwrap_or_default())
     }
 
     pub fn notch_last_panel(&self) -> Option<NotchPanel> {
-        self.raw("bloom-notch-last-panel").map(NotchPanel::parse)
+        self.raw("kiri-notch-last-panel").map(NotchPanel::parse)
     }
 
     pub fn dock_mode(&self) -> EdgeMode {
         EdgeMode::parse(
-            self.get("bloom-dock-mode").unwrap_or_default(),
+            self.get("kiri-dock-mode").unwrap_or_default(),
             EdgeMode::Smart,
         )
     }
 
     pub fn notch_mode(&self) -> EdgeMode {
         EdgeMode::parse(
-            self.get("bloom-notch-mode").unwrap_or_default(),
+            self.get("kiri-notch-mode").unwrap_or_default(),
             EdgeMode::Fixed,
         )
     }
 
     /// Milliseconds, 0–2000.
     pub fn dock_edge_delay(&self) -> u32 {
-        self.i64_in("bloom-dock-edge-delay", 0, 2000) as u32
+        self.i64_in("kiri-dock-edge-delay", 0, 2000) as u32
     }
 
     /// Milliseconds, 0–2000.
     pub fn notch_edge_delay(&self) -> u32 {
-        self.i64_in("bloom-notch-edge-delay", 0, 2000) as u32
+        self.i64_in("kiri-notch-edge-delay", 0, 2000) as u32
     }
 
     pub fn dock_extras_position(&self) -> DockExtrasPosition {
-        match self.get("bloom-dock-extras-position") {
+        match self.get("kiri-dock-extras-position") {
             Some("left") => DockExtrasPosition::Left,
             Some("right") => DockExtrasPosition::Right,
             _ => DockExtrasPosition::Off,
@@ -349,49 +349,49 @@ impl Settings {
     }
 
     pub fn temp_fahrenheit(&self) -> bool {
-        self.get("bloom-temp-unit") == Some("fahrenheit")
+        self.get("kiri-temp-unit") == Some("fahrenheit")
     }
 
     pub fn media_compact_layout(&self) -> bool {
-        self.get("bloom-media-layout") == Some("compact")
+        self.get("kiri-media-layout") == Some("compact")
     }
 
     /// UI scale factor, 0.8–1.3.
     pub fn scale(&self) -> f32 {
-        self.f32_in("bloom-scale", 0.8, 1.3)
+        self.f32_in("kiri-scale", 0.8, 1.3)
     }
 
     /// 5–50.
     pub fn low_battery_threshold(&self) -> u32 {
-        self.i64_in("bloom-low-battery-threshold", 5, 50) as u32
+        self.i64_in("kiri-low-battery-threshold", 5, 50) as u32
     }
 
     pub fn language(&self) -> &str {
-        self.get("bloom-language").unwrap_or("system")
+        self.get("kiri-language").unwrap_or("system")
     }
 
     pub fn theme_mode(&self) -> ThemeMode {
-        ThemeMode::parse(self.get("bloom-theme-mode").unwrap_or_default())
+        ThemeMode::parse(self.get("kiri-theme-mode").unwrap_or_default())
     }
 
     pub fn theme_color(&self) -> &str {
-        self.get("bloom-theme-color").unwrap_or("#007aff")
+        self.get("kiri-theme-color").unwrap_or("#007aff")
     }
 
     pub fn theme_opacity(&self) -> f32 {
-        self.f32_in("bloom-theme-opacity", 0.1, 1.0)
+        self.f32_in("kiri-theme-opacity", 0.1, 1.0)
     }
 
     pub fn theme_saturation(&self) -> f32 {
-        self.f32_in("bloom-theme-saturation", 0.0, 1.0)
+        self.f32_in("kiri-theme-saturation", 0.0, 1.0)
     }
 
     pub fn theme_brightness(&self) -> f32 {
-        self.f32_in("bloom-theme-brightness", 0.0, 1.0)
+        self.f32_in("kiri-theme-brightness", 0.0, 1.0)
     }
 
     pub fn status_widgets_json(&self) -> &str {
-        self.get("bloom-status-widgets").unwrap_or_default()
+        self.get("kiri-status-widgets").unwrap_or_default()
     }
 }
 
@@ -427,13 +427,13 @@ mod tests {
     #[test]
     fn stored_values_parse_and_clamp() {
         let s = with(&[
-            ("bloom-dock-mode", "auto-hide"),
-            ("bloom-dock-edge-delay", "9999"),
-            ("bloom-scale", "abc"),
-            ("bloom-theme-opacity", "0.01"),
-            ("bloom-notch-click-to-open", "false"),
-            ("bloom-visualizer-enabled", "false"),
-            ("bloom-dock-enabled", "nope"),
+            ("kiri-dock-mode", "auto-hide"),
+            ("kiri-dock-edge-delay", "9999"),
+            ("kiri-scale", "abc"),
+            ("kiri-theme-opacity", "0.01"),
+            ("kiri-notch-click-to-open", "false"),
+            ("kiri-visualizer-enabled", "false"),
+            ("kiri-dock-enabled", "nope"),
         ]);
         assert_eq!(s.dock_mode(), EdgeMode::Smart);
         assert_eq!(s.dock_edge_delay(), 2000);
@@ -447,10 +447,10 @@ mod tests {
     #[test]
     fn apply_reports_changes() {
         let mut s = with(&[]);
-        assert!(s.apply("bloom-scale", Some("1.2")));
-        assert!(!s.apply("bloom-scale", Some("1.2")));
+        assert!(s.apply("kiri-scale", Some("1.2")));
+        assert!(!s.apply("kiri-scale", Some("1.2")));
         assert_eq!(s.scale(), 1.2);
-        assert!(s.apply("bloom-scale", None));
-        assert!(!s.apply("bloom-scale", None));
+        assert!(s.apply("kiri-scale", None));
+        assert!(!s.apply("kiri-scale", None));
     }
 }

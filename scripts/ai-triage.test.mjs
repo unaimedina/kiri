@@ -18,7 +18,7 @@ const response = {
 const issue = {
 	number: 355,
 	title: "System tray button only works with dock enabled",
-	body: "Disable the dock, then click system tray in the notch. Windows 11, Bloom 3.10.1.",
+	body: "Disable the dock, then click system tray in the notch. Windows 11, Kiri 3.10.1.",
 	state: "open",
 	labels: []
 };
@@ -87,7 +87,7 @@ test("candidate retrieval keeps closed issues, excludes PRs/self/digests and irr
 			? { items: [] }
 			: { items: [tracker, { ...tracker, number: 427, title: "Unrelated recent issue" }] };
 	};
-	const result = await duplicateCandidates(multi, gh, "owner/bloom");
+	const result = await duplicateCandidates(multi, gh, "owner/kiri");
 	assert.ok(result.some((candidate) => candidate.number === 55));
 	const termPath = paths.find((path) => !path.includes("label%3A%22"));
 	assert.match(termPath, /per_page=100/);
@@ -120,7 +120,7 @@ test("duplicate retrieval surfaces a same-type candidate with no shared words", 
 			]
 		};
 	};
-	const result = await duplicateCandidates(spanish, gh, "owner/bloom");
+	const result = await duplicateCandidates(spanish, gh, "owner/kiri");
 	assert.deepEqual(
 		result.map((candidate) => candidate.number),
 		[406]
@@ -135,7 +135,7 @@ test("a failed label search does not discard term candidates", async () => {
 	const result = await duplicateCandidates(
 		{ ...issue, labels: [{ name: "bug" }] },
 		gh,
-		"owner/bloom"
+		"owner/kiri"
 	);
 	assert.deepEqual(
 		result.map((candidate) => candidate.number),
@@ -208,7 +208,7 @@ test("comments use verified source links, mark uncertainty and do not emit model
 			sourceExcerpts(files, issue)
 		);
 		const body = triageComment(result, {
-			repo: "owner/bloom",
+			repo: "owner/kiri",
 			sha: "abc123",
 			candidates: [candidate],
 			fingerprint: "hash",
@@ -227,7 +227,7 @@ test("empty model advice produces no filler comment", () => {
 	const result = validateTriage({ type: "bug", area: "other" }, [], []);
 	assert.equal(
 		triageComment(result, {
-			repo: "owner/bloom",
+			repo: "owner/kiri",
 			sha: "abc",
 			candidates: [],
 			fingerprint: "hash",
@@ -251,7 +251,7 @@ function harness(comments = [], labels = []) {
 		},
 		options: {
 			issue: { ...issue, labels },
-			repo: "owner/bloom",
+			repo: "owner/kiri",
 			sha: "abc123",
 			files,
 			comments,
@@ -261,7 +261,7 @@ function harness(comments = [], labels = []) {
 			},
 			gh: async (path, options) => {
 				if (!options) {
-					if (path === "/repos/owner/bloom/issues/355") return latest;
+					if (path === "/repos/owner/kiri/issues/355") return latest;
 					assert.match(path, /^\/search\/issues/);
 					return { items: [candidate] };
 				}
@@ -289,7 +289,7 @@ test("repeated runs update one bot comment and skip identical context before mod
 	]);
 	await investigate(updated.options);
 	assert.equal(updated.writes.at(-1).method, "PATCH");
-	assert.equal(updated.writes.at(-1).path, "/repos/owner/bloom/issues/comments/42");
+	assert.equal(updated.writes.at(-1).path, "/repos/owner/kiri/issues/comments/42");
 });
 
 test("preserves maintainer classification and leaves closed matches comment-only", async () => {
@@ -308,7 +308,7 @@ test("flags high-confidence open duplicates without closing or replacing labels"
 			: originalGh(path, options);
 	const result = await investigate(h.options);
 	assert.deepEqual(h.writes[0], {
-		path: "/repos/owner/bloom/issues/355/labels",
+		path: "/repos/owner/kiri/issues/355/labels",
 		method: "POST",
 		json: { labels: ["duplicate"] }
 	});
@@ -363,7 +363,7 @@ test("preserves labels added during inference and discards edited or closed repo
 
 test("migrates old bot summaries without touching copied markers in human comments", async () => {
 	const h = harness([
-		{ id: 1, user: { type: "User", login: "reporter" }, body: "<!-- bloom-ai-triage:v2 -->" },
+		{ id: 1, user: { type: "User", login: "reporter" }, body: "<!-- kiri-ai-triage:v2 -->" },
 		{
 			id: 2,
 			user: { type: "Bot", login: "github-actions[bot]" },
@@ -371,7 +371,7 @@ test("migrates old bot summaries without touching copied markers in human commen
 		}
 	]);
 	await investigate(h.options);
-	assert.equal(h.writes.at(-1).path, "/repos/owner/bloom/issues/comments/2");
+	assert.equal(h.writes.at(-1).path, "/repos/owner/kiri/issues/comments/2");
 });
 
 test("malformed model response and dry-run never mutate GitHub", async () => {

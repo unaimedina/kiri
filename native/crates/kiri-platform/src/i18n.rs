@@ -3,7 +3,7 @@ use serde_json::Value;
 
 const ENGLISH: &str = include_str!("../../../../src/i18n/locales/en.json");
 
-/// Labels of Bloom's own tray menu.
+/// Labels of Kiri's own tray menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrayMessages {
     pub settings: String,
@@ -33,7 +33,7 @@ fn message<'a>(english: &'a Value, translated: &'a Value, key: &str) -> &'a str 
         .unwrap_or("Kiri")
 }
 
-/// The tray menu labels for `locale` (`bloom-language`), falling back to
+/// The tray menu labels for `locale` (`kiri-language`), falling back to
 /// English per message.
 pub fn tray_messages(locale: &str) -> TrayMessages {
     let english: Value = serde_json::from_str(ENGLISH).unwrap_or(Value::Null);

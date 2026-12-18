@@ -1,4 +1,4 @@
-//! Windows services for Bloom: hooks, media, audio, radios, apps, settings IO.
+//! Windows services for Kiri: hooks, media, audio, radios, apps, settings IO.
 //!
 //! A plain Rust library with no Tauri and no UI-toolkit dependency. The app
 //! calls these functions (blocking ones off its UI thread) and receives
@@ -45,6 +45,7 @@ pub mod autostart;
 pub mod dock_extras;
 pub mod i18n;
 pub mod instance;
+pub mod legacy;
 pub mod onboarding;
 pub mod shelf;
 pub mod shelf_preview;

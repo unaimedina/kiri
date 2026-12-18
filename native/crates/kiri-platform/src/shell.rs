@@ -1,4 +1,4 @@
-//! The shell layer: how Bloom's notch and dock replace Windows' taskbar.
+//! The shell layer: how Kiri's notch and dock replace Windows' taskbar.
 //!
 //! - interaction state the UI reports (hover, menus, rects — physical screen
 //!   pixels), consumed by the mouse hook in [`crate::hooks`];
@@ -22,7 +22,7 @@ static STARTED: OnceLock<()> = OnceLock::new();
 
 /// Starts the shell layer: hooks ([`crate::hooks::start`]), the display
 /// monitor ([`crate::display::start`]), the overlap loop and the bus
-/// listeners that re-register AppBars on `bloom-scale` changes and follow
+/// listeners that re-register AppBars on `kiri-scale` changes and follow
 /// the active monitor. Call once the windows are registered. Idempotent.
 pub fn start() {
     if STARTED.set(()).is_err() {
@@ -32,7 +32,7 @@ pub fn start() {
     crate::display::start();
     start_overlap_loop();
     crate::bus::add_listener(|event| match event {
-        Event::SettingChanged { key, .. } if key == "bloom-scale" => {
+        Event::SettingChanged { key, .. } if key == "kiri-scale" => {
             std::thread::spawn(re_register_appbars);
         }
         Event::ActiveMonitorChanged { .. } => {
@@ -46,7 +46,7 @@ pub fn start() {
 /// live mode (peek/smart never hold a reservation) and re-register a fixed dock.
 fn re_register_appbars() {
     crate::appbar::reconcile_notch();
-    if crate::settings::get("bloom-dock-mode").as_deref() == Some("fixed") {
+    if crate::settings::get("kiri-dock-mode").as_deref() == Some("fixed") {
         crate::appbar::register_dock();
     }
 }
@@ -176,7 +176,7 @@ fn emit_dock_state() {
 
 /// Shows the dock in `mode` ("fixed" registers an AppBar; anything else
 /// places it at the bottom without one) and hands the taskbar over once it is
-/// on screen. Disables the dock instead when `bloom-dock-enabled` is off.
+/// on screen. Disables the dock instead when `kiri-dock-enabled` is off.
 /// Returns at once; placement retries in the background.
 pub fn init_dock(mode: &str) {
     if !crate::settings::dock_enabled() {
@@ -223,7 +223,7 @@ pub fn disable_dock() {
 /// Turns the dock on (in its saved mode, "smart" by default) or off.
 pub fn toggle_dock(enable: bool) {
     if enable {
-        let mode = crate::settings::get("bloom-dock-mode").unwrap_or_else(|| "smart".into());
+        let mode = crate::settings::get("kiri-dock-mode").unwrap_or_else(|| "smart".into());
         init_dock(&mode);
     } else {
         disable_dock();
@@ -318,7 +318,7 @@ pub fn prepare_exit() {
     crate::osd::set_native_osd_suppressed(false);
 }
 
-/// Starts a new Bloom process (for restart). Call after [`prepare_exit`] and
+/// Starts a new Kiri process (for restart). Call after [`prepare_exit`] and
 /// after releasing the single-instance handles, then exit.
 pub fn relaunch() -> std::io::Result<()> {
     std::process::Command::new(std::env::current_exe()?).spawn()?;
@@ -371,7 +371,7 @@ fn class_name(hwnd: HWND) -> String {
 
 fn start_overlap_loop() {
     std::thread::Builder::new()
-        .name("bloom-overlap".into())
+        .name("kiri-overlap".into())
         .spawn(overlap_loop)
         .ok();
 }
@@ -422,7 +422,7 @@ fn overlap_loop() {
             }
             let mut hwnd = GetForegroundWindow();
 
-            // Bloom's HUD and menus (and native popup menus, #32768) can
+            // Kiri's HUD and menus (and native popup menus, #32768) can
             // briefly become the foreground window. Keep evaluating the last
             // real foreground window until an external app takes focus, or the
             // smart dock flashes.
@@ -440,7 +440,7 @@ fn overlap_loop() {
                 hwnd = last_hwnd;
             }
 
-            // The first meaningful window: skip Bloom's own, invisible,
+            // The first meaningful window: skip Kiri's own, invisible,
             // minimized and cloaked ones. Never treat the unchecked window at
             // the bound as valid.
             let mut check_count = 0;
@@ -449,7 +449,7 @@ fn overlap_loop() {
                 let mut process_id = 0u32;
                 GetWindowThreadProcessId(hwnd, Some(&mut process_id));
                 let class = class_name(hwnd);
-                let is_bloom = process_id == my_process_id || class.contains("Bloom");
+                let is_kiri = process_id == my_process_id || class.contains("Kiri");
                 let mut cloaked = 0u32;
                 let is_cloaked =
                     DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4)
@@ -459,7 +459,7 @@ fn overlap_loop() {
                 let has_valid_rect = GetWindowRect(hwnd, &mut rect).is_ok()
                     && (rect.right - rect.left) > 0
                     && (rect.bottom - rect.top) > 0;
-                if is_bloom
+                if is_kiri
                     || class == "#32768"
                     || !IsWindowVisible(hwnd).as_bool()
                     || IsIconic(hwnd).as_bool()
@@ -538,8 +538,8 @@ fn overlap_loop() {
                     };
                     if has_rect && GetMonitorInfoA(h_monitor, &mut mi).as_bool() {
                         let screen = mi.rcMonitor;
-                        // Overlap only matters on the monitor Bloom is on.
-                        let on_bloom_monitor =
+                        // Overlap only matters on the monitor Kiri is on.
+                        let on_kiri_monitor =
                             crate::monitor::origin_is_active((screen.left, screen.top))
                                 .unwrap_or_else(|| is_primary_monitor(mi.dwFlags));
                         let is_maximized = IsZoomed(hwnd).as_bool() || (style & WS_MAXIMIZE.0) != 0;
@@ -569,18 +569,18 @@ fn overlap_loop() {
                             && rect.bottom >= screen.bottom;
                         // Truly fullscreen: client covers the screen, or the
                         // window does without being a standard maximized one.
-                        current_is_fs = on_bloom_monitor
+                        current_is_fs = on_kiri_monitor
                             && (is_client_fullscreen || matches_screen)
                             && !is_maximized_standard;
 
-                        if on_bloom_monitor && (current_is_fs || is_maximized) {
+                        if on_kiri_monitor && (current_is_fs || is_maximized) {
                             should_overlap = true;
                             should_notch_overlap = true;
                             // Standard maximized windows leave the dock's
                             // strip empty, so the dock can stretch to a full
                             // taskbar; true fullscreen windows should not.
                             should_maximized = is_maximized && !current_is_fs;
-                        } else if on_bloom_monitor {
+                        } else if on_kiri_monitor {
                             if let Some(span) = overlap_span {
                                 should_overlap = window_reaches_dock(
                                     span,
@@ -634,7 +634,7 @@ fn overlap_loop() {
                 last_dock_maximized = Some(should_maximized);
             }
 
-            // Fullscreen hides Bloom's overlays.
+            // Fullscreen hides Kiri's overlays.
             if current_is_fs == last_visible {
                 last_visible = !current_is_fs;
                 emit(Event::VisibilityChange(last_visible));

@@ -5,11 +5,11 @@
 //! panel shows, every few seconds.
 use std::time::Duration;
 
-use kiri_logic::dock_apps::{tray_icon_label, tray_interaction_ids, TrayApp};
 use gpui::{
     div, img, prelude::*, rems, App, ClickEvent, Context, FontWeight, ImageSource, MouseButton,
     MouseDownEvent, SharedString, Task, WeakEntity, Window,
 };
+use kiri_logic::dock_apps::{tray_icon_label, tray_interaction_ids, TrayApp};
 
 use super::{style, watch_shown};
 use crate::notch::panels::{self, PanelId};

@@ -99,7 +99,7 @@ impl SettingsWindow {
                     return;
                 };
                 let value = model::custom_icon_value(mime, &bytes);
-                cx.update(|cx| set(cx, "bloom-start-icon", Some(&value)));
+                cx.update(|cx| set(cx, "kiri-start-icon", Some(&value)));
             }),
         );
     }
@@ -115,9 +115,9 @@ impl SettingsWindow {
                 };
                 let path = path.display().to_string();
                 cx.update(|cx| {
-                    let raw = Settings::global(cx).string("bloom-dock-extras-custom-folders");
+                    let raw = Settings::global(cx).string("kiri-dock-extras-custom-folders");
                     let next = extras::add_custom_folder(Some(&raw), &path);
-                    set(cx, "bloom-dock-extras-custom-folders", Some(&next));
+                    set(cx, "kiri-dock-extras-custom-folders", Some(&next));
                 });
             }),
         );
@@ -128,7 +128,7 @@ impl SettingsWindow {
         let settings = Settings::global(cx).clone();
         let mut items = vec![self.toggle_row(
             cx,
-            "bloom-dock-enabled",
+            "kiri-dock-enabled",
             IconName::Monitor,
             "settings.dock.enabled",
             "settings.dock.enabledDesc",
@@ -150,10 +150,10 @@ impl SettingsWindow {
                 t!("settings.dock.behavior"),
                 Some(t!("settings.dock.behaviorDesc")),
                 Select::new("dock-mode", Self::behavior_options(), mode)
-                    .on_change(|v, _, cx| set(cx, "bloom-dock-mode", Some(v))),
+                    .on_change(|v, _, cx| set(cx, "kiri-dock-mode", Some(v))),
             ));
             if mode != "fixed" {
-                let delay = self.slider_value("bloom-dock-edge-delay", cx).round() as i64;
+                let delay = self.slider_value("kiri-dock-edge-delay", cx).round() as i64;
                 items.push(row(
                     &p,
                     "dock-peek-delay",
@@ -167,54 +167,54 @@ impl SettingsWindow {
                             dockEdgeDelay = delay
                         )
                     }),
-                    self.slider_element("bloom-dock-edge-delay"),
+                    self.slider_element("kiri-dock-edge-delay"),
                 ));
             }
             for (key, icon, label, desc) in [
                 (
-                    "bloom-dock-preview-enabled",
+                    "kiri-dock-preview-enabled",
                     IconName::Eye,
                     "settings.dock.previews",
                     "settings.dock.previewsDesc",
                 ),
                 (
-                    "bloom-dock-show-background-apps",
+                    "kiri-dock-show-background-apps",
                     IconName::Layers,
                     "ui.dockTab.showBackgroundApps",
                     "ui.dockTab.keepAppsInTheDockWhenTheyCloseToThe",
                 ),
                 (
-                    "bloom-dock-show-hidden-icons",
+                    "kiri-dock-show-hidden-icons",
                     IconName::ChevronUp,
                     "settings.dock.showHiddenIcons",
                     "settings.dock.showHiddenIconsDesc",
                 ),
                 (
-                    "bloom-dock-icon-only",
+                    "kiri-dock-icon-only",
                     IconName::Circle,
                     "settings.dock.iconOnly",
                     "settings.dock.iconOnlyDesc",
                 ),
                 (
-                    "bloom-dock-separator-enabled",
+                    "kiri-dock-separator-enabled",
                     IconName::Columns2,
                     "ui.dockTab.appSeparator",
                     "ui.dockTab.showADividerBeforeUnpinnedApps",
                 ),
                 (
-                    "bloom-dock-task-view",
+                    "kiri-dock-task-view",
                     IconName::Copy,
                     "ui.dock.taskView",
                     "ui.dockTab.showTheTaskViewButtonBesideStart",
                 ),
                 (
-                    "bloom-start-menu-enabled",
+                    "kiri-start-menu-enabled",
                     IconName::LayoutGrid,
                     "settings.dock.customStartMenu",
                     "settings.dock.customStartMenuDesc",
                 ),
                 (
-                    "bloom-dock-win-number-enabled",
+                    "kiri-dock-win-number-enabled",
                     IconName::Keyboard,
                     "settings.dock.winNumber",
                     "settings.dock.winNumberDesc",
@@ -225,13 +225,13 @@ impl SettingsWindow {
             if mode == "fixed" {
                 items.push(self.toggle_row(
                     cx,
-                    "bloom-dock-adaptive",
+                    "kiri-dock-adaptive",
                     IconName::Maximize2,
                     "settings.dock.adaptive",
                     "settings.dock.adaptiveDesc",
                 ));
             }
-            let position = settings.string("bloom-dock-extras-position");
+            let position = settings.string("kiri-dock-extras-position");
             items.push(row(
                 &p,
                 "dock-extras",
@@ -249,7 +249,7 @@ impl SettingsWindow {
                     ],
                     position.clone(),
                 )
-                .on_change(|v, _, cx| set(cx, "bloom-dock-extras-position", Some(v))),
+                .on_change(|v, _, cx| set(cx, "kiri-dock-extras-position", Some(v))),
             ));
             if position != "off" {
                 let open = self.disclosures.contains("dock-extras");
@@ -286,13 +286,13 @@ impl SettingsWindow {
         let settings = Settings::global(cx).clone();
         let mut body = vec![self.toggle_row(
             cx,
-            "bloom-dock-extras-drives",
+            "kiri-dock-extras-drives",
             IconName::HardDrive,
             "ui.dockTab.drives",
             "ui.dockTab.fixedRemovableAndConnectedNetworkDrives",
         )];
         if settings.dock_extras_drives() {
-            let hidden_raw = settings.string("bloom-dock-extras-hidden-drives");
+            let hidden_raw = settings.string("kiri-dock-extras-hidden-drives");
             let hidden = extras::parse_hidden_drives(Some(&hidden_raw));
             let mut drives = self.drives.clone().unwrap_or_default();
             for letter in &hidden {
@@ -322,9 +322,9 @@ impl SettingsWindow {
                             None,
                             move |_, _, cx| {
                                 let raw =
-                                    Settings::global(cx).string("bloom-dock-extras-hidden-drives");
+                                    Settings::global(cx).string("kiri-dock-extras-hidden-drives");
                                 let next = extras::toggle_hidden_drive(Some(&raw), &l);
-                                set(cx, "bloom-dock-extras-hidden-drives", Some(&next));
+                                set(cx, "kiri-dock-extras-hidden-drives", Some(&next));
                             },
                         )
                     }))
@@ -333,15 +333,13 @@ impl SettingsWindow {
         }
         body.push(self.toggle_row(
             cx,
-            "bloom-dock-extras-recycle-bin",
+            "kiri-dock-extras-recycle-bin",
             IconName::Trash,
             "ui.dockTab.recycleBin",
             "ui.dockTab.showTheRecycleBinInTheExtras",
         ));
 
-        let folders_raw = settings
-            .raw("bloom-dock-extras-folders")
-            .map(str::to_string);
+        let folders_raw = settings.raw("kiri-dock-extras-folders").map(str::to_string);
         let enabled = extras::parse_enabled_folders(folders_raw.as_deref());
         body.push(stacked_row(
             &p,
@@ -363,18 +361,17 @@ impl SettingsWindow {
                         None,
                         move |_, _, cx| {
                             let raw = Settings::global(cx)
-                                .raw("bloom-dock-extras-folders")
+                                .raw("kiri-dock-extras-folders")
                                 .map(str::to_string);
                             let next = extras::toggle_enabled_folder(raw.as_deref(), id);
-                            set(cx, "bloom-dock-extras-folders", Some(&next));
+                            set(cx, "kiri-dock-extras-folders", Some(&next));
                         },
                     )
                 })),
         ));
 
-        let custom = extras::parse_custom_folders(Some(
-            &settings.string("bloom-dock-extras-custom-folders"),
-        ));
+        let custom =
+            extras::parse_custom_folders(Some(&settings.string("kiri-dock-extras-custom-folders")));
         let list = div()
             .flex()
             .flex_col()
@@ -412,9 +409,9 @@ impl SettingsWindow {
                             .child(Icon::new(IconName::X).size(12.).color(p.text_muted.hsla()))
                             .on_click(move |_, _, cx| {
                                 let raw =
-                                    Settings::global(cx).string("bloom-dock-extras-custom-folders");
+                                    Settings::global(cx).string("kiri-dock-extras-custom-folders");
                                 let next = extras::remove_custom_folder(Some(&raw), &path);
-                                set(cx, "bloom-dock-extras-custom-folders", Some(&next));
+                                set(cx, "kiri-dock-extras-custom-folders", Some(&next));
                             }),
                     )
             }))
@@ -439,7 +436,7 @@ impl SettingsWindow {
 
     fn start_icon_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Theme::global(cx).palette;
-        let current = Settings::global(cx).string("bloom-start-icon");
+        let current = Settings::global(cx).string("kiri-start-icon");
         let current = start_preset_key(&current).to_string();
         let tile = move |id: gpui::SharedString, active: bool| {
             div()
@@ -482,7 +479,7 @@ impl SettingsWindow {
                 tile(format!("start-icon-{key}").into(), current == key)
                     .tooltip(tooltip(t!(label)))
                     .child(preview)
-                    .on_click(move |_, _, cx| set(cx, "bloom-start-icon", Some(key)))
+                    .on_click(move |_, _, cx| set(cx, "kiri-start-icon", Some(key)))
                     .into_any_element(),
             );
         }
@@ -515,7 +512,7 @@ impl SettingsWindow {
                             .size(16.)
                             .color(p.text_muted.hsla()),
                     )
-                    .on_click(|_, _, cx| set(cx, "bloom-start-icon", Some("default")))
+                    .on_click(|_, _, cx| set(cx, "kiri-start-icon", Some("default")))
                     .into_any_element(),
             );
         }

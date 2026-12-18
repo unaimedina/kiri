@@ -447,7 +447,7 @@ impl TrayExposure {
                     .CurrentName()
                     .is_ok_and(|name| name.to_string().ends_with("Hide"))
                 {
-                    // Explorer remembers an open chevron even after Bloom hides
+                    // Explorer remembers an open chevron even after Kiri hides
                     // its host; close that stale state before reopening it.
                     pattern.Invoke().map_err(|e| e.to_string())?;
                 }
@@ -627,7 +627,7 @@ unsafe fn find_overflow_icon(
         }
     }
     if buttons.len() != hidden.len() {
-        // Some overflow icons can't be attributed to a process Bloom can read,
+        // Some overflow icons can't be attributed to a process Kiri can read,
         // so positions don't line up. Fall back to the button whose label
         // names the target app, but only when exactly one does and it names
         // no other known icon; otherwise opening a menu could hit another app.
@@ -822,7 +822,7 @@ fn menu_top(anchor_y: i32, height: i32, (top, bottom): (i32, i32), dock_top: Opt
 }
 
 /// Apps open their tray menu at their notification icon, which stays in the
-/// hidden taskbar's corner while Bloom replaces the taskbar. Waits briefly for
+/// hidden taskbar's corner while Kiri replaces the taskbar. Waits briefly for
 /// the menu the app opens and moves it to `anchor` (the dock or notch icon
 /// that was clicked), next to the pointer and kept on that monitor. The menu is found by
 /// its process's executable: many icons are identified by GUID and carry no
@@ -973,7 +973,7 @@ struct AppWindow {
     /// Shown (minimized counts) and not cloaked.
     visible: bool,
     /// Looks like the app's main window: unowned, captioned, titled, not a
-    /// tool window and of a usable size. Only these are ever shown by Bloom.
+    /// tool window and of a usable size. Only these are ever shown by Kiri.
     main: bool,
     area: i64,
 }
@@ -1140,7 +1140,7 @@ unsafe fn bring_app_forward(app_path: &str, before: &[AppWindow]) {
     }
 }
 
-/// Bloom received the click that started a tray interaction, so it may pass
+/// Kiri received the click that started a tray interaction, so it may pass
 /// its foreground right on: the app answering the icon (opening its window or
 /// its menu, which needs its owner window in front to stay open) is then
 /// allowed to come to the front even though Explorer did not see a real click.

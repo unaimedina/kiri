@@ -412,7 +412,7 @@
 .theme-adaptive .onboarding-root,
 .theme-custom .onboarding-root {
 	/* Keep desktop accent colors, with an opaque panel for legibility. */
-	--guide-panel: rgb(from var(--bloom-bg) r g b / 1);
+	--guide-panel: rgb(from var(--kiri-bg) r g b / 1);
 }
 @media (prefers-reduced-motion: reduce) {
 	.onboarding-root *,

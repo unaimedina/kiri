@@ -20,7 +20,7 @@ pub struct VolumeState {
     pub muted: bool,
 }
 
-const VOLUME_OVERLAY_KEY: &str = "bloom-volume-overlay-enabled";
+const VOLUME_OVERLAY_KEY: &str = "kiri-volume-overlay-enabled";
 
 static VOLUME_SENDER: OnceLock<Mutex<Sender<f32>>> = OnceLock::new();
 
@@ -34,11 +34,11 @@ pub fn start() {
         return;
     }
     std::thread::Builder::new()
-        .name("bloom-volume".into())
+        .name("kiri-volume".into())
         .spawn(move || unsafe { volume_worker(rx) })
         .ok();
     std::thread::Builder::new()
-        .name("bloom-visualizer".into())
+        .name("kiri-visualizer".into())
         .spawn(|| unsafe { visualizer() })
         .ok();
 }

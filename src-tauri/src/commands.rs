@@ -372,7 +372,7 @@ fn disable_dock(app: &AppHandle) {
     // Clear this before showing the native taskbar: the WinEvent hook can run
     // during ShowWindow and would otherwise immediately hide it again.
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
-    // Keep Bloom's dock available if Explorer has not made its taskbar visible.
+    // Keep Kiri's dock available if Explorer has not made its taskbar visible.
     if !set_taskbar_visibility(true, true) {
         return;
     }
@@ -390,7 +390,7 @@ fn disable_dock(app: &AppHandle) {
 pub async fn toggle_dock(app: AppHandle, enable: bool) {
     if enable {
         // Load the saved dock mode; "smart" is the fresh-install default.
-        let saved_mode = crate::utils::get_setting_str(&app, "bloom-dock-mode")
+        let saved_mode = crate::utils::get_setting_str(&app, "kiri-dock-mode")
             .unwrap_or_else(|| "smart".to_string());
         init_dock(app, saved_mode).await;
     } else {
@@ -567,8 +567,8 @@ pub async fn change_notch_mode(app: AppHandle, mode: String) {
             let m_pos = monitor.position();
             let m_size = monitor.size();
             let scale = monitor.scale_factor();
-            let bloom_scale = crate::utils::get_bloom_scale(&app);
-            let target_height = (420.0 * bloom_scale * scale) as u32;
+            let kiri_scale = crate::utils::get_kiri_scale(&app);
+            let target_height = (420.0 * kiri_scale * scale) as u32;
             let _ = main_win.set_position(tauri::PhysicalPosition::new(m_pos.x, m_pos.y));
             let _ = main_win.set_size(tauri::PhysicalSize::new(m_size.width, target_height));
         }
@@ -753,7 +753,7 @@ pub async fn open_app(app: AppHandle, app_name: String) {
         return;
     }
 
-    if is_bloom_launch_target(&app_name, &app.config().identifier) {
+    if is_kiri_launch_target(&app_name, &app.config().identifier) {
         open_settings_window(app);
         return;
     }
@@ -761,12 +761,12 @@ pub async fn open_app(app: AppHandle, app_name: String) {
     tauri::async_runtime::spawn_blocking(move || launch_path(&app_name));
 }
 
-fn is_bloom_launch_target(target: &str, identifier: &str) -> bool {
-    target == "bloom-settings"
+fn is_kiri_launch_target(target: &str, identifier: &str) -> bool {
+    target == "kiri-settings"
         || target.eq_ignore_ascii_case(identifier)
         || std::path::Path::new(target)
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("bloom.exe"))
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("kiri.exe"))
 }
 
 /// Launches another instance of an app instead of focusing an existing window.
@@ -1128,7 +1128,7 @@ fn restore_rect_on_monitor(
     shift_rect(on_screen_restore_rect(on_screen, target.rcWork), (-dx, -dy))
 }
 
-/// The window outside Bloom that most recently became the foreground window.
+/// The window outside Kiri that most recently became the foreground window.
 fn last_focused_window() -> Option<HWND> {
     let map = crate::state::FOCUS_TIMESTAMPS.get()?.lock().ok()?;
     let (&last, _) = map.iter().max_by_key(|(_, &at)| at)?;
@@ -2207,7 +2207,7 @@ pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
         },
         AppInfo {
             name: "Settings".into(),
-            path: "bloom-settings".into(),
+            path: "kiri-settings".into(),
             icon: None,
             is_running: false,
             hwnd: None,
@@ -2458,7 +2458,7 @@ pub fn open_settings_window(app: AppHandle) {
             }
         });
         if let Err(error) = result {
-            eprintln!("Failed to open Bloom settings: {error}");
+            eprintln!("Failed to open Kiri settings: {error}");
         }
     });
 }
@@ -3303,7 +3303,7 @@ pub fn release_appbars(handle: &AppHandle) {
     DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
 }
 
-/// Restore the native taskbar, unregister Bloom's appbars, and exit gracefully.
+/// Restore the native taskbar, unregister Kiri's appbars, and exit gracefully.
 /// Shared by the tray menu, the in-app Quit button, and the window CloseRequested
 /// handlers so that any shutdown path (including Task Manager's WM_CLOSE) behaves
 /// identically.
@@ -3323,12 +3323,12 @@ pub fn restore_taskbar_and_exit(handle: &AppHandle) {
 }
 
 #[tauri::command]
-pub async fn quit_bloom(handle: AppHandle) {
+pub async fn quit_kiri(handle: AppHandle) {
     restore_taskbar_and_exit(&handle);
 }
 
 #[tauri::command]
-pub async fn restart_bloom(handle: AppHandle) {
+pub async fn restart_kiri(handle: AppHandle) {
     crate::diagnostics::record("restart", "restoring taskbar and releasing AppBars");
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
     release_appbars(&handle);
@@ -3364,7 +3364,7 @@ fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, serde_json::V
     crate::services::reconcile_main_appbar(app);
     if let Some(dock_win) = app.get_webview_window("dock") {
         let is_fixed = settings
-            .get("bloom-dock-mode")
+            .get("kiri-dock-mode")
             .map(|v| v.as_str() == Some("fixed"))
             .unwrap_or(false);
         if is_fixed {
@@ -3392,13 +3392,13 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
         error
     })?;
 
-    // Broadcast so all windows sync — emit the key as-is (bloom-prefixed)
+    // Broadcast so all windows sync — emit the key as-is (kiri-prefixed)
     let _ = app.emit(
         "settings-changed",
         serde_json::json!({ "key": &key, "value": &settings[&key] }),
     );
 
-    if key == "bloom-scale" {
+    if key == "kiri-scale" {
         re_register_appbars(&app, &settings);
     }
     Ok(())
@@ -3984,7 +3984,7 @@ pub fn get_system_accent_color() -> Result<String, String> {
 
 /// Export and import both pick their file in a native dialog opened from
 /// Rust, so the path a webview can influence never reaches the filesystem
-/// commands. A script injection in any Bloom window would otherwise turn
+/// commands. A script injection in any Kiri window would otherwise turn
 /// these into arbitrary file read/write as the user.
 #[tauri::command]
 pub async fn export_settings_to_file(
@@ -4013,7 +4013,7 @@ pub async fn export_settings_to_file(
             .file()
             .set_parent(&window)
             .set_title(title)
-            .set_file_name("bloom-settings.json")
+            .set_file_name("kiri-settings.json")
             .add_filter("JSON", &["json"])
             .blocking_save_file()
     })
@@ -4087,9 +4087,11 @@ fn read_settings_import(reader: impl std::io::Read) -> Result<String, String> {
 }
 
 fn apply_imported_settings(app: &AppHandle, settings: &str) -> Result<(), String> {
-    let imported: HashMap<String, serde_json::Value> =
+    let mut imported: HashMap<String, serde_json::Value> =
         serde_json::from_str(settings.trim_start_matches('\u{feff}'))
             .map_err(|e| format!("Invalid JSON: {}", e))?;
+    // Exports from before the rename still import.
+    crate::legacy::migrate_keys(&mut imported);
 
     let path = app
         .path()
@@ -4116,9 +4118,9 @@ fn apply_imported_settings(app: &AppHandle, settings: &str) -> Result<(), String
     // Keys the imported file doesn't have must leave each window's localStorage
     // mirror too, or they come back from it on the next start. Same sentinels
     // as reset_settings are kept.
-    let keep = ["bloom-first-run", "bloom-app-version"];
+    let keep = ["kiri-first-run", "kiri-app-version"];
     for key in previous.keys().filter(|key| {
-        key.starts_with("bloom-") && !keep.contains(&key.as_str()) && !imported.contains_key(*key)
+        key.starts_with("kiri-") && !keep.contains(&key.as_str()) && !imported.contains_key(*key)
     }) {
         let _ = app.emit(
             "settings-external-changed",
@@ -4126,7 +4128,7 @@ fn apply_imported_settings(app: &AppHandle, settings: &str) -> Result<(), String
         );
     }
 
-    if imported.contains_key("bloom-scale") {
+    if imported.contains_key("kiri-scale") {
         re_register_appbars(app, &imported);
     }
 
@@ -4144,16 +4146,16 @@ pub fn reset_settings(app: AppHandle) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
-    // Keep non-Bloom keys (the file is user-editable) and the first-run/version
+    // Keep non-Kiri keys (the file is user-editable) and the first-run/version
     // sentinels (lifecycle markers, not preferences — keeping them avoids
     // replaying the splash after a reset). Everything else falls back to
     // defaults in both the backend and the frontends.
-    let keep = ["bloom-first-run", "bloom-app-version"];
+    let keep = ["kiri-first-run", "kiri-app-version"];
     let _guard = SETTINGS_FILE_LOCK.lock().map_err(|e| e.to_string())?;
     let mut settings = crate::utils::read_settings_file(&path)?;
     let removed: Vec<String> = settings
         .keys()
-        .filter(|key| key.starts_with("bloom-") && !keep.contains(&key.as_str()))
+        .filter(|key| key.starts_with("kiri-") && !keep.contains(&key.as_str()))
         .cloned()
         .collect();
     for key in &removed {
@@ -4165,7 +4167,7 @@ pub fn reset_settings(app: AppHandle) -> Result<(), String> {
     drop(_guard);
 
     // Mirror the external-edit watcher so every open window drops the removed
-    // keys from localStorage. The caller restarts Bloom right after, but this
+    // keys from localStorage. The caller restarts Kiri right after, but this
     // keeps the reset correct even if a window lingers.
     for key in removed {
         let _ = app.emit(
@@ -4303,7 +4305,7 @@ mod settings_import_tests {
 
     #[test]
     fn accepts_utf8_settings_at_the_size_limit() {
-        let mut content = String::from("{\"bloom-weather-city\":\"Montréal\"}");
+        let mut content = String::from("{\"kiri-weather-city\":\"Montréal\"}");
         content.extend(std::iter::repeat_n(
             ' ',
             MAX_SETTINGS_IMPORT_BYTES as usize - content.len(),
@@ -4472,16 +4474,16 @@ mod pwa_icon_tests {
     }
 
     #[test]
-    fn bloom_launch_targets_reuse_the_running_settings_window() {
-        let identifier = "com.sehaz.bloom";
-        assert!(is_bloom_launch_target(identifier, identifier));
-        assert!(is_bloom_launch_target("bloom-settings", identifier));
-        assert!(is_bloom_launch_target(
-            "C:\\Users\\test\\AppData\\Local\\bloom\\bloom.exe",
+    fn kiri_launch_targets_reuse_the_running_settings_window() {
+        let identifier = "com.unaimedina.kiri";
+        assert!(is_kiri_launch_target(identifier, identifier));
+        assert!(is_kiri_launch_target("kiri-settings", identifier));
+        assert!(is_kiri_launch_target(
+            "C:\\Users\\test\\AppData\\Local\\kiri\\kiri.exe",
             identifier
         ));
-        assert!(!is_bloom_launch_target("C:\\Apps\\Discord.exe", identifier));
-        assert!(!is_bloom_launch_target("com.other.app", identifier));
+        assert!(!is_kiri_launch_target("C:\\Apps\\Discord.exe", identifier));
+        assert!(!is_kiri_launch_target("com.other.app", identifier));
     }
 
     #[test]

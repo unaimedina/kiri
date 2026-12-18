@@ -110,7 +110,7 @@ pub struct BtDevice {
     pub connected: bool,
     /// Percent, when the device reports it.
     pub battery: Option<u8>,
-    /// Bloom can connect and disconnect it (headphones and speakers).
+    /// Kiri can connect and disconnect it (headphones and speakers).
     pub can_connect: bool,
 }
 

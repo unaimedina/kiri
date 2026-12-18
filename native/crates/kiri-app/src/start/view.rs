@@ -3,13 +3,13 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use kiri_logic::start_menu::{
-    self as logic, BlurGuard, Pin, PowerAction, Tab, COLUMNS, PINNED_KEY,
-};
 use gpui::{
     anchored, deferred, div, img, prelude::*, px, Anchor, App, Context, Entity, Focusable,
     ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, ScrollStrategy,
     SharedString, UniformListScrollHandle, WeakEntity, Window,
+};
+use kiri_logic::start_menu::{
+    self as logic, BlurGuard, Pin, PowerAction, Tab, COLUMNS, PINNED_KEY,
 };
 
 use super::icons::IconCache;
@@ -81,7 +81,7 @@ pub struct StartMenu {
     apps: Vec<Pin>,
     loading: bool,
     pins: Vec<Pin>,
-    /// The `bloom-start-pinned` value `pins` came from (None: seeded from the dock).
+    /// The `kiri-start-pinned` value `pins` came from (None: seeded from the dock).
     pins_raw: Option<String>,
     tab: Tab,
     /// The "All apps" filter (kept between opens).
@@ -195,7 +195,7 @@ impl StartMenu {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let apps = task.await;
             if crate::app::dev_instance().is_some() {
-                eprintln!("bloom: start menu got {} installed apps", apps.len());
+                eprintln!("kiri: start menu got {} installed apps", apps.len());
             }
             let list = model::installed_list(apps.into_iter().map(|a| (a.name, a.path)));
             let _ = this.update(cx, |view, cx| {
@@ -208,7 +208,7 @@ impl StartMenu {
         .detach();
     }
 
-    /// Pins from `bloom-start-pinned`; without a saved list, the dock's pins.
+    /// Pins from `kiri-start-pinned`; without a saved list, the dock's pins.
     fn sync_pins(&mut self, cx: &mut Context<Self>) {
         let raw = Settings::global(cx).raw(PINNED_KEY).map(str::to_owned);
         let saved = raw.as_deref().and_then(logic::parse_pins);
@@ -255,7 +255,7 @@ impl StartMenu {
         }
         std::thread::spawn(move || {
             if let Err(e) = Settings::set(PINNED_KEY, Some(&value)) {
-                eprintln!("bloom: failed to save Start pins: {e}");
+                eprintln!("kiri: failed to save Start pins: {e}");
             }
         });
     }
@@ -326,7 +326,7 @@ impl StartMenu {
         // The first open follows a window created shown, which may draw while hidden.
         if self.generation > 0 && self.hidden_frames > 0 && crate::app::dev_instance().is_some() {
             eprintln!(
-                "bloom: start menu drew {} frame(s) while hidden",
+                "kiri: start menu drew {} frame(s) while hidden",
                 self.hidden_frames
             );
         }
@@ -396,7 +396,7 @@ impl StartMenu {
             return;
         }
         if crate::app::dev_instance().is_some() {
-            eprintln!("bloom: start menu closes ({reason:?})");
+            eprintln!("kiri: start menu closes ({reason:?})");
         }
         self.phase = Phase::Hiding;
         self.power_open = false;
@@ -465,7 +465,7 @@ impl StartMenu {
         let action = model::platform_power(action);
         std::thread::spawn(move || {
             if let Err(e) = platform::start_menu::power(action) {
-                eprintln!("bloom: power action {action:?} failed: {e}");
+                eprintln!("kiri: power action {action:?} failed: {e}");
             }
         });
     }
@@ -734,10 +734,10 @@ impl StartMenu {
     }
 }
 
-/// Development only (`BLOOM_INSTANCE` + `BLOOM_START_KEEP_OPEN=1`): losing the focus doesn't
+/// Development only (`KIRI_INSTANCE` + `KIRI_START_KEEP_OPEN=1`): losing the focus doesn't
 /// close the menu, so it can be driven with posted messages while another window is active.
 fn dev_keep_open() -> bool {
-    crate::app::dev_instance().is_some() && std::env::var_os("BLOOM_START_KEEP_OPEN").is_some()
+    crate::app::dev_instance().is_some() && std::env::var_os("KIRI_START_KEEP_OPEN").is_some()
 }
 
 fn power_icon(action: PowerAction) -> IconName {

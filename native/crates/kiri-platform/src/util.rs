@@ -626,7 +626,7 @@ pub fn atomic_write_file(path: &std::path::Path, content: &[u8]) -> Result<(), S
         "{}.tmp-{}-{}",
         path.file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("bloom"),
+            .unwrap_or("kiri"),
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
@@ -923,7 +923,7 @@ mod tests {
 
     #[test]
     fn finds_a_squirrel_app_after_an_update() {
-        let root = std::env::temp_dir().join(format!("bloom-squirrel-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("kiri-squirrel-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for version in ["app-1.0.9264", "app-1.0.10000"] {
             std::fs::create_dir_all(root.join(version)).unwrap();
@@ -992,8 +992,8 @@ mod tests {
 
         // Unknown variables stay verbatim
         assert_eq!(
-            expand_env_vars("%BLOOM_NOT_A_REAL_VAR%\\x"),
-            "%BLOOM_NOT_A_REAL_VAR%\\x"
+            expand_env_vars("%KIRI_NOT_A_REAL_VAR%\\x"),
+            "%KIRI_NOT_A_REAL_VAR%\\x"
         );
 
         // Unclosed percent is left alone
@@ -1023,7 +1023,7 @@ mod tests {
         // Already-qualified paths and nonsense are not resolved
         assert_eq!(resolve_executable_path("C:\\Windows\\notepad.exe"), None);
         assert_eq!(
-            resolve_executable_path("bloom-definitely-not-installed"),
+            resolve_executable_path("kiri-definitely-not-installed"),
             None
         );
         assert_eq!(resolve_executable_path(""), None);

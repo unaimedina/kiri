@@ -22,7 +22,7 @@ pub enum ItemType {
     Text,
 }
 
-/// One stashed item, stored in the same JSON shape as the web UI's `bloom-shelf-items`.
+/// One stashed item, stored in the same JSON shape as the web UI's `kiri-shelf-items`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShelfItem {
     pub id: String,

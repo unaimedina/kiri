@@ -24,7 +24,7 @@ interface TrayPanelProps {
 	onPinChange: (pinned: boolean) => void;
 }
 
-// Bloom hides the native taskbar, so its tray overflow can't be relied on.
+// Kiri hides the native taskbar, so its tray overflow can't be relied on.
 // This lists the same live notification icons the dock reads and drives them
 // through the backend's UI Automation path: click activates, right-click
 // opens the app's own menu at the pointer.

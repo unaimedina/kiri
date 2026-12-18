@@ -137,7 +137,7 @@ function SettingsApp() {
 			<div className="settings-body">
 				<div className="settings-sidebar">
 					<div className="settings-sidebar-intro">
-						<strong>Bloom</strong>
+						<strong>Kiri</strong>
 						<span>{t("ui.settings.makeItYours")}</span>
 					</div>
 					{TABS.map(({ id, icon: Icon }) => (
@@ -235,9 +235,9 @@ function SettingsApp() {
 							setModuleMode={settings.setModuleMode}
 							lowBatteryThreshold={settings.lowBatteryThreshold}
 							handleThresholdChange={settings.handleThresholdChange}
-							restartBloom={settings.restartBloom}
+							restartKiri={settings.restartKiri}
 							resetToDefaults={settings.resetToDefaults}
-							quitBloom={settings.quitBloom}
+							quitKiri={settings.quitKiri}
 							openOnboarding={async () => {
 								if (!(await flushPendingSaves()))
 									throw new Error(t("ui.generalTab.saveBeforeSetup"));

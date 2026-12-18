@@ -44,10 +44,10 @@ pub fn onboarding_choices(
 ) -> OnboardingChoices {
     let get = |key: &str| settings.get(key).map(String::as_str);
     OnboardingChoices {
-        island: SurfaceMode::parse(get("bloom-notch-mode"), SurfaceMode::Fixed),
-        dock: SurfaceMode::parse(get("bloom-dock-mode"), SurfaceMode::Smart),
+        island: SurfaceMode::parse(get("kiri-notch-mode"), SurfaceMode::Fixed),
+        dock: SurfaceMode::parse(get("kiri-dock-mode"), SurfaceMode::Smart),
         autostart,
-        auto_update: get("bloom-auto-update") == Some("true"),
+        auto_update: get("kiri-auto-update") == Some("true"),
     }
 }
 
@@ -71,15 +71,15 @@ pub fn save_operation(choice: OnboardingChoice) -> SaveOperation {
     match choice {
         OnboardingChoice::Autostart(enabled) => SaveOperation::SetAutostart(enabled),
         OnboardingChoice::Island(mode) => SaveOperation::SaveSetting {
-            key: "bloom-notch-mode",
+            key: "kiri-notch-mode",
             value: mode.as_str().to_owned(),
         },
         OnboardingChoice::Dock(mode) => SaveOperation::SaveSetting {
-            key: "bloom-dock-mode",
+            key: "kiri-dock-mode",
             value: mode.as_str().to_owned(),
         },
         OnboardingChoice::AutoUpdate(enabled) => SaveOperation::SaveSetting {
-            key: "bloom-auto-update",
+            key: "kiri-auto-update",
             value: enabled.to_string(),
         },
     }
@@ -128,9 +128,9 @@ mod tests {
         assert_eq!(
             onboarding_choices(
                 &settings(&[
-                    ("bloom-notch-mode", "peek"),
-                    ("bloom-dock-mode", "auto-hide"),
-                    ("bloom-auto-update", "true")
+                    ("kiri-notch-mode", "peek"),
+                    ("kiri-dock-mode", "auto-hide"),
+                    ("kiri-auto-update", "true")
                 ]),
                 true
             ),
@@ -143,7 +143,7 @@ mod tests {
         );
         // A null dock mode is an absent key here.
         assert_eq!(
-            onboarding_choices(&settings(&[("bloom-notch-mode", "invalid")]), false).island,
+            onboarding_choices(&settings(&[("kiri-notch-mode", "invalid")]), false).island,
             SurfaceMode::Fixed
         );
     }
@@ -170,14 +170,14 @@ mod tests {
         run(OnboardingChoice::Dock(SurfaceMode::Peek));
         assert_eq!(
             *writes.borrow(),
-            vec![("bloom-dock-mode".to_string(), "peek".to_string())]
+            vec![("kiri-dock-mode".to_string(), "peek".to_string())]
         );
         run(OnboardingChoice::Island(SurfaceMode::Smart));
         run(OnboardingChoice::AutoUpdate(true));
         run(OnboardingChoice::Autostart(true));
         let pairs: Vec<(String, String)> = [
-            ("bloom-notch-mode", "smart"),
-            ("bloom-auto-update", "true"),
+            ("kiri-notch-mode", "smart"),
+            ("kiri-auto-update", "true"),
             ("autostart-plugin", "true"),
         ]
         .iter()

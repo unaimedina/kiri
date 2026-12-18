@@ -1,8 +1,8 @@
 //! Global input and shell hooks:
 //!
 //! - a low-level keyboard hook (only while needed) for Win+1..9 and for a
-//!   lone Win press opening Bloom's Start menu;
-//! - WinEvent hooks that slap Windows' taskbar back down while Bloom replaces
+//!   lone Win press opening Kiri's Start menu;
+//! - WinEvent hooks that slap Windows' taskbar back down while Kiri replaces
 //!   it, and that flag when a screen-capture UI may have appeared;
 //! - a low-level mouse hook that drives click-through, edge-hover dwell and
 //!   menu dismissal for the notch, dock and overlay windows.
@@ -47,7 +47,7 @@ pub fn start() {
 
 fn start_shell_hook_thread() {
     std::thread::Builder::new()
-        .name("bloom-shell-hooks".into())
+        .name("kiri-shell-hooks".into())
         .spawn(|| unsafe {
             use windows::Win32::UI::Accessibility::SetWinEventHook;
             use windows::Win32::UI::WindowsAndMessaging::{
@@ -159,13 +159,13 @@ const MASK_VK: u16 = 0xE8;
 /// Raw handle of the installed keyboard hook, 0 while none is installed.
 static KEYBOARD_HOOK: AtomicIsize = AtomicIsize::new(0);
 
-/// Win+1-9 and a lone Win press opening Bloom's Start menu are the only
+/// Win+1-9 and a lone Win press opening Kiri's Start menu are the only
 /// features that need a global keyboard hook: Explorer already registers those
 /// keys, so `RegisterHotKey` can't claim them. The hook only exists while one
 /// of them is in use (the dock replaces the taskbar and the setting is on).
 fn start_keyboard_hook_manager() {
     std::thread::Builder::new()
-        .name("bloom-keyboard-hook".into())
+        .name("kiri-keyboard-hook".into())
         .spawn(|| unsafe {
             use windows::Win32::System::Threading::GetCurrentThreadId;
             use windows::Win32::UI::WindowsAndMessaging::{
@@ -186,7 +186,7 @@ fn start_keyboard_hook_manager() {
         })
         .ok();
     std::thread::Builder::new()
-        .name("bloom-keyboard-hook-manager".into())
+        .name("kiri-keyboard-hook-manager".into())
         .spawn(|| {
             use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
             let mut last_refresh = Instant::now();
@@ -259,7 +259,7 @@ fn set_keyboard_hook(command: usize) {
 
 /// The dock's Win+Number replacement can be turned off in Settings > Dock.
 fn dock_win_number_enabled() -> bool {
-    crate::settings::get("bloom-dock-win-number-enabled")
+    crate::settings::get("kiri-dock-win-number-enabled")
         .map(|v| v != "false")
         .unwrap_or(true)
 }
@@ -324,8 +324,8 @@ fn send_start_menu_mask() {
     inject_keys(&[tap(false), tap(true)]);
 }
 
-/// Windows silently drops input Bloom injects into an elevated foreground app
-/// unless Bloom is elevated too. Swallowing Win's keyup then would leave Win
+/// Windows silently drops input Kiri injects into an elevated foreground app
+/// unless Kiri is elevated too. Swallowing Win's keyup then would leave Win
 /// stuck down, so those cases keep the native Start.
 fn foreground_blocks_injection() -> bool {
     use windows::Win32::System::Threading::GetCurrentProcess;
@@ -467,7 +467,7 @@ pub fn dock_popup_allowed() -> bool {
 }
 
 /// True while a screen-capture UI (Windows Snipping Tool) has a visible window.
-/// Bloom's notch sits exactly where that toolbar lives, so it must get out of
+/// Kiri's notch sits exactly where that toolbar lives, so it must get out of
 /// the way even if the capture window isn't recognised as fullscreen.
 unsafe extern "system" fn capture_ui_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     use windows::Win32::UI::WindowsAndMessaging::{GetClassNameA, IsIconic};
@@ -565,7 +565,7 @@ fn apply_capture_ui_state(active: bool) {
     MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
     MH_LAST_DOCK_IGNORE.store(-1, Ordering::Relaxed);
     MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
-    // Cancel pending edge dwells so they cannot arm while Bloom is
+    // Cancel pending edge dwells so they cannot arm while Kiri is
     // click-through for the capture tool.
     MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
     MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
@@ -597,7 +597,7 @@ static MH_CACHED_MONITOR: Mutex<Option<(crate::types::IntRect, f64)>> = Mutex::n
 
 /// Hover-intent ("pressure") gate for the top edge: contact with the band only
 /// starts a dwell clock; the edge arms after the cursor rested there for
-/// `bloom-notch-edge-delay` ms (`0` = instant).
+/// `kiri-notch-edge-delay` ms (`0` = instant).
 const TOP_EDGE_BAND_PX: f64 = 8.0;
 const TOP_EDGE_DWELL_MS: i64 = 200;
 /// The hook only fires on movement, so a watchdog completes pending dwells.
@@ -605,7 +605,7 @@ const TOP_EDGE_POLL_MS: u64 = 40;
 static MH_TOP_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
 static MH_TOP_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 
-/// The dock-side mirror of the top-edge gate (`bloom-dock-edge-delay`).
+/// The dock-side mirror of the top-edge gate (`kiri-dock-edge-delay`).
 const BOTTOM_EDGE_BAND_PX: f64 = 8.0;
 const BOTTOM_EDGE_DWELL_MS: i64 = 200;
 const BOTTOM_EDGE_POLL_MS: u64 = 40;
@@ -613,11 +613,11 @@ static MH_DOCK_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
 static MH_DOCK_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 
 /// Size of the collapsed volume/brightness cards at the screen edges, in
-/// 96-DPI pixels before `bloom-scale`.
+/// 96-DPI pixels before `kiri-scale`.
 const EDGE_CARD_WIDTH: f64 = 42.0;
 const EDGE_CARD_HEIGHT: f64 = 196.0;
 
-/// Forget the cached monitor so the next cursor update re-reads it (Bloom
+/// Forget the cached monitor so the next cursor update re-reads it (Kiri
 /// moved to another monitor).
 pub fn invalidate_monitor_cache() {
     MH_LAST_MONITOR_UPDATE_MS.store(0, Ordering::Relaxed);
@@ -658,7 +658,7 @@ fn contains_inclusive(r: crate::types::IntRect, p: POINT) -> bool {
 /// A collapsed edge card (volume on the left, brightness on the right),
 /// vertically centred on the monitor.
 fn edge_card(monitor: crate::types::IntRect, scale: f64, right: bool) -> crate::types::IntRect {
-    let sc = scale * crate::settings::bloom_scale();
+    let sc = scale * crate::settings::kiri_scale();
     let w = (EDGE_CARD_WIDTH * sc) as i32;
     let h = (EDGE_CARD_HEIGHT * sc) as i32;
     let x = if right {
@@ -682,7 +682,7 @@ fn start_mouse_hook() {
         update_main_interaction(pt, now, fg_fs)
     });
     std::thread::Builder::new()
-        .name("bloom-cursor-worker".into())
+        .name("kiri-cursor-worker".into())
         .spawn(move || {
             let frame = Duration::from_millis(32);
             let mut last_processed = Instant::now() - frame;
@@ -703,7 +703,7 @@ fn start_mouse_hook() {
         })
         .ok();
     std::thread::Builder::new()
-        .name("bloom-mouse-hook".into())
+        .name("kiri-mouse-hook".into())
         .spawn(|| {
             while !SHUTTING_DOWN.load(Ordering::Relaxed) {
                 run_mouse_hook_thread();
@@ -858,7 +858,7 @@ fn run_mouse_hook_thread() {
 
 /// Top-edge hover-intent delay in ms; `0` disables the gate.
 fn top_edge_dwell_ms() -> i64 {
-    crate::settings::get("bloom-notch-edge-delay")
+    crate::settings::get("kiri-notch-edge-delay")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(TOP_EDGE_DWELL_MS)
         .clamp(0, 2000)
@@ -866,7 +866,7 @@ fn top_edge_dwell_ms() -> i64 {
 
 /// Bottom-edge hover-intent delay in ms; `0` disables the gate.
 fn dock_edge_dwell_ms() -> i64 {
-    crate::settings::get("bloom-dock-edge-delay")
+    crate::settings::get("kiri-dock-edge-delay")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(BOTTOM_EDGE_DWELL_MS)
         .clamp(0, 2000)
@@ -936,7 +936,7 @@ pub fn refresh_main_interaction() {
 fn update_main_interaction(cursor: POINT, now: i64, fg_fs: bool) {
     let notch = crate::windows::handle(Role::Notch);
     if fg_fs {
-        // Fullscreen foreground app: Bloom steps aside and any pending
+        // Fullscreen foreground app: Kiri steps aside and any pending
         // top-edge dwell is dropped.
         MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
         MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
@@ -950,7 +950,7 @@ fn update_main_interaction(cursor: POINT, now: i64, fg_fs: bool) {
         if MH_LAST_TOP_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
             emit_edge(Edge::Top, false);
         }
-        // Bloom is fully click-through, so the UI cannot clear its own hover.
+        // Kiri is fully click-through, so the UI cannot clear its own hover.
         if NOTCH_IS_HOVERED.swap(false, Ordering::Relaxed) {
             emit(Event::NotchPointerLeft);
         }
@@ -969,7 +969,7 @@ fn update_main_interaction(cursor: POINT, now: i64, fg_fs: bool) {
     // The top-edge reveal only brings a hidden notch on screen: dwell-gated,
     // and skipped in fixed mode (always visible).
     let edge_armed = if crate::appbar::notch_mode_reserves_work_area(
-        crate::settings::get("bloom-notch-mode").as_deref(),
+        crate::settings::get("kiri-notch-mode").as_deref(),
     ) {
         MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
         MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
@@ -1192,7 +1192,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
         MOUSE_HOOK_LAST_EVENT_MS.store(hook_tick_ms(), Ordering::Relaxed);
     }
     // Start closes itself on the press of a click outside it, the dock's Start
-    // button included, before that click reaches Bloom. Record whether it was
+    // button included, before that click reaches Kiri. Record whether it was
     // open for the click to use.
     if code >= 0 && wparam.0 == WM_LBUTTONDOWN as usize {
         START_OPEN_AT_PRESS.store(crate::start_menu::is_native_start_open(), Ordering::Relaxed);
@@ -1266,7 +1266,7 @@ fn process_mouse_position(cursor: POINT) {
         return;
     }
     let now = now_ms();
-    // While a capture UI (Snipping Tool) is up, Bloom is fully click-through
+    // While a capture UI (Snipping Tool) is up, Kiri is fully click-through
     // and skipped entirely so the tool owns the screen.
     if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
         if let Some(hwnd) = crate::windows::handle(Role::Notch) {

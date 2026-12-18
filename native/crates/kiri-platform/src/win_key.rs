@@ -1,20 +1,20 @@
 //! The Win-key state machine behind the low-level keyboard hook ([`crate::hooks`]), kept
 //! free of Win32 so it can be tested.
 //!
-//! While Bloom replaces the taskbar and its Start menu is enabled, a physical Win press is
+//! While Kiri replaces the taskbar and its Start menu is enabled, a physical Win press is
 //! **held back** from the shell: Explorer opens its Start menu when it sees a Win keydown
 //! and keyup with nothing in between, so as long as it never sees the press, the native
 //! menu stays closed. What happens next:
 //!
-//! * Win released with nothing in between (a lone press) → Bloom's Start menu toggles
-//!   (also while Bloom's menu has focus: the press is held back the same way).
+//! * Win released with nothing in between (a lone press) → Kiri's Start menu toggles
+//!   (also while Kiri's menu has focus: the press is held back the same way).
 //! * Another key goes down first (Win+E, Win+D, Win+Shift+S, …) → it is a shortcut after
 //!   all: the held-back Win press is injected, then that key, so Explorer sees the combo.
 //! * Win+L → the workstation is locked directly (an injected Win+L does not lock).
 //! * Win+1-9 → the dock's Win+Number (when enabled), never forwarded.
 //!
-//! When the press is not held back (Bloom's Start disabled, or an elevated app in the
-//! foreground that would drop Bloom's injected keys) Win flows to the shell and only
+//! When the press is not held back (Kiri's Start disabled, or an elevated app in the
+//! foreground that would drop Kiri's injected keys) Win flows to the shell and only
 //! Win+1-9 is claimed; a mask key tap keeps Explorer from treating that Win release as a
 //! lone press.
 //!
@@ -55,7 +55,7 @@ pub struct InjectedKey {
 /// Side effects the hook performs for an event (in order).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Open or close Bloom's Start menu.
+    /// Open or close Kiri's Start menu.
     ToggleStart,
     /// Activate the dock's zero-based slot.
     DockWinNumber(u8),
@@ -93,13 +93,13 @@ impl Outcome {
 
 /// The system state the machine consults (queried lazily, only when needed).
 pub trait Env {
-    /// Bloom replaces the native taskbar (and so its Start button and Win key).
+    /// Kiri replaces the native taskbar (and so its Start button and Win key).
     fn taskbar_hidden(&self) -> bool;
-    /// `bloom-start-menu-enabled`.
+    /// `kiri-start-menu-enabled`.
     fn start_enabled(&self) -> bool;
-    /// `bloom-dock-win-number-enabled`.
+    /// `kiri-dock-win-number-enabled`.
     fn win_number_enabled(&self) -> bool;
-    /// An elevated foreground app would drop Bloom's injected keys.
+    /// An elevated foreground app would drop Kiri's injected keys.
     fn foreground_blocks_injection(&self) -> bool;
     /// Win is down according to the OS (only meaningful for presses that were passed on:
     /// swallowed events never update the async key state).
@@ -386,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn lone_press_toggles_bloom_start_and_never_reaches_the_shell() {
+    fn lone_press_toggles_kiri_start_and_never_reaches_the_shell() {
         let env = TestEnv::default();
         let mut s = WinKeyState::default();
         assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), swallowed());
@@ -398,9 +398,9 @@ mod tests {
     }
 
     #[test]
-    fn press_while_bloom_menu_is_open_toggles_it_closed_without_native_start() {
-        // Bloom's own window is the foreground: nothing blocks injection, so the second
-        // press is held back exactly like the first and only toggles Bloom's menu.
+    fn press_while_kiri_menu_is_open_toggles_it_closed_without_native_start() {
+        // Kiri's own window is the foreground: nothing blocks injection, so the second
+        // press is held back exactly like the first and only toggles Kiri's menu.
         let env = TestEnv::default();
         let mut s = WinKeyState::default();
         for t in [0u32, 400, 800, 1200] {
@@ -512,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn the_native_start_is_kept_when_bloom_cannot_take_over() {
+    fn the_native_start_is_kept_when_kiri_cannot_take_over() {
         for env in [
             TestEnv {
                 start_enabled: false,
@@ -552,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missed_keyup_of_a_passed_on_press_does_not_block_bloom_start() {
+    fn a_missed_keyup_of_a_passed_on_press_does_not_block_kiri_start() {
         let mut env = TestEnv {
             elevated_foreground: true,
             ..TestEnv::default()
@@ -560,7 +560,7 @@ mod tests {
         let mut s = WinKeyState::default();
         assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), Outcome::pass());
         // Keyup lost. The elevated app goes away and Win is pressed again soon after:
-        // the OS says Win was up, so it's a new press and Bloom takes it.
+        // the OS says Win was up, so it's a new press and Kiri takes it.
         env.elevated_foreground = false;
         env.physically_down.set(false);
         assert_eq!(s.on_key(key(VK_LWIN, true, 800), &env), swallowed());

@@ -1,12 +1,12 @@
-//! Windows' own volume/brightness flyout, which Bloom's overlays replace.
+//! Windows' own volume/brightness flyout, which Kiri's overlays replace.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, GetWindowThreadProcessId, GWL_EXSTYLE,
 };
 
-/// Whether one of Bloom's HUD overlays is enabled (`bloom-volume-overlay-enabled`,
-/// `bloom-brightness-overlay-enabled`). With an overlay off, the matching keys
+/// Whether one of Kiri's HUD overlays is enabled (`kiri-volume-overlay-enabled`,
+/// `kiri-brightness-overlay-enabled`). With an overlay off, the matching keys
 /// and the native flyout are left to Windows.
 pub fn overlay_enabled(key: &str) -> bool {
     crate::settings::get(key)
@@ -29,7 +29,7 @@ pub fn hide_native_osd() {
     }
 }
 
-/// Hides the native flyout only when Bloom's matching overlay replaces it.
+/// Hides the native flyout only when Kiri's matching overlay replaces it.
 pub fn hide_if_replaced(overlay_key: &str) {
     if overlay_enabled(overlay_key) {
         hide_native_osd();
@@ -82,7 +82,7 @@ fn native_osd_windows() -> Vec<HWND> {
 /// Laptop brightness keys bypass input hooks (the firmware changes brightness
 /// and notifies the display driver directly), so unlike the volume keys they
 /// cannot be swallowed to keep Windows from drawing its own flyout. While
-/// Bloom's overlay replaces it, the flyout host is kept fully transparent and
+/// Kiri's overlay replaces it, the flyout host is kept fully transparent and
 /// click-through instead; Explorer may still show it, but nothing is visible.
 pub fn set_native_osd_suppressed(suppress: bool) {
     use windows::Win32::Foundation::COLORREF;
@@ -95,7 +95,7 @@ pub fn set_native_osd_suppressed(suppress: bool) {
             let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             let mut alpha = 255u8;
             // Explorer never makes this window layered itself, so a layered
-            // window at alpha 0 is Bloom's doing, including from a crashed run.
+            // window at alpha 0 is Kiri's doing, including from a crashed run.
             let suppressed = (ex_style & WS_EX_LAYERED.0) != 0
                 && GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), None).is_ok()
                 && alpha == 0;
@@ -119,14 +119,14 @@ pub fn set_native_osd_suppressed(suppress: bool) {
 }
 
 /// The volume and brightness flyouts share one host window, so it is only
-/// suppressed while Bloom replaces both. With either overlay turned off, the
+/// suppressed while Kiri replaces both. With either overlay turned off, the
 /// user asked for the native flyout and it must stay visible. Call
 /// periodically (the overlap loop does, every ~1.5 s).
 pub fn sync() {
     // Without the brightness module there is no brightness flyout to keep.
-    let brightness_replaced = !crate::modules::brightness_enabled()
-        || overlay_enabled("bloom-brightness-overlay-enabled");
+    let brightness_replaced =
+        !crate::modules::brightness_enabled() || overlay_enabled("kiri-brightness-overlay-enabled");
     set_native_osd_suppressed(
-        brightness_replaced && overlay_enabled("bloom-volume-overlay-enabled"),
+        brightness_replaced && overlay_enabled("kiri-volume-overlay-enabled"),
     );
 }

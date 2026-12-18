@@ -1,13 +1,13 @@
 //! Hardware modules that only make sense on some machines (a laptop's battery,
-//! a dimmable display). Each one is controlled by a `bloom-module-*` setting:
+//! a dimmable display). Each one is controlled by a `kiri-module-*` setting:
 //! `"true"` forces it on, `"false"` turns it off everywhere (UI, workers,
 //! overlays), and `"auto"` (the default) follows what the hardware reports.
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-pub const BATTERY_KEY: &str = "bloom-module-battery";
-pub const BRIGHTNESS_KEY: &str = "bloom-module-brightness";
+pub const BATTERY_KEY: &str = "kiri-module-battery";
+pub const BRIGHTNESS_KEY: &str = "kiri-module-brightness";
 
 const UNKNOWN: u8 = 0;
 const YES: u8 = 1;

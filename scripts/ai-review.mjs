@@ -11,7 +11,7 @@ import {
 } from "./ai-model.mjs";
 import { githubClient } from "./ai-github.mjs";
 
-const MARKER = "<!-- bloom-ai-review:v1 -->";
+const MARKER = "<!-- kiri-ai-review:v1 -->";
 const clip = (s, n = 900) => (typeof s === "string" ? s.slice(0, n) : "");
 const prose = (s) =>
 	clip(s)

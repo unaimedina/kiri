@@ -1,6 +1,6 @@
 //! Hiding and restoring Windows' own taskbar, with crash recovery: a marker
 //! file records the user's original taskbar state and placement, and a
-//! watchdog process restores them if Bloom dies without doing so.
+//! watchdog process restores them if Kiri dies without doing so.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -23,8 +23,8 @@ pub fn init_marker() {
     let _ = TASKBAR_MARKER.set(crate::settings::config_dir().join("taskbar_hidden.flag"));
 }
 
-/// Command-line flag that makes a Bloom process act as the taskbar watchdog:
-/// `bloom.exe --taskbar-watchdog <parent pid> <marker path>`. The app's
+/// Command-line flag that makes a Kiri process act as the taskbar watchdog:
+/// `kiri.exe --taskbar-watchdog <parent pid> <marker path>`. The app's
 /// `main` must check for it first and call [`run_watchdog_from_args`].
 pub const WATCHDOG_FLAG: &str = "--taskbar-watchdog";
 
@@ -43,7 +43,7 @@ pub fn run_watchdog_from_args() -> bool {
     true
 }
 
-/// A separate Bloom process restores Explorer's taskbar when this process is
+/// A separate Kiri process restores Explorer's taskbar when this process is
 /// terminated without running Tauri's exit handlers.
 pub fn start_taskbar_watchdog() -> std::io::Result<()> {
     let mut started = TASKBAR_WATCHDOG_STARTED
@@ -78,7 +78,7 @@ pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
         OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
     };
     // Only treat a missing PID as an already-exited parent. Access denied or
-    // another wait failure must not restore the taskbar over a live Bloom.
+    // another wait failure must not restore the taskbar over a live Kiri.
     unsafe {
         match OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid) {
             Ok(parent) => {
@@ -96,7 +96,7 @@ pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
     }
     let _ = TASKBAR_MARKER.set(marker.clone());
     // Explorer can be restarting at the same time. Retry briefly, but never
-    // act on a marker owned by a replacement Bloom process.
+    // act on a marker owned by a replacement Kiri process.
     for _ in 0..120 {
         if std::fs::read_to_string(&marker)
             .ok()
@@ -113,13 +113,13 @@ pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
     }
 }
 
-/// True if a previous Bloom session died without restoring the native taskbar.
+/// True if a previous Kiri session died without restoring the native taskbar.
 pub fn taskbar_marker_exists() -> bool {
     TASKBAR_MARKER.get().is_some_and(|p| p.exists())
 }
 
 /// The marker records the user's own taskbar state (`ABM_GETSTATE`) from
-/// before Bloom forced auto-hide, so a crash can't lose it. Markers written by
+/// before Kiri forced auto-hide, so a crash can't lose it. Markers written by
 /// older versions only contain "1" and carry no state.
 fn marker_contents(
     original_state: i32,
@@ -198,7 +198,7 @@ fn parse_marker_secondaries(
 
 /// Restores the native taskbar after a previous session died with it hidden.
 /// The state saved in the marker becomes the original to restore; without it,
-/// the current state would be captured instead, and that is Bloom's own
+/// the current state would be captured instead, and that is Kiri's own
 /// auto-hide.
 pub fn restore_taskbar_after_crash() {
     let saved = TASKBAR_MARKER
@@ -273,7 +273,7 @@ fn reset_taskbar_rects_after_shell_restart() {
     }
 }
 
-/// Explorer can recreate the tray windows while Bloom remains active. A new
+/// Explorer can recreate the tray windows while Kiri remains active. A new
 /// owner or primary HWND invalidates the saved tray rectangles; a DPI broadcast
 /// with the same HWND must not discard them while the taskbar is parked offscreen.
 pub fn refresh_taskbar_owner() -> bool {
@@ -366,7 +366,7 @@ pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) -> bool {
         let secondary_trays = secondary_taskbar_windows();
 
         // Legacy crash markers did not save the original window rectangle.
-        // Explorer's AppBar position can still recover it after Bloom moved the
+        // Explorer's AppBar position can still recover it after Kiri moved the
         // taskbar window off-screen.
         if visible {
             if let Ok(mut guard) = ORIGINAL_TRAY_RECT.lock() {
@@ -432,7 +432,7 @@ pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) -> bool {
                 .unwrap_or_default();
             let contents = marker_contents(original, std::process::id(), primary, &secondaries);
             let existing = std::fs::read_to_string(p).ok();
-            // Never take over a marker that another running Bloom process owns.
+            // Never take over a marker that another running Kiri process owns.
             // One left by a process that is gone (force-killed while its restore
             // could not finish) is inherited, or no later session could ever
             // hide the taskbar again.
@@ -667,7 +667,7 @@ mod tests {
         };
         assert!(is_placed_rect(&rect(0, 1020, 1920, 1080)));
         assert!(is_placed_rect(&rect(-1920, 1032, 0, 1080)));
-        // A taskbar Explorer hasn't placed yet, and one Bloom parked off-screen.
+        // A taskbar Explorer hasn't placed yet, and one Kiri parked off-screen.
         assert!(!is_placed_rect(&rect(0, 0, 0, 0)));
         assert!(!is_placed_rect(&rect(-10000, -10000, -8080, -9952)));
     }

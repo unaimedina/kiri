@@ -315,7 +315,7 @@ impl TrayExposure {
     unsafe fn new() -> Result<Self, String> {
         use std::sync::atomic::Ordering;
         if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-            return Err("Bloom is shutting down.".into());
+            return Err("Kiri is shutting down.".into());
         }
         let hwnd = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null())
             .map_err(|_| "Windows taskbar is unavailable.")?;
@@ -447,7 +447,7 @@ impl TrayExposure {
                     .CurrentName()
                     .is_ok_and(|name| name.to_string().ends_with("Hide"))
                 {
-                    // Explorer remembers an open chevron even after Bloom hides
+                    // Explorer remembers an open chevron even after Kiri hides
                     // its host; close that stale state before reopening it.
                     pattern.Invoke().map_err(|e| e.to_string())?;
                 }
@@ -627,7 +627,7 @@ unsafe fn find_overflow_icon(
         }
     }
     if buttons.len() != hidden.len() {
-        // Some overflow icons can't be attributed to a process Bloom can read,
+        // Some overflow icons can't be attributed to a process Kiri can read,
         // so positions don't line up. Fall back to the button whose label
         // names the target app, but only when exactly one does and it names
         // no other known icon; otherwise opening a menu could hit another app.
@@ -641,7 +641,7 @@ unsafe fn find_overflow_icon(
         if let [button] = labelled[..] {
             return button.cast().map_err(|e| e.to_string());
         }
-        return Err("Bloom could not uniquely identify this app's Windows tray icon.".into());
+        return Err("Kiri could not uniquely identify this app's Windows tray icon.".into());
     }
     // Name matches provide cross-checks of Explorer's ordered UI tree, but
     // cannot be required for every icon because tooltip text is app-defined.
@@ -824,7 +824,7 @@ fn menu_top(anchor_y: i32, height: i32, (top, bottom): (i32, i32), dock_top: Opt
 }
 
 /// Apps open their tray menu at their notification icon, which stays in the
-/// hidden taskbar's corner while Bloom replaces the taskbar. Waits briefly for
+/// hidden taskbar's corner while Kiri replaces the taskbar. Waits briefly for
 /// the menu the app opens and moves it to `anchor` (the dock or notch icon
 /// that was clicked), next to the pointer and kept on that monitor. The menu is found by
 /// its process's executable: many icons are identified by GUID and carry no

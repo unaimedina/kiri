@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const MARKER = "<!-- bloom-contribution-intake -->";
+const MARKER = "<!-- kiri-contribution-intake -->";
 
 export function isFeature(item) {
   return /^feat(?:\([^)]*\))?!?:/i.test(item.title ?? "") ||

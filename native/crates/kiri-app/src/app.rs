@@ -6,10 +6,10 @@
 //! instance, settings, crash recovery) → bus sink → GPUI windows registered →
 //! `start_services` → … → `QuitRequested`/`RestartRequested` → `shutdown`/`restart` → exit.
 //!
-//! Development: `BLOOM_INSTANCE=<suffix>` runs a **shell-only** instance beside an installed
-//! Bloom: its own single-instance mutex (`BloomSingleInstance-<suffix>`), settings read but no
+//! Development: `KIRI_INSTANCE=<suffix>` runs a **shell-only** instance beside an installed
+//! Kiri: its own single-instance mutex (`KiriSingleInstance-<suffix>`), settings read but no
 //! platform services, no tray and no taskbar/AppBar changes; signalling the named event
-//! `BloomQuit-<suffix>` quits it through the normal `QuitRequested` path (smoke tests).
+//! `KiriQuit-<suffix>` quits it through the normal `QuitRequested` path (smoke tests).
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::OnceLock;
 
@@ -29,11 +29,11 @@ static DEV_SUFFIX: OnceLock<Option<String>> = OnceLock::new();
 /// The app icon shown in the tray (same artwork as the Tauri build).
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../../src-tauri/icons/32x32.png");
 
-/// `Some(suffix)` when running as a shell-only development instance (`BLOOM_INSTANCE`).
+/// `Some(suffix)` when running as a shell-only development instance (`KIRI_INSTANCE`).
 pub fn dev_instance() -> Option<&'static str> {
     DEV_SUFFIX
         .get_or_init(|| {
-            std::env::var("BLOOM_INSTANCE")
+            std::env::var("KIRI_INSTANCE")
                 .ok()
                 .filter(|s| !s.is_empty())
         })
@@ -46,8 +46,8 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// Dev-only single instance + quit event. Returns false if this dev instance already runs.
 fn claim_dev_instance(suffix: &str) -> bool {
-    let mutex_name = wide(&format!("BloomSingleInstance-{suffix}"));
-    let quit_name = wide(&format!("BloomQuit-{suffix}"));
+    let mutex_name = wide(&format!("KiriSingleInstance-{suffix}"));
+    let quit_name = wide(&format!("KiriQuit-{suffix}"));
     unsafe {
         // Kept open for the life of the process.
         let _mutex = CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()));
@@ -57,7 +57,7 @@ fn claim_dev_instance(suffix: &str) -> bool {
         if let Ok(ev) = CreateEventW(None, false, false, PCWSTR(quit_name.as_ptr())) {
             let raw = ev.0 as isize;
             let _ = std::thread::Builder::new()
-                .name("bloom-dev-quit".into())
+                .name("kiri-dev-quit".into())
                 .spawn(move || {
                     let h = windows::Win32::Foundation::HANDLE(raw as *mut _);
                     if WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 {
@@ -87,7 +87,7 @@ pub fn shutdown(cx: &mut App, restart: bool) {
         CLEANED_UP.store(true, Relaxed);
         platform::app_tray::stop();
         if let Err(e) = platform::lifecycle::restart() {
-            eprintln!("bloom: restart failed: {e}");
+            eprintln!("kiri: restart failed: {e}");
         }
     } else {
         cleanup();
@@ -112,12 +112,12 @@ pub fn run() {
                 return;
             }
             if let Err(e) = platform::settings::init() {
-                eprintln!("bloom: settings init failed: {e}");
+                eprintln!("kiri: settings init failed: {e}");
             }
         }
         None => {
             if !platform::lifecycle::init() {
-                return; // Another Bloom runs; it was asked to open Settings.
+                return; // Another Kiri runs; it was asked to open Settings.
             }
         }
     }
@@ -141,11 +141,11 @@ pub fn run() {
 
             if dev.is_none() {
                 if let Err(e) = platform::app_tray::start(TRAY_ICON_PNG) {
-                    eprintln!("bloom: tray failed: {e}");
+                    eprintln!("kiri: tray failed: {e}");
                 }
             }
             state::on_event(cx, |ev, cx| match ev {
-                Event::SettingChanged { key, value, .. } if key == "bloom-language" => {
+                Event::SettingChanged { key, value, .. } if key == "kiri-language" => {
                     platform::app_tray::set_language(value.as_deref().unwrap_or(""));
                 }
                 Event::QuitRequested => shutdown(cx, false),
@@ -166,8 +166,8 @@ pub fn run() {
             crate::notch::panels::quick::init(cx);
             overlay::open(cx);
             start::init(cx);
-            // Development: `BLOOM_OPEN_SETTINGS=1` opens Settings at startup (no tray in dev).
-            if dev.is_some() && std::env::var_os("BLOOM_OPEN_SETTINGS").is_some() {
+            // Development: `KIRI_OPEN_SETTINGS=1` opens Settings at startup (no tray in dev).
+            if dev.is_some() && std::env::var_os("KIRI_OPEN_SETTINGS").is_some() {
                 settings_window::open(cx);
             }
         });

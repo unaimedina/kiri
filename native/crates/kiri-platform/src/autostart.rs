@@ -1,4 +1,4 @@
-//! Start Bloom with Windows, compatible with what tauri-plugin-autostart 2.7
+//! Start Kiri with Windows, compatible with what tauri-plugin-autostart 2.7
 //! (auto-launch 0.6) wrote, so an existing user's choice carries over:
 //!
 //! - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value name
@@ -8,7 +8,7 @@
 //!   entry counts as disabled when its last eight bytes are not all zero. On
 //!   enable it is reset to the "enabled" value when that key exists.
 //!
-//! auto-launch's default mode first tried HKLM (admin only); Bloom runs
+//! auto-launch's default mode first tried HKLM (admin only); Kiri runs
 //! unelevated, so it always ended up in HKCU. Both hives are read, as
 //! auto-launch did.
 
@@ -20,8 +20,8 @@ use windows::Win32::System::Registry::{
     REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 
-/// The Run value name tauri-plugin-autostart used (`productName`).
-pub const APP_NAME: &str = "Bloom Desktop";
+/// The Run value name (`productName`, as tauri-plugin-autostart used it).
+pub const APP_NAME: &str = "Kiri";
 
 const RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED_KEY: &str =
@@ -121,7 +121,7 @@ fn hive_approved(root: HKEY) -> Result<bool, String> {
     )
 }
 
-/// Whether Bloom starts with Windows (registered and not disabled in Task
+/// Whether Kiri starts with Windows (registered and not disabled in Task
 /// Manager).
 pub fn is_enabled() -> Result<bool, String> {
     let registered =
@@ -132,8 +132,10 @@ pub fn is_enabled() -> Result<bool, String> {
     Ok(hive_approved(HKEY_LOCAL_MACHINE).unwrap_or(true) && hive_approved(HKEY_CURRENT_USER)?)
 }
 
-/// Registers the running executable to start with Windows (current user).
+/// Registers the running executable to start with Windows (current user),
+/// replacing the entry an older build registered under its previous name.
 pub fn enable() -> Result<(), String> {
+    remove_legacy_values();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let command = wide(&run_command(&exe.display().to_string(), &[]));
     let path = wide(RUN_KEY);
@@ -179,7 +181,7 @@ pub fn enable() -> Result<(), String> {
     }
 }
 
-/// Stops Bloom starting with Windows (both hives; HKLM best effort).
+/// Stops Kiri starting with Windows (both hives; HKLM best effort).
 pub fn disable() -> Result<(), String> {
     let name = wide(APP_NAME);
     for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
@@ -194,6 +196,22 @@ pub fn disable() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Deletes the current user's Run (and Task Manager override) values of older
+/// builds ([`crate::legacy::AUTOSTART_NAMES`]). Best effort.
+fn remove_legacy_values() {
+    for path in [RUN_KEY, APPROVED_KEY] {
+        let Ok(key) = open(HKEY_CURRENT_USER, path, KEY_SET_VALUE) else {
+            continue;
+        };
+        for name in crate::legacy::AUTOSTART_NAMES {
+            let name = wide(name);
+            unsafe {
+                let _ = RegDeleteValueW(key.0, PCWSTR(name.as_ptr()));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -214,12 +232,12 @@ mod tests {
     #[test]
     fn run_command_matches_auto_launch_format() {
         assert_eq!(
-            run_command("C:\\Bloom\\bloom.exe", &[]),
-            "C:\\Bloom\\bloom.exe "
+            run_command("C:\\Kiri\\kiri.exe", &[]),
+            "C:\\Kiri\\kiri.exe "
         );
         assert_eq!(
-            run_command("C:\\Bloom\\bloom.exe", &["--minimized"]),
-            "C:\\Bloom\\bloom.exe --minimized"
+            run_command("C:\\Kiri\\kiri.exe", &["--minimized"]),
+            "C:\\Kiri\\kiri.exe --minimized"
         );
     }
 

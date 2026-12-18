@@ -9,6 +9,7 @@ mod diagnostics;
 mod dock_extras;
 mod i18n;
 mod jack;
+mod legacy;
 mod modules;
 mod monitor;
 mod onboarding;
@@ -68,11 +69,11 @@ fn main() {
             CreateEventW, CreateMutexW, OpenEventW, SetEvent, SYNCHRONIZATION_ACCESS_RIGHTS,
         };
 
-        let mutex_name: Vec<u16> = "BloomSingleInstance"
+        let mutex_name: Vec<u16> = "KiriSingleInstance"
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
-        let event_name: Vec<u16> = "BloomOpenSettings"
+        let event_name: Vec<u16> = "KiriOpenSettings"
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
@@ -188,8 +189,8 @@ fn main() {
             focus_window,
             focus_app_windows,
             close_window,
-            quit_bloom,
-            restart_bloom,
+            quit_kiri,
+            restart_kiri,
             get_volume,
             get_volume_state,
             get_brightness,
@@ -248,6 +249,11 @@ fn main() {
             jack::jack_list_devices
         ])
         .setup(|app| {
+            // Bring data over from the app's name before the rename, before
+            // anything below creates files in the new config folder.
+            if let Ok(dir) = app.path().app_config_dir() {
+                legacy::migrate(&dir);
+            }
             if let Err(error) = onboarding::initialize(app.handle()) {
                 crate::diagnostics::record("onboarding_state", &error);
             }
@@ -439,9 +445,9 @@ fn main() {
             {
                 use tauri::menu::{Menu, MenuItem};
                 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-                let quit_item = MenuItem::with_id(app, "quit", "Quit Bloom", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "quit", "Quit Kiri", true, None::<&str>)?;
                 let restart_item =
-                    MenuItem::with_id(app, "restart", "Restart Bloom", true, None::<&str>)?;
+                    MenuItem::with_id(app, "restart", "Restart Kiri", true, None::<&str>)?;
                 let settings_item =
                     MenuItem::with_id(app, "settings", "Open Settings", true, None::<&str>)?;
                 let menu = Menu::with_items(app, &[&settings_item, &restart_item, &quit_item])?;
@@ -450,12 +456,12 @@ fn main() {
                     restart: restart_item,
                     quit: quit_item,
                 });
-                let locale = get_setting_str(app.handle(), "bloom-language").unwrap_or_default();
+                let locale = get_setting_str(app.handle(), "kiri-language").unwrap_or_default();
                 let _ = i18n::set_tray_language(app.handle().clone(), locale);
                 let ah = app.handle().clone();
                 TrayIconBuilder::new()
                     .icon(app.default_window_icon().unwrap().clone())
-                    .tooltip("Bloom")
+                    .tooltip("Kiri")
                     .menu(&menu)
                     .on_menu_event(move |_, event| match event.id().as_ref() {
                         "quit" => {

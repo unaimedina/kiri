@@ -1,8 +1,8 @@
 //! The collapsed pill's status pieces: the clock text, the battery glyph, the update arrow
 //! and the status widgets' contents and tooltips (src/App.tsx `renderStatusWidget`,
 //! `BatteryIcon`, `GreenDownArrowIcon`, src/batteryTooltip.ts).
-use kiri_logic::battery_tooltip::{battery_tooltip, BatteryDetails};
 use gpui::{canvas, div, point, prelude::*, px, rems, Hsla, PathBuilder};
+use kiri_logic::battery_tooltip::{battery_tooltip, BatteryDetails};
 
 use super::alerts::{GREEN, RED};
 use super::mode::format_bytes;

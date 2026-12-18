@@ -13,7 +13,7 @@ use crate::ui::{glass, tooltip, Icon, IconName};
 /// Most widgets per zone.
 pub const MAX_PER_ZONE: usize = 2;
 
-/// `bloom-status-widgets`.
+/// `kiri-status-widgets`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WidgetConfig {
     pub left: Vec<String>,
@@ -201,7 +201,7 @@ fn chip_body(p: &Palette, id: &str) -> gpui::Div {
 }
 
 fn save(cx: &mut App, next: &WidgetConfig) {
-    super::set(cx, "bloom-status-widgets", Some(&next.to_json()));
+    super::set(cx, "kiri-status-widgets", Some(&next.to_json()));
 }
 
 fn small_button(

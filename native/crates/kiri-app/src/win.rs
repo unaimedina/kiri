@@ -82,7 +82,7 @@ pub fn center(m: &Monitor, w: f32, h: f32) -> IntRect {
 
 // ---- surfaces -------------------------------------------------------------------------------
 
-/// How a Bloom surface window is created.
+/// How a Kiri surface window is created.
 #[derive(Clone, Debug)]
 pub struct SurfaceOptions {
     pub role: Role,
@@ -176,7 +176,7 @@ impl SurfaceOptions {
     }
 }
 
-/// Opens a Bloom surface: creates the GPUI window, restyles it, registers its HWND for
+/// Opens a Kiri surface: creates the GPUI window, restyles it, registers its HWND for
 /// `opts.role` with the platform, places it exactly and shows it if requested.
 pub fn open_surface<V: Render + 'static>(
     cx: &mut App,

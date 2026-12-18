@@ -23,10 +23,10 @@ pub fn compare_names(a: &str, b: &str) -> Ordering {
         .then_with(|| a.cmp(b))
 }
 
-/// First run: the Start pins start from the dock's (minus Start and Bloom's Settings).
+/// First run: the Start pins start from the dock's (minus Start and Kiri's Settings).
 pub fn seed_from_dock(dock: impl IntoIterator<Item = (String, String)>) -> Vec<Pin> {
     dock.into_iter()
-        .filter(|(_, path)| !path.is_empty() && path != "start" && path != "bloom-settings")
+        .filter(|(_, path)| !path.is_empty() && path != "start" && path != "kiri-settings")
         .map(|(name, path)| Pin { name, path })
         .collect()
 }
@@ -277,7 +277,7 @@ mod tests {
         let pins = seed_from_dock(pairs(&[
             ("Start", "start"),
             ("Explorer", "C:\\Windows\\explorer.exe"),
-            ("Settings", "bloom-settings"),
+            ("Settings", "kiri-settings"),
             ("Broken", ""),
         ]));
         assert_eq!(pins, vec![pin("Explorer", "C:\\Windows\\explorer.exe")]);

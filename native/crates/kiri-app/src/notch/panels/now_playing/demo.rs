@@ -1,5 +1,5 @@
-//! Development-only driver for the WP4 panels: with `BLOOM_INSTANCE` set (a dev instance
-//! has no media or audio services), `BLOOM_NOTCH_DEMO` opens a panel after startup:
+//! Development-only driver for the WP4 panels: with `KIRI_INSTANCE` set (a dev instance
+//! has no media or audio services), `KIRI_NOTCH_DEMO` opens a panel after startup:
 //!
 //! * `music` / `music-compact` / `music-classic` — a fake track (generated art, long title,
 //!   seekable) with a synthetic visualizer, in the saved, compact or classic layout;
@@ -19,7 +19,7 @@ use crate::state;
 
 fn demo() -> Option<String> {
     crate::app::dev_instance()?;
-    std::env::var("BLOOM_NOTCH_DEMO")
+    std::env::var("KIRI_NOTCH_DEMO")
         .ok()
         .filter(|s| !s.is_empty())
 }

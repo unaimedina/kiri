@@ -18,7 +18,7 @@ const alert = (
 	agent: AgentAlert["agent"] = "claude"
 ): AgentAlert => ({
 	agent,
-	project: "bloom",
+	project: "kiri",
 	session,
 	kind
 });
@@ -292,7 +292,7 @@ test("a session whose agent exited stops holding the notch after another finishe
 	state = reduce(state, { type: "present", now: 6001 });
 	// Without the exit event the orphan comes back as "Thinking".
 	expect(state.active?.session).toBe("old");
-	// Bloom notices the agent process is gone and sends "stopped".
+	// Kiri notices the agent process is gone and sends "stopped".
 	state = receive(state, "old", "stopped", 7000);
 	expect(state.active).toBeNull();
 	state = reduce(state, { type: "present", now: 7001 });

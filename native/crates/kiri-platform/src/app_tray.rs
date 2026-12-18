@@ -1,4 +1,4 @@
-//! Bloom's own notification-area icon (replaces Tauri's `TrayIconBuilder`):
+//! Kiri's own notification-area icon (replaces Tauri's `TrayIconBuilder`):
 //! left click opens Settings; the context menu offers Open Settings, Restart
 //! and Quit, labelled from the bundled catalogs.
 //!
@@ -37,7 +37,7 @@ static ICON: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: Mutex<u32> = Mutex::new(0);
 static LANGUAGE: Mutex<String> = Mutex::new(String::new());
 
-/// Sets the menu language (`bloom-language`); takes effect on the next
+/// Sets the menu language (`kiri-language`); takes effect on the next
 /// menu opening.
 pub fn set_language(locale: &str) {
     if let Ok(mut language) = LANGUAGE.lock() {
@@ -161,15 +161,15 @@ pub fn start(icon_png: &[u8]) -> Result<(), String> {
             let _ = DestroyIcon(HICON(previous as *mut _));
         }
     }
-    if let Some(locale) = crate::settings::get("bloom-language") {
+    if let Some(locale) = crate::settings::get("kiri-language") {
         set_language(&locale);
     }
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     std::thread::Builder::new()
-        .name("bloom-tray-icon".into())
+        .name("kiri-tray-icon".into())
         .spawn(move || unsafe {
             let instance = GetModuleHandleW(None).unwrap_or_default();
-            let class_name = w!("BloomTrayIconWindow");
+            let class_name = w!("KiriTrayIconWindow");
             let class = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance.into(),
@@ -183,7 +183,7 @@ pub fn start(icon_png: &[u8]) -> Result<(), String> {
             let hwnd = match CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class_name,
-                w!("Bloom tray"),
+                w!("Kiri tray"),
                 WS_OVERLAPPED,
                 0,
                 0,

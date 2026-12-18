@@ -1,4 +1,4 @@
-//! Bloom's overlay surfaces — port of src/Overlay.tsx: the volume HUD with its per-app
+//! Kiri's overlay surfaces — port of src/Overlay.tsx: the volume HUD with its per-app
 //! mixer (left edge), the brightness HUD (right edge), the startup splash, the auto-update
 //! splash, and when first-run setup opens.
 //!
@@ -74,8 +74,8 @@ fn dev() -> bool {
     crate::app::dev_instance().is_some()
 }
 
-/// Hides Windows' own flyout when Bloom's HUD replaces it (never from a dev instance, so a
-/// development build beside an installed Bloom leaves the real OSD alone).
+/// Hides Windows' own flyout when Kiri's HUD replaces it (never from a dev instance, so a
+/// development build beside an installed Kiri leaves the real OSD alone).
 fn hide_native_osd() {
     if !dev() {
         platform::osd::hide_native_osd();
@@ -144,7 +144,7 @@ pub fn open(cx: &mut App) {
     // fully clipped by an empty region, then hidden until needed.
     let weak = overlay.downgrade();
     let Some(m) = platform::monitor::active_monitor() else {
-        eprintln!("bloom: overlay: no monitor");
+        eprintln!("kiri: overlay: no monitor");
         return;
     };
     let s = Settings::global(cx).scale();
@@ -176,10 +176,10 @@ pub fn open(cx: &mut App) {
             }
             overlay.update(cx, |o, cx| {
                 o.volume = vol
-                    .map_err(|e| eprintln!("bloom: volume HUD failed: {e:#}"))
+                    .map_err(|e| eprintln!("kiri: volume HUD failed: {e:#}"))
                     .ok();
                 o.brightness = bri
-                    .map_err(|e| eprintln!("bloom: brightness HUD failed: {e:#}"))
+                    .map_err(|e| eprintln!("kiri: brightness HUD failed: {e:#}"))
                     .ok();
                 o.seed_volume(cx);
                 o.start(cx);
@@ -221,7 +221,7 @@ impl Overlay {
             let completed = cx
                 .background_spawn(async {
                     platform::onboarding::completed().unwrap_or_else(|e| {
-                        eprintln!("bloom: could not read onboarding state: {e}");
+                        eprintln!("kiri: could not read onboarding state: {e}");
                         true
                     })
                 })
@@ -270,7 +270,7 @@ impl Overlay {
         cx.spawn(async move |this, cx| {
             let handle = open
                 .await
-                .map_err(|e| eprintln!("bloom: splash failed: {e:#}"))
+                .map_err(|e| eprintln!("kiri: splash failed: {e:#}"))
                 .ok();
             let _ = this.update(cx, |o, _| o.splash = handle);
             cx.background_executor().timer(splash::DONE_AFTER).await;
@@ -397,8 +397,8 @@ impl Overlay {
                 }
             }
             Event::SettingChanged { key, .. }
-                if key == "bloom-volume-overlay-enabled"
-                    || key == "bloom-brightness-overlay-enabled" =>
+                if key == "kiri-volume-overlay-enabled"
+                    || key == "kiri-brightness-overlay-enabled" =>
             {
                 // Give the native flyout back (or take it) right away, not at the next
                 // periodic `osd::sync`.
@@ -574,11 +574,11 @@ impl Overlay {
     }
 }
 
-/// Development aid (`BLOOM_INSTANCE` only): `BLOOM_OVERLAY_DEMO=key|volume|mixer|brightness|update|onboarding`
+/// Development aid (`KIRI_INSTANCE` only): `KIRI_OVERLAY_DEMO=key|volume|mixer|brightness|update|onboarding`
 /// replays bus events so the surfaces can be exercised without the platform services.
 fn demo(cx: &mut Context<Overlay>) {
     let Some(kind) = crate::app::dev_instance()
-        .and_then(|_| std::env::var("BLOOM_OVERLAY_DEMO").ok())
+        .and_then(|_| std::env::var("KIRI_OVERLAY_DEMO").ok())
         .filter(|k| !k.is_empty())
     else {
         return;

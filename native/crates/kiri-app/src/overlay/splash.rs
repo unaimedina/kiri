@@ -33,7 +33,7 @@ pub const UPDATE_WINDOW: (f32, f32) = (420., 200.);
 
 // ---- splash record ----------------------------------------------------------------------
 
-/// What the web overlay kept in localStorage (`bloom-first-run`, `bloom-app-version`).
+/// What the web overlay kept in localStorage (`kiri-first-run`, `kiri-app-version`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Record {
     pub first_run_done: bool,
@@ -63,9 +63,9 @@ pub fn should_play(record: &Record, version: &str) -> bool {
 }
 
 fn record_path() -> PathBuf {
-    // A development instance never writes into the installed Bloom's config folder.
+    // A development instance never writes into the installed Kiri's config folder.
     match crate::app::dev_instance() {
-        Some(suffix) => std::env::temp_dir().join(format!("bloom-overlay-{suffix}.json")),
+        Some(suffix) => std::env::temp_dir().join(format!("kiri-overlay-{suffix}.json")),
         None => crate::platform::settings::config_dir().join("overlay.json"),
     }
 }
@@ -82,7 +82,7 @@ pub fn save_record(record: &Record) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Err(e) = crate::platform::util::atomic_write_file(&path, record.to_json().as_bytes()) {
-        eprintln!("bloom: could not save {}: {e}", path.display());
+        eprintln!("kiri: could not save {}: {e}", path.display());
     }
 }
 

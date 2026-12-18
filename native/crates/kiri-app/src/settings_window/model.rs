@@ -133,7 +133,7 @@ pub const SATURATION: Range = Range::new(0.0, 1.0, 0.02);
 pub const BRIGHTNESS: Range = Range::new(0.0, 1.0, 0.02);
 pub const EDGE_DELAY: Range = Range::new(0.0, 800.0, 50.0);
 
-/// `bloom-scale` bounds and step (AppearanceTab).
+/// `kiri-scale` bounds and step (AppearanceTab).
 pub const SCALE_MIN: f64 = 0.8;
 pub const SCALE_MAX: f64 = 1.3;
 
@@ -143,7 +143,7 @@ pub fn step_scale(scale: f64, dir: i32) -> f64 {
     next.clamp(SCALE_MIN, SCALE_MAX)
 }
 
-/// `bloom-theme-saturation` / `bloom-theme-brightness` derived from a colour
+/// `kiri-theme-saturation` / `kiri-theme-brightness` derived from a colour
 /// (`hexToHsl(color).s / 100`, `.l / 100`).
 pub fn saturation_brightness(hex: &str) -> (String, String) {
     let hsl = kiri_logic::theme::hex_to_hsl(hex);
@@ -155,18 +155,18 @@ pub fn saturation_brightness(hex: &str) -> (String, String) {
 pub const PANELS: [(&str, &str, &str); 4] = [
     (
         "calendar",
-        "bloom-calendar-enabled",
+        "kiri-calendar-enabled",
         "preview.panels.calendar",
     ),
     (
         "command-center",
-        "bloom-notch-command-center-enabled",
+        "kiri-notch-command-center-enabled",
         "ui.notchTab.commandCenter",
     ),
-    ("system", "bloom-notch-system-enabled", "ui.notchTab.system"),
+    ("system", "kiri-notch-system-enabled", "ui.notchTab.system"),
     (
         "devices",
-        "bloom-notch-devices-enabled",
+        "kiri-notch-devices-enabled",
         "ui.connectedDevicesPanel.connectedDevices",
     ),
 ];
@@ -269,7 +269,7 @@ pub fn import_label_key(s: FileStatus) -> &'static str {
 }
 
 /// Start-button presets (DockTab `START_ICON_PRESETS`): setting value, label key, thumbnail.
-/// The coloured Bloom flowers are gone; their old ids map to `default`
+/// Older preset ids map to `default`
 /// ([`crate::dock::icons::start_preset_key`]).
 pub const START_ICONS: [(&str, &str, &[u8]); 2] = [
     (

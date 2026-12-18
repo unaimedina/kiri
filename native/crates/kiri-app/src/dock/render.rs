@@ -3,12 +3,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kiri_logic::dock_apps::AppInfo;
-use kiri_logic::window_region::RegionRect;
 use gpui::{
     canvas, div, img, prelude::*, px, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, SharedString, StyledImage, Window,
 };
+use kiri_logic::dock_apps::AppInfo;
+use kiri_logic::window_region::RegionRect;
 
 use super::layout::{self, Slot};
 use super::{icons, items, Dock, Drag, Extra, MenuTarget, Press, SlotAnim};
@@ -78,7 +78,7 @@ fn first_letter(name: &str) -> String {
 impl Dock {
     /// Loads the Start icon (and the Settings sliders glyph) off the UI thread when needed.
     fn ensure_static_images(&mut self, p: &Palette, cx: &mut Context<Self>) {
-        let preset = Settings::global(cx).string("bloom-start-icon");
+        let preset = Settings::global(cx).string("kiri-start-icon");
         let light = p.is_light && icons::start_icon_is_glyph(&preset);
         let stale = self
             .start_icon
@@ -115,7 +115,7 @@ impl Dock {
             );
         }
         if self.settings_sliders.is_none()
-            && self.active.iter().any(|a| a.path == items::BLOOM_SETTINGS)
+            && self.active.iter().any(|a| a.path == items::KIRI_SETTINGS)
         {
             // Placeholder until decoded, so this runs once.
             self.settings_sliders = icons::decode(&[], 1);
@@ -274,7 +274,7 @@ impl Dock {
         };
         match content {
             SlotContent::Start => {
-                let preset = Settings::global(cx).string("bloom-start-icon");
+                let preset = Settings::global(cx).string("kiri-start-icon");
                 let radius = if preset.starts_with("custom:") {
                     8.
                 } else {
@@ -302,7 +302,7 @@ impl Dock {
             },
             SlotContent::App(app) => match self.item_image(app) {
                 Some(image) if image.size(0).width.0 > 1 => {
-                    let base = if app.path == items::BLOOM_SETTINGS {
+                    let base = if app.path == items::KIRI_SETTINGS {
                         40.
                     } else {
                         34.

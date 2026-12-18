@@ -1,4 +1,4 @@
-//! Pure Bloom logic shared by the native UI. No Win32, no GPUI, no I/O.
+//! Pure Kiri logic shared by the native UI. No Win32, no GPUI, no I/O.
 //!
 //! Ported from the TypeScript frontend with its `scripts/*.test.ts` cases.
 

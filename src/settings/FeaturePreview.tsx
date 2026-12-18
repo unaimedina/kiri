@@ -125,9 +125,9 @@ function NotchPreview({
 	const isBattery = feature === "battery";
 	const isMusic = feature === "music";
 	const visualizerEnabled =
-		(localStorage.getItem("bloom-media-visualizer-enabled") ??
-			localStorage.getItem("bloom-visualizer-enabled")) !== "false";
-	const albumArtEnabled = localStorage.getItem("bloom-media-album-art-enabled") !== "false";
+		(localStorage.getItem("kiri-media-visualizer-enabled") ??
+			localStorage.getItem("kiri-visualizer-enabled")) !== "false";
+	const albumArtEnabled = localStorage.getItem("kiri-media-album-art-enabled") !== "false";
 	const isPeek = feature === "resting" && settings.notchMode === "peek";
 	const widgets =
 		feature === "resting" ? [...settings.statusWidgets.left, ...settings.statusWidgets.right] : [];
@@ -205,7 +205,7 @@ function NotchPreview({
 	return (
 		<>
 			<motion.div
-				className={`bloom settings-preview-notch${musicOpen && isMusic ? " expanded" : ""}`}
+				className={`kiri settings-preview-notch${musicOpen && isMusic ? " expanded" : ""}`}
 				initial={{
 					y: settings.notchMode === "fixed" ? -12 : -80,
 					opacity: 0,
@@ -625,7 +625,7 @@ export function FeaturePreview({ tab, settings, focus }: FeaturePreviewProps) {
 				"compact-glow": "music"
 			},
 			dock: {
-				"bloom-dock": "dock",
+				"kiri-dock": "dock",
 				behavior: "dock",
 				"peek-delay": "dock",
 				"show-app-previews": "dock",
@@ -634,7 +634,7 @@ export function FeaturePreview({ tab, settings, focus }: FeaturePreviewProps) {
 				"task-view": "dock",
 				"app-separator": "dock",
 				"win-number-shortcuts": "dock",
-				"bloom-start-menu": "dock",
+				"kiri-start-menu": "dock",
 				"adaptive-mode": "dock",
 				"start-menu-icon": "dock",
 				drives: "dock",

@@ -13,7 +13,7 @@ use crate::state::theme::{ColorExt, Palette};
 use crate::ui::glass;
 use crate::win::{self, LogicalRect};
 
-/// A HUD card before `bloom-scale` (`.volume-notch` / `.brightness-notch`). The platform's
+/// A HUD card before `kiri-scale` (`.volume-notch` / `.brightness-notch`). The platform's
 /// edge hit-testing (`hooks::edge_card`) uses the same 42×196.
 pub const CARD_W: f32 = 42.;
 pub const CARD_H: f32 = 196.;
@@ -63,7 +63,7 @@ pub fn mixer_row_height(rows: usize) -> f32 {
 /// Spare room beside the card (the enter spring no longer overshoots; kept so the windows and
 /// the platform's edge hit-testing keep their size).
 const OVERSHOOT_W: f32 = 14.;
-/// HUD window height (logical, before `bloom-scale`): card plus spare room above and below.
+/// HUD window height (logical, before `kiri-scale`): card plus spare room above and below.
 pub const WINDOW_H: f32 = CARD_H + 56.;
 
 /// Logical window width of the volume HUD (card + widest mixer + overshoot).

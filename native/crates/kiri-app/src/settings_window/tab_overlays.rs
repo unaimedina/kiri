@@ -17,7 +17,7 @@ impl SettingsWindow {
         let settings = Settings::global(cx).clone();
         let mut items = vec![self.toggle_row(
             cx,
-            "bloom-volume-overlay-enabled",
+            "kiri-volume-overlay-enabled",
             IconName::Volume2,
             "settings.overlays.volume",
             "settings.overlays.volumeDesc",
@@ -25,7 +25,7 @@ impl SettingsWindow {
         if settings.volume_overlay_enabled() {
             items.push(self.toggle_row(
                 cx,
-                "bloom-volume-edge-enabled",
+                "kiri-volume-edge-enabled",
                 IconName::ArrowLeftToLine,
                 "settings.overlays.volumeEdge",
                 "settings.overlays.volumeEdgeDesc",
@@ -35,7 +35,7 @@ impl SettingsWindow {
         if self.brightness_module(cx) {
             items.push(self.toggle_row(
                 cx,
-                "bloom-brightness-overlay-enabled",
+                "kiri-brightness-overlay-enabled",
                 IconName::Sun,
                 "settings.overlays.brightness",
                 "settings.overlays.brightnessDesc",
@@ -43,7 +43,7 @@ impl SettingsWindow {
             if settings.brightness_overlay_enabled() {
                 items.push(self.toggle_row(
                     cx,
-                    "bloom-brightness-edge-enabled",
+                    "kiri-brightness-edge-enabled",
                     IconName::ArrowRightToLine,
                     "settings.overlays.brightnessEdge",
                     "settings.overlays.brightnessEdgeDesc",

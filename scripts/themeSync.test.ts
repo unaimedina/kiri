@@ -71,9 +71,9 @@ test("committed events apply dark → light → custom → dark before the savin
 	initTheme();
 	await settle();
 	for (const mode of ["light", "custom", "dark"]) {
-		listeners.get("settings-changed")!({ payload: { key: "bloom-theme-mode", value: mode } });
+		listeners.get("settings-changed")!({ payload: { key: "kiri-theme-mode", value: mode } });
 		expect(classes.has(`theme-${mode}`)).toBe(true);
-		expect(localStorage.getItem("bloom-theme-mode")).toBe(mode);
+		expect(localStorage.getItem("kiri-theme-mode")).toBe(mode);
 	}
 });
 
@@ -81,11 +81,11 @@ test("external edits apply their own payload regardless of hook registration ord
 	initTheme();
 	await settle();
 	listeners.get("settings-external-changed")!({
-		payload: { key: "bloom-theme-mode", value: "light" }
+		payload: { key: "kiri-theme-mode", value: "light" }
 	});
 	expect(classes.has("theme-light")).toBe(true);
 	listeners.get("settings-external-changed")!({
-		payload: { key: "bloom-theme-mode", value: null }
+		payload: { key: "kiri-theme-mode", value: null }
 	});
 	expect(classes.has("theme-dark")).toBe(true);
 });
@@ -103,24 +103,24 @@ test("a startup read cannot roll back a newer committed theme", async () => {
 		resolve = r;
 	});
 	initTheme();
-	listeners.get("settings-changed")!({ payload: { key: "bloom-theme-mode", value: "light" } });
-	resolve({ "bloom-theme-mode": "dark" });
+	listeners.get("settings-changed")!({ payload: { key: "kiri-theme-mode", value: "light" } });
+	resolve({ "kiri-theme-mode": "dark" });
 	await settle();
 	expect(classes.has("theme-light")).toBe(true);
-	expect(localStorage.getItem("bloom-theme-mode")).toBe("light");
+	expect(localStorage.getItem("kiri-theme-mode")).toBe("light");
 });
 
 test("a theme removed during startup uses defaults rather than the stale startup mode", async () => {
-	localStorage.setItem("bloom-theme-mode", "custom");
+	localStorage.setItem("kiri-theme-mode", "custom");
 	let resolve!: (settings: Record<string, unknown>) => void;
 	load = new Promise((r) => {
 		resolve = r;
 	});
 	initTheme();
 	listeners.get("settings-external-changed")!({
-		payload: { key: "bloom-theme-mode", value: null }
+		payload: { key: "kiri-theme-mode", value: null }
 	});
-	resolve({ "bloom-theme-mode": "custom" });
+	resolve({ "kiri-theme-mode": "custom" });
 	await settle();
 	expect(classes.has("theme-dark")).toBe(true);
 });
@@ -139,14 +139,14 @@ test("an old adaptive request cannot paint over a newer choice", async () => {
 });
 
 test("all setting events mirror values while coordinates remain private to the backend", () => {
-	mirrorSetting("bloom-dock-enabled", false);
-	expect(localStorage.getItem("bloom-dock-enabled")).toBe("false");
-	mirrorSetting("bloom-scale", 1.25);
-	expect(localStorage.getItem("bloom-scale")).toBe("1.25");
-	mirrorSetting("bloom-weather-lat", "50");
-	expect(localStorage.getItem("bloom-weather-lat")).toBeNull();
-	mirrorSetting("bloom-scale", null);
-	expect(localStorage.getItem("bloom-scale")).toBeNull();
+	mirrorSetting("kiri-dock-enabled", false);
+	expect(localStorage.getItem("kiri-dock-enabled")).toBe("false");
+	mirrorSetting("kiri-scale", 1.25);
+	expect(localStorage.getItem("kiri-scale")).toBe("1.25");
+	mirrorSetting("kiri-weather-lat", "50");
+	expect(localStorage.getItem("kiri-weather-lat")).toBeNull();
+	mirrorSetting("kiri-scale", null);
+	expect(localStorage.getItem("kiri-scale")).toBeNull();
 });
 
 test("a committed theme still applies if the browser mirror cannot be written", async () => {
@@ -156,9 +156,9 @@ test("a committed theme still applies if the browser mirror cannot be written", 
 	const warn = console.warn;
 	console.warn = () => {};
 	try {
-		listeners.get("settings-changed")!({ payload: { key: "bloom-theme-mode", value: "custom" } });
+		listeners.get("settings-changed")!({ payload: { key: "kiri-theme-mode", value: "custom" } });
 		listeners.get("settings-changed")!({
-			payload: { key: "bloom-theme-brightness", value: "0.8" }
+			payload: { key: "kiri-theme-brightness", value: "0.8" }
 		});
 		expect(classes.has("theme-custom")).toBe(true);
 		expect(classes.has("light-mode")).toBe(true);
@@ -175,7 +175,7 @@ test("a disposed initialization cannot apply a delayed startup read", async () =
 	const dispose = initTheme();
 	dispose();
 	await applyTheme("light", "#007aff");
-	resolve({ "bloom-theme-mode": "custom" });
+	resolve({ "kiri-theme-mode": "custom" });
 	await settle();
 	expect(classes.has("theme-light")).toBe(true);
 });

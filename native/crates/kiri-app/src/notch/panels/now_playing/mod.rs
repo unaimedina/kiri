@@ -1,5 +1,5 @@
 //! The open Now Playing tab (`music-panel-content` in src/App.tsx with the classic
-//! `compact-premium-layout`, and src/CompactMediaPlayer.tsx for `bloom-media-layout =
+//! `compact-premium-layout`, and src/CompactMediaPlayer.tsx for `kiri-media-layout =
 //! compact`), plus its ambience glow.
 pub mod ambience;
 pub mod demo;
@@ -291,8 +291,8 @@ impl NowPlaying {
         let value = if compact { "compact" } else { "classic" };
         if may_write_settings() {
             self.layout_override = None;
-            if let Err(e) = Settings::set("bloom-media-layout", Some(value)) {
-                eprintln!("bloom: saving bloom-media-layout failed: {e}");
+            if let Err(e) = Settings::set("kiri-media-layout", Some(value)) {
+                eprintln!("kiri: saving kiri-media-layout failed: {e}");
             }
         } else {
             self.layout_override = Some(compact);

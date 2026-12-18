@@ -1,4 +1,4 @@
-//! Bloom's view of running app windows: the dock's window list, focusing,
+//! Kiri's view of running app windows: the dock's window list, focusing,
 //! minimizing and closing windows, and their preview thumbnails (PNG bytes).
 //!
 //! [`start_hooks`] installs the WinEvent hooks that report window changes
@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// The running app windows, grouped into dock items (one per app; browser and
 /// UWP hosts per app name), each with `all_hwnds` most recently focused
-/// first. Bloom's Settings window shows as the `bloom-settings` item. Blocking.
+/// first. Kiri's Settings window shows as the `kiri-settings` item. Blocking.
 pub fn active_windows() -> Vec<AppInfo> {
     let settings_hwnd = crate::windows::hwnd(Role::Settings);
 
@@ -241,7 +241,7 @@ fn restore_rect_on_monitor(
     shift_rect(on_screen_restore_rect(on_screen, target.rcWork), (-dx, -dy))
 }
 
-/// The window outside Bloom that most recently became the foreground window.
+/// The window outside Kiri that most recently became the foreground window.
 fn last_focused_window() -> Option<HWND> {
     let map = crate::state::FOCUS_TIMESTAMPS.get()?.lock().ok()?;
     let (&last, _) = map.iter().max_by_key(|(_, &at)| at)?;
@@ -425,7 +425,7 @@ pub fn start_hooks() {
     let _ = crate::state::THUMBNAIL_CACHE.set(std::sync::Mutex::new(HashMap::new()));
     let _ = crate::state::FOCUS_TIMESTAMPS.set(std::sync::Mutex::new(HashMap::new()));
     std::thread::Builder::new()
-        .name("bloom-window-hooks".into())
+        .name("kiri-window-hooks".into())
         .spawn(|| unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
                 DispatchMessageW, GetMessageW, TranslateMessage, MSG,
@@ -889,7 +889,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
             }
 
             // Filter out system containers and background stuff
-            if title == "Program Manager" || title == "Bloom" || title == "Bloom Dock" {
+            if title == "Program Manager" || title == "Kiri" || title == "Kiri Dock" {
                 return true.into();
             }
 
@@ -928,8 +928,8 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
                         || window_class == "ExploreWClass"
                         || (window_class == "#32770" && dialog_has_tab_control(hwnd));
 
-                    // Filter out Bloom itself (except the Settings window) and some common background processes
-                    if (lowercase_path.contains("bloom.exe") && title != "Settings")
+                    // Filter out Kiri itself (except the Settings window) and some common background processes
+                    if (lowercase_path.contains("kiri.exe") && title != "Settings")
                         || lowercase_path.contains("conhost.exe")
                         || (lowercase_path.contains("explorer.exe") && !is_explorer_window)
                         || lowercase_path.contains("shellexperiencehost.exe")
@@ -1088,7 +1088,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
                 // for elevation wasn't in the foreground. The taskbar shows it
                 // as a flashing button; with the taskbar hidden, the dock is
                 // the only place to reach it besides Alt+Tab. consent.exe runs
-                // as SYSTEM, so Bloom can't open it to read its path.
+                // as SYSTEM, so Kiri can't open it to read its path.
                 if !apps.iter().any(|a| a.hwnd == Some(hwnd.0 as isize)) {
                     let system_root =
                         std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
@@ -1108,7 +1108,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     true.into()
 }
 
-/// The executable name of a process Bloom can't open, such as one running as
+/// The executable name of a process Kiri can't open, such as one running as
 /// SYSTEM, from the system's process list, which needs no access to it.
 unsafe fn process_exe_name(process_id: u32) -> Option<String> {
     use windows::Win32::System::Diagnostics::ToolHelp::{

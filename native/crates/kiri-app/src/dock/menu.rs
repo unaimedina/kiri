@@ -1,10 +1,10 @@
-//! Dock context menus (`.context-menu` in src/Dock.css): rows per target, the Bloom Options
+//! Dock context menus (`.context-menu` in src/Dock.css): rows per target, the Kiri Options
 //! submenu, placement above the cursor, and the actions.
-use kiri_logic::dock_apps::AppInfo;
-use kiri_logic::window_region::RegionRect;
 use gpui::{
     div, prelude::*, px, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Window,
 };
+use kiri_logic::dock_apps::AppInfo;
+use kiri_logic::window_region::RegionRect;
 
 use super::layout;
 use super::render::{text_width, Frame};
@@ -90,7 +90,7 @@ const START_ACTIONS: [(&str, SystemAction); 8] = [
     ("settings.title", SystemAction::Settings),
 ];
 
-/// The Bloom Options submenu.
+/// The Kiri Options submenu.
 pub(super) fn submenu_rows(ctx: &MenuCtx) -> Vec<Row> {
     let mut rows = vec![
         item("dock.options.openSettings", Action::OpenSettings),
@@ -111,7 +111,7 @@ pub(super) fn submenu_rows(ctx: &MenuCtx) -> Vec<Row> {
 /// The rows of a menu opened on `target`.
 pub(super) fn rows(target: &MenuTarget, ctx: &MenuCtx) -> Vec<Row> {
     let mut rows = Vec::new();
-    let bloom_tail = |rows: &mut Vec<Row>| {
+    let kiri_tail = |rows: &mut Vec<Row>| {
         rows.push(item("dock.menu.addApp", Action::AddApp));
         rows.push(Row::Submenu(i18n::t("dock.menu.appOptions")));
     };
@@ -126,7 +126,7 @@ pub(super) fn rows(target: &MenuTarget, ctx: &MenuCtx) -> Vec<Row> {
                 Action::System(SystemAction::TaskbarSettings),
             ));
             rows.push(Row::Divider);
-            bloom_tail(&mut rows);
+            kiri_tail(&mut rows);
         }
         MenuTarget::TaskView => {
             rows.push(item("ui.dock.openTaskView", Action::OpenTaskView));
@@ -155,7 +155,7 @@ pub(super) fn rows(target: &MenuTarget, ctx: &MenuCtx) -> Vec<Row> {
                 rows.push(item(key, Action::System(action)));
             }
             rows.push(Row::Divider);
-            bloom_tail(&mut rows);
+            kiri_tail(&mut rows);
         }
         MenuTarget::App(app) => {
             let pinned = app.is_pinned == Some(true);
@@ -188,7 +188,7 @@ pub(super) fn rows(target: &MenuTarget, ctx: &MenuCtx) -> Vec<Row> {
                 ));
             }
             rows.push(Row::Divider);
-            bloom_tail(&mut rows);
+            kiri_tail(&mut rows);
             // App actions sit together just above Close, like the taskbar's jump list.
             let can_open_new = app.is_running;
             if !tray_ids.is_empty() || can_open_new {
@@ -440,7 +440,7 @@ impl Dock {
         }
     }
 
-    /// Hover over the "Bloom Options" row or its submenu, with a short grace across the gap.
+    /// Hover over the "Kiri Options" row or its submenu, with a short grace across the gap.
     fn set_submenu_hover(&mut self, row: Option<bool>, sub: Option<bool>, cx: &mut Context<Self>) {
         let Some(m) = &mut self.menu else {
             return;
@@ -632,7 +632,7 @@ impl Dock {
             }
             Action::OpenTaskView => self.open_task_view(cx),
             Action::HideTaskView => {
-                if let Err(e) = super::set_setting("bloom-dock-task-view", Some("false")) {
+                if let Err(e) = super::set_setting("kiri-dock-task-view", Some("false")) {
                     self.action_error(Some(e), cx);
                 }
             }

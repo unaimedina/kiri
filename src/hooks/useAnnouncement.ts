@@ -10,10 +10,11 @@ export interface Announcement {
 	url?: string;
 }
 
-const ENDPOINT = "https://bloom.sehaz.space/announcements.json";
-const CACHE_KEY = "bloom-announcement-cache";
-const CACHE_AT_KEY = "bloom-announcement-cache-at";
-const DISMISSED_KEY = "bloom-announcement-dismissed";
+/** Announcement feed. Kiri has none yet, so no request is made until one is set. */
+const ENDPOINT: string | null = null;
+const CACHE_KEY = "kiri-announcement-cache";
+const CACHE_AT_KEY = "kiri-announcement-cache-at";
+const DISMISSED_KEY = "kiri-announcement-dismissed";
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15000;
 
@@ -45,12 +46,14 @@ function readCached(): Announcement | null {
 }
 
 function fetchAnnouncement(): Promise<Announcement | null> {
+	const endpoint = ENDPOINT;
+	if (!endpoint) return Promise.resolve(null);
 	if (!inflight) {
 		inflight = (async () => {
 			const controller = new AbortController();
 			const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 			try {
-				const res = await fetch(ENDPOINT, { cache: "no-store", signal: controller.signal });
+				const res = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				return normalize(await res.json());
 			} finally {
@@ -64,10 +67,10 @@ function fetchAnnouncement(): Promise<Announcement | null> {
 }
 
 /**
- * Fetches the announcement published at `announcements.json` on the Bloom
- * website. Fails silently (offline / not deployed), retries on a later launch,
+ * Fetches the announcement published at `ENDPOINT`, when there is one.
+ * Fails silently (offline / not deployed), retries on a later launch,
  * and keeps the last payload cached so the card survives restarts until
- * dismissed. Dismissal is stored as the `bloom-announcement-dismissed` setting
+ * dismissed. Dismissal is stored as the `kiri-announcement-dismissed` setting
  * so every window hides the same announcement.
  */
 export function useAnnouncement() {
@@ -106,13 +109,13 @@ export function useAnnouncement() {
 
 	// Dismissal from any window (notch close button or settings banner).
 	useSettingsSync({
-		"bloom-announcement-dismissed": (value) => setDismissed(announcement?.id === value)
+		"kiri-announcement-dismissed": (value) => setDismissed(announcement?.id === value)
 	});
 
 	const dismiss = useCallback(() => {
 		if (!announcement) return;
 		localStorage.setItem(DISMISSED_KEY, announcement.id);
-		invoke("save_setting", { key: "bloom-announcement-dismissed", value: announcement.id }).catch(
+		invoke("save_setting", { key: "kiri-announcement-dismissed", value: announcement.id }).catch(
 			() => {}
 		);
 		setDismissed(true);

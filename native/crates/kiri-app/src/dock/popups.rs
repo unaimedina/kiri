@@ -4,12 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use kiri_logic::dock_apps::{tray_icon_label, tray_interaction_ids, AppInfo};
-use kiri_logic::window_region::RegionRect;
 use gpui::{
     div, img, prelude::*, px, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
     MouseDownEvent, ObjectFit, RenderImage, ScrollHandle, Subscription, Task, Window,
 };
+use kiri_logic::dock_apps::{tray_icon_label, tray_interaction_ids, AppInfo};
+use kiri_logic::window_region::RegionRect;
 
 use super::layout;
 use super::render::Frame;

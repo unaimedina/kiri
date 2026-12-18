@@ -34,13 +34,13 @@ static WIN_NUMBER_HELD: AtomicU8 = AtomicU8::new(0);
 /// of a shortcut (Win+E, Win+Shift+S) rather than a lone Win press.
 static WIN_COMBO_USED: AtomicBool = AtomicBool::new(false);
 /// Virtual key of a Win press held back from the shell, 0 when none. While
-/// Bloom's Start menu replaces the native one, Win reaches Explorer only once
+/// Kiri's Start menu replaces the native one, Win reaches Explorer only once
 /// it is used in a shortcut, so a lone press can never open the native Start.
 static WIN_HELD_BACK: AtomicU16 = AtomicU16::new(0);
 /// Whether the held-back Win press has since been forwarded for a shortcut.
 static WIN_FORWARDED: AtomicBool = AtomicBool::new(false);
 /// Hook time of the last physical Win event, to tell auto-repeat from a new
-/// press after a keyup Bloom never saw (Win+L moves to the secure desktop).
+/// press after a keyup Kiri never saw (Win+L moves to the secure desktop).
 static WIN_LAST_EVENT: AtomicU32 = AtomicU32::new(0);
 /// Virtual key Microsoft documents as "unassigned", used as the mask key.
 /// See `send_start_menu_mask`.
@@ -49,12 +49,12 @@ const MASK_VK: u16 = 0xE8;
 /// Raw handle of the installed keyboard hook, 0 while none is installed.
 static KEYBOARD_HOOK: AtomicIsize = AtomicIsize::new(0);
 
-/// Win+1-9 and a lone Win press opening Bloom's Start menu are the only
+/// Win+1-9 and a lone Win press opening Kiri's Start menu are the only
 /// features that need a global keyboard hook: Explorer already registers those
 /// keys, so `RegisterHotKey` can't claim them. Volume and brightness keys are
-/// left to Windows, and Bloom's overlays follow the resulting changes instead.
+/// left to Windows, and Kiri's overlays follow the resulting changes instead.
 /// The hook only exists while one of them is in use (the dock replaces the
-/// taskbar and the setting is on); the rest of the time Bloom doesn't see the
+/// taskbar and the setting is on); the rest of the time Kiri doesn't see the
 /// keyboard at all.
 pub fn setup_keyboard_hook(app_handle: AppHandle) {
     let _ = KEYBOARD_HOOK_APP_HANDLE.set(app_handle.clone());
@@ -62,7 +62,7 @@ pub fn setup_keyboard_hook(app_handle: AppHandle) {
         // Exiting removes the hook with the process; never touch it mid-shutdown.
         while !SHUTTING_DOWN.load(Ordering::Relaxed) {
             let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                && (dock_win_number_enabled() || bloom_start_enabled());
+                && (dock_win_number_enabled() || kiri_start_enabled());
             if wanted != (KEYBOARD_HOOK.load(Ordering::Relaxed) != 0) {
                 // A low-level hook runs on the thread that installed it, which
                 // needs a message loop, so install and remove it on the main thread.
@@ -106,20 +106,20 @@ fn dock_win_number_enabled() -> bool {
     let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get() else {
         return true;
     };
-    crate::utils::get_setting_str(app, "bloom-dock-win-number-enabled")
+    crate::utils::get_setting_str(app, "kiri-dock-win-number-enabled")
         .map(|v| v != "false")
         .unwrap_or(true)
 }
 
-/// A lone Win press opens Bloom's Start menu instead of the native one.
-fn bloom_start_enabled() -> bool {
+/// A lone Win press opens Kiri's Start menu instead of the native one.
+fn kiri_start_enabled() -> bool {
     KEYBOARD_HOOK_APP_HANDLE
         .get()
         .is_some_and(crate::start_menu::enabled)
 }
 
-/// Whether one of Bloom's HUD overlays is enabled (`bloom-volume-overlay-enabled`,
-/// `bloom-brightness-overlay-enabled`). With an overlay off, the matching keys
+/// Whether one of Kiri's HUD overlays is enabled (`kiri-volume-overlay-enabled`,
+/// `kiri-brightness-overlay-enabled`). With an overlay off, the matching keys
 /// and the native flyout are left to Windows instead of being taken over.
 fn overlay_enabled(app: &AppHandle, key: &str) -> bool {
     crate::utils::get_setting_str(app, key)
@@ -250,8 +250,8 @@ fn clear_held_win() {
     WIN_COMBO_USED.store(false, Ordering::Relaxed);
 }
 
-/// Windows silently drops input Bloom injects into an elevated foreground app
-/// unless Bloom is elevated too. Swallowing Win's keyup then would leave Win
+/// Windows silently drops input Kiri injects into an elevated foreground app
+/// unless Kiri is elevated too. Swallowing Win's keyup then would leave Win
 /// stuck down, so those cases keep the native Start.
 fn foreground_blocks_injection() -> bool {
     use windows::Win32::System::Threading::{
@@ -301,7 +301,7 @@ unsafe fn process_elevated(process: windows::Win32::Foundation::HANDLE) -> Optio
     Some(elevation.TokenIsElevated != 0)
 }
 
-/// Opens or closes Bloom's Start menu for a lone Win press.
+/// Opens or closes Kiri's Start menu for a lone Win press.
 fn emit_start_menu_toggle() {
     let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get().cloned() else {
         return;
@@ -341,7 +341,7 @@ unsafe extern "system" fn keyboard_hook_proc(
                     Some(&mut fg_pid),
                 );
                 win_trace(format!(
-                    "{} lag={}ms held={} fwd={} keydown={} combo={} fg_pid={} self={} taskbar_hidden={} bloom_start={}",
+                    "{} lag={}ms held={} fwd={} keydown={} combo={} fg_pid={} self={} taskbar_hidden={} kiri_start={}",
                     if is_down { "DOWN" } else { "UP" },
                     lag,
                     WIN_HELD_BACK.load(Ordering::Relaxed),
@@ -351,7 +351,7 @@ unsafe extern "system" fn keyboard_hook_proc(
                     fg_pid,
                     fg_pid == std::process::id(),
                     NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed),
-                    bloom_start_enabled(),
+                    kiri_start_enabled(),
                 ));
                 let since_last = kb
                     .time
@@ -377,7 +377,7 @@ unsafe extern "system" fn keyboard_hook_proc(
                     WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
                     if new_press
                         && NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                        && bloom_start_enabled()
+                        && kiri_start_enabled()
                         && !foreground_blocks_injection()
                     {
                         WIN_HELD_BACK.store(vk_code.0, Ordering::Relaxed);
@@ -1226,7 +1226,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             let mut last_volume: f32 = -1.0;
             let mut last_muted: bool = false;
 
-            // Only hide the native flyout when Bloom's matching overlay replaces it.
+            // Only hide the native flyout when Kiri's matching overlay replaces it.
             let hide_osd = |overlay_key: &str| {
                 if !overlay_enabled(&handle_system, overlay_key) {
                     return;
@@ -1281,7 +1281,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             if volume > 0.0 {
                                 let _ = aev.SetMute(false, std::ptr::null());
                             }
-                            hide_osd("bloom-volume-overlay-enabled");
+                            hide_osd("kiri-volume-overlay-enabled");
                         }
                         (SystemCommand::SetVolume(_), None) => {}
                         (SystemCommand::MediaPlayPause, _) => {
@@ -1341,7 +1341,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                     is_muted,
                                 },
                             );
-                            hide_osd("bloom-volume-overlay-enabled");
+                            hide_osd("kiri-volume-overlay-enabled");
                         }
                     }
                 }
@@ -1554,7 +1554,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         CURRENT_BRIGHTNESS.store(last_brightness, Ordering::Relaxed);
         // Brightness keys are handled by Windows or the firmware, so follow the
         // resulting changes as they happen; the overlay then appears at once.
-        // Changes Bloom made itself (its slider) are skipped like the poll did.
+        // Changes Kiri made itself (its slider) are skipped like the poll did.
         if let Ok(events) = wmi_con.raw_notification::<WmiMonitorBrightnessEvent>(
             "SELECT * FROM WmiMonitorBrightnessEvent",
         ) {
@@ -1640,7 +1640,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 };
                 let mut hwnd = GetForegroundWindow();
 
-                // Bloom's HUD and menus can briefly become the foreground
+                // Kiri's HUD and menus can briefly become the foreground
                 // window while the user drags a control or right-clicks the
                 // dock. Walking the Z-order from that window may select a
                 // different app on every tick, making the smart dock flash.
@@ -1671,7 +1671,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
 
                 // Find the first meaningful window for overlap detection.
-                // We skip Bloom windows, invisible windows, minimized windows, and 'cloaked' system ghosts.
+                // We skip Kiri windows, invisible windows, minimized windows, and 'cloaked' system ghosts.
                 // On systems with many top-level shell/helper windows, the app can be
                 // far down the Z-order. Keep a generous bound, but never treat the
                 // unchecked window at the bound as a valid foreground window.
@@ -1688,7 +1688,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     );
                     let class_str = std::str::from_utf8(&class_name[..len as usize]).unwrap_or("");
 
-                    let is_bloom = process_id == my_process_id || class_str.contains("Bloom");
+                    let is_kiri = process_id == my_process_id || class_str.contains("Kiri");
                     let is_popup_menu = class_str == "#32768";
                     let is_visible = IsWindowVisible(hwnd).as_bool();
                     let is_iconic = IsIconic(hwnd).as_bool();
@@ -1708,7 +1708,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         && (rect.right - rect.left) > 0
                         && (rect.bottom - rect.top) > 0;
 
-                    if is_bloom
+                    if is_kiri
                         || is_popup_menu
                         || !is_visible
                         || is_iconic
@@ -1813,7 +1813,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
 
                                 if GetMonitorInfoA(h_monitor, &mut mi).as_bool() {
                                     let screen_rect = mi.rcMonitor;
-                                    // Overlap only matters on the monitor Bloom is on.
+                                    // Overlap only matters on the monitor Kiri is on.
                                     let is_primary = crate::monitor::origin_is_active((
                                         mi.rcMonitor.left,
                                         mi.rcMonitor.top,
@@ -2126,7 +2126,7 @@ fn native_osd_windows() -> Vec<HWND> {
 /// Laptop brightness keys bypass input hooks (the firmware changes brightness
 /// and notifies the display driver directly), so unlike the volume keys they
 /// cannot be swallowed to keep Windows from drawing its own flyout. While
-/// Bloom's overlay replaces it, the flyout host is kept fully transparent and
+/// Kiri's overlay replaces it, the flyout host is kept fully transparent and
 /// click-through instead; Explorer may still show it, but nothing is visible.
 pub fn set_native_osd_suppressed(suppress: bool) {
     use windows::Win32::Foundation::COLORREF;
@@ -2139,7 +2139,7 @@ pub fn set_native_osd_suppressed(suppress: bool) {
             let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             let mut alpha = 255u8;
             // Explorer never makes this window layered itself, so a layered
-            // window at alpha 0 is Bloom's doing, including from a crashed run.
+            // window at alpha 0 is Kiri's doing, including from a crashed run.
             let suppressed = (ex_style & WS_EX_LAYERED.0) != 0
                 && GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), None).is_ok()
                 && alpha == 0;
@@ -2163,7 +2163,7 @@ pub fn set_native_osd_suppressed(suppress: bool) {
 }
 
 /// The volume and brightness flyouts share one host window, so it is only
-/// suppressed while Bloom replaces both. With either overlay turned off, the
+/// suppressed while Kiri replaces both. With either overlay turned off, the
 /// user asked for the native flyout and it must stay visible.
 fn sync_native_osd(app_handle: &AppHandle) {
     let enabled = |key: &str| {
@@ -2173,8 +2173,8 @@ fn sync_native_osd(app_handle: &AppHandle) {
     };
     // Without the brightness module there is no brightness flyout to keep.
     let brightness_replaced =
-        !crate::modules::brightness_enabled() || enabled("bloom-brightness-overlay-enabled");
-    set_native_osd_suppressed(brightness_replaced && enabled("bloom-volume-overlay-enabled"));
+        !crate::modules::brightness_enabled() || enabled("kiri-brightness-overlay-enabled");
+    set_native_osd_suppressed(brightness_replaced && enabled("kiri-volume-overlay-enabled"));
 }
 
 pub fn setup_brightness_worker() {
@@ -2403,7 +2403,7 @@ fn is_primary_monitor(flags: u32) -> bool {
 /// or claims cursor input — after the cursor has rested in the band for the
 /// configured delay. A pass-through to a maximized window's tab/title-bar
 /// controls never arms it. The delay is user-tunable via
-/// `bloom-notch-edge-delay` (ms); `0` restores the old instant behavior.
+/// `kiri-notch-edge-delay` (ms); `0` restores the old instant behavior.
 const TOP_EDGE_BAND_PX: f64 = 8.0;
 const TOP_EDGE_DWELL_MS: i64 = 200;
 /// The mouse hook only fires on WM_MOUSEMOVE, so a pending dwell is completed
@@ -2417,7 +2417,7 @@ static MH_TOP_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 /// the edge is armed — and only then reveals the dock or claims cursor input —
 /// after the cursor has rested in the band for the configured delay. A
 /// pass-through along the bottom strip never arms it. The delay is user-tunable
-/// via `bloom-dock-edge-delay` (ms); `0` restores the old instant behavior.
+/// via `kiri-dock-edge-delay` (ms); `0` restores the old instant behavior.
 const BOTTOM_EDGE_BAND_PX: f64 = 8.0;
 const BOTTOM_EDGE_DWELL_MS: i64 = 200;
 /// The mouse hook only fires on WM_MOUSEMOVE, so a pending dwell is completed
@@ -2497,7 +2497,7 @@ pub fn refresh_main_interaction(app_handle: &AppHandle) {
 }
 
 /// True while a screen-capture UI (Windows Snipping Tool) has a visible window.
-/// Bloom's notch sits exactly where that toolbar lives, so it must get out of
+/// Kiri's notch sits exactly where that toolbar lives, so it must get out of
 /// the way even if the capture window isn't recognised as fullscreen.
 unsafe extern "system" fn capture_ui_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     use windows::Win32::UI::WindowsAndMessaging::IsIconic;
@@ -2599,7 +2599,7 @@ fn apply_capture_ui_state(app: &AppHandle, active: bool) {
     MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
     MH_LAST_DOCK_IGNORE.store(-1, Ordering::Relaxed);
     MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
-    // Cancel any pending top/bottom-edge dwell so they cannot arm while Bloom
+    // Cancel any pending top/bottom-edge dwell so they cannot arm while Kiri
     // is click-through for the capture tool.
     MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
     MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
@@ -2616,7 +2616,7 @@ pub fn setup_mouse_hook(app_handle: AppHandle) {
     setup_dock_edge_watchdog(app_handle.clone());
     setup_top_edge_watchdog(app_handle.clone());
     std::thread::Builder::new()
-        .name("bloom-cursor-worker".into())
+        .name("kiri-cursor-worker".into())
         .spawn(move || {
             let frame = Duration::from_millis(32);
             let mut last_processed = Instant::now() - frame;
@@ -2637,7 +2637,7 @@ pub fn setup_mouse_hook(app_handle: AppHandle) {
         })
         .expect("Failed to start cursor worker");
     std::thread::Builder::new()
-        .name("bloom-mouse-hook".into())
+        .name("kiri-mouse-hook".into())
         .spawn(|| {
             while !SHUTTING_DOWN.load(Ordering::Relaxed) {
                 run_mouse_hook_thread();
@@ -2683,7 +2683,7 @@ fn run_mouse_hook_thread() {
         // can shut down and detect a hook Windows silently removed on timeout.
         let timer = SetTimer(None, 1, 500, None);
         if timer == 0 {
-            eprintln!("Bloom mouse hook: timer creation failed; retrying");
+            eprintln!("Kiri mouse hook: timer creation failed; retrying");
             return;
         }
         let mut hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0).ok();
@@ -2744,7 +2744,7 @@ fn run_mouse_hook_thread() {
 /// Top-edge hover-intent delay in milliseconds. `0` disables the gate so the
 /// notch reveals the moment the band is touched (the pre-fix behavior).
 fn top_edge_dwell_ms(app_handle: &AppHandle) -> i64 {
-    crate::utils::get_setting_str(app_handle, "bloom-notch-edge-delay")
+    crate::utils::get_setting_str(app_handle, "kiri-notch-edge-delay")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(TOP_EDGE_DWELL_MS)
         .clamp(0, 2000)
@@ -2818,7 +2818,7 @@ fn update_main_interaction(
     fg_fs: bool,
 ) {
     if fg_fs {
-        // Fullscreen foreground app or capture overlay: Bloom steps aside and
+        // Fullscreen foreground app or capture overlay: Kiri steps aside and
         // any pending top-edge dwell is dropped.
         MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
         MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
@@ -2834,7 +2834,7 @@ fn update_main_interaction(
         if MH_LAST_TOP_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
             let _ = app_handle.emit("notch-edge-hover", false);
         }
-        // Bloom is fully click-through here, so the webview cannot clear its
+        // Kiri is fully click-through here, so the webview cannot clear its
         // own hover state; do it for it.
         if NOTCH_IS_HOVERED.swap(false, Ordering::Relaxed) {
             let _ = app_handle.emit("notch-pointer-left", ());
@@ -2858,15 +2858,15 @@ fn update_main_interaction(
     // dwell-gated, and fixed mode (always visible) skips it entirely. This is
     // about showing the notch — the hit-testing continuity below is separate
     // and must stay immediate.
-    let edge_armed = if notch_mode_reserves_work_area(
-        get_setting_str(app_handle, "bloom-notch-mode").as_deref(),
-    ) {
-        MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-        MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
-        false
-    } else {
-        top_edge_armed_for(app_handle, cursor, now, monitor_scale)
-    };
+    let edge_armed =
+        if notch_mode_reserves_work_area(get_setting_str(app_handle, "kiri-notch-mode").as_deref())
+        {
+            MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
+            MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
+            false
+        } else {
+            top_edge_armed_for(app_handle, cursor, now, monitor_scale)
+        };
 
     let mut is_notch_hovered = false;
     if edge_armed || in_notch_hover {
@@ -2999,7 +2999,7 @@ fn setup_top_edge_watchdog(app_handle: AppHandle) {
 /// Bottom-edge hover-intent delay in milliseconds. `0` disables the gate so the
 /// dock reveals the moment the band is touched (the pre-fix behavior).
 fn dock_edge_dwell_ms(app_handle: &AppHandle) -> i64 {
-    crate::utils::get_setting_str(app_handle, "bloom-dock-edge-delay")
+    crate::utils::get_setting_str(app_handle, "kiri-dock-edge-delay")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(BOTTOM_EDGE_DWELL_MS)
         .clamp(0, 2000)
@@ -3257,7 +3257,7 @@ unsafe extern "system" fn mouse_hook_proc(
         MOUSE_HOOK_LAST_EVENT_MS.store(hook_tick_ms(), Ordering::Relaxed);
     }
     // Start closes itself on the press of a click outside it, the dock's
-    // Start button included, before that click reaches Bloom. The hook sees
+    // Start button included, before that click reaches Kiri. The hook sees
     // the press first, so it records whether Start was open for the click to
     // use. A cheap foreground check, and only on presses.
     if code >= 0 && wparam.0 == WM_LBUTTONDOWN as usize {
@@ -3326,7 +3326,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
     }
     let now = now_ms();
     {
-        // While a capture UI (Snipping Tool) is up, Bloom is fully
+        // While a capture UI (Snipping Tool) is up, Kiri is fully
         // click-through and skipped entirely so the tool owns the screen.
         if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
             if let Some(hwnd) = app_handle
@@ -3407,10 +3407,10 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 && !in_mixer
                 && MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
                 && app_handle.active_monitor().ok().flatten().is_some_and(|m| {
-                    let bloom_scale = crate::utils::get_bloom_scale(app_handle);
+                    let kiri_scale = crate::utils::get_kiri_scale(app_handle);
                     let ms = m.size();
                     let mp = m.position();
-                    let sc = crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
+                    let sc = crate::state::webview_scale("overlay", m.scale_factor()) * kiri_scale;
                     let nw = (42.0 * sc) as i32;
                     let nh = (196.0 * sc) as i32;
                     let nx = mp.x;
@@ -3480,15 +3480,15 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 }
                 MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
             } else {
-                // The overlay applies `bloom-scale` as CSS zoom, so the cards
+                // The overlay applies `kiri-scale` as CSS zoom, so the cards
                 // are larger than 42x196 CSS px for non-default scales.
-                let bloom_scale = crate::utils::get_bloom_scale(app_handle);
+                let kiri_scale = crate::utils::get_kiri_scale(app_handle);
                 let over_left = in_mixer
                     || if let Ok(Some(m)) = ov_win.active_monitor() {
                         let ms = m.size();
                         let mp = m.position();
                         let sc =
-                            crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
+                            crate::state::webview_scale("overlay", m.scale_factor()) * kiri_scale;
                         let nw = (42.0 * sc) as i32;
                         let nh = (196.0 * sc) as i32;
                         let nx = mp.x;
@@ -3504,7 +3504,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 let over_right = if let Ok(Some(m)) = ov_win.active_monitor() {
                     let ms = m.size();
                     let mp = m.position();
-                    let sc = crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
+                    let sc = crate::state::webview_scale("overlay", m.scale_factor()) * kiri_scale;
                     let nw = (42.0 * sc) as i32;
                     let nh = (196.0 * sc) as i32;
                     let nx = mp.x + ms.width as i32 - nw;
@@ -3885,9 +3885,9 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
         let m_pos = monitor.position();
         let hwnd = window.hwnd().unwrap();
         let scale = monitor.scale_factor();
-        let bloom_scale = crate::utils::get_bloom_scale(window.app_handle());
-        let ph = ((420.0 * bloom_scale) * scale) as i32;
-        let pr = ((40.0 * bloom_scale) * scale) as i32; // Scale the reserved top screen space
+        let kiri_scale = crate::utils::get_kiri_scale(window.app_handle());
+        let ph = ((420.0 * kiri_scale) * scale) as i32;
+        let pr = ((40.0 * kiri_scale) * scale) as i32; // Scale the reserved top screen space
 
         unsafe {
             use windows::Win32::Foundation::RECT;
@@ -3917,7 +3917,7 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
                     &format!("registration_result={registered}"),
                 );
                 if registered == 0 {
-                    eprintln!("Bloom: notch AppBar registration failed");
+                    eprintln!("Kiri: notch AppBar registration failed");
                     return;
                 }
                 MAIN_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
@@ -3965,7 +3965,7 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
 
             // Re-assert topmost after repositioning — use re_assert_topmost instead of
             // set_always_on_top(true) to include SWP_NOACTIVATE and re-stamp WS_EX_NOACTIVATE.
-            // This prevents WM_ACTIVATE from reaching WebView2, which caused bloom windows
+            // This prevents WM_ACTIVATE from reaching WebView2, which caused kiri windows
             // to blank/hide when other windows were minimized or closed.
             re_assert_topmost(hwnd);
 
@@ -4029,7 +4029,7 @@ fn notch_mode_reserves_work_area(mode: Option<&str>) -> bool {
 /// every re-registration path self-healing.
 pub fn reconcile_main_appbar(app: &AppHandle) {
     let _guard = lock_main_appbar();
-    let mode = get_setting_str(app, "bloom-notch-mode");
+    let mode = get_setting_str(app, "kiri-notch-mode");
     if let Some(main_win) = app.get_webview_window("main") {
         set_main_appbar_reservation(main_win, notch_mode_reserves_work_area(mode.as_deref()));
     }
@@ -4076,7 +4076,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
             return;
         };
         let scale = monitor.scale_factor();
-        let bloom_scale = crate::utils::get_bloom_scale(window.app_handle());
+        let kiri_scale = crate::utils::get_kiri_scale(window.app_handle());
 
         // ph = full physical window height. outer_size() can return 0 before the
         // window has rendered. Never guess a value — bail and let the retry wrapper handle it.
@@ -4092,7 +4092,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
             return;
         }
 
-        let pr = ((DOCK_RESERVED_HEIGHT * bloom_scale) * scale) as i32;
+        let pr = ((DOCK_RESERVED_HEIGHT * kiri_scale) * scale) as i32;
 
         // Serialize with disable_dock_appbar, then check the setting again.
         // A pending registration must not outlive a dock-disable request.
@@ -4115,7 +4115,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
             // Set extended styles (ToolWindow and NoActivate)
             crate::utils::update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NA.0);
 
-            let callback_message = RegisterWindowMessageW(windows::core::w!("BloomDockAppBar"));
+            let callback_message = RegisterWindowMessageW(windows::core::w!("KiriDockAppBar"));
             if callback_message == 0 {
                 return;
             }
@@ -4134,7 +4134,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
                     &format!("registration_result={registered}"),
                 );
                 if registered == 0 {
-                    eprintln!("Bloom: dock AppBar registration failed");
+                    eprintln!("Kiri: dock AppBar registration failed");
                     return;
                 }
                 DOCK_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
@@ -4300,7 +4300,7 @@ pub unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> B
             }
 
             // Filter out system containers and background stuff
-            if title == "Program Manager" || title == "Bloom" || title == "Bloom Dock" {
+            if title == "Program Manager" || title == "Kiri" || title == "Kiri Dock" {
                 return true.into();
             }
 
@@ -4339,8 +4339,8 @@ pub unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> B
                         || window_class == "ExploreWClass"
                         || (window_class == "#32770" && dialog_has_tab_control(hwnd));
 
-                    // Filter out Bloom itself (except the Settings window) and some common background processes
-                    if (lowercase_path.contains("bloom.exe") && title != "Settings")
+                    // Filter out Kiri itself (except the Settings window) and some common background processes
+                    if (lowercase_path.contains("kiri.exe") && title != "Settings")
                         || lowercase_path.contains("conhost.exe")
                         || (lowercase_path.contains("explorer.exe") && !is_explorer_window)
                         || lowercase_path.contains("shellexperiencehost.exe")
@@ -4499,7 +4499,7 @@ pub unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> B
                 // for elevation wasn't in the foreground. The taskbar shows it
                 // as a flashing button; with the taskbar hidden, the dock is
                 // the only place to reach it besides Alt+Tab. consent.exe runs
-                // as SYSTEM, so Bloom can't open it to read its path.
+                // as SYSTEM, so Kiri can't open it to read its path.
                 if !apps.iter().any(|a| a.hwnd == Some(hwnd.0 as isize)) {
                     let system_root =
                         std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
@@ -4519,7 +4519,7 @@ pub unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> B
     true.into()
 }
 
-/// The executable name of a process Bloom can't open, such as one running as
+/// The executable name of a process Kiri can't open, such as one running as
 /// SYSTEM, from the system's process list, which needs no access to it.
 unsafe fn process_exe_name(process_id: u32) -> Option<String> {
     use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -4561,7 +4561,7 @@ pub fn unregister_appbar_native(hwnd: HWND) {
     }
 }
 
-/// Bloom moved to another monitor: forget the cached geometry and lay every
+/// Kiri moved to another monitor: forget the cached geometry and lay every
 /// window out again there.
 pub fn on_active_monitor_changed(app_handle: &AppHandle) {
     MH_LAST_MONITOR_UPDATE_MS.store(0, Ordering::Relaxed);
@@ -4575,8 +4575,8 @@ pub fn on_active_monitor_changed(app_handle: &AppHandle) {
         ) {
             let m_pos = monitor.position();
             let m_size = monitor.size();
-            let bloom_scale = crate::utils::get_bloom_scale(app_handle);
-            let height = (420.0 * bloom_scale * monitor.scale_factor()) as u32;
+            let kiri_scale = crate::utils::get_kiri_scale(app_handle);
+            let height = (420.0 * kiri_scale * monitor.scale_factor()) as u32;
             let _ = main_win.set_position(tauri::PhysicalPosition::new(m_pos.x, m_pos.y));
             let _ = main_win.set_size(tauri::PhysicalSize::new(m_size.width, height));
             if let Ok(hwnd) = main_win.hwnd() {
@@ -4597,7 +4597,7 @@ fn reposition_all_windows(app_handle: &AppHandle) {
     // a dock that the user had previously disabled.
     if crate::utils::dock_enabled() {
         if let Some(dock_win) = app_handle.get_webview_window("dock") {
-            if get_setting_str(app_handle, "bloom-dock-mode").as_deref() == Some("fixed") {
+            if get_setting_str(app_handle, "kiri-dock-mode").as_deref() == Some("fixed") {
                 register_dock_appbar(dock_win);
             } else {
                 // Auto-hide mode: reposition dock at bottom of screen
@@ -4693,7 +4693,7 @@ pub fn setup_display_change_monitor(app_handle: AppHandle) {
             RegisterWindowMessageA(windows::core::PCSTR(c"TaskbarCreated".as_ptr() as *const u8));
         TASKBAR_CREATED_MESSAGE.store(taskbar_created, Ordering::Relaxed);
 
-        let class_name = windows::core::PCSTR(c"BloomDisplayMonitor".as_ptr() as *const u8);
+        let class_name = windows::core::PCSTR(c"KiriDisplayMonitor".as_ptr() as *const u8);
         let h_inst = GetModuleHandleW(None).unwrap_or_default().into();
 
         let wnd_class = WNDCLASSEXA {
@@ -4845,7 +4845,7 @@ static RECOVERING_FROM_WEBVIEW_FAILURE: AtomicBool = AtomicBool::new(false);
 /// If a webview's browser or renderer process exits (crash, or killed), the
 /// notch and dock windows stay on screen with dead content. They also stop
 /// switching click-through, so they keep swallowing clicks meant for the
-/// windows under them. Bloom restarts itself when that happens.
+/// windows under them. Kiri restarts itself when that happens.
 pub fn watch_webview_processes(app: &AppHandle) {
     let _ = WEBVIEWS_WATCHED_AT.set(Instant::now());
     for (_, window) in app.webview_windows() {
@@ -4908,8 +4908,8 @@ fn recover_from_webview_failure(handle: &AppHandle) {
             crate::diagnostics::record("webview_recovery", "startup failure; exiting safely");
             crate::commands::restore_taskbar_and_exit(&handle);
         } else {
-            crate::diagnostics::record("webview_recovery", "restarting Bloom");
-            crate::commands::restart_bloom(handle).await;
+            crate::diagnostics::record("webview_recovery", "restarting Kiri");
+            crate::commands::restart_kiri(handle).await;
         }
     });
 }

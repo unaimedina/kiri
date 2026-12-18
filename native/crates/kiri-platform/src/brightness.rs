@@ -37,7 +37,7 @@ pub fn start() {
     start_writer();
     if WATCHER_STARTED.set(()).is_ok() {
         std::thread::Builder::new()
-            .name("bloom-brightness-watch".into())
+            .name("kiri-brightness-watch".into())
             .spawn(watch)
             .ok();
     }
@@ -91,7 +91,7 @@ fn watch() {
     };
     CURRENT_BRIGHTNESS.store(last_brightness, Ordering::Relaxed);
     // Brightness keys are handled by Windows or the firmware, so follow the
-    // resulting changes as they happen. Changes Bloom made itself are skipped.
+    // resulting changes as they happen. Changes Kiri made itself are skipped.
     if let Ok(events) = wmi_con
         .raw_notification::<WmiMonitorBrightnessEvent>("SELECT * FROM WmiMonitorBrightnessEvent")
     {
@@ -208,7 +208,7 @@ fn start_writer() {
         return;
     }
     std::thread::Builder::new()
-        .name("bloom-brightness-write".into())
+        .name("kiri-brightness-write".into())
         .spawn(move || unsafe {
             // Direct WMI COM + DXVA2 implementation (zero child processes spawned).
             use windows::Win32::System::Com::{

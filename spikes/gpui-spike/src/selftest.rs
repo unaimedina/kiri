@@ -410,7 +410,7 @@ pub fn run(tx: async_channel::Sender<Cmd>) {
     let target = win::hwnd("target");
     let notch_home = win::rect(notch);
     {
-        // Move the notch away from the real screen top: the installed Bloom (running on this
+        // Move the notch away from the real screen top: the installed Kiri (running on this
         // machine) owns that area and eats synthetic clicks there.
         win::place(
             notch,

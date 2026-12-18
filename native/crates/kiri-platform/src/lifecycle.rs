@@ -2,7 +2,7 @@
 //!
 //! Order for the app's `main`:
 //! 1. [`run_special_process`] — if true, exit at once (taskbar watchdog).
-//! 2. [`init`] — if false, another Bloom is running (it was told to open
+//! 2. [`init`] — if false, another Kiri is running (it was told to open
 //!    Settings): exit.
 //! 3. Install the bus sink, create the windows and register their HWNDs
 //!    (`crate::windows::register`).
@@ -24,13 +24,14 @@ pub fn run_special_process() -> bool {
 }
 
 /// Single instance, diagnostics, settings, crash recovery and the work that
-/// needs no windows. Returns false when another instance owns Bloom.
+/// needs no windows. Returns false when another instance owns Kiri.
 pub fn init() -> bool {
     install_ctrl_handler();
     if !crate::instance::acquire() {
         return false;
     }
     crate::diagnostics::initialize();
+    crate::settings::migrate_legacy();
     crate::taskbar::init_marker();
     if let Err(error) = crate::settings::init() {
         crate::diagnostics::record("settings_init", &error.to_string());
@@ -47,7 +48,7 @@ pub fn init() -> bool {
     }
     crate::brightness::start();
     std::thread::Builder::new()
-        .name("bloom-update-check".into())
+        .name("kiri-update-check".into())
         .spawn(crate::updater::run_startup_check)
         .ok();
     true
@@ -79,7 +80,7 @@ pub fn shutdown() {
     crate::shell::prepare_exit();
 }
 
-/// [`shutdown`], then starts a new Bloom process. The caller exits next.
+/// [`shutdown`], then starts a new Kiri process. The caller exits next.
 pub fn restart() -> std::io::Result<()> {
     crate::diagnostics::record("restart", "relaunching");
     crate::shell::prepare_exit();

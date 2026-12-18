@@ -478,7 +478,7 @@ interface ShelfItem {
 	timestamp: number;
 }
 
-type BloomMode =
+type KiriMode =
 	| "music"
 	| "calendar"
 	| "command-center"
@@ -668,10 +668,10 @@ function App() {
 	isOpenRef.current = isOpen;
 	const [isReady, setIsReady] = useState(false);
 	const [scale, setScale] = useState(() =>
-		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
+		parseFloat(localStorage.getItem("kiri-scale") || "1.0")
 	);
 	const [timeFormat24h, setTimeFormat24h] = useState(
-		() => localStorage.getItem("bloom-time-format-24h") === "true"
+		() => localStorage.getItem("kiri-time-format-24h") === "true"
 	);
 
 	// Laptop-only modules (battery, brightness); off on desktops unless forced.
@@ -695,7 +695,7 @@ function App() {
 	const [showPowerPulse, setShowPowerPulse] = useState(false);
 	const [showLowBatteryPulse, setShowLowBatteryPulse] = useState(false);
 	const [lowBatteryThreshold, setLowBatteryThreshold] = useState(() =>
-		parseInt(localStorage.getItem("bloom-low-battery-threshold") || "20")
+		parseInt(localStorage.getItem("kiri-low-battery-threshold") || "20")
 	);
 	const prevChargingRef = useRef<boolean | null>(null);
 	const powerPulseTimeoutRef = useRef<any>(null);
@@ -711,7 +711,7 @@ function App() {
 	}, []);
 
 	const [notchMode, setNotchMode] = useState(() => {
-		const raw = localStorage.getItem("bloom-notch-mode") || "fixed";
+		const raw = localStorage.getItem("kiri-notch-mode") || "fixed";
 		if (raw === "auto-hide") return "smart";
 		return raw;
 	});
@@ -819,7 +819,7 @@ function App() {
 	// Update state
 	const [updateAvailable, setUpdateAvailable] = useState(false);
 	const [showUpdateIndicator, setShowUpdateIndicator] = useState(
-		() => localStorage.getItem("bloom-show-update-indicator") !== "false"
+		() => localStorage.getItem("kiri-show-update-indicator") !== "false"
 	);
 	const [showUpdatePulse, setShowUpdatePulse] = useState(false);
 
@@ -899,11 +899,11 @@ function App() {
 	const [isImpacted, setIsImpacted] = useState(false);
 	const [isExpanded, setIsExpanded] = useState(false);
 	const [startupAnimating, setStartupAnimating] = useState(false);
-	const [bloomMode, setBloomMode] = useState<BloomMode>("status");
+	const [kiriMode, setKiriMode] = useState<KiriMode>("status");
 	const [agentSessionsExpanded, setAgentSessionsExpanded] = useState(false);
 	const agentAlerts = useAgentAlerts(
 		windowLabel === "main",
-		!isReady || !isVisible || startupAnimating || isOpen || announcementOpen || deviceAlertOnScreen || bloomMode === "shelf",
+		!isReady || !isVisible || startupAnimating || isOpen || announcementOpen || deviceAlertOnScreen || kiriMode === "shelf",
 		agentSessionsExpanded
 	);
 	const agentAlert = agentAlerts.active;
@@ -929,19 +929,19 @@ function App() {
 	}, [agentAlert, isOpen]);
 
 	const [dockMode, setDockMode] = useState(() => {
-		const raw = localStorage.getItem("bloom-dock-mode") || "smart";
+		const raw = localStorage.getItem("kiri-dock-mode") || "smart";
 		if (raw === "auto-hide") return "smart";
 		return raw;
 	});
 	const [dockEnabled, setDockEnabled] = useState(
-		() => localStorage.getItem("bloom-dock-enabled") !== "false"
+		() => localStorage.getItem("kiri-dock-enabled") !== "false"
 	);
 	const [isNotchHovered, setIsNotchHovered] = useState(false);
 
 	const [isEdgeHovered, setIsEdgeHovered] = useState(false);
 	const [isOverlapped, setIsOverlapped] = useState(false);
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
-	const bloomRef = useRef<HTMLDivElement>(null);
+	const kiriRef = useRef<HTMLDivElement>(null);
 	// Measured to fit the hovered status strip; see statusFitWidth.
 	const leftWidgetsRef = useRef<HTMLDivElement>(null);
 	const rightWidgetsRef = useRef<HTMLDivElement>(null);
@@ -1025,9 +1025,9 @@ function App() {
 
 	useEffect(() => {
 		const updateRect = () => {
-			if (bloomRef.current && windowLabel === "main") {
+			if (kiriRef.current && windowLabel === "main") {
 				// Activity bubbles sit beside the pill and must stay clickable too.
-				const rects = [bloomRef.current, musicBubbleRef.current, shelfBubbleRef.current, agentBubbleRef.current]
+				const rects = [kiriRef.current, musicBubbleRef.current, shelfBubbleRef.current, agentBubbleRef.current]
 					.filter((el): el is NonNullable<typeof el> => el !== null)
 					.map((el) => el.getBoundingClientRect());
 				const left = Math.min(...rects.map((r) => r.left));
@@ -1052,7 +1052,7 @@ function App() {
 		updateRect();
 		window.addEventListener("resize", updateRect);
 		const observer = new ResizeObserver(updateRect);
-		if (bloomRef.current) observer.observe(bloomRef.current);
+		if (kiriRef.current) observer.observe(kiriRef.current);
 
 		return () => {
 			window.removeEventListener("resize", updateRect);
@@ -1105,8 +1105,8 @@ function App() {
 		// Overlay always emits splash-done, but on a normal relaunch it emits it near-instantly
 		// (after one async getVersion() call) — before this listener would be registered.
 		// By making the same decision here we avoid a race and avoid any unnecessary delay.
-		const firstRun = localStorage.getItem("bloom-first-run") === null;
-		const storedVersion = localStorage.getItem("bloom-app-version");
+		const firstRun = localStorage.getItem("kiri-first-run") === null;
+		const storedVersion = localStorage.getItem("kiri-app-version");
 
 		const waitForSplash = () => {
 			// Splash is definitely coming — register listener now (2800ms animation gives us plenty of time)
@@ -1159,75 +1159,75 @@ function App() {
 
 	// Settings state
 	const [settingsWeatherEnabled, setSettingsWeatherEnabled] = useState(
-		() => localStorage.getItem("bloom-weather-enabled") !== "false"
+		() => localStorage.getItem("kiri-weather-enabled") !== "false"
 	);
 	const [calendarMondayFirst, setCalendarMondayFirst] = useState(
-		() => localStorage.getItem("bloom-calendar-monday-first") === "true"
+		() => localStorage.getItem("kiri-calendar-monday-first") === "true"
 	);
 	const [settingsCalendarEnabled, setSettingsCalendarEnabled] = useState(
-		() => localStorage.getItem("bloom-calendar-enabled") !== "false"
+		() => localStorage.getItem("kiri-calendar-enabled") !== "false"
 	);
 	// Which panels the notch shows. Calendar and Controls are on by default;
 	// Connected devices (and panels added later) are opt-in.
 	const [settingsControlsPanelEnabled, setSettingsControlsPanelEnabled] = useState(
-		() => localStorage.getItem("bloom-notch-command-center-enabled") !== "false"
+		() => localStorage.getItem("kiri-notch-command-center-enabled") !== "false"
 	);
 	const [settingsDevicesPanelEnabled, setSettingsDevicesPanelEnabled] = useState(
-		() => localStorage.getItem("bloom-notch-devices-enabled") === "true"
+		() => localStorage.getItem("kiri-notch-devices-enabled") === "true"
 	);
 	const [settingsSystemPanelEnabled, setSettingsSystemPanelEnabled] = useState(
-		() => localStorage.getItem("bloom-notch-system-enabled") === "true"
+		() => localStorage.getItem("kiri-notch-system-enabled") === "true"
 	);
 	const connectedDevices = useConnectedDevices(
 		windowLabel === "main" && settingsDevicesPanelEnabled
 	);
 	const [settingsTimerSoundEnabled, setSettingsTimerSoundEnabled] = useState(
-		() => localStorage.getItem("bloom-timer-sound-enabled") !== "false"
+		() => localStorage.getItem("kiri-timer-sound-enabled") !== "false"
 	);
 	const [settingsMusicModeEnabled, setSettingsMusicModeEnabled] = useState(
-		() => localStorage.getItem("bloom-music-mode-enabled") !== "false"
+		() => localStorage.getItem("kiri-music-mode-enabled") !== "false"
 	);
 	const [rememberPanelEnabled, setRememberPanelEnabled] = useState(
 		() =>
-			(localStorage.getItem("bloom-notch-remember-panel") ??
-				localStorage.getItem("bloom-notch-click-to-open")) !== "false"
+			(localStorage.getItem("kiri-notch-remember-panel") ??
+				localStorage.getItem("kiri-notch-click-to-open")) !== "false"
 	);
 	const rememberPanelEnabledRef = useRef(rememberPanelEnabled);
 	rememberPanelEnabledRef.current = rememberPanelEnabled;
 	const [defaultPanel, setDefaultPanel] = useState<NotchPanel>(
-		() => asNotchPanel(localStorage.getItem("bloom-notch-default-panel")) ?? "calendar"
+		() => asNotchPanel(localStorage.getItem("kiri-notch-default-panel")) ?? "calendar"
 	);
 	// The panel the open notch was last left on. Opening the notch returns to it,
-	// across restarts too (bloom-notch-last-panel).
+	// across restarts too (kiri-notch-last-panel).
 	const [lastPanel, setLastPanel] = useState<NotchPanel | null>(() =>
-		asNotchPanel(localStorage.getItem("bloom-notch-last-panel"))
+		asNotchPanel(localStorage.getItem("kiri-notch-last-panel"))
 	);
 	const [settingsMusicCompactNotch, setSettingsMusicCompactNotch] = useState(
-		() => localStorage.getItem("bloom-music-compact-notch") !== "false"
+		() => localStorage.getItem("kiri-music-compact-notch") !== "false"
 	);
 	const [shelfPersist, setShelfPersist] = useState(
-		() => localStorage.getItem("bloom-shelf-persist") === "true"
+		() => localStorage.getItem("kiri-shelf-persist") === "true"
 	);
 	const [settingsVisualizerEnabled, setSettingsVisualizerEnabled] = useState(
-		() => localStorage.getItem("bloom-visualizer-enabled") !== "false"
+		() => localStorage.getItem("kiri-visualizer-enabled") !== "false"
 	);
 	const [settingsAlbumArtEnabled, setSettingsAlbumArtEnabled] = useState(
-		() => localStorage.getItem("bloom-media-album-art-enabled") !== "false"
+		() => localStorage.getItem("kiri-media-album-art-enabled") !== "false"
 	);
 	const [settingsAmbienceEnabled, setSettingsAmbienceEnabled] = useState(
-		() => localStorage.getItem("bloom-media-ambience-enabled") !== "false"
+		() => localStorage.getItem("kiri-media-ambience-enabled") !== "false"
 	);
 	const [settingsCompactGlowEnabled, setSettingsCompactGlowEnabled] = useState(
-		() => localStorage.getItem("bloom-media-compact-glow-enabled") !== "false"
+		() => localStorage.getItem("kiri-media-compact-glow-enabled") !== "false"
 	);
 	const [settingsCornersEnabled, setSettingsCornersEnabled] = useState(
-		() => localStorage.getItem("bloom-corners-enabled") === "true"
+		() => localStorage.getItem("kiri-corners-enabled") === "true"
 	);
 	const [edgeShineEnabled, setEdgeShineEnabled] = useState(
-		() => localStorage.getItem("bloom-edge-shine-enabled") !== "false"
+		() => localStorage.getItem("kiri-edge-shine-enabled") !== "false"
 	);
 	const [mediaLayout, setMediaLayout] = useState<"classic" | "compact">(
-		() => (localStorage.getItem("bloom-media-layout") as "classic" | "compact") || "classic"
+		() => (localStorage.getItem("kiri-media-layout") as "classic" | "compact") || "classic"
 	);
 	const [compactVolumeExpanded, setCompactVolumeExpanded] = useState(false);
 
@@ -1256,57 +1256,57 @@ function App() {
 					return fallback;
 				};
 
-				setLocale(resolveLanguage(getVal("bloom-language")));
-				setSettingsWeatherEnabled(getVal("bloom-weather-enabled", "true") !== "false");
-				setSettingsCalendarEnabled(getVal("bloom-calendar-enabled", "true") !== "false");
-				setCalendarMondayFirst(getVal("bloom-calendar-monday-first", "false") === "true");
+				setLocale(resolveLanguage(getVal("kiri-language")));
+				setSettingsWeatherEnabled(getVal("kiri-weather-enabled", "true") !== "false");
+				setSettingsCalendarEnabled(getVal("kiri-calendar-enabled", "true") !== "false");
+				setCalendarMondayFirst(getVal("kiri-calendar-monday-first", "false") === "true");
 				setSettingsControlsPanelEnabled(
-					getVal("bloom-notch-command-center-enabled", "true") !== "false"
+					getVal("kiri-notch-command-center-enabled", "true") !== "false"
 				);
-				setSettingsDevicesPanelEnabled(getVal("bloom-notch-devices-enabled", "false") === "true");
-				setSettingsSystemPanelEnabled(getVal("bloom-notch-system-enabled", "false") === "true");
-				setSettingsTimerSoundEnabled(getVal("bloom-timer-sound-enabled", "true") !== "false");
-				setSettingsMusicModeEnabled(getVal("bloom-music-mode-enabled", "true") !== "false");
+				setSettingsDevicesPanelEnabled(getVal("kiri-notch-devices-enabled", "false") === "true");
+				setSettingsSystemPanelEnabled(getVal("kiri-notch-system-enabled", "false") === "true");
+				setSettingsTimerSoundEnabled(getVal("kiri-timer-sound-enabled", "true") !== "false");
+				setSettingsMusicModeEnabled(getVal("kiri-music-mode-enabled", "true") !== "false");
 				setRememberPanelEnabled(
-					(getVal("bloom-notch-remember-panel") ?? getVal("bloom-notch-click-to-open", "true")) !==
+					(getVal("kiri-notch-remember-panel") ?? getVal("kiri-notch-click-to-open", "true")) !==
 						"false"
 				);
-				setDefaultPanel(asNotchPanel(getVal("bloom-notch-default-panel")) ?? "calendar");
-				setShelfPersist(getVal("bloom-shelf-persist", "false") === "true");
-				setSettingsMusicCompactNotch(getVal("bloom-music-compact-notch", "true") !== "false");
-				setLastPanel(asNotchPanel(getVal("bloom-notch-last-panel")));
+				setDefaultPanel(asNotchPanel(getVal("kiri-notch-default-panel")) ?? "calendar");
+				setShelfPersist(getVal("kiri-shelf-persist", "false") === "true");
+				setSettingsMusicCompactNotch(getVal("kiri-music-compact-notch", "true") !== "false");
+				setLastPanel(asNotchPanel(getVal("kiri-notch-last-panel")));
 				const viz =
-					getVal("bloom-media-visualizer-enabled") ?? getVal("bloom-visualizer-enabled", "true");
+					getVal("kiri-media-visualizer-enabled") ?? getVal("kiri-visualizer-enabled", "true");
 				setSettingsVisualizerEnabled(viz !== "false");
-				setSettingsAlbumArtEnabled(getVal("bloom-media-album-art-enabled", "true") !== "false");
-				setSettingsAmbienceEnabled(getVal("bloom-media-ambience-enabled", "true") !== "false");
+				setSettingsAlbumArtEnabled(getVal("kiri-media-album-art-enabled", "true") !== "false");
+				setSettingsAmbienceEnabled(getVal("kiri-media-ambience-enabled", "true") !== "false");
 				setSettingsCompactGlowEnabled(
-					getVal("bloom-media-compact-glow-enabled", "true") !== "false"
+					getVal("kiri-media-compact-glow-enabled", "true") !== "false"
 				);
-				setSettingsCornersEnabled(getVal("bloom-corners-enabled", "false") === "true");
-				setEdgeShineEnabled(getVal("bloom-edge-shine-enabled", "true") !== "false");
-				setTimeFormat24h(getVal("bloom-time-format-24h") === "true");
+				setSettingsCornersEnabled(getVal("kiri-corners-enabled", "false") === "true");
+				setEdgeShineEnabled(getVal("kiri-edge-shine-enabled", "true") !== "false");
+				setTimeFormat24h(getVal("kiri-time-format-24h") === "true");
 
-				const thresholdStr = getVal("bloom-low-battery-threshold", "20");
+				const thresholdStr = getVal("kiri-low-battery-threshold", "20");
 				if (thresholdStr) setLowBatteryThreshold(parseInt(thresholdStr as string));
 
-				const nMode = getVal("bloom-notch-mode", "fixed");
+				const nMode = getVal("kiri-notch-mode", "fixed");
 				if (nMode) {
 					const mapped = nMode === "auto-hide" ? "smart" : nMode;
 					setNotchMode(mapped);
 				}
 
 				if (windowLabel === "main") {
-					const firstRun = localStorage.getItem("bloom-first-run") === null;
+					const firstRun = localStorage.getItem("kiri-first-run") === null;
 					if (firstRun) {
 						// Startup is an explicit choice in first-time setup.
-						localStorage.setItem("bloom-first-run", "done");
+						localStorage.setItem("kiri-first-run", "done");
 					}
-					const rawDockMode = getVal("bloom-dock-mode", "smart") as string;
+					const rawDockMode = getVal("kiri-dock-mode", "smart") as string;
 					const dockMode = rawDockMode === "auto-hide" ? "smart" : rawDockMode;
 					setDockMode(dockMode);
-					setDockEnabled(getVal("bloom-dock-enabled", "true") === "true");
-					const storedVersion = localStorage.getItem("bloom-app-version");
+					setDockEnabled(getVal("kiri-dock-enabled", "true") === "true");
+					const storedVersion = localStorage.getItem("kiri-app-version");
 					let waitForSplash = firstRun || storedVersion === null;
 					if (!waitForSplash) {
 						try {
@@ -1320,10 +1320,10 @@ function App() {
 					setSystemSettingsReady(true);
 				}
 
-				const scaleVal = getVal("bloom-scale");
+				const scaleVal = getVal("kiri-scale");
 				if (scaleVal !== null) setScale(parseFloat(scaleVal));
 
-				const widgetsVal = getVal("bloom-status-widgets");
+				const widgetsVal = getVal("kiri-status-widgets");
 				if (widgetsVal) {
 					try {
 						const parsed = JSON.parse(widgetsVal);
@@ -1378,33 +1378,33 @@ function App() {
 	// Settings sync — consolidated dispatch for all settings events
 	useSettingsSync(
 		{
-			"bloom-weather-enabled": setSettingsWeatherEnabled,
-			"bloom-calendar-enabled": setSettingsCalendarEnabled,
-			"bloom-calendar-monday-first": setCalendarMondayFirst,
-			"bloom-notch-command-center-enabled": setSettingsControlsPanelEnabled,
-			"bloom-notch-devices-enabled": setSettingsDevicesPanelEnabled,
-			"bloom-notch-system-enabled": setSettingsSystemPanelEnabled,
-			"bloom-timer-sound-enabled": setSettingsTimerSoundEnabled,
-			"bloom-music-mode-enabled": setSettingsMusicModeEnabled,
-			"bloom-notch-remember-panel": setRememberPanelEnabled,
-			"bloom-notch-default-panel": (v: unknown) => setDefaultPanel(asNotchPanel(v) ?? "calendar"),
-			"bloom-shelf-persist": setShelfPersist,
-			"bloom-music-compact-notch": setSettingsMusicCompactNotch,
-			"bloom-notch-last-panel": (v: unknown) => setLastPanel(asNotchPanel(v)),
-			"bloom-media-visualizer-enabled": setSettingsVisualizerEnabled,
-			"bloom-visualizer-enabled": setSettingsVisualizerEnabled,
-			"bloom-media-album-art-enabled": setSettingsAlbumArtEnabled,
-			"bloom-media-ambience-enabled": setSettingsAmbienceEnabled,
-			"bloom-media-compact-glow-enabled": setSettingsCompactGlowEnabled,
-			"bloom-media-layout": setMediaLayout,
-			"bloom-corners-enabled": setSettingsCornersEnabled,
-			"bloom-edge-shine-enabled": setEdgeShineEnabled,
-			"bloom-scale": setScale,
-			"bloom-low-battery-threshold": setLowBatteryThreshold,
-			"bloom-dock-enabled": setDockEnabled,
-			"bloom-dock-mode": setDockMode,
-			"bloom-notch-mode": setNotchMode,
-			"bloom-status-widgets": (value) => {
+			"kiri-weather-enabled": setSettingsWeatherEnabled,
+			"kiri-calendar-enabled": setSettingsCalendarEnabled,
+			"kiri-calendar-monday-first": setCalendarMondayFirst,
+			"kiri-notch-command-center-enabled": setSettingsControlsPanelEnabled,
+			"kiri-notch-devices-enabled": setSettingsDevicesPanelEnabled,
+			"kiri-notch-system-enabled": setSettingsSystemPanelEnabled,
+			"kiri-timer-sound-enabled": setSettingsTimerSoundEnabled,
+			"kiri-music-mode-enabled": setSettingsMusicModeEnabled,
+			"kiri-notch-remember-panel": setRememberPanelEnabled,
+			"kiri-notch-default-panel": (v: unknown) => setDefaultPanel(asNotchPanel(v) ?? "calendar"),
+			"kiri-shelf-persist": setShelfPersist,
+			"kiri-music-compact-notch": setSettingsMusicCompactNotch,
+			"kiri-notch-last-panel": (v: unknown) => setLastPanel(asNotchPanel(v)),
+			"kiri-media-visualizer-enabled": setSettingsVisualizerEnabled,
+			"kiri-visualizer-enabled": setSettingsVisualizerEnabled,
+			"kiri-media-album-art-enabled": setSettingsAlbumArtEnabled,
+			"kiri-media-ambience-enabled": setSettingsAmbienceEnabled,
+			"kiri-media-compact-glow-enabled": setSettingsCompactGlowEnabled,
+			"kiri-media-layout": setMediaLayout,
+			"kiri-corners-enabled": setSettingsCornersEnabled,
+			"kiri-edge-shine-enabled": setEdgeShineEnabled,
+			"kiri-scale": setScale,
+			"kiri-low-battery-threshold": setLowBatteryThreshold,
+			"kiri-dock-enabled": setDockEnabled,
+			"kiri-dock-mode": setDockMode,
+			"kiri-notch-mode": setNotchMode,
+			"kiri-status-widgets": (value) => {
 				try {
 					const parsed = JSON.parse(value);
 					if (parsed && Array.isArray(parsed.left) && Array.isArray(parsed.right)) {
@@ -1412,9 +1412,9 @@ function App() {
 					}
 				} catch {}
 			},
-			"bloom-show-update-indicator": (value) => setShowUpdateIndicator(String(value) === "true"),
-			"bloom-time-format-24h": setTimeFormat24h,
-			"bloom-language": {
+			"kiri-show-update-indicator": (value) => setShowUpdateIndicator(String(value) === "true"),
+			"kiri-time-format-24h": setTimeFormat24h,
+			"kiri-language": {
 				set: (value) => setLocale(resolveLanguage(String(value))),
 				defaultValue: "system"
 			}
@@ -1516,11 +1516,11 @@ function App() {
 
 	// Shelf: files and selected text stashed in the notch via drag-and-drop.
 	// Files are stored as plain paths (references, never copies). Session-scoped
-	// by default; the bloom-shelf-persist setting keeps items across restarts.
+	// by default; the kiri-shelf-persist setting keeps items across restarts.
 	const [shelfItems, setShelfItems] = useState<ShelfItem[]>(() => {
-		if (localStorage.getItem("bloom-shelf-persist") !== "true") return [];
+		if (localStorage.getItem("kiri-shelf-persist") !== "true") return [];
 		try {
-			const saved = localStorage.getItem("bloom-shelf-items");
+			const saved = localStorage.getItem("kiri-shelf-items");
 			const parsed = saved ? JSON.parse(saved) : [];
 			if (!Array.isArray(parsed)) return [];
 			return parsed
@@ -1538,9 +1538,9 @@ function App() {
 	useEffect(() => {
 		try {
 			if (shelfPersist) {
-				localStorage.setItem("bloom-shelf-items", JSON.stringify(shelfItems));
+				localStorage.setItem("kiri-shelf-items", JSON.stringify(shelfItems));
 			} else {
-				localStorage.removeItem("bloom-shelf-items");
+				localStorage.removeItem("kiri-shelf-items");
 			}
 		} catch {
 			/* storage full or unavailable — shelf just won't persist */
@@ -1701,7 +1701,7 @@ function App() {
 		const el = shelfGridRef.current;
 		setShelfOverflowing(!!el && el.scrollWidth > 380 - 28 + 1);
 	}, []);
-	useLayoutEffect(measureShelfOverflow, [shelfItems, bloomMode, measureShelfOverflow]);
+	useLayoutEffect(measureShelfOverflow, [shelfItems, kiriMode, measureShelfOverflow]);
 	const shelfScrollRafRef = useRef<number | null>(null);
 	// The wheel scrolls the row from anywhere over the shelf view, not just
 	// over the tiles. Mice that report lines instead of pixels are scaled up.
@@ -1748,8 +1748,8 @@ function App() {
 	// What the collapsed notch shows (see collapsedMode). Refs let the drop
 	// listener and the backend pointer-left event, both mounted once, act on
 	// the current state.
-	const restingModeRef = useRef<BloomMode>("status");
-	const bloomModeRef = useRef<BloomMode>("status");
+	const restingModeRef = useRef<KiriMode>("status");
+	const kiriModeRef = useRef<KiriMode>("status");
 	const rememberPanelRef = useRef<(panel: NotchPanel) => void>(() => {});
 	const notchPinnedRef = useRef(false);
 	const releaseDeferredRef = useRef(false);
@@ -1768,11 +1768,11 @@ function App() {
 		setIsHovered(false);
 		setIsNotchHovered(false);
 		if (isOpenRef.current) {
-			const panel = asNotchPanel(bloomModeRef.current);
+			const panel = asNotchPanel(kiriModeRef.current);
 			if (panel && rememberPanelEnabledRef.current) rememberPanelRef.current(panel);
 			setIsOpen(false);
 		}
-		setBloomMode((prev) =>
+		setKiriMode((prev) =>
 			prev === "music" ||
 			prev === "command-center" ||
 			prev === "calendar" ||
@@ -1799,20 +1799,20 @@ function App() {
 		clearShelfCollapse();
 		shelfCollapseTimer.current = window.setTimeout(() => {
 			shelfCollapseTimer.current = null;
-			if (bloomModeRef.current !== "shelf") return;
+			if (kiriModeRef.current !== "shelf") return;
 			setIsOpen(false);
-			setBloomMode(restingModeRef.current);
+			setKiriMode(restingModeRef.current);
 		}, delay);
 	};
 
 	const removeShelfItem = (id: string) => {
 		const next = shelfItems.filter((i) => i.id !== id);
 		setShelfItems(next);
-		if (next.length === 0 && bloomMode === "shelf") {
+		if (next.length === 0 && kiriMode === "shelf") {
 			// Nothing left to show: an open notch moves to the remembered panel,
 			// a closed one to its resting mode, instead of an empty shelf.
 			clearShelfCollapse();
-			setBloomMode(isOpen ? openingPanel() : restingModeRef.current);
+			setKiriMode(isOpen ? openingPanel() : restingModeRef.current);
 		}
 	};
 
@@ -1930,7 +1930,7 @@ function App() {
 	// below. Drag-enter switches to the shelf panel (restoring the previous
 	// mode on cancel); drop stashes the real file paths.
 	const [isDragHovering, setIsDragHovering] = useState(false);
-	const shelfPrevModeRef = useRef<BloomMode>("status");
+	const shelfPrevModeRef = useRef<KiriMode>("status");
 	const shelfPrevOpenRef = useRef(false);
 	const shelfDragActiveRef = useRef(false);
 	useEffect(() => {
@@ -1943,21 +1943,21 @@ function App() {
 			if (shelfSelfDragRef.current) return;
 			console.info("[shelf] drag-enter:", event.payload.paths ?? event.payload.text);
 			setIsDragHovering(true);
-			const prev = bloomModeRef.current;
+			const prev = kiriModeRef.current;
 			if (prev === "announcement" || prev === "shelf") return;
 			shelfPrevModeRef.current = prev;
 			shelfPrevOpenRef.current = isOpenRef.current;
 			shelfDragActiveRef.current = true;
 			setIsOpen(true);
-			setBloomMode("shelf");
+			setKiriMode("shelf");
 		};
 		const leave = () => {
 			setIsDragHovering(false);
 			if (shelfDragActiveRef.current) {
 				shelfDragActiveRef.current = false;
-				if (bloomModeRef.current === "shelf") {
+				if (kiriModeRef.current === "shelf") {
 					setIsOpen(shelfPrevOpenRef.current);
-					setBloomMode(shelfPrevModeRef.current);
+					setKiriMode(shelfPrevModeRef.current);
 				}
 			}
 		};
@@ -1971,9 +1971,9 @@ function App() {
 			if (paths.length === 0 && !text) return;
 			if (paths.length > 0) addShelfItems(paths);
 			if (text) addShelfText(text);
-			if (bloomModeRef.current !== "announcement") {
+			if (kiriModeRef.current !== "announcement") {
 				setIsOpen(true);
-				setBloomMode("shelf");
+				setKiriMode("shelf");
 			}
 			collapseShelfSoon();
 		};
@@ -2005,16 +2005,16 @@ function App() {
 		if (!announcement || announcementDismissed) return;
 		if (announcementShownRef.current === announcement.id) return;
 		announcementShownRef.current = announcement.id;
-		setBloomMode("announcement");
+		setKiriMode("announcement");
 		if (notchMode === "peek") triggerEventPeek(6000);
 	}, [announcement, announcementDismissed, notchMode, triggerEventPeek]);
 
 	// Leave the announcement view once it is dismissed (or gone).
 	useEffect(() => {
-		if (bloomMode === "announcement" && (!announcement || announcementDismissed)) {
-			setBloomMode(mediaInfo.has_media && isPlaying ? "music" : "status");
+		if (kiriMode === "announcement" && (!announcement || announcementDismissed)) {
+			setKiriMode(mediaInfo.has_media && isPlaying ? "music" : "status");
 		}
-	}, [bloomMode, announcement, announcementDismissed, mediaInfo.has_media, isPlaying]);
+	}, [kiriMode, announcement, announcementDismissed, mediaInfo.has_media, isPlaying]);
 
 	// Window height is now kept constant to prevent rendering layout lag and sharp corners
 
@@ -2037,7 +2037,7 @@ function App() {
 		const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
 		if (Math.abs(delta) < 5) return; // Ignore tiny movements
 
-		if (cycleBloomMode(delta > 0 ? 1 : -1)) lastScrollTime.current = now;
+		if (cycleKiriMode(delta > 0 ? 1 : -1)) lastScrollTime.current = now;
 	};
 
 	function panelEnabled(panel: NotchPanel) {
@@ -2063,10 +2063,10 @@ function App() {
 
 	// Wheel and swipe navigate tabs, even from a collapsed live activity.
 	// The shelf remains an entry point through its activity affordance.
-	const cycleBloomMode = (direction: 1 | -1) => {
-		if (bloomMode === "announcement") return false;
+	const cycleKiriMode = (direction: 1 | -1) => {
+		if (kiriMode === "announcement") return false;
 		const tabs = notchTabs();
-		const currentIndex = isOpen ? tabs.indexOf(bloomMode as NotchPanel | "music") : -1;
+		const currentIndex = isOpen ? tabs.indexOf(kiriMode as NotchPanel | "music") : -1;
 		const nextMode =
 			currentIndex === -1
 				? openingPanel()
@@ -2076,16 +2076,16 @@ function App() {
 		// hovered status strip, the same as a click-opened panel.
 		setIsHovered(true);
 		setIsOpen(true);
-		setBloomMode(nextMode);
+		setKiriMode(nextMode);
 		return true;
 	};
 
 	// Arrows and wheel both stay within the tabs once one is open.
 	const cyclePanel = (direction: 1 | -1) => {
 		const tabs = notchTabs();
-		const index = tabs.indexOf(bloomMode as NotchPanel | "music");
+		const index = tabs.indexOf(kiriMode as NotchPanel | "music");
 		if (index === -1 || tabs.length < 2) return;
-		setBloomMode(tabs[(index + direction + tabs.length) % tabs.length]);
+		setKiriMode(tabs[(index + direction + tabs.length) % tabs.length]);
 	};
 
 	// Timer state
@@ -2095,7 +2095,7 @@ function App() {
 	const [isEditingTimer, setIsEditingTimer] = useState(false);
 	const [timerEditDigits, setTimerEditDigits] = useState("");
 	const [lastDurationSeconds, setLastDurationSeconds] = useState(() => {
-		const stored = parseInt(localStorage.getItem("bloom-timer-last-duration") || "", 10);
+		const stored = parseInt(localStorage.getItem("kiri-timer-last-duration") || "", 10);
 		return Number.isFinite(stored) && stored > 0 ? stored : 25 * 60;
 	});
 	const timerInputRef = useRef<HTMLInputElement>(null);
@@ -2116,7 +2116,7 @@ function App() {
 		setIsEditingTimer(false);
 		setTimerSeconds(seconds);
 		setLastDurationSeconds(seconds);
-		localStorage.setItem("bloom-timer-last-duration", String(seconds));
+		localStorage.setItem("kiri-timer-last-duration", String(seconds));
 		setIsTimerRunning(true);
 		setIsTimerFinished(false);
 	};
@@ -2166,7 +2166,7 @@ function App() {
 		const base = timerSeconds > 0 ? timerSeconds : lastDurationSeconds;
 		// A tap that changes nothing (e.g. paused timer) must not reset the state.
 		if (!start && total === base) return;
-		localStorage.setItem("bloom-timer-last-duration", String(total));
+		localStorage.setItem("kiri-timer-last-duration", String(total));
 		setLastDurationSeconds(total);
 		setTimerSeconds(total);
 		setIsTimerRunning(start);
@@ -2291,9 +2291,9 @@ function App() {
 	const showMusicBubble =
 		musicActivity && (timerActive || !!agentAlert) && !isOpen && isVisible && !isHidden;
 	const showShelfBubble =
-		shelfItems.length > 0 && !isOpen && isVisible && !isHidden && bloomMode !== "announcement";
+		shelfItems.length > 0 && !isOpen && isVisible && !isHidden && kiriMode !== "announcement";
 	restingModeRef.current = collapsedMode;
-	bloomModeRef.current = bloomMode;
+	kiriModeRef.current = kiriMode;
 
 	// A click opens the last-used panel when memory is enabled, otherwise the
 	// selected default. If that panel is turned off, the first one that's on.
@@ -2305,19 +2305,19 @@ function App() {
 
 	// Expands the notch into a panel, or into an activity's own view.
 	const openNotch = (view: NotchPanel | "music" | "shelf") => {
-		if (bloomMode === "announcement") return;
+		if (kiriMode === "announcement") return;
 		// Clicking a live activity skips hover expansion, so enter the same
 		// interaction state as opening the ordinary notch.
 		setIsHovered(true);
 		setIsOpen(true);
-		setBloomMode(view);
+		setKiriMode(view);
 	};
 
 	const rememberPanel = (panel: NotchPanel) => {
 		if (panel === lastPanel) return;
 		setLastPanel(panel);
-		localStorage.setItem("bloom-notch-last-panel", panel);
-		invoke("save_setting", { key: "bloom-notch-last-panel", value: panel }).catch(console.error);
+		localStorage.setItem("kiri-notch-last-panel", panel);
+		invoke("save_setting", { key: "kiri-notch-last-panel", value: panel }).catch(console.error);
 	};
 	rememberPanelRef.current = rememberPanel;
 
@@ -2350,26 +2350,26 @@ function App() {
 
 	// Leave a panel that has just been turned off in Settings.
 	useEffect(() => {
-		const panel = asNotchPanel(bloomMode);
+		const panel = asNotchPanel(kiriMode);
 		if (panel && !panelAvailable(panel)) {
-			setBloomMode(isOpen ? openingPanel() : collapsedMode);
+			setKiriMode(isOpen ? openingPanel() : collapsedMode);
 		}
 	}, [
 		settingsCalendarEnabled,
 		settingsControlsPanelEnabled,
 		settingsDevicesPanelEnabled,
 		settingsSystemPanelEnabled,
-		bloomMode,
+		kiriMode,
 		isOpen
 	]);
 
 	// Leave the music view when music is turned off or the player ends its media
 	// session: an open notch falls back to the remembered panel.
 	useEffect(() => {
-		if (bloomMode === "music" && !(settingsMusicModeEnabled && mediaInfo.has_media)) {
-			setBloomMode(isOpen ? openingPanel() : collapsedMode);
+		if (kiriMode === "music" && !(settingsMusicModeEnabled && mediaInfo.has_media)) {
+			setKiriMode(isOpen ? openingPanel() : collapsedMode);
 		}
-	}, [settingsMusicModeEnabled, mediaInfo.has_media, bloomMode, isOpen]);
+	}, [settingsMusicModeEnabled, mediaInfo.has_media, kiriMode, isOpen]);
 
 	// A device connecting or disconnecting takes the pill for a few seconds,
 	// like the Dynamic Island: its drawing, name and battery. It never takes
@@ -2386,7 +2386,7 @@ function App() {
 		const duration = alert.connected ? DEVICE_ALERT_MS.connected : DEVICE_ALERT_MS.disconnected;
 		setDeviceAlert({ ...alert, runId: Date.now() });
 		setDeviceAlertOnScreen(true);
-		setBloomMode("device");
+		setKiriMode("device");
 		if (notchMode === "peek") triggerEventPeek(duration);
 		if (deviceAlertTimerRef.current) clearTimeout(deviceAlertTimerRef.current);
 		deviceAlertTimerRef.current = setTimeout(() => {
@@ -2399,7 +2399,7 @@ function App() {
 		}, duration);
 	};
 	const showDeviceAlert = useCallback((alert: Omit<DeviceAlert, "runId">) => {
-		const mode = bloomModeRef.current;
+		const mode = kiriModeRef.current;
 		if (isOpenRef.current || mode === "announcement" || mode === "shelf") return;
 		const current = deviceAlertRef.current;
 		if (current && current.id !== alert.id) {
@@ -2478,20 +2478,20 @@ function App() {
 	}, [windowLabel, showDeviceAlert]);
 
 	// In a dev build, any drawing can be shown from the console, e.g.
-	// __bloomDeviceAlert("stem-buds", "AirPods Pro", true, 82), and a late
-	// battery report sent with __bloomDeviceBattery("dev", 64).
+	// __kiriDeviceAlert("stem-buds", "AirPods Pro", true, 82), and a late
+	// battery report sent with __kiriDeviceBattery("dev", 64).
 	useEffect(() => {
 		if (!import.meta.env.DEV) return;
 		const w = window as unknown as Record<string, unknown>;
-		w.__bloomDeviceAlert = (
+		w.__kiriDeviceAlert = (
 			art: DeviceArtKey,
 			name: string,
 			connected = true,
 			battery: number | null = null
 		) => showDeviceAlert({ id: "dev", art, name, connected, battery });
-		// __bloomUsb("disk", "SanDisk Cruzer Blade USB Device", true, "a")
+		// __kiriUsb("disk", "SanDisk Cruzer Blade USB Device", true, "a")
 		// stands in for the backend's usb-connection event.
-		w.__bloomUsb = (kind: string, name: string, connected = true, id = "usb-dev") =>
+		w.__kiriUsb = (kind: string, name: string, connected = true, id = "usb-dev") =>
 			showDeviceAlert({
 				id,
 				art: usbArtFor({ class: kind, name }),
@@ -2500,10 +2500,10 @@ function App() {
 				battery: null,
 				usb: true
 			});
-		// __bloomDeviceBuds("dev", [90, false], [80, true], [40, false]) stands
+		// __kiriDeviceBuds("dev", [90, false], [80, true], [40, false]) stands
 		// in for bluetooth-buds; pass null for a part with no reading.
 		const part = (p: [number, boolean] | null) => (p ? { level: p[0], charging: p[1] } : null);
-		w.__bloomDeviceBuds = (
+		w.__kiriDeviceBuds = (
 			id: string,
 			left: [number, boolean] | null,
 			right: [number, boolean] | null,
@@ -2514,7 +2514,7 @@ function App() {
 					? { ...alert, buds: { left: part(left), right: part(right), case: part(caseLevel) } }
 					: alert
 			);
-		w.__bloomDeviceBattery = (id: string, battery: number) =>
+		w.__kiriDeviceBattery = (id: string, battery: number) =>
 			setDeviceAlert((alert) =>
 				alert && alert.id === id && alert.connected ? { ...alert, battery } : alert
 			);
@@ -2531,22 +2531,22 @@ function App() {
 
 	// Back to the resting view once the alert is over.
 	useEffect(() => {
-		if (bloomMode === "device" && !deviceAlert) {
-			setBloomMode(isOpenRef.current ? openingPanel() : collapsedMode);
+		if (kiriMode === "device" && !deviceAlert) {
+			setKiriMode(isOpenRef.current ? openingPanel() : collapsedMode);
 		}
 		// openingPanel only reads settings state already in this render.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [bloomMode, deviceAlert, collapsedMode]);
+	}, [kiriMode, deviceAlert, collapsedMode]);
 
 	// The collapsed notch always shows its current live activity: music while a
 	// session exists, the timer (with music in its bubble) once one is set, and
 	// the clock otherwise. An open notch is left alone.
 	useEffect(() => {
 		if (isOpen || announcementOpenRef.current) return;
-		if ((bloomMode === "status" || bloomMode === "music") && bloomMode !== collapsedMode) {
-			setBloomMode(collapsedMode);
+		if ((kiriMode === "status" || kiriMode === "music") && kiriMode !== collapsedMode) {
+			setKiriMode(collapsedMode);
 		}
-	}, [collapsedMode, bloomMode, isOpen]);
+	}, [collapsedMode, kiriMode, isOpen]);
 
 	// Update time
 	useEffect(() => {
@@ -2713,13 +2713,13 @@ function App() {
 	}, [batteryModule]);
 
 	// Refresh Wi-Fi status while the command center is open so changes made
-	// outside Bloom (keyboard toggle, Windows quick settings) show up.
+	// outside Kiri (keyboard toggle, Windows quick settings) show up.
 	useEffect(() => {
-		if (bloomMode !== "command-center") return;
+		if (kiriMode !== "command-center") return;
 		void refreshWifiStatus();
 		const interval = setInterval(() => void refreshWifiStatus(), 5000);
 		return () => clearInterval(interval);
-	}, [bloomMode, refreshWifiStatus]);
+	}, [kiriMode, refreshWifiStatus]);
 
 	// Poll system metrics for status widgets
 	useEffect(() => {
@@ -2926,7 +2926,7 @@ function App() {
 		(id: string, widget: HTMLElement) => {
 			if (statusTooltipTimerRef.current) clearTimeout(statusTooltipTimerRef.current);
 			statusTooltipTimerRef.current = setTimeout(() => {
-				const pill = bloomRef.current?.getBoundingClientRect();
+				const pill = kiriRef.current?.getBoundingClientRect();
 				const own = widget.getBoundingClientRect();
 				// Client rects are zoomed by the notch scale; offsets are not.
 				if (!pill) {
@@ -2965,7 +2965,7 @@ function App() {
 	// shorter doesn't make the notch jitter. Layout widths are unaffected by
 	// the notch scale.
 	useLayoutEffect(() => {
-		if (!isHovered || bloomMode !== "status") {
+		if (!isHovered || kiriMode !== "status") {
 			if (statusFitWidth !== 0) setStatusFitWidth(0);
 			return;
 		}
@@ -3013,11 +3013,11 @@ function App() {
 		handleBrightnessChange(currentBrightness > 0 ? 0 : previousBrightness.current);
 	};
 
-	// Opens Bloom's own tray view. The native overflow lives on the taskbar
-	// Bloom hides, so a keyboard macro to reach it was unreliable.
+	// Opens Kiri's own tray view. The native overflow lives on the taskbar
+	// Kiri hides, so a keyboard macro to reach it was unreliable.
 	const openSystemTray = useCallback((e: React.MouseEvent) => {
 		e.stopPropagation();
-		setBloomMode("tray");
+		setKiriMode("tray");
 	}, []);
 
 	const openSettingsWindow = useCallback(async () => {
@@ -3032,7 +3032,7 @@ function App() {
 	const handleWifiRightClick = useCallback((e: React.MouseEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
-		setBloomMode("wifi");
+		setKiriMode("wifi");
 	}, []);
 
 	const toggleDockModeSetting = useCallback(
@@ -3040,8 +3040,8 @@ function App() {
 			e.stopPropagation();
 			const nextMode = dockMode === "fixed" ? "smart" : dockMode === "smart" ? "peek" : "fixed";
 			setDockMode(nextMode);
-			localStorage.setItem("bloom-dock-mode", nextMode);
-			invoke("save_setting", { key: "bloom-dock-mode", value: nextMode }).catch(console.error);
+			localStorage.setItem("kiri-dock-mode", nextMode);
+			invoke("save_setting", { key: "kiri-dock-mode", value: nextMode }).catch(console.error);
 			try {
 				await invoke("change_dock_mode", { mode: nextMode });
 			} catch (err) {
@@ -3056,8 +3056,8 @@ function App() {
 			e.stopPropagation();
 			const nextMode = notchMode === "fixed" ? "smart" : notchMode === "smart" ? "peek" : "fixed";
 			setNotchMode(nextMode);
-			localStorage.setItem("bloom-notch-mode", nextMode);
-			invoke("save_setting", { key: "bloom-notch-mode", value: nextMode }).catch(console.error);
+			localStorage.setItem("kiri-notch-mode", nextMode);
+			invoke("save_setting", { key: "kiri-notch-mode", value: nextMode }).catch(console.error);
 			try {
 				await invoke("change_notch_mode", { mode: nextMode });
 			} catch (err) {
@@ -3070,7 +3070,7 @@ function App() {
 	const handleBluetoothRightClick = useCallback((e: React.MouseEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
-		setBloomMode("bluetooth");
+		setKiriMode("bluetooth");
 	}, []);
 
 	const toggleCalendarMode = (e: React.MouseEvent) => {
@@ -3084,7 +3084,7 @@ function App() {
 		if (!isOpen) {
 			openNotch(openingPanel());
 		} else if (settingsCalendarEnabled) {
-			setBloomMode("calendar");
+			setKiriMode("calendar");
 		}
 	};
 
@@ -3253,17 +3253,17 @@ function App() {
 	};
 
 	// Music mode shows any time we have media info (playing or paused) and music mode setting is enabled
-	const isMusicMode = mediaInfo.has_media && bloomMode === "music" && settingsMusicModeEnabled;
+	const isMusicMode = mediaInfo.has_media && kiriMode === "music" && settingsMusicModeEnabled;
 	// Arrows switch between the open notch's tabs; wheel/swipe can also open
 	// one directly from the collapsed pill or a live activity.
 	const showPanelArrows =
-		isOpen && (asNotchPanel(bloomMode) !== null || isMusicMode) && notchTabs().length > 1;
+		isOpen && (asNotchPanel(kiriMode) !== null || isMusicMode) && notchTabs().length > 1;
 	// A media session remains reachable on hover after its activity fades, or
 	// whenever the compact music display is disabled.
 	const showMusicOnStatusHover =
 		!isOpen &&
 		isHovered &&
-		bloomMode === "status" &&
+		kiriMode === "status" &&
 		settingsMusicModeEnabled &&
 		mediaInfo.has_media &&
 		(!musicActivityVisible || !settingsMusicCompactNotch);
@@ -3281,19 +3281,19 @@ function App() {
 				? Math.max(width, AGENT_SESSIONS_MIN_WIDTH)
 				: width;
 		}
-		if (bloomMode === "announcement" && announcement && !announcementDismissed) return 380;
-		if (bloomMode === "device" && deviceAlert) return 330;
+		if (kiriMode === "announcement" && announcement && !announcementDismissed) return 380;
+		if (kiriMode === "device" && deviceAlert) return 330;
 		if (isCalendarMode) return 480;
-		if (bloomMode === "shelf") return 380;
-		if (bloomMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "tray")
+		if (kiriMode === "shelf") return 380;
+		if (kiriMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
+		if (kiriMode === "wifi" || kiriMode === "bluetooth" || kiriMode === "tray")
 			return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "system") return SYSTEM_PANEL_WIDTH;
-		if (bloomMode === "devices") return 350;
+		if (kiriMode === "system") return SYSTEM_PANEL_WIDTH;
+		if (kiriMode === "devices") return 350;
 		if (showMusicOnStatusHover) {
 			return 170 + (settingsVisualizerEnabled ? 30 : 0);
 		}
-		if (bloomMode === "status" && isHovered) {
+		if (kiriMode === "status" && isHovered) {
 			const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
 			return Math.max(Math.min(200 + totalWidgets * 50, 380) - clock24hTrim, statusFitWidth);
 		}
@@ -3317,29 +3317,29 @@ function App() {
 			return agentSessionsExpanded && agentSessionCount > 0 ? agentSessionsHeight : 36;
 		}
 		// Announcement card: body is line-clamped, so a fixed size fits both cases.
-		if (bloomMode === "announcement" && announcement && !announcementDismissed) {
+		if (kiriMode === "announcement" && announcement && !announcementDismissed) {
 			return announcement.url ? 168 : 148;
 		}
 		// Device alert: the drawing, with room for its motion.
-		if (bloomMode === "device" && deviceAlert) return 76;
+		if (kiriMode === "device" && deviceAlert) return 76;
 		// Sized to the calendar's week-row count plus the timer's fixed content.
-		if (bloomMode === "calendar")
+		if (kiriMode === "calendar")
 			return 112 + calendarRows(calendarMonth, calendarMondayFirst) * 30;
 		// Shelf expands on mode alone (no hover needed: there is no cursor
 		// hover during an OS drag) and is sized to exactly one row of tiles,
 		// plus room for the scrollbar once the tiles overflow it.
-		if (bloomMode === "shelf") {
+		if (kiriMode === "shelf") {
 			if (shelfItems.length === 0) return 130;
 			return shelfOverflowing ? 190 : 176;
 		}
 		// Without the brightness slider the panel loses one row (20px + 10px gap).
-		if (bloomMode === "command-center") return isOpen ? (brightnessModule ? 256 : 226) : 36;
-		if (bloomMode === "system") return SYSTEM_PANEL_HEIGHT;
-		if (bloomMode === "devices") {
+		if (kiriMode === "command-center") return isOpen ? (brightnessModule ? 256 : 226) : 36;
+		if (kiriMode === "system") return SYSTEM_PANEL_HEIGHT;
+		if (kiriMode === "devices") {
 			return devicesPanelHeight;
 		}
-		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "tray") return 300;
-		if (bloomMode === "status") return 36;
+		if (kiriMode === "wifi" || kiriMode === "bluetooth" || kiriMode === "tray") return 300;
+		if (kiriMode === "status") return 36;
 		if (isMusicMode && isOpen) {
 			const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
 			// Clock header, then the player inside the panel padding.
@@ -3350,14 +3350,14 @@ function App() {
 		return 36;
 	};
 
-	const isCalendarMode = bloomMode === "calendar";
+	const isCalendarMode = kiriMode === "calendar";
 
 	// Close compact media player expansions when notch is unhovered or mode changes
 	useEffect(() => {
 		if (mediaLayout === "compact") {
 			setCompactVolumeExpanded(false);
 		}
-	}, [isHovered, mediaLayout, bloomMode]);
+	}, [isHovered, mediaLayout, kiriMode]);
 
 	// The pill's target geometry: the animation springs toward it, and the
 	// window region below is cut from it, so the region is already at the
@@ -3421,8 +3421,8 @@ function App() {
 			>
 				<DeviceArtDefs />
 				<motion.div
-					ref={bloomRef}
-					className={`bloom ${isHovered && !agentAlert ? "expanded" : ""} ${isImpacted ? "is-impacted" : ""} ${isDragHovering ? "drag-hover" : ""}`}
+					ref={kiriRef}
+					className={`kiri ${isHovered && !agentAlert ? "expanded" : ""} ${isImpacted ? "is-impacted" : ""} ${isDragHovering ? "drag-hover" : ""}`}
 					onMouseEnter={() => setIsNotchHovered(true)}
 					onMouseLeave={() => setIsNotchHovered(false)}
 					onWheel={handleWheel}
@@ -3460,7 +3460,7 @@ function App() {
 						releaseDeferredRef.current = false;
 						if (!agentAlert) setIsHovered(true);
 						// Hovering the shelf cancels its post-drop auto-close.
-						if (bloomMode === "shelf") clearShelfCollapse();
+						if (kiriMode === "shelf") clearShelfCollapse();
 					}}
 					onHoverEnd={releaseNotchHover}
 					style={{ originY: 0 }}
@@ -3509,7 +3509,7 @@ function App() {
 					<AnimatePresence mode="wait">
 						{isExpanded && (
 							<motion.div
-								key="bloom-content"
+								key="kiri-content"
 								initial={{ opacity: 0 }}
 								animate={{ opacity: 1 }}
 								exit={{ opacity: 0 }}
@@ -3539,7 +3539,7 @@ function App() {
 												// Compact activities yield the entire normal row as soon as a panel opens.
 												style={
 													(!isOpen && (agentAlert || agentAlertOnScreen)) ||
-													bloomMode === "device" ||
+													kiriMode === "device" ||
 													deviceAlertOnScreen
 														? { visibility: "hidden" }
 														: undefined
@@ -3805,7 +3805,7 @@ function App() {
 
 								{/* Wi-Fi networks, opened from the controls panel's Wi-Fi tile */}
 								<AnimatePresence>
-									{bloomMode === "wifi" && (
+									{kiriMode === "wifi" && (
 										<motion.div
 											key="wifi-view"
 											initial={{ opacity: 0 }}
@@ -3816,7 +3816,7 @@ function App() {
 											<WifiPanel
 												enabled={wifiEnabled}
 												onToggle={toggleWifi}
-												onBack={() => setBloomMode("command-center")}
+												onBack={() => setKiriMode("command-center")}
 												onPinChange={setNotchPinned}
 											/>
 										</motion.div>
@@ -3825,7 +3825,7 @@ function App() {
 
 								{/* Bluetooth devices, opened from the controls panel's Bluetooth tile */}
 								<AnimatePresence>
-									{bloomMode === "bluetooth" && (
+									{kiriMode === "bluetooth" && (
 										<motion.div
 											key="bluetooth-view"
 											initial={{ opacity: 0 }}
@@ -3836,7 +3836,7 @@ function App() {
 											<BluetoothPanel
 												enabled={bluetoothEnabled}
 												onToggle={toggleBluetooth}
-												onBack={() => setBloomMode("command-center")}
+												onBack={() => setKiriMode("command-center")}
 												onPinChange={setNotchPinned}
 											/>
 										</motion.div>
@@ -3845,7 +3845,7 @@ function App() {
 
 								{/* System tray icons, opened from the controls panel's tray button */}
 								<AnimatePresence>
-									{bloomMode === "tray" && (
+									{kiriMode === "tray" && (
 										<motion.div
 											key="tray-view"
 											initial={{ opacity: 0 }}
@@ -3854,7 +3854,7 @@ function App() {
 											transition={{ type: "spring", stiffness: 400, damping: 30 }}
 										>
 											<TrayPanel
-												onBack={() => setBloomMode("command-center")}
+												onBack={() => setKiriMode("command-center")}
 												onPinChange={setNotchPinned}
 											/>
 										</motion.div>
@@ -3863,7 +3863,7 @@ function App() {
 
 								{/* Connected devices: everything connected, with its battery, by priority */}
 								<AnimatePresence>
-									{bloomMode === "devices" && (
+									{kiriMode === "devices" && (
 										<motion.div
 											key="devices-view"
 											initial={{ opacity: 0 }}
@@ -3884,7 +3884,7 @@ function App() {
 
 								{/* System usage */}
 								<AnimatePresence>
-									{bloomMode === "system" && (
+									{kiriMode === "system" && (
 										<motion.div
 											key="system-view"
 											initial={{ opacity: 0 }}
@@ -3930,9 +3930,9 @@ function App() {
 															onAnimateNext={animateNext}
 															onLayoutChange={(layout) => {
 																setMediaLayout(layout);
-																localStorage.setItem("bloom-media-layout", layout);
+																localStorage.setItem("kiri-media-layout", layout);
 																invoke("save_setting", {
-																	key: "bloom-media-layout",
+																	key: "kiri-media-layout",
 																	value: layout
 																}).catch(console.error);
 																window.dispatchEvent(
@@ -3952,9 +3952,9 @@ function App() {
 																	onClick={(e) => {
 																		e.stopPropagation();
 																		setMediaLayout("compact");
-																		localStorage.setItem("bloom-media-layout", "compact");
+																		localStorage.setItem("kiri-media-layout", "compact");
 																		invoke("save_setting", {
-																			key: "bloom-media-layout",
+																			key: "kiri-media-layout",
 																			value: "compact"
 																		}).catch(console.error);
 																		window.dispatchEvent(
@@ -4166,7 +4166,7 @@ function App() {
 										)}
 									</AnimatePresence>
 
-									{bloomMode === "command-center" && (
+									{kiriMode === "command-center" && (
 										<motion.div
 											className="command-center-content-minimal"
 											onClick={(e) => e.stopPropagation()}
@@ -4210,7 +4210,7 @@ function App() {
 																title={t("ui.app.wiFiNetworks")}
 																onClick={(e) => {
 																	e.stopPropagation();
-																	setBloomMode("wifi");
+																	setKiriMode("wifi");
 																}}
 															>
 																<ChevronRight />
@@ -4248,7 +4248,7 @@ function App() {
 															title={t("ui.app.wiFiNetworks")}
 															onClick={(e) => {
 																e.stopPropagation();
-																setBloomMode("wifi");
+																setKiriMode("wifi");
 															}}
 														>
 															<ChevronRight />
@@ -4314,7 +4314,7 @@ function App() {
 														title={t("ui.app.bluetoothDevices")}
 														onClick={(e) => {
 															e.stopPropagation();
-															setBloomMode("bluetooth");
+															setKiriMode("bluetooth");
 														}}
 													>
 														<ChevronRight />
@@ -4413,7 +4413,7 @@ function App() {
 													className="cc-circular-btn"
 													onClick={(e) => {
 														e.stopPropagation();
-														invoke("restart_bloom");
+														invoke("restart_kiri");
 													}}
 													title={t("notch.commandCenter.restartApp")}
 												>
@@ -4540,7 +4540,7 @@ function App() {
 									// clock row hidden.
 									onExitComplete={() => setDeviceAlertOnScreen(deviceAlertRef.current !== null)}
 								>
-									{bloomMode === "device" && deviceAlert && (
+									{kiriMode === "device" && deviceAlert && (
 										<motion.div
 											className="device-alert"
 											onClick={(e) => {
@@ -4552,7 +4552,7 @@ function App() {
 												// have none, so the click just dismisses.
 												if (usb) return;
 												setIsOpen(true);
-												setBloomMode("bluetooth");
+												setKiriMode("bluetooth");
 											}}
 											initial={{ opacity: 0 }}
 											animate={{ opacity: 1 }}
@@ -4589,7 +4589,7 @@ function App() {
 
 								{/* Announcement Card */}
 								<AnimatePresence>
-									{bloomMode === "announcement" && announcement && !announcementDismissed && (
+									{kiriMode === "announcement" && announcement && !announcementDismissed && (
 										<motion.div
 											className={`announcement-content severity-${announcement.severity}`}
 											onClick={(e) => e.stopPropagation()}
@@ -4763,7 +4763,7 @@ function App() {
 
 								{/* Shelf Panel */}
 								<AnimatePresence>
-									{bloomMode === "shelf" && (
+									{kiriMode === "shelf" && (
 										<motion.div
 											className="shelf-content"
 											onClick={(e) => e.stopPropagation()}

@@ -73,7 +73,7 @@ export function renderReference(catalog: unknown) {
 
 Use this page as your reference when [contributing translations](../TRANSLATING.md). Choose one area and translate a few phrases at a time. You do not need to finish this list.
 
-The **English text** is what you translate. The **Reference key** identifies the message for maintainers; you can copy it into your issue, but you do not need to understand it. Preserve placeholders such as \`{{count}}\` exactly. Use your browser's Find command to look for a phrase you saw in Bloom.
+The **English text** is what you translate. The **Reference key** identifies the message for maintainers; you can copy it into your issue, but you do not need to understand it. Preserve placeholders such as \`{{count}}\` exactly. Use your browser's Find command to look for a phrase you saw in Kiri.
 
 Headings follow the catalog's organization. Shared messages can appear on multiple screens; a screenshot or screen name helps when context is unclear. Entries ending in \`_one\` and \`_other\` are grammatical variants of the same message.
 

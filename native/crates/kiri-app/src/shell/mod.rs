@@ -13,7 +13,7 @@ use crate::win::{self, WinEvent};
 /// HWNDs are registered. Keeps them placed across DPI, display and active-monitor changes.
 pub fn open(cx: &mut App, services: bool) {
     let Some(m) = platform::monitor::active_monitor() else {
-        eprintln!("bloom: no monitor found");
+        eprintln!("kiri: no monitor found");
         return;
     };
     let notch = win::open_surface(
@@ -32,10 +32,10 @@ pub fn open(cx: &mut App, services: bool) {
     });
     cx.spawn(async move |_: &mut AsyncApp| {
         if let Err(e) = notch.await {
-            eprintln!("bloom: notch window failed: {e:#}");
+            eprintln!("kiri: notch window failed: {e:#}");
         }
         if let Err(e) = dock.await {
-            eprintln!("bloom: dock window failed: {e:#}");
+            eprintln!("kiri: dock window failed: {e:#}");
         }
         if services {
             platform::lifecycle::start_services();

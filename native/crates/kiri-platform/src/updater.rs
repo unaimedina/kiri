@@ -204,9 +204,9 @@ pub fn record_install_attempt(version: &str) {
 
 /// Startup entry point (blocking; run it on a worker thread): always checks
 /// so the UI can show an update badge, and auto-installs only when
-/// `bloom-auto-update` is on and the release has aged.
+/// `kiri-auto-update` is on and the release has aged.
 pub fn run_startup_check() {
-    let auto_update = crate::settings::get("bloom-auto-update").as_deref() == Some("true");
+    let auto_update = crate::settings::get("kiri-auto-update").as_deref() == Some("true");
     let done = || {
         if auto_update {
             emit(Event::AutoUpdateStatus(AutoUpdateStatus::Done));

@@ -34,7 +34,7 @@ pub fn start() {
         return;
     }
     std::thread::Builder::new()
-        .name("bloom-media".into())
+        .name("kiri-media".into())
         .spawn(move || worker(rx))
         .ok();
 }

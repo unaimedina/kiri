@@ -9,7 +9,7 @@ import { useSettingsSync } from "./hooks/useSettingsSync";
 import type { AppInfo } from "./dockApps";
 
 const COLUMNS = 6;
-const PINNED_KEY = "bloom-start-pinned";
+const PINNED_KEY = "kiri-start-pinned";
 
 type Tab = "pinned" | "all";
 type PowerAction = "lock" | "sleep" | "sign-out" | "restart" | "shutdown";
@@ -172,7 +172,7 @@ export default function StartMenu() {
 	useEffect(() => {
 		invoke<Record<string, unknown>>("load_settings")
 			.then(async (settings) => {
-				const language = settings?.["bloom-language"];
+				const language = settings?.["kiri-language"];
 				setLocale(resolveLanguage(language == null ? null : String(language)));
 				const saved = parsePins(settings?.[PINNED_KEY]);
 				if (saved) {
@@ -182,7 +182,7 @@ export default function StartMenu() {
 				const dock = await invoke<AppInfo[]>("load_pinned_apps").catch(() => []);
 				setPins(
 					dock
-						.filter((app) => app.path && app.path !== "start" && app.path !== "bloom-settings")
+						.filter((app) => app.path && app.path !== "start" && app.path !== "kiri-settings")
 						.map((app) => ({ name: app.name, path: app.path }))
 				);
 			})
@@ -190,7 +190,7 @@ export default function StartMenu() {
 	}, []);
 
 	useSettingsSync({
-		"bloom-language": {
+		"kiri-language": {
 			set: (value) => setLocale(resolveLanguage(value == null ? null : String(value))),
 			defaultValue: null
 		}

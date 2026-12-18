@@ -1,4 +1,4 @@
-//! Dock geometry (src/Dock.css at `bloom-scale` 1; callers multiply by the scale). Pure.
+//! Dock geometry (src/Dock.css at `kiri-scale` 1; callers multiply by the scale). Pure.
 
 /// `.dock-icon`: 44×44 tiles.
 pub const TILE: f32 = 44.;
@@ -17,7 +17,7 @@ pub const DIVIDER_H: f32 = 32.;
 pub const RADIUS: f32 = crate::ui::kiri::R_SCREEN;
 /// Width of the collapsed tab before it widens (and while hidden).
 pub const TAB_W: f32 = 48.;
-/// Dock window height (logical, before `bloom-scale`): room for the Add App popup, menus
+/// Dock window height (logical, before `kiri-scale`): room for the Add App popup, menus
 /// and window previews above the bar (the Tauri dock window was 600px tall).
 pub const WINDOW_H: f32 = 600.;
 /// Room above the bar kept in the window region for the hover lift and tooltips.

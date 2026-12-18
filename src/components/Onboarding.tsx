@@ -215,7 +215,7 @@ export function Onboarding({
 			.then(([settings, autostart]) => {
 				if (!disposed) {
 					setChoices(onboardingChoices(settings, autostart));
-					const theme = settings["bloom-theme-mode"];
+					const theme = settings["kiri-theme-mode"];
 					setThemeMode(
 						typeof theme === "string" && ["dark", "light", "custom", "adaptive"].includes(theme)
 							? theme
@@ -325,16 +325,16 @@ export function Onboarding({
 				const accent = await invoke<string>("get_system_accent_color");
 				const hsl = hexToHsl(accent);
 				for (const [key, setting] of [
-					["bloom-theme-saturation", String(hsl.s / 100)],
-					["bloom-theme-brightness", String(hsl.l / 100)]
+					["kiri-theme-saturation", String(hsl.s / 100)],
+					["kiri-theme-brightness", String(hsl.l / 100)]
 				]) {
 					await invoke("save_setting", { key, value: setting });
 					localStorage.setItem(key, setting);
 				}
 			}
-			await invoke("save_setting", { key: "bloom-theme-mode", value });
+			await invoke("save_setting", { key: "kiri-theme-mode", value });
 			setThemeMode(value);
-			localStorage.setItem("bloom-theme-mode", value);
+			localStorage.setItem("kiri-theme-mode", value);
 		} catch (reason) {
 			setError(
 				t("ui.onboarding.couldnTChangeAppearancePleaseTryAgainValue1", { value1: String(reason) })
@@ -414,10 +414,10 @@ export function Onboarding({
 			>
 				<div className="onboarding-card" style={{ zoom: fitScale }}>
 					<div className="onboarding-watermark-clip" aria-hidden="true">
-						<img className="onboarding-watermark" src="/bloom.png" alt="" />
+						<img className="onboarding-watermark" src="/kiri.png" alt="" />
 					</div>
 					<header className="onboarding-header">
-						<span>{"bloom"}</span>
+						<span>{"kiri"}</span>
 						<button
 							type="button"
 							aria-label={t("ui.onboarding.closeSetup")}

@@ -3,7 +3,7 @@
 //!
 //! ```ignore
 //! Select::new("theme-mode", vec![SelectOption::new("dark", t!("…")), …], "dark")
-//!     .on_change(|value, _, _| { let _ = Settings::set("bloom-theme-mode", Some(value)); })
+//!     .on_change(|value, _, _| { let _ = Settings::set("kiri-theme-mode", Some(value)); })
 //! ```
 //! The option list is a deferred, anchored glass menu inside the owning window (it cannot
 //! extend past the window, like `ui::popover`). Clicking outside closes it.

@@ -9,10 +9,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use gpui::RenderImage;
 use kiri_logic::devices::{
     device_art_document, DeviceArtKey, DeviceArtTokens, DEVICE_ART_GRAPHITE, DEVICE_ART_LIGHT,
 };
-use gpui::RenderImage;
 use resvg::{tiny_skia, usvg};
 
 /// The end state of every `.play` animation in `devices.css`, as CSS usvg understands.

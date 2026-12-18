@@ -336,7 +336,7 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 						role="radio"
 						aria-checked={shown === look.art}
 						onClick={() => {
-							// Picking what Bloom would guess anyway clears the pick,
+							// Picking what Kiri would guess anyway clears the pick,
 							// so a later, better guess still applies.
 							setDeviceLook(d.name, look.art === deviceArtFor(d) ? null : look.art);
 							setLooksVersion((v) => v + 1);

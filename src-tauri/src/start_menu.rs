@@ -1,6 +1,6 @@
-//! Bloom's own Start menu: a small launcher (search, apps, power) drawn in the
+//! Kiri's own Start menu: a small launcher (search, apps, power) drawn in the
 //! dock's Liquid Glass style. It replaces the native Start menu for the dock's
-//! Start button and a lone Win key press while `bloom-start-menu-enabled` is on.
+//! Start button and a lone Win key press while `kiri-start-menu-enabled` is on.
 //!
 //! The window is created on first use and then kept, hidden, so later opens are
 //! instant. Call `toggle`/`show` from a worker, never a Windows event handler.
@@ -26,7 +26,7 @@ static CREATION_LOCK: Mutex<()> = Mutex::new(());
 static LAST_BLUR_HIDE_MS: AtomicI64 = AtomicI64::new(0);
 
 pub fn enabled(app: &AppHandle) -> bool {
-    crate::utils::get_setting_str(app, "bloom-start-menu-enabled")
+    crate::utils::get_setting_str(app, "kiri-start-menu-enabled")
         .map(|v| v != "false")
         .unwrap_or(true)
 }
@@ -37,7 +37,7 @@ fn with_window<T>(
 ) -> Result<T, String> {
     let _guard = CREATION_LOCK.lock().map_err(|e| e.to_string())?;
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
-        return Err("Bloom is shutting down".into());
+        return Err("Kiri is shutting down".into());
     }
     if let Some(window) = app.get_webview_window(LABEL) {
         return Ok(action(&window, false));
@@ -95,7 +95,7 @@ fn show(app: &AppHandle) {
     });
     if let Err(error) = result {
         let _ = app.emit_to("dock", "start-menu-visible", false);
-        eprintln!("Failed to open the Bloom Start menu: {error}");
+        eprintln!("Failed to open the Kiri Start menu: {error}");
     }
 }
 
@@ -160,7 +160,7 @@ fn place(
 }
 
 /// Moves keyboard focus to the menu even when the request came from the Win
-/// key, which Bloom only sees through its hook and so may not take the
+/// key, which Kiri only sees through its hook and so may not take the
 /// foreground by itself.
 fn force_foreground(hwnd: windows::Win32::Foundation::HWND) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};

@@ -35,7 +35,7 @@ export function popupInputRect(popup: RegionRect, anchor: RegionRect): RegionRec
  * The context menu's input rectangle in window CSS pixels: the menu and its
  * open submenu. The submenu opens beside the menu and grows upward from its
  * row, so on a short menu it reaches above the menu's own box, and its width
- * follows the labels and Bloom zoom. A hidden submenu (`display: none`)
+ * follows the labels and Kiri zoom. A hidden submenu (`display: none`)
  * measures as an empty box at the origin and adds nothing.
  */
 export function menuInputRect(menu: RegionRect, submenu: RegionRect | null): RegionRect {

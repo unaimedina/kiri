@@ -71,9 +71,9 @@ interface GeneralTabProps {
 	setModuleMode: (module: HardwareModule, mode: ModuleMode) => void;
 	lowBatteryThreshold: number;
 	handleThresholdChange: (val: number) => void;
-	restartBloom: () => void;
+	restartKiri: () => void;
 	resetToDefaults: () => void;
-	quitBloom: () => void;
+	quitKiri: () => void;
 	openOnboarding: () => Promise<void>;
 }
 
@@ -92,9 +92,9 @@ export function GeneralTab({
 	setModuleMode,
 	lowBatteryThreshold,
 	handleThresholdChange,
-	restartBloom,
+	restartKiri,
 	resetToDefaults,
-	quitBloom,
+	quitKiri,
 	openOnboarding
 }: GeneralTabProps) {
 	useTranslation();
@@ -228,7 +228,7 @@ export function GeneralTab({
 			<div className="setting-group-label">{t("settings.groups.app")}</div>
 			<div className="setting-group">
 				<SettingRow
-					previewId="welcome-to-bloom"
+					previewId="welcome-to-kiri"
 					icon={Compass}
 					label={t("ui.generalTab.setupGuide")}
 					desc={t("ui.generalTab.replaySetupAndTheQuickGuide")}
@@ -267,21 +267,21 @@ export function GeneralTab({
 					onClick={resetToDefaults}
 				/>
 				<SettingRow
-					previewId="restart-bloom"
+					previewId="restart-kiri"
 					icon={RefreshCw}
 					label={t("settings.general.restart")}
 					desc={t("settings.general.restartDesc")}
 					action
-					onClick={restartBloom}
+					onClick={restartKiri}
 				/>
 				<SettingRow
-					previewId="quit-bloom"
+					previewId="quit-kiri"
 					icon={LogOut}
 					label={t("settings.general.quit")}
 					desc={t("settings.general.quitDesc")}
 					action
 					danger
-					onClick={quitBloom}
+					onClick={quitKiri}
 					divider={false}
 				/>
 			</div>

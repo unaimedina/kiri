@@ -5,7 +5,7 @@
 //! per-key English fallback) and `runtime.ts` (language resolution).
 //!
 //! ```ignore
-//! i18n::apply_language_setting(settings.get("bloom-language").as_deref());
+//! i18n::apply_language_setting(settings.get("kiri-language").as_deref());
 //! let s = t!("dock.options.quit");
 //! let s = t!("settings.about.version", version = "3.11.0");
 //! let s = i18n::t_count("ui.dock.countOpenWindows", 2, &[]);
@@ -360,7 +360,7 @@ pub fn locale() -> &'static str {
     *LOCALE.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Applies a `bloom-language` setting value (resolving `system` against Windows); returns
+/// Applies a `kiri-language` setting value (resolving `system` against Windows); returns
 /// the active locale code.
 pub fn apply_language_setting(setting: Option<&str>) -> &'static str {
     let code = resolve_language(setting, &system_languages());

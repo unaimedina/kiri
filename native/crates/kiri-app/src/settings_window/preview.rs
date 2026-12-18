@@ -113,7 +113,7 @@ fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> Str
         Feature::Battery => t!("preview.battery", threshold = s.low_battery_threshold()),
         Feature::Theme => t!(
             "preview.theme",
-            theme = t!(&format!("preview.themes.{}", s.string("bloom-theme-mode"))),
+            theme = t!(&format!("preview.themes.{}", s.string("kiri-theme-mode"))),
             opacity = (s.theme_opacity() * 100.0).round() as i64,
             scale = (s.scale() * 100.0).round() as i64,
             corners = flag(s.corners_enabled())
@@ -159,7 +159,7 @@ fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> Str
                 t!("ui.featurePreview.dockOff")
             },
             icons = flag(s.dock_icon_only()),
-            position = match s.string("bloom-dock-extras-position").as_str() {
+            position = match s.string("kiri-dock-extras-position").as_str() {
                 "left" => t!("common.left"),
                 "right" => t!("common.right"),
                 _ => t!("preview.off"),

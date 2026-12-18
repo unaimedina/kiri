@@ -370,23 +370,20 @@ fn recycle_bin_extra() -> DockExtra {
     }
 }
 
-/// The extras the dock shows, per the `bloom-dock-extras-*` settings. Blocking.
+/// The extras the dock shows, per the `kiri-dock-extras-*` settings. Blocking.
 pub fn get_dock_extras() -> Vec<DockExtra> {
-    let position = get_setting_str("bloom-dock-extras-position").unwrap_or_else(|| "off".into());
+    let position = get_setting_str("kiri-dock-extras-position").unwrap_or_else(|| "off".into());
     if position != "left" && position != "right" {
         return Vec::new();
     }
     let drives_enabled =
-        get_setting_str("bloom-dock-extras-drives").unwrap_or_else(|| "true".into()) != "false";
-    let bin_enabled = get_setting_str("bloom-dock-extras-recycle-bin")
-        .unwrap_or_else(|| "true".into())
-        != "false";
-    let hidden_drives = parse_hidden_drives(
-        &get_setting_str("bloom-dock-extras-hidden-drives").unwrap_or_default(),
-    );
-    let folders =
-        get_setting_str("bloom-dock-extras-folders").unwrap_or_else(|| "downloads".into());
-    let custom = get_setting_str("bloom-dock-extras-custom-folders").unwrap_or_else(|| "[]".into());
+        get_setting_str("kiri-dock-extras-drives").unwrap_or_else(|| "true".into()) != "false";
+    let bin_enabled =
+        get_setting_str("kiri-dock-extras-recycle-bin").unwrap_or_else(|| "true".into()) != "false";
+    let hidden_drives =
+        parse_hidden_drives(&get_setting_str("kiri-dock-extras-hidden-drives").unwrap_or_default());
+    let folders = get_setting_str("kiri-dock-extras-folders").unwrap_or_else(|| "downloads".into());
+    let custom = get_setting_str("kiri-dock-extras-custom-folders").unwrap_or_else(|| "[]".into());
 
     {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};

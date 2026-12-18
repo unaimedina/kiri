@@ -1,4 +1,4 @@
-//! Registry of Bloom's own windows (replaces Tauri's
+//! Registry of Kiri's own windows (replaces Tauri's
 //! `get_webview_window(label)`), plus Win32 helpers that act on them.
 //!
 //! The app registers each native window's HWND once it exists. All geometry
@@ -54,7 +54,7 @@ pub fn hwnd(role: Role) -> Option<isize> {
         .filter(|h| *h != 0)
 }
 
-/// The role registered for `hwnd`, if it is one of Bloom's windows.
+/// The role registered for `hwnd`, if it is one of Kiri's windows.
 pub fn role_of(hwnd: isize) -> Option<Role> {
     REGISTRY
         .lock()
@@ -108,7 +108,7 @@ pub fn scale_factor(hwnd: HWND) -> f64 {
 
 // ---- Extended style ----------------------------------------------------
 
-/// Serializes read-modify-write updates of Bloom windows' `GWL_EXSTYLE`,
+/// Serializes read-modify-write updates of Kiri windows' `GWL_EXSTYLE`,
 /// which several threads rewrite.
 static EX_STYLE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -236,7 +236,7 @@ pub(crate) fn region_rects(rects: &[IntRect]) -> Vec<::windows::Win32::Foundatio
 /// in physical pixels relative to the window's top-left corner. An empty list
 /// leaves an empty region: the window draws nothing and takes no input.
 ///
-/// Bloom's windows are large transparent rectangles; outside the region they
+/// Kiri's windows are large transparent rectangles; outside the region they
 /// don't exist for input, so they never swallow clicks meant for apps below.
 pub fn set_window_region(hwnd: HWND, rects: &[IntRect]) {
     use ::windows::Win32::Graphics::Gdi::{
@@ -332,11 +332,11 @@ pub fn set_rounded_corners(hwnd: HWND, rounded: bool) -> bool {
     }
 }
 
-/// Dock entries for Bloom's own Settings window use the internal launch
+/// Dock entries for Kiri's own Settings window use the internal launch
 /// target, never a title match.
 pub fn identify_running_window(app: &mut crate::types::AppInfo, settings_hwnd: Option<isize>) {
     if settings_hwnd.is_some() && app.hwnd == settings_hwnd {
-        app.path = "bloom-settings".into();
+        app.path = "kiri-settings".into();
         app.name = "Settings".into();
         app.executable = None;
         app.icon = None;
@@ -389,25 +389,25 @@ mod tests {
     #[test]
     fn running_settings_uses_its_pin_identity_without_matching_other_windows() {
         let mut settings = crate::types::AppInfo {
-            name: "Bloom Settings".into(),
-            path: "C:\\Apps\\bloom.exe".into(),
+            name: "Kiri Settings".into(),
+            path: "C:\\Apps\\kiri.exe".into(),
             icon: Some(std::sync::Arc::from(&b"old"[..])),
             is_running: true,
             hwnd: Some(42),
-            executable: Some("bloom.exe".into()),
+            executable: Some("kiri.exe".into()),
             all_hwnds: None,
         };
         let mut other = settings.clone();
         other.hwnd = Some(43);
         identify_running_window(&mut other, Some(42));
-        assert_eq!(other.path, "C:\\Apps\\bloom.exe");
+        assert_eq!(other.path, "C:\\Apps\\kiri.exe");
         identify_running_window(&mut settings, Some(42));
-        assert_eq!(settings.path, "bloom-settings");
+        assert_eq!(settings.path, "kiri-settings");
         assert_eq!(settings.name, "Settings");
         assert!(settings.executable.is_none());
         assert!(settings.icon.is_none());
         assert_eq!(settings.hwnd, Some(42));
         identify_running_window(&mut other, None);
-        assert_eq!(other.path, "C:\\Apps\\bloom.exe");
+        assert_eq!(other.path, "C:\\Apps\\kiri.exe");
     }
 }

@@ -72,7 +72,7 @@ pub fn open(cx: &mut App, on_close: impl FnOnce(&mut App) + 'static) {
         .and_then(|(x, y)| platform::monitor::monitor_from_point(x, y))
         .or_else(platform::monitor::active_monitor);
     let Some(m) = monitor else {
-        eprintln!("bloom: onboarding: no monitor");
+        eprintln!("kiri: onboarding: no monitor");
         cx.defer(on_close);
         return;
     };
@@ -103,7 +103,7 @@ pub fn open(cx: &mut App, on_close: impl FnOnce(&mut App) + 'static) {
         let handle = match task.await {
             Ok(h) => h,
             Err(e) => {
-                eprintln!("bloom: onboarding window failed: {e:#}");
+                eprintln!("kiri: onboarding window failed: {e:#}");
                 cx.update(|cx| {
                     let cb = cx.global_mut::<Registry>().on_close.take();
                     cx.set_global(Registry::default());
@@ -118,7 +118,7 @@ pub fn open(cx: &mut App, on_close: impl FnOnce(&mut App) + 'static) {
             let hwnd = win::hwnd_of(window);
             view.hwnd = hwnd.0 as isize;
             if let Err(e) = platform::onboarding::set_active(true) {
-                eprintln!("bloom: could not open onboarding: {e}");
+                eprintln!("kiri: could not open onboarding: {e}");
             }
             win::focus(hwnd);
             window.focus(&view.focus, cx);
@@ -349,7 +349,7 @@ impl Onboarding {
         let dev = crate::app::dev_instance().is_some();
         let job = cx.background_executor().spawn(async move {
             if dev {
-                eprintln!("bloom: onboarding finished (dev instance: completion not saved)");
+                eprintln!("kiri: onboarding finished (dev instance: completion not saved)");
                 Ok(())
             } else {
                 platform::onboarding::complete()
@@ -374,7 +374,7 @@ impl Onboarding {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = platform::onboarding::set_active(false) {
-            eprintln!("bloom: onboarding: {e}");
+            eprintln!("kiri: onboarding: {e}");
         }
         cx.set_global(TourReveal(TourSurface::None));
         if self.hwnd != 0 && platform::windows::hwnd(Role::Overlay) == Some(self.hwnd) {
@@ -404,7 +404,7 @@ impl Onboarding {
         let job = cx.background_executor().spawn(async move {
             save_onboarding_choice(choice, save_setting, |wanted| {
                 if dev_instance() {
-                    eprintln!("bloom (dev): not changing autostart to {wanted}");
+                    eprintln!("kiri (dev): not changing autostart to {wanted}");
                     return Ok(());
                 }
                 if platform::autostart::is_enabled()? != wanted {
@@ -457,10 +457,10 @@ impl Onboarding {
             if mode == ThemeMode::Adaptive {
                 let accent = platform::accent::system_accent_color()?;
                 let hsl = hex_to_hsl(&accent);
-                save_setting("bloom-theme-saturation", &(hsl.s / 100.).to_string())?;
-                save_setting("bloom-theme-brightness", &(hsl.l / 100.).to_string())?;
+                save_setting("kiri-theme-saturation", &(hsl.s / 100.).to_string())?;
+                save_setting("kiri-theme-brightness", &(hsl.l / 100.).to_string())?;
             }
-            save_setting("bloom-theme-mode", mode.as_str())
+            save_setting("kiri-theme-mode", mode.as_str())
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
@@ -1218,11 +1218,11 @@ fn dev_instance() -> bool {
     crate::app::dev_instance().is_some()
 }
 
-/// Persists a setting; a development instance (`BLOOM_INSTANCE`) shares the installed
-/// Bloom's settings file, so it only logs.
+/// Persists a setting; a development instance (`KIRI_INSTANCE`) shares the installed
+/// Kiri's settings file, so it only logs.
 fn save_setting(key: &str, value: &str) -> Result<(), String> {
     if dev_instance() {
-        eprintln!("bloom (dev): not saving {key}={value}");
+        eprintln!("kiri (dev): not saving {key}={value}");
         return Ok(());
     }
     Settings::set(key, Some(value))

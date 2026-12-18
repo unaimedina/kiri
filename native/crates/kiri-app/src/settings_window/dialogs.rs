@@ -33,7 +33,7 @@ impl HasDisplayHandle for Owner {
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = async_channel::bounded(1);
     let spawned = std::thread::Builder::new()
-        .name("bloom-settings-io".into())
+        .name("kiri-settings-io".into())
         .spawn(move || {
             let _ = tx.send_blocking(f());
         });
@@ -70,12 +70,12 @@ pub async fn pick_icon(owner: Owner, title: String, filter: String) -> Option<Pa
     .flatten()
 }
 
-/// Save dialog for a settings export (`bloom-settings.json`).
+/// Save dialog for a settings export (`kiri-settings.json`).
 pub async fn save_json(owner: Owner, title: String) -> Option<PathBuf> {
     blocking(move || {
         file_dialog(owner, &title)
             .add_filter("JSON", &["json"])
-            .set_file_name("bloom-settings.json")
+            .set_file_name("kiri-settings.json")
             .save_file()
     })
     .await

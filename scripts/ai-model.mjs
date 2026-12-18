@@ -178,7 +178,7 @@ export async function askOpenCode(
 	for (const model of models) {
 		const remaining = deadline - now();
 		if (remaining <= 0) break;
-		const dir = await mkdtemp(join(tmpdir(), "bloom-ai-"));
+		const dir = await mkdtemp(join(tmpdir(), "kiri-ai-"));
 		try {
 			const deny = [{ action: "*", resource: "*", effect: "deny" }];
 			await writeFile(
@@ -229,7 +229,7 @@ export async function askOpenCode(
 					"--model",
 					model,
 					"--title",
-					"Bloom automated analysis",
+					"Kiri automated analysis",
 					"--file",
 					join(dir, "prompt.txt"),
 					"Follow the task in the attached prompt.txt. Return only the requested result. Do not use tools."

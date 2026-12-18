@@ -181,7 +181,7 @@ const MIXER_MAX_PANEL_WIDTH =
 	MIXER_PANEL_PADDING * 2 +
 	MIXER_MAX_COLUMNS * MIXER_COLUMN_WIDTH +
 	(MIXER_MAX_COLUMNS - 1) * MIXER_COLUMN_GAP;
-// A HUD card's size in CSS px before `bloom-scale`; the backend's edge
+// A HUD card's size in CSS px before `kiri-scale`; the backend's edge
 // hit-testing uses the same 42x196.
 const HUD_CARD_WIDTH = 42;
 const HUD_CARD_HEIGHT = 196;
@@ -624,24 +624,24 @@ function OverlayApp() {
 	const [isMuted, setIsMuted] = useState(false);
 	const [mixerExpanded, setMixerExpanded] = useState(false);
 	const [volumeOverlayEnabled, setVolumeOverlayEnabled] = useState(
-		() => localStorage.getItem("bloom-volume-overlay-enabled") !== "false"
+		() => localStorage.getItem("kiri-volume-overlay-enabled") !== "false"
 	);
 	const [volumeEdgeEnabled, setVolumeEdgeEnabled] = useState(
-		() => localStorage.getItem("bloom-volume-edge-enabled") !== "false"
+		() => localStorage.getItem("kiri-volume-edge-enabled") !== "false"
 	);
 
 	// Brightness state
 	const [brightness, setBrightness] = useState(50);
 	const [brightnessOverlayEnabled, setBrightnessOverlayEnabled] = useState(
-		() => localStorage.getItem("bloom-brightness-overlay-enabled") !== "false"
+		() => localStorage.getItem("kiri-brightness-overlay-enabled") !== "false"
 	);
 	const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(
-		() => localStorage.getItem("bloom-brightness-edge-enabled") !== "false"
+		() => localStorage.getItem("kiri-brightness-edge-enabled") !== "false"
 	);
 
 	// Shared state
 	const [scale, setScale] = useState(() =>
-		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
+		parseFloat(localStorage.getItem("kiri-scale") || "1.0")
 	);
 	const timeoutRef = useRef<any>(null);
 	const hideWindowTimeoutRef = useRef<any>(null);
@@ -704,15 +704,15 @@ function OverlayApp() {
 		invoke("load_settings")
 			.then(async (settings: any) => {
 				if (await reloadIfMirrorWasStale(settings)) return;
-				setLocale(resolveLanguage(settings?.["bloom-language"] ?? null));
-				if (settings && settings["bloom-scale"] !== undefined) {
-					setScale(parseFloat(settings["bloom-scale"]));
+				setLocale(resolveLanguage(settings?.["kiri-language"] ?? null));
+				if (settings && settings["kiri-scale"] !== undefined) {
+					setScale(parseFloat(settings["kiri-scale"]));
 				}
-				if (settings && settings["bloom-brightness-overlay-enabled"] !== undefined) {
-					setBrightnessOverlayEnabled(settings["bloom-brightness-overlay-enabled"] === "true");
+				if (settings && settings["kiri-brightness-overlay-enabled"] !== undefined) {
+					setBrightnessOverlayEnabled(settings["kiri-brightness-overlay-enabled"] === "true");
 				}
-				if (settings && settings["bloom-volume-overlay-enabled"] !== undefined) {
-					setVolumeOverlayEnabled(settings["bloom-volume-overlay-enabled"] === "true");
+				if (settings && settings["kiri-volume-overlay-enabled"] !== undefined) {
+					setVolumeOverlayEnabled(settings["kiri-volume-overlay-enabled"] === "true");
 				}
 			})
 			.catch(console.error);
@@ -733,8 +733,8 @@ function OverlayApp() {
 	useEffect(() => {
 		let disposed = false;
 		let doneTimer: ReturnType<typeof setTimeout> | undefined;
-		const firstRun = localStorage.getItem("bloom-first-run") === null;
-		const storedVersion = localStorage.getItem("bloom-app-version");
+		const firstRun = localStorage.getItem("kiri-first-run") === null;
+		const storedVersion = localStorage.getItem("kiri-app-version");
 		void Promise.all([
 			invoke<boolean>("get_onboarding_completed").catch((error) => {
 				console.error("Could not read onboarding state", error);
@@ -748,7 +748,7 @@ function OverlayApp() {
 				splashActiveRef.current = true;
 				setMode("splash");
 				void invoke("set_splash_fullscreen", { fullscreen: true });
-				if (currentVersion) localStorage.setItem("bloom-app-version", currentVersion);
+				if (currentVersion) localStorage.setItem("kiri-app-version", currentVersion);
 				doneTimer = setTimeout(() => {
 					void emit("splash-done");
 				}, 2800);
@@ -768,7 +768,7 @@ function OverlayApp() {
 	}, [beginOnboarding]);
 
 	const onSplashComplete = useCallback(() => {
-		localStorage.setItem("bloom-first-run", "done");
+		localStorage.setItem("kiri-first-run", "done");
 		splashCompletionTimer.current = setTimeout(() => {
 			splashActiveRef.current = false;
 			void invoke("set_splash_fullscreen", { fullscreen: false })
@@ -868,12 +868,12 @@ function OverlayApp() {
 	]);
 
 	useSettingsSync({
-		"bloom-volume-overlay-enabled": setVolumeOverlayEnabled,
-		"bloom-volume-edge-enabled": setVolumeEdgeEnabled,
-		"bloom-brightness-overlay-enabled": setBrightnessOverlayEnabled,
-		"bloom-brightness-edge-enabled": setBrightnessEdgeEnabled,
-		"bloom-scale": setScale,
-		"bloom-language": {
+		"kiri-volume-overlay-enabled": setVolumeOverlayEnabled,
+		"kiri-volume-edge-enabled": setVolumeEdgeEnabled,
+		"kiri-brightness-overlay-enabled": setBrightnessOverlayEnabled,
+		"kiri-brightness-edge-enabled": setBrightnessEdgeEnabled,
+		"kiri-scale": setScale,
+		"kiri-language": {
 			set: (value) => setLocale(resolveLanguage(String(value))),
 			defaultValue: "system"
 		}
@@ -1047,7 +1047,7 @@ function OverlayApp() {
 						transition={{ duration: 0.3 }}
 					>
 						<motion.img
-							src="/bloom.png"
+							src="/kiri.png"
 							className="splash-logo"
 							draggable={false}
 							initial={{ scale: 0, opacity: 0, rotate: 0 }}
@@ -1077,7 +1077,7 @@ function OverlayApp() {
 						exit={{ opacity: 0 }}
 						transition={{ duration: 0.3 }}
 					>
-						<img src="/bloom.png" className="update-splash-logo" alt="Bloom" />
+						<img src="/kiri.png" className="update-splash-logo" alt="Kiri" />
 						<p className="update-splash-text">
 							{updateStatus === "checking" && t("overlay.update.checking")}
 							{updateStatus === "downloading" &&

@@ -1,7 +1,7 @@
 /** Mirror the event payload before consumers read related settings. */
 export function mirrorSetting(key: string, value: unknown) {
 	try {
-		if (key === "bloom-weather-lat" || key === "bloom-weather-lon" || value == null) {
+		if (key === "kiri-weather-lat" || key === "kiri-weather-lon" || value == null) {
 			localStorage.removeItem(key);
 		} else {
 			localStorage.setItem(key, String(value));

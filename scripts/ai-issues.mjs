@@ -29,7 +29,7 @@ async function digest() {
 		})
 		.join("\n");
 
-	const prompt = `You write the weekly triage digest for the maintainer of Bloom, a Windows desktop companion app. Below are all currently open issues (${active.length} total, ${openedThisWeek} opened in the last 7 days). Today is ${new Date().toISOString().slice(0, 10)}.
+	const prompt = `You write the weekly triage digest for the maintainer of Kiri, a Windows desktop companion app. Below are all currently open issues (${active.length} total, ${openedThisWeek} opened in the last 7 days). Today is ${new Date().toISOString().slice(0, 10)}.
 
 Return GitHub-flavored markdown with exactly these sections:
 

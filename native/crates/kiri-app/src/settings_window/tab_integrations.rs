@@ -214,7 +214,7 @@ impl SettingsWindow {
                 t!("agentIntegrations.title"),
                 Some(t!("agentIntegrations.description")),
                 Toggle::new("agent-alerts-toggle", enabled).on_toggle(|v, _, cx| {
-                    set(cx, "bloom-agent-alerts-enabled", Some(rows::bool_str(v)))
+                    set(cx, "kiri-agent-alerts-enabled", Some(rows::bool_str(v)))
                 }),
             )],
         ));

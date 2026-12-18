@@ -1,8 +1,8 @@
 param([ValidateSet('claude', 'codex')][string]$Agent)
-# Bloom-owned hook. Always advisory: no approval decisions and no agent output.
+# Kiri-owned hook. Always advisory: no approval decisions and no agent output.
 $ErrorActionPreference = 'Stop'
 try {
-    # When the agent launched this hook (Unix ms). Lets Bloom drop events that
+    # When the agent launched this hook (Unix ms). Lets Kiri drop events that
     # arrive after a newer one, since background hooks can finish out of order.
     $startedAt = $null
     try { $startedAt = [DateTimeOffset]::new((Get-Process -Id $PID).StartTime).ToUnixTimeMilliseconds() } catch {}
@@ -65,7 +65,7 @@ try {
         }
     }
 } catch {
-    # Bloom closed or unavailable: the agent should continue normally.
+    # Kiri closed or unavailable: the agent should continue normally.
 }
 # Codex Stop requires valid JSON on stdout; {} makes no lifecycle decisions.
 [Console]::Out.Write('{}')

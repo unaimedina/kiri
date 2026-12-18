@@ -1,7 +1,7 @@
 //! The quick panels' shared pieces (`src/components/QuickPanel.css`): the panel column,
 //! its header with icon buttons and the radio switch, list rows, buttons, chips, notes,
 //! errors, the empty state and the footer link. Sizes are CSS px as `rems` (the notch's
-//! rem is `bloom-scale`).
+//! rem is `kiri-scale`).
 use std::time::Duration;
 
 use gpui::{

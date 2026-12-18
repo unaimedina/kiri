@@ -203,7 +203,7 @@ impl Visualizer {
 // ---- album art -----------------------------------------------------------------------------
 
 /// The compact album art tile (`.album-art`): 24×24 (20 while paused), small-piece radius,
-/// with the art's colour as a thin edge (`.album-art-glow-bg`, `bloom-media-compact-glow`):
+/// with the art's colour as a thin edge (`.album-art-glow-bg`, `kiri-media-compact-glow`):
 /// the colour comes from the content, so it may show, but as a line, not a glow.
 pub fn album_art(media: &MediaState, show_art: bool, glow: bool, size: f32) -> gpui::Div {
     let tile = div()

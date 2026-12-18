@@ -13,12 +13,12 @@ import { useSettingsSync } from "./useSettingsSync";
 
 export function useAgentAlerts(mainWindow: boolean, blocked: boolean, hold = false) {
 	const [enabled, setEnabled] = useState(
-		() => localStorage.getItem("bloom-agent-alerts-enabled") !== "false"
+		() => localStorage.getItem("kiri-agent-alerts-enabled") !== "false"
 	);
 	const [state, dispatch] = useReducer(agentAlertReducer, EMPTY_ALERTS);
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
-	useSettingsSync({ "bloom-agent-alerts-enabled": setEnabled });
+	useSettingsSync({ "kiri-agent-alerts-enabled": setEnabled });
 	useEffect(() => {
 		if (!enabled) dispatch({ type: "clear" });
 	}, [enabled]);

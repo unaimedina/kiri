@@ -2,7 +2,7 @@
 //!
 //! GPUI-free: [`fetch`] blocks (call it from a background task) and [`cached`] restores the last
 //! reading from the persisted settings so the widget shows something before the first fetch.
-//! Location order matches the hook: saved coordinates (`bloom-weather-lat`/`-lon`), then
+//! Location order matches the hook: saved coordinates (`kiri-weather-lat`/`-lon`), then
 //! ipapi.co, then ip-api.com, then Delhi. Temperatures come back from Open-Meteo already in the
 //! configured unit, exactly like the hook requested them.
 use std::time::{Duration, SystemTime};
@@ -19,13 +19,13 @@ pub const REFRESH: Duration = Duration::from_secs(30 * 60);
 /// Per-request timeout. The hook used the browser default; keep the native one short.
 pub const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub const KEY_ENABLED: &str = "bloom-weather-enabled";
-pub const KEY_UNIT: &str = "bloom-temp-unit";
-pub const KEY_LAT: &str = "bloom-weather-lat";
-pub const KEY_LON: &str = "bloom-weather-lon";
-pub const KEY_CITY: &str = "bloom-weather-city";
-pub const KEY_CACHED_TEMP: &str = "bloom-weather-cached-temp";
-pub const KEY_CACHED_CONDITION: &str = "bloom-weather-cached-condition";
+pub const KEY_ENABLED: &str = "kiri-weather-enabled";
+pub const KEY_UNIT: &str = "kiri-temp-unit";
+pub const KEY_LAT: &str = "kiri-weather-lat";
+pub const KEY_LON: &str = "kiri-weather-lon";
+pub const KEY_CITY: &str = "kiri-weather-city";
+pub const KEY_CACHED_TEMP: &str = "kiri-weather-cached-temp";
+pub const KEY_CACHED_CONDITION: &str = "kiri-weather-cached-condition";
 
 const DELHI_LAT: f64 = 28.6139;
 const DELHI_LON: f64 = 77.209;
@@ -63,7 +63,7 @@ pub struct WeatherConfig {
     pub unit: TempUnit,
     /// Saved `(lat, lon)` from Settings, when both are set and numeric.
     pub coords: Option<(f64, f64)>,
-    /// Saved `bloom-weather-city`, used as the city for saved coordinates.
+    /// Saved `kiri-weather-city`, used as the city for saved coordinates.
     pub saved_city: Option<String>,
 }
 
@@ -90,7 +90,7 @@ impl WeatherConfig {
     }
 }
 
-/// The last reading persisted by a previous fetch (`bloom-weather-cached-*`), if any.
+/// The last reading persisted by a previous fetch (`kiri-weather-cached-*`), if any.
 /// Like the hook, the cached temperature is assumed to be in the current unit and the icon is
 /// chosen as for daytime.
 pub fn cached(settings: &Settings) -> Option<WeatherData> {
@@ -159,7 +159,7 @@ pub fn condition_label(data: &WeatherData) -> String {
 }
 
 /// Tooltip for the widget: `{condition} — {city}` or just the condition (App.tsx).
-/// `city` is the current `bloom-weather-city` setting.
+/// `city` is the current `kiri-weather-city` setting.
 pub fn tooltip(data: &WeatherData, city: &str) -> String {
     let label = condition_label(data);
     if city.is_empty() {

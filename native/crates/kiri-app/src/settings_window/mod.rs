@@ -43,7 +43,7 @@ use crate::win;
 
 use model::{FileStatus, NavGroup, Range, Tab, UpdateStatus};
 
-/// Logical size before `bloom-scale` (Settings.tsx `resize_settings_window`).
+/// Logical size before `kiri-scale` (Settings.tsx `resize_settings_window`).
 const BASE_W: f32 = 800.;
 const BASE_H: f32 = 600.;
 
@@ -88,7 +88,7 @@ pub(crate) fn set(cx: &mut App, key: &str, value: Option<&str>) {
 }
 
 pub(crate) fn report_save_error(cx: &mut App, e: String) {
-    eprintln!("bloom: settings save failed: {e}");
+    eprintln!("kiri: settings save failed: {e}");
     cx.set_global(SaveError(Some(e)));
 }
 
@@ -132,7 +132,7 @@ pub fn open(cx: &mut App) {
         is_minimizable: true,
         window_background: WindowBackgroundAppearance::MicaBackdrop,
         window_min_size: Some(size(px(600.), px(420.))),
-        app_id: Some("Bloom".into()),
+        app_id: Some("Kiri".into()),
         ..Default::default()
     };
     let task = cx.open_window(options, |window, cx| {
@@ -142,7 +142,7 @@ pub fn open(cx: &mut App) {
         let handle = match task.await {
             Ok(h) => h,
             Err(e) => {
-                eprintln!("bloom: settings window failed: {e:#}");
+                eprintln!("kiri: settings window failed: {e:#}");
                 return;
             }
         };
@@ -236,7 +236,7 @@ pub struct SettingsWindow {
     city_input: Entity<TextInput>,
     /// Text we put into the city input ourselves (no search for it).
     city_programmatic: Option<String>,
-    /// Last seen `bloom-weather-city`.
+    /// Last seen `kiri-weather-city`.
     city_stored: String,
     city_results: Vec<city::City>,
     city_dropdown: bool,
@@ -299,32 +299,32 @@ impl SettingsWindow {
         let settings = Settings::global(cx).clone();
         let specs: [(&'static str, Range, f64); 6] = [
             (
-                "bloom-low-battery-threshold",
+                "kiri-low-battery-threshold",
                 model::LOW_BATTERY,
                 settings.low_battery_threshold() as f64,
             ),
             (
-                "bloom-theme-opacity",
+                "kiri-theme-opacity",
                 model::OPACITY,
                 settings.theme_opacity() as f64,
             ),
             (
-                "bloom-theme-saturation",
+                "kiri-theme-saturation",
                 model::SATURATION,
                 settings.theme_saturation() as f64,
             ),
             (
-                "bloom-theme-brightness",
+                "kiri-theme-brightness",
                 model::BRIGHTNESS,
                 settings.theme_brightness() as f64,
             ),
             (
-                "bloom-notch-edge-delay",
+                "kiri-notch-edge-delay",
                 model::EDGE_DELAY,
                 settings.notch_edge_delay() as f64,
             ),
             (
-                "bloom-dock-edge-delay",
+                "kiri-dock-edge-delay",
                 model::EDGE_DELAY,
                 settings.dock_edge_delay() as f64,
             ),
@@ -345,7 +345,7 @@ impl SettingsWindow {
             });
         }
 
-        let city_text = settings.string("bloom-weather-city");
+        let city_text = settings.string("kiri-weather-city");
         let city_input = cx.new(|cx| {
             let mut input = TextInput::new(t!("settings.notch.cityPlaceholder"), cx);
             input.set_text(city_text.clone(), cx);
@@ -474,7 +474,7 @@ impl SettingsWindow {
             s.entity.update(cx, |sl, cx| sl.set_value(f, cx));
         }
         // Only an actual change of the stored city replaces what is in the input.
-        let city = settings.string("bloom-weather-city");
+        let city = settings.string("kiri-weather-city");
         if city != self.city_stored {
             self.city_stored = city.clone();
             if self.city_input.read(cx).text().as_ref() != city {
@@ -486,12 +486,12 @@ impl SettingsWindow {
 
     fn current_value(&self, s: &Settings, key: &str) -> f64 {
         match key {
-            "bloom-low-battery-threshold" => s.low_battery_threshold() as f64,
-            "bloom-theme-opacity" => s.theme_opacity() as f64,
-            "bloom-theme-saturation" => s.theme_saturation() as f64,
-            "bloom-theme-brightness" => s.theme_brightness() as f64,
-            "bloom-notch-edge-delay" => s.notch_edge_delay() as f64,
-            "bloom-dock-edge-delay" => s.dock_edge_delay() as f64,
+            "kiri-low-battery-threshold" => s.low_battery_threshold() as f64,
+            "kiri-theme-opacity" => s.theme_opacity() as f64,
+            "kiri-theme-saturation" => s.theme_saturation() as f64,
+            "kiri-theme-brightness" => s.theme_brightness() as f64,
+            "kiri-notch-edge-delay" => s.notch_edge_delay() as f64,
+            "kiri-dock-edge-delay" => s.dock_edge_delay() as f64,
             _ => 0.0,
         }
     }
@@ -595,9 +595,9 @@ impl SettingsWindow {
         // Coordinates first, then the name (the weather service reloads on the name).
         let lat = city.latitude.to_string();
         let lon = city.longitude.to_string();
-        let ok = Settings::set("bloom-weather-lat", Some(&lat))
-            .and_then(|_| Settings::set("bloom-weather-lon", Some(&lon)))
-            .and_then(|_| Settings::set("bloom-weather-city", Some(&city.name)));
+        let ok = Settings::set("kiri-weather-lat", Some(&lat))
+            .and_then(|_| Settings::set("kiri-weather-lon", Some(&lon)))
+            .and_then(|_| Settings::set("kiri-weather-city", Some(&city.name)));
         if let Err(e) = ok {
             report_save_error(cx, e);
         }
@@ -611,9 +611,9 @@ impl SettingsWindow {
         self.city_generation += 1;
         self.city_programmatic = Some(String::new());
         self.city_input.update(cx, |i, cx| i.set_text("", cx));
-        let ok = Settings::set("bloom-weather-lat", None)
-            .and_then(|_| Settings::set("bloom-weather-lon", None))
-            .and_then(|_| Settings::set("bloom-weather-city", None));
+        let ok = Settings::set("kiri-weather-lat", None)
+            .and_then(|_| Settings::set("kiri-weather-lon", None))
+            .and_then(|_| Settings::set("kiri-weather-city", None));
         if let Err(e) = ok {
             report_save_error(cx, e);
         }

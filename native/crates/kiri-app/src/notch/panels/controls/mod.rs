@@ -131,7 +131,7 @@ impl CommandCenter {
         });
         cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
-        // Wi-Fi changes made outside Bloom are polled every 5 s while the panel is shown
+        // Wi-Fi changes made outside Kiri are polled every 5 s while the panel is shown
         // (`refreshWifiStatus` interval), and once whenever it opens.
         let poll = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -379,13 +379,13 @@ impl CommandCenter {
             self.dock_mode(cx)
         });
         let key = if notch {
-            "bloom-notch-mode"
+            "kiri-notch-mode"
         } else {
-            "bloom-dock-mode"
+            "kiri-dock-mode"
         };
         if may_write_settings() {
             if let Err(e) = Settings::set(key, Some(mode_value(next))) {
-                eprintln!("bloom: saving {key} failed: {e}");
+                eprintln!("kiri: saving {key} failed: {e}");
             }
         } else if notch {
             self.notch_override = Some(next);

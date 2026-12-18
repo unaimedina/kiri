@@ -10,14 +10,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui::{
+    div, img, prelude::*, relative, rems, App, Context, Entity, FontWeight, ImageSource,
+    SharedString, Task, Window,
+};
 use kiri_logic::devices::{
     device_art_for, group_devices, is_wired_audio, parse_device_looks, usb_art_for,
     usb_display_name, BudLevel as LogicBudLevel, BudsBattery as LogicBuds, DeviceArtKey,
     DeviceEntry, DeviceGroupKey, DeviceIdentity, UsbIdentity, DEVICE_LOOKS, WIRED_DEVICE_LOOKS,
-};
-use gpui::{
-    div, img, prelude::*, relative, rems, App, Context, Entity, FontWeight, ImageSource,
-    SharedString, Task, Window,
 };
 
 use super::{art, device_looks_raw, save_device_look, style, watch_shown};
@@ -449,7 +449,7 @@ impl DevicesPanel {
             .into_any_element()
     }
 
-    /// The drawing an audio device's popup uses. Picking what Bloom would guess anyway
+    /// The drawing an audio device's popup uses. Picking what Kiri would guess anyway
     /// clears the pick, so a later, better guess still applies.
     fn render_looks(&self, entry: &DeviceEntry, cx: &mut Context<Self>) -> gpui::Div {
         let p = Theme::global(cx).palette;

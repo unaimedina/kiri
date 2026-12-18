@@ -128,9 +128,6 @@
 			"startIconCustom": "Custom icon",
 			"startIconReset": "Reset to default",
 			"iconDefault": "Default",
-			"iconColorful": "Colorful",
-			"iconGolden": "Golden",
-			"iconOrange": "Orange",
 			"iconWindows": "Windows"
 		},
 		"notch": {

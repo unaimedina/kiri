@@ -1,8 +1,8 @@
-//! Bloom's own Start menu (a launcher drawn by the app in the dock's style)
+//! Kiri's own Start menu (a launcher drawn by the app in the dock's style)
 //! and the native Windows Start menu it can replace.
 //!
-//! Bloom's menu replaces the native one for the dock's Start button and a
-//! lone Win key press while `bloom-start-menu-enabled` is on. The app owns the
+//! Kiri's menu replaces the native one for the dock's Start button and a
+//! lone Win key press while `kiri-start-menu-enabled` is on. The app owns the
 //! window ([`Role::Start`]); this module decides when it should toggle
 //! ([`request_toggle`] emits [`Event::StartMenuToggle`]), where it goes
 //! ([`placement`]) and runs its power actions.
@@ -25,23 +25,23 @@ const DOCK_FALLBACK: f64 = 72.0;
 /// When the menu last hid itself on losing focus. A click on the dock's Start
 /// button can arrive just after that blur, and must not reopen the menu.
 static LAST_BLUR_HIDE_MS: AtomicI64 = AtomicI64::new(0);
-/// Whether the app reported Bloom's Start menu as shown.
+/// Whether the app reported Kiri's Start menu as shown.
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 
-/// Whether Bloom's Start menu replaces the native one.
+/// Whether Kiri's Start menu replaces the native one.
 pub fn enabled() -> bool {
-    crate::settings::get("bloom-start-menu-enabled")
+    crate::settings::get("kiri-start-menu-enabled")
         .map(|v| v != "false")
         .unwrap_or(true)
 }
 
-/// Whether Bloom's Start menu is showing (as reported by [`set_visible`], or
+/// Whether Kiri's Start menu is showing (as reported by [`set_visible`], or
 /// its registered window being visible).
 pub fn is_visible() -> bool {
     VISIBLE.load(Ordering::Relaxed) || crate::windows::is_visible(Role::Start)
 }
 
-/// Asks the app to open or close Bloom's Start menu: emits
+/// Asks the app to open or close Kiri's Start menu: emits
 /// [`Event::StartMenuToggle`], unless the menu just hid itself on blur (the
 /// click that blurred it is this toggle, so it stays closed).
 pub fn request_toggle() {
@@ -51,7 +51,7 @@ pub fn request_toggle() {
     }
 }
 
-/// The dock's Start button: Bloom's menu when enabled, else the native one.
+/// The dock's Start button: Kiri's menu when enabled, else the native one.
 pub fn open_start() {
     if enabled() {
         request_toggle();
@@ -129,16 +129,16 @@ fn place(
 }
 
 /// Moves keyboard focus to a window even when the request came from the Win
-/// key, which Bloom only sees through its hook and so may not take the
+/// key, which Kiri only sees through its hook and so may not take the
 /// foreground by itself. Returns whether `hwnd` is the foreground window
 /// afterwards.
 ///
 /// Windows only lets the process that received the last input event take the
-/// foreground. A Win press that Bloom's hook swallows reaches no one, so the
+/// foreground. A Win press that Kiri's hook swallows reaches no one, so the
 /// app that was in front still holds that right and `SetForegroundWindow`
 /// would be refused: the window then shows without the focus, or is activated
 /// in the background and deactivated right away. So an empty mouse input is
-/// injected first (the same unlock PowerToys uses): Bloom becomes the sender of
+/// injected first (the same unlock PowerToys uses): Kiri becomes the sender of
 /// the last input and may take the foreground. Attaching to the foreground
 /// thread's input queue stays as a fallback.
 ///

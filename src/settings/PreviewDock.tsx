@@ -12,13 +12,10 @@ type Settings = ReturnType<typeof useSettings>;
 
 function startIconSource(icon: string) {
 	const icons: Record<string, string> = {
-		default: "/bloom.png",
-		windows: "/windows-11.png",
-		"bloom-colorful": "/bloom-colorful.png",
-		"bloom-golden": "/bloom-golden.png",
-		"bloom-biscuit": "/bloom-biscuit.png"
+		default: "/kiri.png",
+		windows: "/windows-11.png"
 	};
-	return icon.startsWith("custom:") ? icon.slice(7) : (icons[icon] ?? "/bloom.png");
+	return icon.startsWith("custom:") ? icon.slice(7) : (icons[icon] ?? "/kiri.png");
 }
 
 function TaskViewIcon() {
@@ -158,7 +155,7 @@ export function PreviewDock({ settings, revealed }: { settings: Settings; reveal
 				<div className="dock-reorder-container">
 					{item(
 						builtInNames.start,
-						<img src={startIconSource(settings.startIcon)} alt="" className="bloom-icon-img" />,
+						<img src={startIconSource(settings.startIcon)} alt="" className="kiri-icon-img" />,
 						false,
 						"start"
 					)}

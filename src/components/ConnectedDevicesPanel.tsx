@@ -201,7 +201,7 @@ export function ConnectedDevicesPanel({
 		return t("notch.commandCenter.connected");
 	};
 
-	// The drawing an audio device's popup uses. Picking what Bloom would
+	// The drawing an audio device's popup uses. Picking what Kiri would
 	// guess anyway clears the pick, so a later, better guess still applies.
 	const renderLooks = (entry: DeviceEntry) => {
 		const looks = entry.wired ? WIRED_DEVICE_LOOKS : DEVICE_LOOKS;

@@ -47,10 +47,10 @@ export function useSettings() {
 	useTranslation();
 	const [isLoaded, setIsLoaded] = useState(false);
 	const [saveError, setSaveError] = useState(
-		() => sessionStorage.getItem("bloom-settings-save-error") !== null
+		() => sessionStorage.getItem("kiri-settings-save-error") !== null
 	);
 	const [saveErrorDetail, setSaveErrorDetail] = useState(
-		() => sessionStorage.getItem("bloom-settings-save-error-detail") || ""
+		() => sessionStorage.getItem("kiri-settings-save-error-detail") || ""
 	);
 	const saveQueue = useRef<Promise<void>>(Promise.resolve());
 	const saveFailed = useRef(false);
@@ -59,7 +59,7 @@ export function useSettings() {
 		return !saveFailed.current;
 	}, []);
 	const [autostart, setAutostart] = useState(false);
-	const [agentAlertsEnabled, setAgentAlertsEnabled] = useState(() => localStorage.getItem("bloom-agent-alerts-enabled") !== "false");
+	const [agentAlertsEnabled, setAgentAlertsEnabled] = useState(() => localStorage.getItem("kiri-agent-alerts-enabled") !== "false");
 	useEffect(() => {
 		const unlisten = listen<boolean>("autostart-changed", ({ payload }) => setAutostart(payload));
 		return () => {
@@ -73,47 +73,47 @@ export function useSettings() {
 	const [devicesPanelEnabled, setDevicesPanelEnabled] = useState(false);
 	const [systemPanelEnabled, setSystemPanelEnabled] = useState(false);
 	const [timerSoundEnabled, setTimerSoundEnabled] = useState(
-		() => localStorage.getItem("bloom-timer-sound-enabled") !== "false"
+		() => localStorage.getItem("kiri-timer-sound-enabled") !== "false"
 	);
 	const [musicModeEnabled, setMusicModeEnabled] = useState(true);
 	const [notchRememberPanel, setNotchRememberPanel] = useState(
 		() =>
-			(localStorage.getItem("bloom-notch-remember-panel") ??
-				localStorage.getItem("bloom-notch-click-to-open")) !== "false"
+			(localStorage.getItem("kiri-notch-remember-panel") ??
+				localStorage.getItem("kiri-notch-click-to-open")) !== "false"
 	);
 	const [notchDefaultPanel, setNotchDefaultPanel] = useState<NotchPanelChoice>(() =>
-		asPanelChoice(localStorage.getItem("bloom-notch-default-panel"))
+		asPanelChoice(localStorage.getItem("kiri-notch-default-panel"))
 	);
 	const [musicCompactNotch, setMusicCompactNotch] = useState(true);
 	const [shelfPersist, setShelfPersist] = useState(
-		() => localStorage.getItem("bloom-shelf-persist") === "true"
+		() => localStorage.getItem("kiri-shelf-persist") === "true"
 	);
 	const [volumeOverlayEnabled, setVolumeOverlayEnabled] = useState(true);
 	const [volumeEdgeEnabled, setVolumeEdgeEnabled] = useState(
-		() => localStorage.getItem("bloom-volume-edge-enabled") !== "false"
+		() => localStorage.getItem("kiri-volume-edge-enabled") !== "false"
 	);
 	const [brightnessOverlayEnabled, setBrightnessOverlayEnabled] = useState(
-		() => localStorage.getItem("bloom-brightness-overlay-enabled") !== "false"
+		() => localStorage.getItem("kiri-brightness-overlay-enabled") !== "false"
 	);
 	const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(
-		() => localStorage.getItem("bloom-brightness-edge-enabled") !== "false"
+		() => localStorage.getItem("kiri-brightness-edge-enabled") !== "false"
 	);
 	const [mediaAmbienceEnabled, setMediaAmbienceEnabled] = useState(true);
 	const [mediaCompactGlowEnabled, setMediaCompactGlowEnabled] = useState(true);
 	const [mediaLayout, setMediaLayout] = useState<"classic" | "compact">(
-		() => (localStorage.getItem("bloom-media-layout") as "classic" | "compact") || "classic"
+		() => (localStorage.getItem("kiri-media-layout") as "classic" | "compact") || "classic"
 	);
 	const [cornersEnabled, setCornersEnabled] = useState(
-		() => localStorage.getItem("bloom-corners-enabled") === "true"
+		() => localStorage.getItem("kiri-corners-enabled") === "true"
 	);
 	const [edgeShineEnabled, setEdgeShineEnabled] = useState(
-		() => localStorage.getItem("bloom-edge-shine-enabled") !== "false"
+		() => localStorage.getItem("kiri-edge-shine-enabled") !== "false"
 	);
 	const [showUpdateIndicator, setShowUpdateIndicator] = useState(
-		() => localStorage.getItem("bloom-show-update-indicator") !== "false"
+		() => localStorage.getItem("kiri-show-update-indicator") !== "false"
 	);
 	const [timeFormat24h, setTimeFormat24h] = useState(
-		() => localStorage.getItem("bloom-time-format-24h") === "true"
+		() => localStorage.getItem("kiri-time-format-24h") === "true"
 	);
 	const [tempUnitFahrenheit, setTempUnitFahrenheit] = useState(false);
 	const [cityName, setCityName] = useState("");
@@ -128,64 +128,64 @@ export function useSettings() {
 	const [dockEnabled, setDockEnabled] = useState(true);
 	const [dockPreviewEnabled, setDockPreviewEnabled] = useState(true);
 	const [dockIconOnly, setDockIconOnly] = useState(
-		() => localStorage.getItem("bloom-dock-icon-only") === "true"
+		() => localStorage.getItem("kiri-dock-icon-only") === "true"
 	);
 	const [dockShowBackgroundApps, setDockShowBackgroundApps] = useState(
-		() => localStorage.getItem("bloom-dock-show-background-apps") !== "false"
+		() => localStorage.getItem("kiri-dock-show-background-apps") !== "false"
 	);
 	const [dockShowHiddenIcons, setDockShowHiddenIcons] = useState(
-		() => localStorage.getItem("bloom-dock-show-hidden-icons") === "true"
+		() => localStorage.getItem("kiri-dock-show-hidden-icons") === "true"
 	);
 	const [dockSeparatorEnabled, setDockSeparatorEnabled] = useState(
-		() => localStorage.getItem("bloom-dock-separator-enabled") !== "false"
+		() => localStorage.getItem("kiri-dock-separator-enabled") !== "false"
 	);
 	const [startIcon, setStartIcon] = useState(
-		() => localStorage.getItem("bloom-start-icon") || "default"
+		() => localStorage.getItem("kiri-start-icon") || "default"
 	);
 	const [dockAdaptive, setDockAdaptive] = useState(
-		() => localStorage.getItem("bloom-dock-adaptive") === "true"
+		() => localStorage.getItem("kiri-dock-adaptive") === "true"
 	);
 	const [dockWinNumberEnabled, setDockWinNumberEnabled] = useState(
-		() => localStorage.getItem("bloom-dock-win-number-enabled") !== "false"
+		() => localStorage.getItem("kiri-dock-win-number-enabled") !== "false"
 	);
 	const [startMenuEnabled, setStartMenuEnabled] = useState(
-		() => localStorage.getItem("bloom-start-menu-enabled") !== "false"
+		() => localStorage.getItem("kiri-start-menu-enabled") !== "false"
 	);
 	const [dockExtrasPosition, setDockExtrasPosition] = useState(
-		() => localStorage.getItem("bloom-dock-extras-position") || "off"
+		() => localStorage.getItem("kiri-dock-extras-position") || "off"
 	);
 	const [dockExtrasDrives, setDockExtrasDrives] = useState(
-		() => localStorage.getItem("bloom-dock-extras-drives") !== "false"
+		() => localStorage.getItem("kiri-dock-extras-drives") !== "false"
 	);
 	const [dockExtrasHiddenDrives, setDockExtrasHiddenDrives] = useState(
-		() => localStorage.getItem("bloom-dock-extras-hidden-drives") || ""
+		() => localStorage.getItem("kiri-dock-extras-hidden-drives") || ""
 	);
 	const [dockExtrasRecycleBin, setDockExtrasRecycleBin] = useState(
-		() => localStorage.getItem("bloom-dock-extras-recycle-bin") !== "false"
+		() => localStorage.getItem("kiri-dock-extras-recycle-bin") !== "false"
 	);
 	// Off unless turned on, so existing docks don't change.
 	const [dockTaskView, setDockTaskView] = useState(
-		() => localStorage.getItem("bloom-dock-task-view") === "true"
+		() => localStorage.getItem("kiri-dock-task-view") === "true"
 	);
 	const [dockExtrasFolders, setDockExtrasFolders] = useState(
-		() => localStorage.getItem("bloom-dock-extras-folders") ?? DEFAULT_ENABLED_FOLDERS
+		() => localStorage.getItem("kiri-dock-extras-folders") ?? DEFAULT_ENABLED_FOLDERS
 	);
 	const [dockExtrasCustomFolders, setDockExtrasCustomFolders] = useState(
-		() => localStorage.getItem("bloom-dock-extras-custom-folders") || "[]"
+		() => localStorage.getItem("kiri-dock-extras-custom-folders") || "[]"
 	);
 	const [dockMode, setDockMode] = useState(() => {
 		// "smart" is the fresh-install default — keep in step with App.tsx,
 		// Dock.tsx, and the backend fallback in commands.rs.
-		const raw = localStorage.getItem("bloom-dock-mode") || "smart";
+		const raw = localStorage.getItem("kiri-dock-mode") || "smart";
 		return raw === "auto-hide" ? "smart" : raw;
 	});
 	const [dockEdgeDelay, setDockEdgeDelay] = useState(() => {
-		const val = localStorage.getItem("bloom-dock-edge-delay");
+		const val = localStorage.getItem("kiri-dock-edge-delay");
 		return val !== null ? parseInt(val) : 200;
 	});
 	const [notchMode, setNotchMode] = useState("fixed");
 	const [notchEdgeDelay, setNotchEdgeDelay] = useState(() => {
-		const val = localStorage.getItem("bloom-notch-edge-delay");
+		const val = localStorage.getItem("kiri-notch-edge-delay");
 		return val !== null ? parseInt(val) : 200;
 	});
 	const [lowBatteryThreshold, setLowBatteryThreshold] = useState(20);
@@ -195,27 +195,27 @@ export function useSettings() {
 	const [updateVersion, setUpdateVersion] = useState("");
 	const [appVersion, setAppVersion] = useState("");
 	const [autoUpdate, setAutoUpdate] = useState(
-		() => localStorage.getItem("bloom-auto-update") === "true"
+		() => localStorage.getItem("kiri-auto-update") === "true"
 	);
 	const [scale, setScale] = useState(() =>
-		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
+		parseFloat(localStorage.getItem("kiri-scale") || "1.0")
 	);
 	const [themeMode, setThemeMode] = useState(
-		() => localStorage.getItem("bloom-theme-mode") || "dark"
+		() => localStorage.getItem("kiri-theme-mode") || "dark"
 	);
 	const [themeColor, setThemeColor] = useState(
-		() => localStorage.getItem("bloom-theme-color") || "#007aff"
+		() => localStorage.getItem("kiri-theme-color") || "#007aff"
 	);
 	const [themeOpacity, setThemeOpacity] = useState(() => {
-		const val = localStorage.getItem("bloom-theme-opacity");
+		const val = localStorage.getItem("kiri-theme-opacity");
 		return val !== null ? parseFloat(val) : 0.8;
 	});
 	const [themeSaturation, setThemeSaturation] = useState(() => {
-		const val = localStorage.getItem("bloom-theme-saturation");
+		const val = localStorage.getItem("kiri-theme-saturation");
 		return val !== null ? parseFloat(val) : 0.5;
 	});
 	const [themeBrightness, setThemeBrightness] = useState(() => {
-		const val = localStorage.getItem("bloom-theme-brightness");
+		const val = localStorage.getItem("kiri-theme-brightness");
 		return val !== null ? parseFloat(val) : 0.15;
 	});
 	const [exportStatus, setExportStatus] = useState<"idle" | "exporting" | "success" | "error">(
@@ -225,7 +225,7 @@ export function useSettings() {
 		"idle"
 	);
 	const [language, setLanguage] = useState<LanguageSetting>(() =>
-		normalizeLanguageSetting(localStorage.getItem("bloom-language"))
+		normalizeLanguageSetting(localStorage.getItem("kiri-language"))
 	);
 
 	// ── Load all settings from backend + localStorage ──
@@ -247,75 +247,75 @@ export function useSettings() {
 				if (val !== null) setter(transform(val));
 			};
 
-			apply(getVal("bloom-weather-enabled"), setWeatherEnabled, readBool);
-			apply(getVal("bloom-agent-alerts-enabled"), setAgentAlertsEnabled, readBool);
-			apply(getVal("bloom-calendar-enabled"), setCalendarEnabled, readBool);
-			apply(getVal("bloom-calendar-monday-first"), setCalendarMondayFirst, readBool);
-			apply(getVal("bloom-notch-command-center-enabled"), setControlsPanelEnabled, readBool);
-			apply(getVal("bloom-notch-devices-enabled"), setDevicesPanelEnabled, readBool);
-			apply(getVal("bloom-notch-system-enabled"), setSystemPanelEnabled, readBool);
-			apply(getVal("bloom-timer-sound-enabled"), setTimerSoundEnabled, readBool);
-			apply(getVal("bloom-music-mode-enabled"), setMusicModeEnabled, readBool);
+			apply(getVal("kiri-weather-enabled"), setWeatherEnabled, readBool);
+			apply(getVal("kiri-agent-alerts-enabled"), setAgentAlertsEnabled, readBool);
+			apply(getVal("kiri-calendar-enabled"), setCalendarEnabled, readBool);
+			apply(getVal("kiri-calendar-monday-first"), setCalendarMondayFirst, readBool);
+			apply(getVal("kiri-notch-command-center-enabled"), setControlsPanelEnabled, readBool);
+			apply(getVal("kiri-notch-devices-enabled"), setDevicesPanelEnabled, readBool);
+			apply(getVal("kiri-notch-system-enabled"), setSystemPanelEnabled, readBool);
+			apply(getVal("kiri-timer-sound-enabled"), setTimerSoundEnabled, readBool);
+			apply(getVal("kiri-music-mode-enabled"), setMusicModeEnabled, readBool);
 			apply(
-				getVal("bloom-notch-remember-panel") ?? getVal("bloom-notch-click-to-open"),
+				getVal("kiri-notch-remember-panel") ?? getVal("kiri-notch-click-to-open"),
 				setNotchRememberPanel,
 				readBool
 			);
-			apply(getVal("bloom-notch-default-panel"), setNotchDefaultPanel, asPanelChoice);
-			apply(getVal("bloom-music-compact-notch"), setMusicCompactNotch, readBool);
-			apply(getVal("bloom-shelf-persist"), setShelfPersist, readBool);
-			apply(getVal("bloom-volume-overlay-enabled"), setVolumeOverlayEnabled, readBool);
-			apply(getVal("bloom-brightness-overlay-enabled"), setBrightnessOverlayEnabled, readBool);
-			apply(getVal("bloom-media-ambience-enabled"), setMediaAmbienceEnabled, readBool);
-			apply(getVal("bloom-media-compact-glow-enabled"), setMediaCompactGlowEnabled, readBool);
-			apply(getVal("bloom-corners-enabled"), setCornersEnabled, readBool);
-			setEdgeShineEnabled(getVal("bloom-edge-shine-enabled") !== "false");
-			apply(getVal("bloom-time-format-24h"), setTimeFormat24h, readBool);
-			apply(getVal("bloom-show-update-indicator"), setShowUpdateIndicator, readBool);
-			apply(getVal("bloom-auto-update"), setAutoUpdate, readBool);
-			apply(getVal("bloom-volume-edge-enabled"), setVolumeEdgeEnabled, readBool);
-			apply(getVal("bloom-brightness-edge-enabled"), setBrightnessEdgeEnabled, readBool);
-			apply(getVal("bloom-dock-enabled"), setDockEnabled, readBool);
-			apply(getVal("bloom-dock-preview-enabled"), setDockPreviewEnabled, readBool);
-			setDockShowBackgroundApps(getVal("bloom-dock-show-background-apps") !== "false");
-			setDockShowHiddenIcons(getVal("bloom-dock-show-hidden-icons") === "true");
-			apply(getVal("bloom-dock-icon-only"), setDockIconOnly, readBool);
-			apply(getVal("bloom-dock-separator-enabled"), setDockSeparatorEnabled, readBool);
-			apply(getVal("bloom-start-icon"), setStartIcon, (v) => v);
-			apply(getVal("bloom-dock-adaptive"), setDockAdaptive, readBool);
-			apply(getVal("bloom-dock-win-number-enabled"), setDockWinNumberEnabled, readBool);
-			apply(getVal("bloom-start-menu-enabled"), setStartMenuEnabled, readBool);
-			apply(getVal("bloom-dock-extras-position"), setDockExtrasPosition, (v) => v);
-			apply(getVal("bloom-dock-extras-drives"), setDockExtrasDrives, readBool);
-			apply(getVal("bloom-dock-extras-recycle-bin"), setDockExtrasRecycleBin, readBool);
-			apply(getVal("bloom-dock-task-view"), setDockTaskView, readBool);
-			apply(getVal("bloom-dock-extras-hidden-drives"), setDockExtrasHiddenDrives, (v) => v);
-			apply(getVal("bloom-dock-extras-folders"), setDockExtrasFolders, (v) => v);
-			apply(getVal("bloom-dock-extras-custom-folders"), setDockExtrasCustomFolders, (v) => v);
+			apply(getVal("kiri-notch-default-panel"), setNotchDefaultPanel, asPanelChoice);
+			apply(getVal("kiri-music-compact-notch"), setMusicCompactNotch, readBool);
+			apply(getVal("kiri-shelf-persist"), setShelfPersist, readBool);
+			apply(getVal("kiri-volume-overlay-enabled"), setVolumeOverlayEnabled, readBool);
+			apply(getVal("kiri-brightness-overlay-enabled"), setBrightnessOverlayEnabled, readBool);
+			apply(getVal("kiri-media-ambience-enabled"), setMediaAmbienceEnabled, readBool);
+			apply(getVal("kiri-media-compact-glow-enabled"), setMediaCompactGlowEnabled, readBool);
+			apply(getVal("kiri-corners-enabled"), setCornersEnabled, readBool);
+			setEdgeShineEnabled(getVal("kiri-edge-shine-enabled") !== "false");
+			apply(getVal("kiri-time-format-24h"), setTimeFormat24h, readBool);
+			apply(getVal("kiri-show-update-indicator"), setShowUpdateIndicator, readBool);
+			apply(getVal("kiri-auto-update"), setAutoUpdate, readBool);
+			apply(getVal("kiri-volume-edge-enabled"), setVolumeEdgeEnabled, readBool);
+			apply(getVal("kiri-brightness-edge-enabled"), setBrightnessEdgeEnabled, readBool);
+			apply(getVal("kiri-dock-enabled"), setDockEnabled, readBool);
+			apply(getVal("kiri-dock-preview-enabled"), setDockPreviewEnabled, readBool);
+			setDockShowBackgroundApps(getVal("kiri-dock-show-background-apps") !== "false");
+			setDockShowHiddenIcons(getVal("kiri-dock-show-hidden-icons") === "true");
+			apply(getVal("kiri-dock-icon-only"), setDockIconOnly, readBool);
+			apply(getVal("kiri-dock-separator-enabled"), setDockSeparatorEnabled, readBool);
+			apply(getVal("kiri-start-icon"), setStartIcon, (v) => v);
+			apply(getVal("kiri-dock-adaptive"), setDockAdaptive, readBool);
+			apply(getVal("kiri-dock-win-number-enabled"), setDockWinNumberEnabled, readBool);
+			apply(getVal("kiri-start-menu-enabled"), setStartMenuEnabled, readBool);
+			apply(getVal("kiri-dock-extras-position"), setDockExtrasPosition, (v) => v);
+			apply(getVal("kiri-dock-extras-drives"), setDockExtrasDrives, readBool);
+			apply(getVal("kiri-dock-extras-recycle-bin"), setDockExtrasRecycleBin, readBool);
+			apply(getVal("kiri-dock-task-view"), setDockTaskView, readBool);
+			apply(getVal("kiri-dock-extras-hidden-drives"), setDockExtrasHiddenDrives, (v) => v);
+			apply(getVal("kiri-dock-extras-folders"), setDockExtrasFolders, (v) => v);
+			apply(getVal("kiri-dock-extras-custom-folders"), setDockExtrasCustomFolders, (v) => v);
 
-			apply(getVal("bloom-temp-unit"), setTempUnitFahrenheit, (v) => v === "fahrenheit");
-			apply(getVal("bloom-scale"), setScale, parseFloat);
-			apply(getVal("bloom-low-battery-threshold"), setLowBatteryThreshold, parseInt);
+			apply(getVal("kiri-temp-unit"), setTempUnitFahrenheit, (v) => v === "fahrenheit");
+			apply(getVal("kiri-scale"), setScale, parseFloat);
+			apply(getVal("kiri-low-battery-threshold"), setLowBatteryThreshold, parseInt);
 
-			apply(getVal("bloom-notch-mode"), setNotchMode, (v) => (v === "auto-hide" ? "smart" : v));
-			apply(getVal("bloom-notch-edge-delay"), setNotchEdgeDelay, parseInt);
-			apply(getVal("bloom-dock-mode"), setDockMode, (v) => (v === "auto-hide" ? "smart" : v));
-			apply(getVal("bloom-dock-edge-delay"), setDockEdgeDelay, parseInt);
+			apply(getVal("kiri-notch-mode"), setNotchMode, (v) => (v === "auto-hide" ? "smart" : v));
+			apply(getVal("kiri-notch-edge-delay"), setNotchEdgeDelay, parseInt);
+			apply(getVal("kiri-dock-mode"), setDockMode, (v) => (v === "auto-hide" ? "smart" : v));
+			apply(getVal("kiri-dock-edge-delay"), setDockEdgeDelay, parseInt);
 
-			const savedCity = getVal("bloom-weather-city");
+			const savedCity = getVal("kiri-weather-city");
 			if (savedCity) setCityName(savedCity);
 
-			const savedLanguage = normalizeLanguageSetting(getVal("bloom-language"));
+			const savedLanguage = normalizeLanguageSetting(getVal("kiri-language"));
 			setLanguage(savedLanguage);
 			setLocale(resolveLanguage(savedLanguage));
 
-			apply(getVal("bloom-theme-mode"), setThemeMode, (v) => v);
-			apply(getVal("bloom-theme-color"), setThemeColor, (v) => v);
-			apply(getVal("bloom-theme-opacity"), setThemeOpacity, parseFloat);
-			apply(getVal("bloom-theme-saturation"), setThemeSaturation, parseFloat);
-			apply(getVal("bloom-theme-brightness"), setThemeBrightness, parseFloat);
+			apply(getVal("kiri-theme-mode"), setThemeMode, (v) => v);
+			apply(getVal("kiri-theme-color"), setThemeColor, (v) => v);
+			apply(getVal("kiri-theme-opacity"), setThemeOpacity, parseFloat);
+			apply(getVal("kiri-theme-saturation"), setThemeSaturation, parseFloat);
+			apply(getVal("kiri-theme-brightness"), setThemeBrightness, parseFloat);
 
-			const widgetsVal = getVal("bloom-status-widgets");
+			const widgetsVal = getVal("kiri-status-widgets");
 			if (widgetsVal) {
 				try {
 					const parsed = JSON.parse(widgetsVal);
@@ -344,8 +344,8 @@ export function useSettings() {
 			} catch (error) {
 				console.error(`Failed to save ${key}:`, error);
 				saveFailed.current = true;
-				sessionStorage.setItem("bloom-settings-save-error", "true");
-				sessionStorage.setItem("bloom-settings-save-error-detail", String(error));
+				sessionStorage.setItem("kiri-settings-save-error", "true");
+				sessionStorage.setItem("kiri-settings-save-error-detail", String(error));
 				setSaveErrorDetail(String(error));
 				setSaveError(true);
 				window.setTimeout(() => window.location.reload(), 0);
@@ -354,8 +354,8 @@ export function useSettings() {
 			try {
 				if (value === null) localStorage.removeItem(key);
 				else localStorage.setItem(key, value);
-				sessionStorage.removeItem("bloom-settings-save-error");
-				sessionStorage.removeItem("bloom-settings-save-error-detail");
+				sessionStorage.removeItem("kiri-settings-save-error");
+				sessionStorage.removeItem("kiri-settings-save-error-detail");
 			} catch (error) {
 				// The file is saved; a mirror failure must not be reported as a failed write.
 				console.warn("Settings mirror update failed:", error);
@@ -369,10 +369,10 @@ export function useSettings() {
 
 	// Notch and dock move to the monitor the pointer rests on.
 	const [followCursorMonitor, setFollowCursorMonitor] = useState(
-		() => localStorage.getItem("bloom-follow-cursor-monitor") !== "false"
+		() => localStorage.getItem("kiri-follow-cursor-monitor") !== "false"
 	);
 	useSettingsSync({
-		"bloom-follow-cursor-monitor": {
+		"kiri-follow-cursor-monitor": {
 			set: (v) => setFollowCursorMonitor(v !== false && v !== "false"),
 			defaultValue: "true"
 		}
@@ -380,7 +380,7 @@ export function useSettings() {
 	const toggleFollowCursorMonitor = () => {
 		const next = !followCursorMonitor;
 		setFollowCursorMonitor(next);
-		void saveSetting("bloom-follow-cursor-monitor", String(next));
+		void saveSetting("kiri-follow-cursor-monitor", String(next));
 	};
 
 	// Laptop-only modules (battery, brightness): auto / forced on / off.
@@ -392,7 +392,7 @@ export function useSettings() {
 	// Coordinates only need the backend settings file. Keep them out of the
 	// browser's localStorage mirror while preserving the same queued/error path.
 	const saveLocation = (
-		key: "bloom-weather-lat" | "bloom-weather-lon",
+		key: "kiri-weather-lat" | "kiri-weather-lon",
 		value: string | null
 	): Promise<boolean> => {
 		const operation = saveQueue.current.then(async () => {
@@ -402,8 +402,8 @@ export function useSettings() {
 			} catch (error) {
 				console.error(`Failed to save ${key}:`, error);
 				saveFailed.current = true;
-				sessionStorage.setItem("bloom-settings-save-error", "true");
-				sessionStorage.setItem("bloom-settings-save-error-detail", String(error));
+				sessionStorage.setItem("kiri-settings-save-error", "true");
+				sessionStorage.setItem("kiri-settings-save-error-detail", String(error));
 				setSaveErrorDetail(String(error));
 				setSaveError(true);
 				window.setTimeout(() => window.location.reload(), 0);
@@ -411,8 +411,8 @@ export function useSettings() {
 			}
 			try {
 				localStorage.removeItem(key);
-				sessionStorage.removeItem("bloom-settings-save-error");
-				sessionStorage.removeItem("bloom-settings-save-error-detail");
+				sessionStorage.removeItem("kiri-settings-save-error");
+				sessionStorage.removeItem("kiri-settings-save-error-detail");
 			} catch (error) {
 				console.warn("Settings mirror cleanup failed:", error);
 			}
@@ -424,8 +424,8 @@ export function useSettings() {
 	};
 
 	const dismissSaveError = () => {
-		sessionStorage.removeItem("bloom-settings-save-error");
-		sessionStorage.removeItem("bloom-settings-save-error-detail");
+		sessionStorage.removeItem("kiri-settings-save-error");
+		sessionStorage.removeItem("kiri-settings-save-error-detail");
 		setSaveErrorDetail("");
 		setSaveError(false);
 	};
@@ -447,61 +447,61 @@ export function useSettings() {
 
 	// ── Sync settings from other windows ──
 	useSettingsSync({
-		"bloom-agent-alerts-enabled": setAgentAlertsEnabled,
-		"bloom-dock-mode": setDockMode,
-		"bloom-dock-edge-delay": setDockEdgeDelay,
-		"bloom-notch-mode": setNotchMode,
-		"bloom-notch-edge-delay": setNotchEdgeDelay,
-		"bloom-dock-enabled": setDockEnabled,
-		"bloom-dock-icon-only": setDockIconOnly,
-		"bloom-dock-separator-enabled": setDockSeparatorEnabled,
-		"bloom-start-icon": setStartIcon,
-		"bloom-dock-preview-enabled": setDockPreviewEnabled,
-		"bloom-dock-show-background-apps": { set: setDockShowBackgroundApps, defaultValue: true },
-		"bloom-dock-show-hidden-icons": { set: setDockShowHiddenIcons, defaultValue: false },
-		"bloom-dock-adaptive": setDockAdaptive,
-		"bloom-dock-win-number-enabled": setDockWinNumberEnabled,
-		"bloom-start-menu-enabled": { set: setStartMenuEnabled, defaultValue: true },
-		"bloom-dock-extras-position": setDockExtrasPosition,
-		"bloom-dock-extras-drives": setDockExtrasDrives,
-		"bloom-dock-extras-recycle-bin": setDockExtrasRecycleBin,
-		"bloom-dock-task-view": setDockTaskView,
-		"bloom-dock-extras-hidden-drives": setDockExtrasHiddenDrives,
-		"bloom-dock-extras-folders": setDockExtrasFolders,
-		"bloom-dock-extras-custom-folders": setDockExtrasCustomFolders,
-		"bloom-weather-enabled": setWeatherEnabled,
-		"bloom-calendar-enabled": setCalendarEnabled,
-		"bloom-calendar-monday-first": setCalendarMondayFirst,
-		"bloom-notch-command-center-enabled": setControlsPanelEnabled,
-		"bloom-notch-devices-enabled": setDevicesPanelEnabled,
-		"bloom-notch-system-enabled": setSystemPanelEnabled,
-		"bloom-timer-sound-enabled": setTimerSoundEnabled,
-		"bloom-music-mode-enabled": setMusicModeEnabled,
-		"bloom-notch-remember-panel": setNotchRememberPanel,
-		"bloom-notch-default-panel": (v: unknown) => setNotchDefaultPanel(asPanelChoice(v)),
-		"bloom-music-compact-notch": setMusicCompactNotch,
-		"bloom-media-ambience-enabled": setMediaAmbienceEnabled,
-		"bloom-media-compact-glow-enabled": setMediaCompactGlowEnabled,
-		"bloom-media-layout": setMediaLayout,
-		"bloom-corners-enabled": setCornersEnabled,
-		"bloom-edge-shine-enabled": setEdgeShineEnabled,
-		"bloom-show-update-indicator": setShowUpdateIndicator,
-		"bloom-time-format-24h": setTimeFormat24h,
-		"bloom-low-battery-threshold": setLowBatteryThreshold,
-		"bloom-scale": setScale,
-		"bloom-temp-unit": (v) => setTempUnitFahrenheit(v === "fahrenheit"),
-		"bloom-auto-update": setAutoUpdate,
-		"bloom-volume-overlay-enabled": setVolumeOverlayEnabled,
-		"bloom-volume-edge-enabled": setVolumeEdgeEnabled,
-		"bloom-brightness-overlay-enabled": setBrightnessOverlayEnabled,
-		"bloom-brightness-edge-enabled": setBrightnessEdgeEnabled,
-		"bloom-theme-mode": setThemeMode,
-		"bloom-theme-color": setThemeColor,
-		"bloom-theme-opacity": setThemeOpacity,
-		"bloom-theme-saturation": setThemeSaturation,
-		"bloom-theme-brightness": setThemeBrightness,
-		"bloom-weather-city": (v) => setCityName(v || ""),
-		"bloom-language": {
+		"kiri-agent-alerts-enabled": setAgentAlertsEnabled,
+		"kiri-dock-mode": setDockMode,
+		"kiri-dock-edge-delay": setDockEdgeDelay,
+		"kiri-notch-mode": setNotchMode,
+		"kiri-notch-edge-delay": setNotchEdgeDelay,
+		"kiri-dock-enabled": setDockEnabled,
+		"kiri-dock-icon-only": setDockIconOnly,
+		"kiri-dock-separator-enabled": setDockSeparatorEnabled,
+		"kiri-start-icon": setStartIcon,
+		"kiri-dock-preview-enabled": setDockPreviewEnabled,
+		"kiri-dock-show-background-apps": { set: setDockShowBackgroundApps, defaultValue: true },
+		"kiri-dock-show-hidden-icons": { set: setDockShowHiddenIcons, defaultValue: false },
+		"kiri-dock-adaptive": setDockAdaptive,
+		"kiri-dock-win-number-enabled": setDockWinNumberEnabled,
+		"kiri-start-menu-enabled": { set: setStartMenuEnabled, defaultValue: true },
+		"kiri-dock-extras-position": setDockExtrasPosition,
+		"kiri-dock-extras-drives": setDockExtrasDrives,
+		"kiri-dock-extras-recycle-bin": setDockExtrasRecycleBin,
+		"kiri-dock-task-view": setDockTaskView,
+		"kiri-dock-extras-hidden-drives": setDockExtrasHiddenDrives,
+		"kiri-dock-extras-folders": setDockExtrasFolders,
+		"kiri-dock-extras-custom-folders": setDockExtrasCustomFolders,
+		"kiri-weather-enabled": setWeatherEnabled,
+		"kiri-calendar-enabled": setCalendarEnabled,
+		"kiri-calendar-monday-first": setCalendarMondayFirst,
+		"kiri-notch-command-center-enabled": setControlsPanelEnabled,
+		"kiri-notch-devices-enabled": setDevicesPanelEnabled,
+		"kiri-notch-system-enabled": setSystemPanelEnabled,
+		"kiri-timer-sound-enabled": setTimerSoundEnabled,
+		"kiri-music-mode-enabled": setMusicModeEnabled,
+		"kiri-notch-remember-panel": setNotchRememberPanel,
+		"kiri-notch-default-panel": (v: unknown) => setNotchDefaultPanel(asPanelChoice(v)),
+		"kiri-music-compact-notch": setMusicCompactNotch,
+		"kiri-media-ambience-enabled": setMediaAmbienceEnabled,
+		"kiri-media-compact-glow-enabled": setMediaCompactGlowEnabled,
+		"kiri-media-layout": setMediaLayout,
+		"kiri-corners-enabled": setCornersEnabled,
+		"kiri-edge-shine-enabled": setEdgeShineEnabled,
+		"kiri-show-update-indicator": setShowUpdateIndicator,
+		"kiri-time-format-24h": setTimeFormat24h,
+		"kiri-low-battery-threshold": setLowBatteryThreshold,
+		"kiri-scale": setScale,
+		"kiri-temp-unit": (v) => setTempUnitFahrenheit(v === "fahrenheit"),
+		"kiri-auto-update": setAutoUpdate,
+		"kiri-volume-overlay-enabled": setVolumeOverlayEnabled,
+		"kiri-volume-edge-enabled": setVolumeEdgeEnabled,
+		"kiri-brightness-overlay-enabled": setBrightnessOverlayEnabled,
+		"kiri-brightness-edge-enabled": setBrightnessEdgeEnabled,
+		"kiri-theme-mode": setThemeMode,
+		"kiri-theme-color": setThemeColor,
+		"kiri-theme-opacity": setThemeOpacity,
+		"kiri-theme-saturation": setThemeSaturation,
+		"kiri-theme-brightness": setThemeBrightness,
+		"kiri-weather-city": (v) => setCityName(v || ""),
+		"kiri-language": {
 			set: (v) => {
 				const next = normalizeLanguageSetting(v);
 				setLanguage(next);
@@ -514,7 +514,7 @@ export function useSettings() {
 	// ── Listen for system accent changes (adaptive theme) ──
 	useEffect(() => {
 		const unlisten = listen<string>("system-accent-changed", (event) => {
-			const mode = localStorage.getItem("bloom-theme-mode") || "dark";
+			const mode = localStorage.getItem("kiri-theme-mode") || "dark";
 			if (mode === "adaptive") {
 				try {
 					const hsl = hexToHsl(event.payload);
@@ -636,7 +636,7 @@ export function useSettings() {
 	const toggleWeather = () => {
 		const next = !weatherEnabled;
 		setWeatherEnabled(next);
-		saveSetting("bloom-weather-enabled", String(next));
+		saveSetting("kiri-weather-enabled", String(next));
 	};
 
 	// The notch needs at least one panel, so the last one on can't be turned off.
@@ -649,234 +649,234 @@ export function useSettings() {
 	const toggleCalendarMondayFirst = () => {
 		const next = !calendarMondayFirst;
 		setCalendarMondayFirst(next);
-		saveSetting("bloom-calendar-monday-first", String(next));
+		saveSetting("kiri-calendar-monday-first", String(next));
 	};
 
 	const toggleCalendar = () => {
 		const next = !calendarEnabled;
 		if (!next && enabledPanelCount <= 1) return;
 		setCalendarEnabled(next);
-		saveSetting("bloom-calendar-enabled", String(next));
+		saveSetting("kiri-calendar-enabled", String(next));
 	};
 
 	const toggleControlsPanel = () => {
 		const next = !controlsPanelEnabled;
 		if (!next && enabledPanelCount <= 1) return;
 		setControlsPanelEnabled(next);
-		saveSetting("bloom-notch-command-center-enabled", String(next));
+		saveSetting("kiri-notch-command-center-enabled", String(next));
 	};
 
 	const toggleDevicesPanel = () => {
 		const next = !devicesPanelEnabled;
 		if (!next && enabledPanelCount <= 1) return;
 		setDevicesPanelEnabled(next);
-		saveSetting("bloom-notch-devices-enabled", String(next));
+		saveSetting("kiri-notch-devices-enabled", String(next));
 	};
 
 	const toggleSystemPanel = () => {
 		const next = !systemPanelEnabled;
 		if (!next && enabledPanelCount <= 1) return;
 		setSystemPanelEnabled(next);
-		saveSetting("bloom-notch-system-enabled", String(next));
+		saveSetting("kiri-notch-system-enabled", String(next));
 	};
 
 	const toggleTimerSound = () => {
 		const next = !timerSoundEnabled;
 		setTimerSoundEnabled(next);
-		saveSetting("bloom-timer-sound-enabled", String(next));
+		saveSetting("kiri-timer-sound-enabled", String(next));
 	};
 
 	const toggleMusicMode = () => {
 		const next = !musicModeEnabled;
 		setMusicModeEnabled(next);
-		saveSetting("bloom-music-mode-enabled", String(next));
+		saveSetting("kiri-music-mode-enabled", String(next));
 	};
 
 	const toggleNotchRememberPanel = () => {
 		const next = !notchRememberPanel;
 		setNotchRememberPanel(next);
-		saveSetting("bloom-notch-remember-panel", String(next));
+		saveSetting("kiri-notch-remember-panel", String(next));
 	};
 
 	const changeNotchDefaultPanel = (panel: NotchPanelChoice) => {
 		setNotchDefaultPanel(panel);
-		saveSetting("bloom-notch-default-panel", panel);
+		saveSetting("kiri-notch-default-panel", panel);
 	};
 
 	const toggleMusicCompactNotch = () => {
 		const next = !musicCompactNotch;
 		setMusicCompactNotch(next);
-		saveSetting("bloom-music-compact-notch", String(next));
+		saveSetting("kiri-music-compact-notch", String(next));
 	};
 
 	const toggleShelfPersist = () => {
 		const next = !shelfPersist;
 		setShelfPersist(next);
-		saveSetting("bloom-shelf-persist", String(next));
+		saveSetting("kiri-shelf-persist", String(next));
 	};
 
 	const toggleMediaLayout = (layout: "classic" | "compact") => {
 		setMediaLayout(layout);
-		saveSetting("bloom-media-layout", layout);
+		saveSetting("kiri-media-layout", layout);
 	};
 
 	const toggleVolumeOverlay = () => {
 		const next = !volumeOverlayEnabled;
 		setVolumeOverlayEnabled(next);
-		saveSetting("bloom-volume-overlay-enabled", String(next));
+		saveSetting("kiri-volume-overlay-enabled", String(next));
 	};
 
 	const toggleVolumeEdge = () => {
 		const next = !volumeEdgeEnabled;
 		setVolumeEdgeEnabled(next);
-		saveSetting("bloom-volume-edge-enabled", String(next));
+		saveSetting("kiri-volume-edge-enabled", String(next));
 	};
 
 	const toggleBrightnessOverlay = () => {
 		const next = !brightnessOverlayEnabled;
 		setBrightnessOverlayEnabled(next);
-		saveSetting("bloom-brightness-overlay-enabled", String(next));
+		saveSetting("kiri-brightness-overlay-enabled", String(next));
 	};
 
 	const toggleBrightnessEdge = () => {
 		const next = !brightnessEdgeEnabled;
 		setBrightnessEdgeEnabled(next);
-		saveSetting("bloom-brightness-edge-enabled", String(next));
+		saveSetting("kiri-brightness-edge-enabled", String(next));
 	};
 
 	const toggleAmbience = () => {
 		const next = !mediaAmbienceEnabled;
 		setMediaAmbienceEnabled(next);
-		saveSetting("bloom-media-ambience-enabled", String(next));
+		saveSetting("kiri-media-ambience-enabled", String(next));
 	};
 
 	const toggleCompactGlow = () => {
 		const next = !mediaCompactGlowEnabled;
 		setMediaCompactGlowEnabled(next);
-		saveSetting("bloom-media-compact-glow-enabled", String(next));
+		saveSetting("kiri-media-compact-glow-enabled", String(next));
 	};
 
 	const toggleEdgeShine = () => {
 		const next = !edgeShineEnabled;
 		setEdgeShineEnabled(next);
-		saveSetting("bloom-edge-shine-enabled", String(next));
+		saveSetting("kiri-edge-shine-enabled", String(next));
 	};
 	const toggleCorners = () => {
 		const next = !cornersEnabled;
 		setCornersEnabled(next);
-		saveSetting("bloom-corners-enabled", String(next));
+		saveSetting("kiri-corners-enabled", String(next));
 	};
 
 	const toggleUpdateIndicator = () => {
 		const next = !showUpdateIndicator;
 		setShowUpdateIndicator(next);
-		saveSetting("bloom-show-update-indicator", String(next));
+		saveSetting("kiri-show-update-indicator", String(next));
 	};
 
 	const toggleTimeFormat24h = () => {
 		const next = !timeFormat24h;
 		setTimeFormat24h(next);
-		saveSetting("bloom-time-format-24h", String(next));
+		saveSetting("kiri-time-format-24h", String(next));
 	};
 
 	const toggleTempUnit = () => {
 		const next = !tempUnitFahrenheit;
 		setTempUnitFahrenheit(next);
-		saveSetting("bloom-temp-unit", next ? "fahrenheit" : "celsius");
+		saveSetting("kiri-temp-unit", next ? "fahrenheit" : "celsius");
 	};
 
 	const toggleDock = () => {
 		const next = !dockEnabled;
 		setDockEnabled(next);
-		saveSetting("bloom-dock-enabled", String(next));
+		saveSetting("kiri-dock-enabled", String(next));
 	};
 
 	const toggleDockPreview = () => {
 		const next = !dockPreviewEnabled;
 		setDockPreviewEnabled(next);
-		saveSetting("bloom-dock-preview-enabled", String(next));
+		saveSetting("kiri-dock-preview-enabled", String(next));
 	};
 
 	const toggleDockShowHiddenIcons = () => {
 		const next = !dockShowHiddenIcons;
 		setDockShowHiddenIcons(next);
-		saveSetting("bloom-dock-show-hidden-icons", String(next));
+		saveSetting("kiri-dock-show-hidden-icons", String(next));
 	};
 
 	const toggleDockShowBackgroundApps = () => {
 		const next = !dockShowBackgroundApps;
 		setDockShowBackgroundApps(next);
-		saveSetting("bloom-dock-show-background-apps", String(next));
+		saveSetting("kiri-dock-show-background-apps", String(next));
 	};
 
 	const toggleDockIconOnly = () => {
 		const next = !dockIconOnly;
 		setDockIconOnly(next);
-		saveSetting("bloom-dock-icon-only", String(next));
+		saveSetting("kiri-dock-icon-only", String(next));
 	};
 
 	const toggleDockSeparator = () => {
 		const next = !dockSeparatorEnabled;
 		setDockSeparatorEnabled(next);
-		saveSetting("bloom-dock-separator-enabled", String(next));
+		saveSetting("kiri-dock-separator-enabled", String(next));
 	};
 
 	const handleStartIconChange = (icon: string) => {
 		setStartIcon(icon);
-		saveSetting("bloom-start-icon", icon);
+		saveSetting("kiri-start-icon", icon);
 	};
 
 	const toggleDockAdaptive = () => {
 		const next = !dockAdaptive;
 		setDockAdaptive(next);
-		saveSetting("bloom-dock-adaptive", String(next));
+		saveSetting("kiri-dock-adaptive", String(next));
 	};
 
 	const toggleDockWinNumber = () => {
 		const next = !dockWinNumberEnabled;
 		setDockWinNumberEnabled(next);
-		saveSetting("bloom-dock-win-number-enabled", String(next));
+		saveSetting("kiri-dock-win-number-enabled", String(next));
 	};
 
 	const toggleStartMenu = () => {
 		const next = !startMenuEnabled;
 		setStartMenuEnabled(next);
-		saveSetting("bloom-start-menu-enabled", String(next));
+		saveSetting("kiri-start-menu-enabled", String(next));
 	};
 
 	const handleDockExtrasPositionChange = (position: string) => {
 		setDockExtrasPosition(position);
-		saveSetting("bloom-dock-extras-position", position);
+		saveSetting("kiri-dock-extras-position", position);
 	};
 
 	const toggleDockExtrasDrives = () => {
 		const next = !dockExtrasDrives;
 		setDockExtrasDrives(next);
-		saveSetting("bloom-dock-extras-drives", String(next));
+		saveSetting("kiri-dock-extras-drives", String(next));
 	};
 
 	const toggleDockExtrasDrive = (letter: string) => {
 		const next = toggleHiddenDrive(dockExtrasHiddenDrives, letter);
 		setDockExtrasHiddenDrives(next);
-		saveSetting("bloom-dock-extras-hidden-drives", next);
+		saveSetting("kiri-dock-extras-hidden-drives", next);
 	};
 
 	const toggleDockExtrasRecycleBin = () => {
 		const next = !dockExtrasRecycleBin;
 		setDockExtrasRecycleBin(next);
-		saveSetting("bloom-dock-extras-recycle-bin", String(next));
+		saveSetting("kiri-dock-extras-recycle-bin", String(next));
 	};
 
 	const toggleDockTaskView = () => {
 		const next = !dockTaskView;
 		setDockTaskView(next);
-		saveSetting("bloom-dock-task-view", String(next));
+		saveSetting("kiri-dock-task-view", String(next));
 	};
 
 	const toggleDockExtraFolder = (id: string) => {
 		const next = toggleEnabledFolder(dockExtrasFolders, id);
 		setDockExtrasFolders(next);
-		saveSetting("bloom-dock-extras-folders", next);
+		saveSetting("kiri-dock-extras-folders", next);
 	};
 
 	const handleAddDockExtraFolder = async () => {
@@ -890,7 +890,7 @@ export function useSettings() {
 			if (typeof selected === "string") {
 				const next = addCustomFolder(dockExtrasCustomFolders, selected);
 				setDockExtrasCustomFolders(next);
-				saveSetting("bloom-dock-extras-custom-folders", next);
+				saveSetting("kiri-dock-extras-custom-folders", next);
 			}
 		} catch (e) {
 			console.error("Folder picker failed:", e);
@@ -900,71 +900,71 @@ export function useSettings() {
 	const handleRemoveDockExtraFolder = (path: string) => {
 		const next = removeCustomFolder(dockExtrasCustomFolders, path);
 		setDockExtrasCustomFolders(next);
-		saveSetting("bloom-dock-extras-custom-folders", next);
+		saveSetting("kiri-dock-extras-custom-folders", next);
 	};
 
 	const toggleAutoUpdate = () => {
 		const next = !autoUpdate;
 		setAutoUpdate(next);
-		saveSetting("bloom-auto-update", String(next));
+		saveSetting("kiri-auto-update", String(next));
 	};
 
 	const handleLanguageChange = (code: string) => {
 		const next = normalizeLanguageSetting(code);
 		setLanguage(next);
 		setLocale(resolveLanguage(next));
-		saveSetting("bloom-language", next);
+		saveSetting("kiri-language", next);
 	};
 
 	// ── Value setters ──
 	const setDockModeValue = (newMode: string) => {
 		setDockMode(newMode);
-		saveSetting("bloom-dock-mode", newMode);
+		saveSetting("kiri-dock-mode", newMode);
 	};
 
 	const setNotchModeValue = (newMode: string) => {
 		setNotchMode(newMode);
-		saveSetting("bloom-notch-mode", newMode);
+		saveSetting("kiri-notch-mode", newMode);
 	};
 
 	const handleDockEdgeDelayChange = (val: number) => {
 		setDockEdgeDelay(val);
-		saveSetting("bloom-dock-edge-delay", val.toString());
+		saveSetting("kiri-dock-edge-delay", val.toString());
 	};
 
 	const handleNotchEdgeDelayChange = (val: number) => {
 		setNotchEdgeDelay(val);
-		saveSetting("bloom-notch-edge-delay", val.toString());
+		saveSetting("kiri-notch-edge-delay", val.toString());
 	};
 
 	const handleThresholdChange = (val: number) => {
 		setLowBatteryThreshold(val);
-		saveSetting("bloom-low-battery-threshold", val.toString());
+		saveSetting("kiri-low-battery-threshold", val.toString());
 	};
 
 	const handleScaleChange = (val: number) => {
 		setScale(val);
-		saveSetting("bloom-scale", val.toString());
+		saveSetting("kiri-scale", val.toString());
 	};
 
 	const handleWidgetsChange = (config: WidgetConfig) => {
 		setStatusWidgets(config);
-		saveSetting("bloom-status-widgets", JSON.stringify(config));
+		saveSetting("kiri-status-widgets", JSON.stringify(config));
 	};
 
 	// ── Theme handlers ──
 	const handleThemeModeChange = async (mode: string) => {
 		setThemeMode(mode);
-		saveSetting("bloom-theme-mode", mode);
+		saveSetting("kiri-theme-mode", mode);
 
 		if (mode === "adaptive") {
 			try {
 				const accentHex = await invoke<string>("get_system_accent_color");
 				const hsl = hexToHsl(accentHex);
 				setThemeSaturation(hsl.s / 100);
-				saveSetting("bloom-theme-saturation", String(hsl.s / 100));
+				saveSetting("kiri-theme-saturation", String(hsl.s / 100));
 				setThemeBrightness(hsl.l / 100);
-				saveSetting("bloom-theme-brightness", String(hsl.l / 100));
+				saveSetting("kiri-theme-brightness", String(hsl.l / 100));
 			} catch (e) {
 				console.error("Failed to parse adaptive accent HSL:", e);
 			}
@@ -973,14 +973,14 @@ export function useSettings() {
 
 	const handleThemeColorChange = (color: string) => {
 		setThemeColor(color);
-		saveSetting("bloom-theme-color", color);
+		saveSetting("kiri-theme-color", color);
 
 		try {
 			const hsl = hexToHsl(color);
 			setThemeSaturation(hsl.s / 100);
-			saveSetting("bloom-theme-saturation", String(hsl.s / 100));
+			saveSetting("kiri-theme-saturation", String(hsl.s / 100));
 			setThemeBrightness(hsl.l / 100);
-			saveSetting("bloom-theme-brightness", String(hsl.l / 100));
+			saveSetting("kiri-theme-brightness", String(hsl.l / 100));
 		} catch (e) {
 			console.error("Failed to parse custom color HSL:", e);
 		}
@@ -988,17 +988,17 @@ export function useSettings() {
 
 	const handleOpacityChange = (value: number) => {
 		setThemeOpacity(value);
-		saveSetting("bloom-theme-opacity", String(value));
+		saveSetting("kiri-theme-opacity", String(value));
 	};
 
 	const handleSaturationChange = (value: number) => {
 		setThemeSaturation(value);
-		saveSetting("bloom-theme-saturation", String(value));
+		saveSetting("kiri-theme-saturation", String(value));
 	};
 
 	const handleBrightnessChange = (value: number) => {
 		setThemeBrightness(value);
-		saveSetting("bloom-theme-brightness", String(value));
+		saveSetting("kiri-theme-brightness", String(value));
 	};
 
 	// ── City search ──
@@ -1012,9 +1012,9 @@ export function useSettings() {
 		setShowCityDropdown(false);
 		setCitySearchResults([]);
 		const saved =
-			(await saveLocation("bloom-weather-lat", city.latitude.toString())) &&
-			(await saveLocation("bloom-weather-lon", city.longitude.toString())) &&
-			(await saveSetting("bloom-weather-city", city.name));
+			(await saveLocation("kiri-weather-lat", city.latitude.toString())) &&
+			(await saveLocation("kiri-weather-lon", city.longitude.toString())) &&
+			(await saveSetting("kiri-weather-city", city.name));
 		if (saved) emit("weather-refresh", { lat: city.latitude, lon: city.longitude });
 	};
 
@@ -1023,9 +1023,9 @@ export function useSettings() {
 		setShowCityDropdown(false);
 		setCitySearchResults([]);
 		const saved =
-			(await saveLocation("bloom-weather-lat", null)) &&
-			(await saveLocation("bloom-weather-lon", null)) &&
-			(await saveSetting("bloom-weather-city", null));
+			(await saveLocation("kiri-weather-lat", null)) &&
+			(await saveLocation("kiri-weather-lon", null)) &&
+			(await saveSetting("kiri-weather-city", null));
 		if (saved) emit("weather-refresh", true);
 	};
 
@@ -1043,17 +1043,17 @@ export function useSettings() {
 
 			await invoke("reset_settings");
 
-			// settings.json is cleared, but every window also caches bloom keys
+			// settings.json is cleared, but every window also caches kiri keys
 			// in localStorage; drop them so the restart can't resurrect values.
 			// The first-run/version sentinels are lifecycle markers, not
 			// preferences — keeping them avoids replaying the splash, which
 			// would also re-trigger the first-run autostart enable.
-			const keep = new Set(["bloom-first-run", "bloom-app-version"]);
+			const keep = new Set(["kiri-first-run", "kiri-app-version"]);
 			for (const key of Object.keys(localStorage)) {
-				if (key.startsWith("bloom-") && !keep.has(key)) localStorage.removeItem(key);
+				if (key.startsWith("kiri-") && !keep.has(key)) localStorage.removeItem(key);
 			}
 
-			await invoke("restart_bloom").catch(console.error);
+			await invoke("restart_kiri").catch(console.error);
 		} catch (e) {
 			console.error("Reset failed:", e);
 		}
@@ -1107,7 +1107,7 @@ export function useSettings() {
 		hardware,
 		setModuleMode,
 		agentAlertsEnabled,
-		toggleAgentAlerts: () => { void saveSetting("bloom-agent-alerts-enabled", String(!agentAlertsEnabled)); },
+		toggleAgentAlerts: () => { void saveSetting("kiri-agent-alerts-enabled", String(!agentAlertsEnabled)); },
 		isLoaded,
 		flushPendingSaves,
 		saveError,
@@ -1262,8 +1262,8 @@ export function useSettings() {
 		handleImportSettings,
 
 		// Utilities
-		restartBloom: () => invoke("restart_bloom"),
+		restartKiri: () => invoke("restart_kiri"),
 		resetToDefaults,
-		quitBloom: () => invoke("quit_bloom")
+		quitKiri: () => invoke("quit_kiri")
 	};
 }

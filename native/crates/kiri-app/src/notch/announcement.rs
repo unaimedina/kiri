@@ -3,7 +3,7 @@
 //! GPUI-free: [`fetch`] blocks (call it from a background task). The hook kept the payload and
 //! the last check time in `localStorage`; natively they live in `announcement-cache.json` next to
 //! `settings.json`, so the card survives restarts until dismissed and the hourly throttle holds
-//! across launches. Dismissal is the shared `bloom-announcement-dismissed` setting, as before.
+//! across launches. Dismissal is the shared `kiri-announcement-dismissed` setting, as before.
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13,9 +13,10 @@ use serde_json::{json, Value};
 use crate::platform;
 use crate::state::Settings;
 
-pub const ENDPOINT: &str = "https://bloom.sehaz.space/announcements.json";
+/// Announcement feed. Kiri has none yet, so no request is made until one is set.
+pub const ENDPOINT: Option<&str> = None;
 /// Setting holding the id of the dismissed announcement.
-pub const DISMISSED_KEY: &str = "bloom-announcement-dismissed";
+pub const DISMISSED_KEY: &str = "kiri-announcement-dismissed";
 /// Minimum time between network checks; also the hook's re-check interval.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -101,7 +102,7 @@ impl Announcement {
         value
     }
 
-    /// Whether `dismissed` (the `bloom-announcement-dismissed` value) hides this announcement.
+    /// Whether `dismissed` (the `kiri-announcement-dismissed` value) hides this announcement.
     /// A new id replaces an older, already-dismissed one.
     pub fn is_dismissed(&self, dismissed: Option<&str>) -> bool {
         dismissed == Some(self.id.as_str())
@@ -146,7 +147,7 @@ pub fn fetch() -> Result<Option<Announcement>, String> {
     }
     let next = fetch_remote()?;
     remember(next.clone());
-    // A development instance (`BLOOM_INSTANCE`) never writes the real config directory.
+    // A development instance (`KIRI_INSTANCE`) never writes the real config directory.
     if super::may_write_settings() {
         write_cache(
             &path,
@@ -180,12 +181,15 @@ struct Cache {
 }
 
 fn fetch_remote() -> Result<Option<Announcement>, String> {
+    let Some(endpoint) = ENDPOINT else {
+        return Ok(None);
+    };
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(FETCH_TIMEOUT))
         .build()
         .into();
     let mut response = agent
-        .get(ENDPOINT)
+        .get(endpoint)
         .header("Cache-Control", "no-cache")
         .call()
         .map_err(|e| e.to_string())?;
@@ -335,7 +339,7 @@ mod tests {
 
     #[test]
     fn cache_file_round_trip() {
-        let dir = std::env::temp_dir().join(format!("bloom-announcement-test-{}", now_ms()));
+        let dir = std::env::temp_dir().join(format!("kiri-announcement-test-{}", now_ms()));
         let path = dir.join(CACHE_FILE);
         assert_eq!(read_cache(&path), Cache::default());
         let cache = Cache {

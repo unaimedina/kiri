@@ -1,4 +1,4 @@
-//! The dock: Bloom's replacement for the Windows taskbar (port of `src/Dock.tsx` +
+//! The dock: Kiri's replacement for the Windows taskbar (port of `src/Dock.tsx` +
 //! `src/Dock.css`).
 //!
 //! One transparent, topmost, non-activating window spans the active monitor's width and is
@@ -13,8 +13,8 @@
 //!
 //! Placement: in production `platform::shell::init_dock` / `change_dock_mode` /
 //! `toggle_dock` place the window (AppBar in fixed mode), hide the native taskbar and follow
-//! `bloom-dock-enabled` / `bloom-dock-mode`; `platform::display` re-places it on display
-//! changes. A development instance (`BLOOM_INSTANCE`) only places the window itself and
+//! `kiri-dock-enabled` / `kiri-dock-mode`; `platform::display` re-places it on display
+//! changes. A development instance (`KIRI_INSTANCE`) only places the window itself and
 //! never touches the taskbar or AppBars.
 pub mod icons;
 pub mod items;
@@ -28,12 +28,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui::{prelude::*, App, Context, RenderImage, Subscription, Task, Window, WindowHandle};
 use kiri_logic::dock_apps::{
     merge_tray_apps, parse_hidden_background_paths_str, pinnable_app, select_dock_tray_apps,
     AppInfo, TrayApp,
 };
 use kiri_logic::window_region::RegionSender;
-use gpui::{prelude::*, App, Context, RenderImage, Subscription, Task, Window, WindowHandle};
 
 use crate::anim::{Easing, FrameClock, SpringConfig, SpringValue, Tween};
 use crate::platform::{self, bus::Event, monitor::Monitor, types::IntRect, windows::Role};
@@ -48,12 +48,12 @@ pub use popups::AddApp;
 // ---- window placement --------------------------------------------------------------------------
 
 /// Physical rect of the dock window on a monitor: full width, [`layout::WINDOW_H`] tall, at the
-/// bottom. `BLOOM_DOCK_DEV_LIFT` (dev instances only) raises it by that many logical pixels so
-/// it can be inspected beside an installed Bloom's dock.
+/// bottom. `KIRI_DOCK_DEV_LIFT` (dev instances only) raises it by that many logical pixels so
+/// it can be inspected beside an installed Kiri's dock.
 pub fn window_rect(m: &Monitor) -> IntRect {
     let h = win::to_px(m, layout::WINDOW_H);
     let lift = crate::app::dev_instance()
-        .and_then(|_| std::env::var("BLOOM_DOCK_DEV_LIFT").ok())
+        .and_then(|_| std::env::var("KIRI_DOCK_DEV_LIFT").ok())
         .and_then(|v| v.parse::<f32>().ok())
         .map(|v| win::to_px(m, v))
         .unwrap_or(0);
@@ -62,7 +62,7 @@ pub fn window_rect(m: &Monitor) -> IntRect {
 
 // ---- dev instances never write the shared data folder ------------------------------------------
 
-/// Dev instances (`BLOOM_INSTANCE`) share the installed Bloom's data folder. They read it but
+/// Dev instances (`KIRI_INSTANCE`) share the installed Kiri's data folder. They read it but
 /// never write it: no settings, pins, icon cache or custom icon changes.
 pub(crate) fn read_only() -> bool {
     crate::app::dev_instance().is_some()
@@ -123,18 +123,18 @@ pub(super) fn app_icon_png(path: &str, name: Option<&str>, hwnd: Option<isize>) 
 /// `Settings::set` that dev instances skip.
 pub(super) fn set_setting(key: &str, value: Option<&str>) -> Result<(), String> {
     if read_only() {
-        eprintln!("bloom dock (dev): not saving {key}");
+        eprintln!("kiri dock (dev): not saving {key}");
         return Ok(());
     }
     Settings::set(key, value)
 }
 
-/// `BLOOM_DOCK_DEV_MODE=fixed|smart|peek` (dev instances only) overrides the saved mode, so
+/// `KIRI_DOCK_DEV_MODE=fixed|smart|peek` (dev instances only) overrides the saved mode, so
 /// a lifted dev dock that never gets bottom-edge hovers can still be shown.
 fn dev_mode_override() -> Option<crate::state::settings::EdgeMode> {
     use crate::state::settings::EdgeMode;
     crate::app::dev_instance()?;
-    match std::env::var("BLOOM_DOCK_DEV_MODE").ok()?.as_str() {
+    match std::env::var("KIRI_DOCK_DEV_MODE").ok()?.as_str() {
         "fixed" => Some(EdgeMode::Fixed),
         "smart" => Some(EdgeMode::Smart),
         "peek" => Some(EdgeMode::Peek),
@@ -177,7 +177,7 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
     cx.spawn(async move |cx| {
         let handle = task.await?;
         if crate::app::dev_instance().is_none() {
-            let mode = cx.update(|cx| Settings::global(cx).string("bloom-dock-mode"));
+            let mode = cx.update(|cx| Settings::global(cx).string("kiri-dock-mode"));
             let mode = normalized_mode(&mode);
             cx.background_executor()
                 .spawn(async move { platform::shell::init_dock(mode) })
@@ -553,7 +553,7 @@ impl Dock {
 
     fn hidden_background_paths(cx: &App) -> Vec<String> {
         parse_hidden_background_paths_str(
-            Settings::global(cx).raw("bloom-dock-hidden-background-paths"),
+            Settings::global(cx).raw("kiri-dock-hidden-background-paths"),
         )
     }
 
@@ -622,11 +622,11 @@ impl Dock {
             }
             Event::SettingChanged { key, value, .. }
                 if crate::app::dev_instance().is_none()
-                    && (key == "bloom-dock-enabled" || key == "bloom-dock-mode") =>
+                    && (key == "kiri-dock-enabled" || key == "kiri-dock-mode") =>
             {
                 let enabled = Settings::global(cx).dock_enabled();
-                let mode = normalized_mode(&Settings::global(cx).string("bloom-dock-mode"));
-                let toggled = key == "bloom-dock-enabled";
+                let mode = normalized_mode(&Settings::global(cx).string("kiri-dock-mode"));
+                let toggled = key == "kiri-dock-enabled";
                 if toggled && enabled {
                     self.start_sequence(cx);
                 }
@@ -646,23 +646,23 @@ impl Dock {
 
     fn on_settings_changed(&mut self, old: &Settings, new: &Settings, cx: &mut Context<Self>) {
         const EXTRAS: [&str; 6] = [
-            "bloom-dock-extras-position",
-            "bloom-dock-extras-drives",
-            "bloom-dock-extras-recycle-bin",
-            "bloom-dock-extras-hidden-drives",
-            "bloom-dock-extras-folders",
-            "bloom-dock-extras-custom-folders",
+            "kiri-dock-extras-position",
+            "kiri-dock-extras-drives",
+            "kiri-dock-extras-recycle-bin",
+            "kiri-dock-extras-hidden-drives",
+            "kiri-dock-extras-folders",
+            "kiri-dock-extras-custom-folders",
         ];
         if EXTRAS.iter().any(|k| old.raw(k) != new.raw(k)) {
             self.load_extras(cx);
         }
-        if old.raw("bloom-start-icon") != new.raw("bloom-start-icon") {
+        if old.raw("kiri-start-icon") != new.raw("kiri-start-icon") {
             self.start_icon = None;
         }
-        if old.raw("bloom-dock-hidden-background-paths")
-            != new.raw("bloom-dock-hidden-background-paths")
-            || old.raw("bloom-dock-show-background-apps")
-                != new.raw("bloom-dock-show-background-apps")
+        if old.raw("kiri-dock-hidden-background-paths")
+            != new.raw("kiri-dock-hidden-background-paths")
+            || old.raw("kiri-dock-show-background-apps")
+                != new.raw("kiri-dock-show-background-apps")
         {
             self.poll(cx);
         }
@@ -722,7 +722,7 @@ impl Dock {
         let pins: Vec<_> = self.pins.iter().map(to_platform_pin).collect();
         Self::fire(cx, move || {
             if let Err(e) = platform::apps::save_pinned_apps(&pins) {
-                eprintln!("bloom dock: saving pins failed: {e}");
+                eprintln!("kiri dock: saving pins failed: {e}");
             }
         });
     }
@@ -848,7 +848,7 @@ impl Dock {
         hwnd: Option<i64>,
         cx: &mut Context<Self>,
     ) {
-        if path == items::BLOOM_SETTINGS || path.is_empty() {
+        if path == items::KIRI_SETTINGS || path.is_empty() {
             return;
         }
         let key = items::fetch_key(path, name, hwnd);
@@ -899,7 +899,7 @@ impl Dock {
             .or_else(|| path_fallback.then(|| self.icons.get(&app.path)).flatten())
             .cloned()
             .or_else(|| {
-                (app.path == items::BLOOM_SETTINGS)
+                (app.path == items::KIRI_SETTINGS)
                     .then(|| self.settings_sliders.clone())
                     .flatten()
             })
@@ -1104,7 +1104,7 @@ impl Dock {
 
     fn save_hidden_background(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let value = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
-        if let Err(e) = set_setting("bloom-dock-hidden-background-paths", Some(&value)) {
+        if let Err(e) = set_setting("kiri-dock-hidden-background-paths", Some(&value)) {
             self.action_error(Some(e), cx);
         }
     }
@@ -1242,10 +1242,10 @@ impl Dock {
 
     fn remove_extra(&mut self, extra: &Extra, cx: &mut Context<Self>) {
         let raw = Settings::global(cx)
-            .raw("bloom-dock-extras-custom-folders")
+            .raw("kiri-dock-extras-custom-folders")
             .map(str::to_owned);
         let next = kiri_logic::dock_extras::remove_custom_folder(raw.as_deref(), &extra.path);
-        if let Err(e) = set_setting("bloom-dock-extras-custom-folders", Some(&next)) {
+        if let Err(e) = set_setting("kiri-dock-extras-custom-folders", Some(&next)) {
             self.action_error(Some(e), cx);
         }
     }
@@ -1255,10 +1255,10 @@ impl Dock {
             return;
         };
         let raw = Settings::global(cx)
-            .raw("bloom-dock-extras-hidden-drives")
+            .raw("kiri-dock-extras-hidden-drives")
             .map(str::to_owned);
         let next = kiri_logic::dock_extras::hide_drive(raw.as_deref(), &letter.to_string());
-        if let Err(e) = set_setting("bloom-dock-extras-hidden-drives", Some(&next)) {
+        if let Err(e) = set_setting("kiri-dock-extras-hidden-drives", Some(&next)) {
             self.action_error(Some(e), cx);
         }
     }

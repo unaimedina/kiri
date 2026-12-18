@@ -1,4 +1,4 @@
-//! GPUI go/no-go spike for Bloom: notch + dock + Start-menu popup (+ a test target window).
+//! GPUI go/no-go spike for Kiri: notch + dock + Start-menu popup (+ a test target window).
 //! Run normally for a visual/idle demo, or with `--selftest` for the scripted checks.
 mod selftest;
 mod text_input;

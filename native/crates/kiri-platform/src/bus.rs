@@ -3,12 +3,12 @@
 //! Replaces Tauri's `app.emit`/`emit_to`. The app installs one sink with
 //! [`set_sink`]; every service reports through [`emit`]. Platform modules
 //! that must react to events themselves (for example re-registering AppBars
-//! when `bloom-scale` changes) use [`add_listener`].
+//! when `kiri-scale` changes) use [`add_listener`].
 
 use crate::types::*;
 use std::sync::{OnceLock, RwLock};
 
-/// Screen edges and edge strips whose pointer dwell Bloom reports.
+/// Screen edges and edge strips whose pointer dwell Kiri reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Edge {
     /// The notch's top edge (`notch-edge-hover`).
@@ -43,7 +43,7 @@ pub enum Event {
     BrightnessChange(f32),
     /// Normalized spectrum bands.
     AudioVisualization(Vec<f32>),
-    /// `visibility-change`: Bloom's overlays should hide (false) while a
+    /// `visibility-change`: Kiri's overlays should hide (false) while a
     /// fullscreen app is in front, and come back (true) afterwards.
     VisibilityChange(bool),
     WindowsChanged,
@@ -60,13 +60,13 @@ pub enum Event {
     DockShellInteraction(bool),
     /// Win+1..9 pressed with the dock's numbering on: zero-based index.
     DockWinNumber(u8),
-    /// The Win key asked to toggle Bloom's Start menu.
+    /// The Win key asked to toggle Kiri's Start menu.
     StartMenuToggle,
-    /// Bloom's Start menu became visible or hidden (`start-menu-visible`).
+    /// Kiri's Start menu became visible or hidden (`start-menu-visible`).
     StartMenuVisible(bool),
     /// `#rrggbb`.
     SystemAccentChanged(String),
-    /// Physical top-left corner of the monitor Bloom moved to.
+    /// Physical top-left corner of the monitor Kiri moved to.
     ActiveMonitorChanged {
         x: i32,
         y: i32,
@@ -94,11 +94,11 @@ pub enum Event {
     UpdateAvailable(UpdateCheckResult),
     AutoUpdateStatus(AutoUpdateStatus),
     OpenOnboarding,
-    /// A second Bloom instance started, or the tray icon/menu asked for Settings.
+    /// A second Kiri instance started, or the tray icon/menu asked for Settings.
     OpenSettings,
-    /// Tray menu: quit Bloom (the app must run its shutdown path).
+    /// Tray menu: quit Kiri (the app must run its shutdown path).
     QuitRequested,
-    /// Tray menu: restart Bloom.
+    /// Tray menu: restart Kiri.
     RestartRequested,
 }
 

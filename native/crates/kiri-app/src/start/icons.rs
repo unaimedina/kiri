@@ -77,7 +77,7 @@ fn spawn_workers(results: &async_channel::Sender<(String, Icon)>) -> async_chann
         let rx = rx.clone();
         let results = results.clone();
         let _ = std::thread::Builder::new()
-            .name(format!("bloom-start-icons-{i}"))
+            .name(format!("kiri-start-icons-{i}"))
             .spawn(move || {
                 while let Ok(path) = rx.recv_blocking() {
                     let icon = platform::apps::get_app_icon(&path, None, None)

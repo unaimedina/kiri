@@ -17,7 +17,7 @@ use crate::ui::{Icon, IconName};
 pub const MAX_TIMER_SECONDS: u32 = 180 * 60;
 pub const DEFAULT_DURATION: u32 = 25 * 60;
 /// Where the last duration is kept (localStorage in the web UI).
-pub const LAST_DURATION_KEY: &str = "bloom-timer-last-duration";
+pub const LAST_DURATION_KEY: &str = "kiri-timer-last-duration";
 /// Kiri's negative colour, `#e5484d` (`ui::kiri::NEGATIVE`).
 pub const RED: Hsla = Hsla {
     h: 358. / 360.,

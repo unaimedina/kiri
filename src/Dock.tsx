@@ -139,12 +139,9 @@ function TaskViewIcon() {
 }
 
 function resolveStartIcon(startIcon: string): string {
-	if (startIcon === "bloom-colorful") return "/bloom-colorful.png";
-	if (startIcon === "bloom-golden") return "/bloom-golden.png";
-	if (startIcon === "bloom-biscuit") return "/bloom-biscuit.png";
 	if (startIcon === "windows") return "/windows-11.png";
 	if (startIcon.startsWith("custom:")) return startIcon.slice("custom:".length);
-	return "/bloom.png";
+	return "/kiri.png";
 }
 
 // Stable module-level constants so object references never change between renders,
@@ -190,42 +187,42 @@ const Dock = memo(function Dock() {
 	const iconGenerationRef = useRef(0);
 	const [, setIconsTick] = useState(0);
 	const [dockMode, setDockMode] = useState(() => {
-		const raw = localStorage.getItem("bloom-dock-mode") || "smart";
+		const raw = localStorage.getItem("kiri-dock-mode") || "smart";
 		if (raw === "auto-hide") return "smart";
 		return raw;
 	});
 	const [dockPreviewEnabled, setDockPreviewEnabled] = useState(
-		() => localStorage.getItem("bloom-dock-preview-enabled") !== "false"
+		() => localStorage.getItem("kiri-dock-preview-enabled") !== "false"
 	);
 	const [dockShowBackgroundApps, setDockShowBackgroundApps] = useState(
-		() => localStorage.getItem("bloom-dock-show-background-apps") !== "false"
+		() => localStorage.getItem("kiri-dock-show-background-apps") !== "false"
 	);
 	const [dockShowHiddenIcons, setDockShowHiddenIcons] = useState(
-		() => localStorage.getItem("bloom-dock-show-hidden-icons") === "true"
+		() => localStorage.getItem("kiri-dock-show-hidden-icons") === "true"
 	);
 	const [hiddenBackgroundPaths, setHiddenBackgroundPaths] = useState<string[]>(() =>
-		parseHiddenBackgroundPaths(localStorage.getItem("bloom-dock-hidden-background-paths"))
+		parseHiddenBackgroundPaths(localStorage.getItem("kiri-dock-hidden-background-paths"))
 	);
 	const [edgeShineEnabled, setEdgeShineEnabled] = useState(
-		() => localStorage.getItem("bloom-edge-shine-enabled") !== "false"
+		() => localStorage.getItem("kiri-edge-shine-enabled") !== "false"
 	);
 	const [dockIconOnly, setDockIconOnly] = useState(
-		() => localStorage.getItem("bloom-dock-icon-only") === "true"
+		() => localStorage.getItem("kiri-dock-icon-only") === "true"
 	);
 	const [dockSeparatorEnabled, setDockSeparatorEnabled] = useState(
-		() => localStorage.getItem("bloom-dock-separator-enabled") !== "false"
+		() => localStorage.getItem("kiri-dock-separator-enabled") !== "false"
 	);
 	const [dockAdaptive, setDockAdaptive] = useState(
-		() => localStorage.getItem("bloom-dock-adaptive") === "true"
+		() => localStorage.getItem("kiri-dock-adaptive") === "true"
 	);
 	const [dockTaskView, setDockTaskView] = useState(
-		() => localStorage.getItem("bloom-dock-task-view") === "true"
+		() => localStorage.getItem("kiri-dock-task-view") === "true"
 	);
 	const [startIcon, setStartIcon] = useState(
-		() => localStorage.getItem("bloom-start-icon") || "default"
+		() => localStorage.getItem("kiri-start-icon") || "default"
 	);
 	const [dockExtrasPosition, setDockExtrasPosition] = useState(
-		() => localStorage.getItem("bloom-dock-extras-position") || "off"
+		() => localStorage.getItem("kiri-dock-extras-position") || "off"
 	);
 	const [dockExtras, setDockExtras] = useState<DockExtra[]>([]);
 	const [dockExtrasRevision, setDockExtrasRevision] = useState(0);
@@ -239,7 +236,7 @@ const Dock = memo(function Dock() {
 	const [isOverlapped, setIsOverlapped] = useState(false);
 	const [systemVisible, setIsVisible] = useState(true);
 	const [shellInteraction, setShellInteraction] = useState(false);
-	// Bloom's own Start menu sits on the dock, so the dock stays up while it is open.
+	// Kiri's own Start menu sits on the dock, so the dock stays up while it is open.
 	const [startMenuOpen, setStartMenuOpen] = useState(false);
 	const isVisible = systemVisible || shellInteraction || startMenuOpen;
 	const [showAddPopup, setShowAddPopup] = useState(false);
@@ -275,7 +272,7 @@ const Dock = memo(function Dock() {
 	const pinnedItemsRef = useRef<AppInfo[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
 	const [scale, setScale] = useState(() =>
-		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
+		parseFloat(localStorage.getItem("kiri-scale") || "1.0")
 	);
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
 	const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
@@ -445,40 +442,40 @@ const Dock = memo(function Dock() {
 				return fallback;
 			};
 
-			setLocale(resolveLanguage(getVal("bloom-language")));
+			setLocale(resolveLanguage(getVal("kiri-language")));
 
-			const dMode = getVal("bloom-dock-mode", "smart");
+			const dMode = getVal("kiri-dock-mode", "smart");
 			if (dMode) {
 				const mapped = dMode === "auto-hide" ? "smart" : dMode;
 				setDockMode(mapped);
 			}
 
-			const preview = getVal("bloom-dock-preview-enabled", "true");
+			const preview = getVal("kiri-dock-preview-enabled", "true");
 			setDockPreviewEnabled(preview === "true");
-			setDockShowBackgroundApps(getVal("bloom-dock-show-background-apps") !== "false");
-			setDockShowHiddenIcons(getVal("bloom-dock-show-hidden-icons") === "true");
+			setDockShowBackgroundApps(getVal("kiri-dock-show-background-apps") !== "false");
+			setDockShowHiddenIcons(getVal("kiri-dock-show-hidden-icons") === "true");
 			setHiddenBackgroundPaths(
-				parseHiddenBackgroundPaths(getVal("bloom-dock-hidden-background-paths"))
+				parseHiddenBackgroundPaths(getVal("kiri-dock-hidden-background-paths"))
 			);
-			setEdgeShineEnabled(getVal("bloom-edge-shine-enabled", "true") !== "false");
+			setEdgeShineEnabled(getVal("kiri-edge-shine-enabled", "true") !== "false");
 
-			const iconOnly = getVal("bloom-dock-icon-only", "false");
+			const iconOnly = getVal("kiri-dock-icon-only", "false");
 			setDockIconOnly(iconOnly === "true");
 
-			const separator = getVal("bloom-dock-separator-enabled", "true");
+			const separator = getVal("kiri-dock-separator-enabled", "true");
 			setDockSeparatorEnabled(separator === "true");
 
-			const adaptive = getVal("bloom-dock-adaptive", "false");
+			const adaptive = getVal("kiri-dock-adaptive", "false");
 			setDockAdaptive(adaptive === "true");
-			setDockTaskView(getVal("bloom-dock-task-view", "false") === "true");
+			setDockTaskView(getVal("kiri-dock-task-view", "false") === "true");
 
-			const startIconVal = getVal("bloom-start-icon", "default") || "default";
+			const startIconVal = getVal("kiri-start-icon", "default") || "default";
 			setStartIcon(startIconVal);
 
-			const extrasPosition = getVal("bloom-dock-extras-position", "off");
+			const extrasPosition = getVal("kiri-dock-extras-position", "off");
 			if (extrasPosition) setDockExtrasPosition(extrasPosition);
 
-			const scaleVal = getVal("bloom-scale");
+			const scaleVal = getVal("kiri-scale");
 			if (scaleVal !== null) setScale(parseFloat(scaleVal));
 
 			const pinned = await invoke<AppInfo[]>("load_pinned_apps");
@@ -547,31 +544,31 @@ const Dock = memo(function Dock() {
 	}, []);
 
 	useSettingsSync({
-		"bloom-dock-mode": setDockMode,
-		"bloom-dock-preview-enabled": setDockPreviewEnabled,
-		"bloom-dock-show-background-apps": { set: setDockShowBackgroundApps, defaultValue: true },
-		"bloom-dock-show-hidden-icons": { set: setDockShowHiddenIcons, defaultValue: false },
-		"bloom-dock-hidden-background-paths": {
+		"kiri-dock-mode": setDockMode,
+		"kiri-dock-preview-enabled": setDockPreviewEnabled,
+		"kiri-dock-show-background-apps": { set: setDockShowBackgroundApps, defaultValue: true },
+		"kiri-dock-show-hidden-icons": { set: setDockShowHiddenIcons, defaultValue: false },
+		"kiri-dock-hidden-background-paths": {
 			set: (value) => setHiddenBackgroundPaths(parseHiddenBackgroundPaths(value)),
 			defaultValue: []
 		},
-		"bloom-edge-shine-enabled": setEdgeShineEnabled,
-		"bloom-dock-icon-only": setDockIconOnly,
-		"bloom-dock-separator-enabled": setDockSeparatorEnabled,
-		"bloom-dock-adaptive": setDockAdaptive,
-		"bloom-dock-task-view": setDockTaskView,
-		"bloom-start-icon": setStartIcon,
-		"bloom-scale": setScale,
-		"bloom-language": {
+		"kiri-edge-shine-enabled": setEdgeShineEnabled,
+		"kiri-dock-icon-only": setDockIconOnly,
+		"kiri-dock-separator-enabled": setDockSeparatorEnabled,
+		"kiri-dock-adaptive": setDockAdaptive,
+		"kiri-dock-task-view": setDockTaskView,
+		"kiri-start-icon": setStartIcon,
+		"kiri-scale": setScale,
+		"kiri-language": {
 			set: (value) => setLocale(resolveLanguage(String(value))),
 			defaultValue: "system"
 		},
-		"bloom-dock-extras-position": setDockExtrasPosition,
-		"bloom-dock-extras-drives": () => setDockExtrasRevision((r) => r + 1),
-		"bloom-dock-extras-recycle-bin": () => setDockExtrasRevision((r) => r + 1),
-		"bloom-dock-extras-hidden-drives": () => setDockExtrasRevision((r) => r + 1),
-		"bloom-dock-extras-folders": () => setDockExtrasRevision((r) => r + 1),
-		"bloom-dock-extras-custom-folders": () => setDockExtrasRevision((r) => r + 1)
+		"kiri-dock-extras-position": setDockExtrasPosition,
+		"kiri-dock-extras-drives": () => setDockExtrasRevision((r) => r + 1),
+		"kiri-dock-extras-recycle-bin": () => setDockExtrasRevision((r) => r + 1),
+		"kiri-dock-extras-hidden-drives": () => setDockExtrasRevision((r) => r + 1),
+		"kiri-dock-extras-folders": () => setDockExtrasRevision((r) => r + 1),
+		"kiri-dock-extras-custom-folders": () => setDockExtrasRevision((r) => r + 1)
 	});
 
 	useEffect(() => {
@@ -671,7 +668,7 @@ const Dock = memo(function Dock() {
 
 	const fetchIcon = async (path: string, name?: string, hwnd?: number) => {
 		// This is an internal launch target, not an executable the shell can resolve.
-		if (path === "bloom-settings") return;
+		if (path === "kiri-settings") return;
 		const isHost = isBrowserHost(path);
 		const cacheKey =
 			isHost && name ? `${path}:${name.toLowerCase()}` : hwnd ? `${path}-${hwnd}` : path;
@@ -847,9 +844,9 @@ const Dock = memo(function Dock() {
 	const saveHiddenBackgroundPaths = (paths: string[]) => {
 		const normalized = parseHiddenBackgroundPaths(paths);
 		setHiddenBackgroundPaths(normalized);
-		localStorage.setItem("bloom-dock-hidden-background-paths", JSON.stringify(normalized));
+		localStorage.setItem("kiri-dock-hidden-background-paths", JSON.stringify(normalized));
 		invoke("save_setting", {
-			key: "bloom-dock-hidden-background-paths",
+			key: "kiri-dock-hidden-background-paths",
 			value: JSON.stringify(normalized)
 		}).catch(console.error);
 	};
@@ -951,12 +948,12 @@ const Dock = memo(function Dock() {
 
 	const removeExtraFromDock = (extra: DockExtra) => {
 		const next = removeCustomFolder(
-			localStorage.getItem("bloom-dock-extras-custom-folders"),
+			localStorage.getItem("kiri-dock-extras-custom-folders"),
 			extra.path
 		);
-		localStorage.setItem("bloom-dock-extras-custom-folders", next);
+		localStorage.setItem("kiri-dock-extras-custom-folders", next);
 		invoke("save_setting", {
-			key: "bloom-dock-extras-custom-folders",
+			key: "kiri-dock-extras-custom-folders",
 			value: next
 		}).catch(console.error);
 		closeMenu();
@@ -966,9 +963,9 @@ const Dock = memo(function Dock() {
 	const hideDriveFromDock = (extra: DockExtra) => {
 		const letter = driveLetter(extra);
 		if (!letter) return;
-		const next = hideDrive(localStorage.getItem("bloom-dock-extras-hidden-drives"), letter);
-		localStorage.setItem("bloom-dock-extras-hidden-drives", next);
-		invoke("save_setting", { key: "bloom-dock-extras-hidden-drives", value: next }).catch(
+		const next = hideDrive(localStorage.getItem("kiri-dock-extras-hidden-drives"), letter);
+		localStorage.setItem("kiri-dock-extras-hidden-drives", next);
+		invoke("save_setting", { key: "kiri-dock-extras-hidden-drives", value: next }).catch(
 			showActionError
 		);
 		closeMenu();
@@ -981,8 +978,8 @@ const Dock = memo(function Dock() {
 	// Like the taskbar's "Hide Task View button"; Settings turns it back on.
 	const hideTaskView = () => {
 		setDockTaskView(false);
-		localStorage.setItem("bloom-dock-task-view", "false");
-		invoke("save_setting", { key: "bloom-dock-task-view", value: "false" }).catch(showActionError);
+		localStorage.setItem("kiri-dock-task-view", "false");
+		invoke("save_setting", { key: "kiri-dock-task-view", value: "false" }).catch(showActionError);
 		closeMenu();
 	};
 
@@ -1230,7 +1227,7 @@ const Dock = memo(function Dock() {
 			}
 
 			// A pinned shell id and a visible window can have different paths
-			// (for example com.sehaz.bloom and bloom.exe). Match both visible
+			// (for example com.unaimedina.kiri and kiri.exe). Match both visible
 			// and background apps so the window cannot become a second dock item.
 			const equivalent = activeApps.find(
 				(app) => !matchedRunningKeys.has(itemKey(app)) && isSameApp(p, app)
@@ -1731,7 +1728,7 @@ const Dock = memo(function Dock() {
 											<img
 												src={resolveStartIcon(startIcon)}
 												alt={t("dock.tooltip.start")}
-												className="bloom-icon-img"
+												className="kiri-icon-img"
 												style={
 													startIcon.startsWith("custom:") ? { borderRadius: "8px" } : undefined
 												}
@@ -1936,24 +1933,24 @@ const Dock = memo(function Dock() {
 															iconsRef.current[cacheKey] ||
 															(allowPathFallback && iconsRef.current[app.path]) ||
 															app.icon ||
-															(app.path === "bloom-settings"
-																? "/bloom-settings-sliders.png"
+															(app.path === "kiri-settings"
+																? "/kiri-settings.png"
 																: undefined);
 
-														const isBloomOrSettings =
+														const isKiriOrSettings =
 															app.name.toLowerCase() === "settings" ||
-															app.name.toLowerCase() === "bloom" ||
-															app.path.toLowerCase().includes("bloom.exe");
+															app.name.toLowerCase() === "kiri" ||
+															app.path.toLowerCase().includes("kiri.exe");
 
 														return icon ? (
 															<img
 																src={icon}
 																alt={app.name}
 																className={
-																	icon === "/bloom-settings-sliders.png"
-																		? "bloom-settings-icon"
-																		: isBloomOrSettings && app.path !== "bloom-settings"
-																			? "bloom-icon-img"
+																	icon === "/kiri-settings.png"
+																		? "kiri-settings-icon"
+																		: isKiriOrSettings && app.path !== "kiri-settings"
+																			? "kiri-icon-img"
 																			: ""
 																}
 																draggable={false}
@@ -2108,22 +2105,22 @@ const Dock = memo(function Dock() {
 													iconsRef.current[cacheKey] ||
 													(allowPathFallback && iconsRef.current[app.path]) ||
 													app.icon ||
-													(app.path === "bloom-settings"
-														? "/bloom-settings-sliders.png"
+													(app.path === "kiri-settings"
+														? "/kiri-settings.png"
 														: undefined);
-												const isBloomOrSettings =
+												const isKiriOrSettings =
 													app.name.toLowerCase() === "settings" ||
-													app.name.toLowerCase() === "bloom" ||
-													app.path.toLowerCase().includes("bloom.exe");
+													app.name.toLowerCase() === "kiri" ||
+													app.path.toLowerCase().includes("kiri.exe");
 												return icon ? (
 													<img
 														src={icon}
 														alt={app.name}
 														className={
-															icon === "/bloom-settings-sliders.png"
-																? "bloom-settings-icon"
-																: isBloomOrSettings && app.path !== "bloom-settings"
-																	? "bloom-icon-img"
+															icon === "/kiri-settings.png"
+																? "kiri-settings-icon"
+																: isKiriOrSettings && app.path !== "kiri-settings"
+																	? "kiri-icon-img"
 																	: ""
 														}
 														draggable={false}
@@ -2371,7 +2368,7 @@ const Dock = memo(function Dock() {
 							</div>
 							<div
 								className="menu-item has-submenu"
-								onMouseEnter={() => setActiveSubmenu("bloom")}
+								onMouseEnter={() => setActiveSubmenu("kiri")}
 								onMouseLeave={() => setActiveSubmenu(null)}
 							>
 								{t("dock.menu.appOptions")}
@@ -2386,7 +2383,7 @@ const Dock = memo(function Dock() {
 									>
 										{t("dock.options.openSettings")}
 									</div>
-									<div className="menu-item" onClick={() => invoke("restart_bloom")}>
+									<div className="menu-item" onClick={() => invoke("restart_kiri")}>
 										{t("dock.options.restart")}
 									</div>
 									<div
@@ -2410,7 +2407,7 @@ const Dock = memo(function Dock() {
 										</div>
 									)}
 									<div className="menu-divider" />
-									<div className="menu-item quit" onClick={() => invoke("quit_bloom")}>
+									<div className="menu-item quit" onClick={() => invoke("quit_kiri")}>
 										{t("dock.options.quit")}
 									</div>
 								</div>
@@ -2483,7 +2480,7 @@ const Dock = memo(function Dock() {
 							</div>
 							<div
 								className="menu-item has-submenu"
-								onMouseEnter={() => setActiveSubmenu("bloom")}
+								onMouseEnter={() => setActiveSubmenu("kiri")}
 								onMouseLeave={() => setActiveSubmenu(null)}
 							>
 								{t("dock.menu.appOptions")}
@@ -2498,7 +2495,7 @@ const Dock = memo(function Dock() {
 									>
 										{t("dock.options.openSettings")}
 									</div>
-									<div className="menu-item" onClick={() => invoke("restart_bloom")}>
+									<div className="menu-item" onClick={() => invoke("restart_kiri")}>
 										{t("dock.options.restart")}
 									</div>
 									<div
@@ -2522,7 +2519,7 @@ const Dock = memo(function Dock() {
 										</div>
 									)}
 									<div className="menu-divider" />
-									<div className="menu-item quit" onClick={() => invoke("quit_bloom")}>
+									<div className="menu-item quit" onClick={() => invoke("quit_kiri")}>
 										{t("dock.options.quit")}
 									</div>
 								</div>

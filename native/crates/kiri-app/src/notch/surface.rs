@@ -1,7 +1,7 @@
 //! The notch's edge surface: a tab hanging from the screen's top edge, like the island in the
 //! Kiri mark. It meets the edge square (no flares into the edge) and rounds only its free
 //! corners; the material is the palette's neutral with a hairline along the free sides
-//! (`bloom-edge-shine-enabled`), never a gradient or sheen.
+//! (`kiri-edge-shine-enabled`), never a gradient or sheen.
 use gpui::{
     canvas, fill, point, px, Bounds, Corners, Edges, Hsla, IntoElement, PathBuilder, Pixels, Styled,
 };
@@ -23,7 +23,7 @@ pub struct SurfaceFrame {
     pub opacity: f32,
     /// 0..1 between `bg` and `bg_expanded` (hover).
     pub expanded_mix: f32,
-    /// The hairline along the free sides (`bloom-edge-shine-enabled`).
+    /// The hairline along the free sides (`kiri-edge-shine-enabled`).
     pub hairline: bool,
 }
 

@@ -87,9 +87,6 @@
 			"adaptiveDesc": "Растягивать на всю ширину при развёрнутом окне",
 			"startIconCustom": "Свой значок",
 			"startIconReset": "Сбросить по умолчанию",
-			"iconColorful": "Разноцветный",
-			"iconGolden": "Золотой",
-			"iconOrange": "Оранжевый",
 			"iconWindows": "Windows"
 		},
 		"notch": {

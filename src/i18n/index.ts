@@ -25,7 +25,7 @@ export function setLocale(locale: LocaleCode) {
 export function initI18n() {
 	let setting: string | null = null;
 	try {
-		setting = localStorage.getItem("bloom-language");
+		setting = localStorage.getItem("kiri-language");
 	} catch {
 		/* storage unavailable */
 	}

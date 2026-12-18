@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn fresh_setup_stays_pending_after_settings_are_created() {
         let directory =
-            std::env::temp_dir().join(format!("bloom-onboarding-fresh-{}", std::process::id()));
+            std::env::temp_dir().join(format!("kiri-onboarding-fresh-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         initialize_at(&directory).unwrap();
         std::fs::write(directory.join("settings.json"), "{}").unwrap();
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn existing_install_is_migrated_without_launching_setup() {
         let directory =
-            std::env::temp_dir().join(format!("bloom-onboarding-existing-{}", std::process::id()));
+            std::env::temp_dir().join(format!("kiri-onboarding-existing-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("settings.json"), "{}").unwrap();
         initialize_at(&directory).unwrap();

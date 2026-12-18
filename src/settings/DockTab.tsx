@@ -83,10 +83,7 @@ function DrivePicker({
 }
 
 const START_ICON_PRESETS = [
-	{ key: "default", src: "/bloom.png", labelKey: "settings.dock.iconDefault" },
-	{ key: "bloom-colorful", src: "/bloom-colorful.png", labelKey: "settings.dock.iconColorful" },
-	{ key: "bloom-golden", src: "/bloom-golden.png", labelKey: "settings.dock.iconGolden" },
-	{ key: "bloom-biscuit", src: "/bloom-biscuit.png", labelKey: "settings.dock.iconOrange" },
+	{ key: "default", src: "/kiri.png", labelKey: "settings.dock.iconDefault" },
 	{ key: "windows", src: "/windows-11.png", labelKey: "settings.dock.iconWindows" }
 ];
 
@@ -94,7 +91,7 @@ const startIconTileStyle = (active: boolean): CSSProperties => ({
 	width: "48px",
 	height: "48px",
 	borderRadius: "12px",
-	border: active ? "2px solid var(--bloom-accent, #007aff)" : "2px solid rgba(255,255,255,0.1)",
+	border: active ? "2px solid var(--kiri-accent, #007aff)" : "2px solid rgba(255,255,255,0.1)",
 	background: active ? "rgba(0,122,255,0.15)" : "rgba(255,255,255,0.05)",
 	display: "flex",
 	alignItems: "center",
@@ -206,7 +203,7 @@ export function DockTab({
 			<div className="setting-group-label">{t("settings.groups.dock")}</div>
 			<div className="setting-group">
 				<SettingRow
-					previewId="bloom-dock"
+					previewId="kiri-dock"
 					icon={Monitor}
 					label={t("settings.dock.enabled")}
 					desc={t("settings.dock.enabledDesc")}
@@ -347,7 +344,7 @@ export function DockTab({
 						</SettingRow>
 
 						<SettingRow
-							previewId="bloom-start-menu"
+							previewId="kiri-start-menu"
 							icon={LayoutGrid}
 							label={t("settings.dock.customStartMenu")}
 							desc={t("settings.dock.customStartMenuDesc")}

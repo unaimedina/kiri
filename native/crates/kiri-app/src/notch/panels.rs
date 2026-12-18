@@ -15,7 +15,7 @@
 //! And requests to the notch: [`open`], [`show`], [`close`], [`set_pinned`], [`peek`],
 //! [`refresh`].
 //!
-//! Units: inside the notch window `rems(1.)` is one CSS pixel times `bloom-scale`, so size
+//! Units: inside the notch window `rems(1.)` is one CSS pixel times `kiri-scale`, so size
 //! everything with `rems(..)` (text too: set `text_size(rems(13.))`).
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -25,7 +25,7 @@ use gpui::{AnyView, App, BorrowAppContext, Global, WeakEntity};
 /// Wi-Fi, Bluetooth, Connected devices and System (WP5).
 pub mod quick;
 
-use super::mode::BloomMode;
+use super::mode::KiriMode;
 pub use super::mode::PanelId;
 use super::Notch;
 
@@ -94,7 +94,7 @@ pub struct NotchSlots {
     pub clock: Option<ClockOverride>,
     pub live: Option<LiveActivity>,
     pub bubbles: Vec<Bubble>,
-    /// A file or text drag hovers the notch (`.bloom.drag-hover`): a dashed outline.
+    /// A file or text drag hovers the notch (`.kiri.drag-hover`): a dashed outline.
     pub drag_outline: bool,
     pub(super) notch: Option<WeakEntity<Notch>>,
 }
@@ -218,7 +218,7 @@ pub fn set_drag_outline(cx: &mut App, on: bool) {
 }
 
 /// What the notch shows now (`None` before it exists).
-pub fn mode(cx: &App) -> Option<BloomMode> {
+pub fn mode(cx: &App) -> Option<KiriMode> {
     cx.try_global::<NotchSlots>()
         .and_then(|s| s.notch.as_ref()?.upgrade())
         .map(|n| n.read(cx).mode)

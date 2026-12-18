@@ -2,7 +2,7 @@
 //!
 //! A hidden message window watches `WM_DISPLAYCHANGE`, power resume/status
 //! changes, Explorer's `TaskbarCreated` broadcast and accent-color changes.
-//! After a layout change Bloom re-registers its AppBars, re-hides Windows'
+//! After a layout change Kiri re-registers its AppBars, re-hides Windows'
 //! taskbar and emits [`Event::DisplayChanged`] so the app lays out its
 //! windows again; an accent change emits [`Event::SystemAccentChanged`].
 
@@ -31,7 +31,7 @@ pub fn reposition_all_windows() {
     // Only touch the dock if it's enabled: power events must not re-show a
     // dock the user disabled.
     if crate::settings::dock_enabled() && crate::windows::hwnd(Role::Dock).is_some() {
-        if crate::settings::get("bloom-dock-mode").as_deref() == Some("fixed") {
+        if crate::settings::get("kiri-dock-mode").as_deref() == Some("fixed") {
             crate::appbar::register_dock();
         } else {
             crate::appbar::place_dock_bottom(5, 200);
@@ -49,7 +49,7 @@ pub fn reposition_all_windows() {
     emit(Event::DisplayChanged);
 }
 
-/// Bloom moved to another monitor (see [`crate::monitor`]): forget cached
+/// Kiri moved to another monitor (see [`crate::monitor`]): forget cached
 /// geometry and lay the windows out there.
 pub fn on_active_monitor_changed() {
     crate::hooks::invalidate_monitor_cache();
@@ -73,7 +73,7 @@ pub fn start() {
         return;
     }
     std::thread::Builder::new()
-        .name("bloom-display-monitor".into())
+        .name("kiri-display-monitor".into())
         .spawn(|| unsafe {
             use windows::Win32::System::LibraryLoader::GetModuleHandleW;
             use windows::Win32::UI::WindowsAndMessaging::*;
@@ -81,7 +81,7 @@ pub fn start() {
             let taskbar_created = RegisterWindowMessageW(windows::core::w!("TaskbarCreated"));
             TASKBAR_CREATED_MESSAGE.store(taskbar_created, Ordering::Relaxed);
 
-            let class_name = windows::core::w!("BloomDisplayMonitor");
+            let class_name = windows::core::w!("KiriDisplayMonitor");
             let h_inst = GetModuleHandleW(None).unwrap_or_default().into();
             let wnd_class = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,

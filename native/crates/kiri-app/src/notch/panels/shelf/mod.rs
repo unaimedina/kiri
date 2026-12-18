@@ -6,7 +6,7 @@
 //! the notch window (GPUI only accepts files; the shelf also takes text). Its
 //! `ShelfDragEnter`/`ShelfDragLeave`/`ShelfDrop` events open the shelf panel while a drag
 //! hovers the notch and restore the previous view when it leaves. Items persist across
-//! restarts when `bloom-shelf-persist` is on (a development instance keeps them in a temp
+//! restarts when `kiri-shelf-persist` is on (a development instance keeps them in a temp
 //! file instead of the user's config folder).
 pub mod model;
 
@@ -23,7 +23,7 @@ use gpui::{
 };
 
 use self::model::{row_width, type_icon, AddNotice, ItemType, Shelf, ShelfItem, ROW_WIDTH};
-use super::{BloomMode, Bubble, BubbleSide, NotchSlots, PanelId};
+use super::{Bubble, BubbleSide, KiriMode, NotchSlots, PanelId};
 use crate::anim::FrameClock;
 use crate::platform::{self, bus::Event, types::DragPayload, windows::Role};
 use crate::state::theme::{ColorExt, Palette};
@@ -73,7 +73,7 @@ pub struct ShelfPanel {
     /// The last drop onto the notch (a drop during our own drag means it came back).
     self_drop_at: Option<Instant>,
     /// The drag opened the shelf, and what to restore when it leaves.
-    drag_restore: Option<(Option<BloomMode>, bool)>,
+    drag_restore: Option<(Option<KiriMode>, bool)>,
     scroll: f32,
     scroll_target: Option<f32>,
     /// Scrollbar thumb drag: pointer x and scroll offset at the press.
@@ -112,9 +112,9 @@ struct ShelfGlobal(#[allow(dead_code)] Entity<ShelfPanel>);
 impl Global for ShelfGlobal {}
 
 fn store_path() -> PathBuf {
-    // A development instance never writes into the installed Bloom's config folder.
+    // A development instance never writes into the installed Kiri's config folder.
     match crate::app::dev_instance() {
-        Some(suffix) => std::env::temp_dir().join(format!("bloom-shelf-{suffix}.json")),
+        Some(suffix) => std::env::temp_dir().join(format!("kiri-shelf-{suffix}.json")),
         None => platform::settings::config_dir().join("shelf.json"),
     }
 }
@@ -162,8 +162,8 @@ fn register_drop_target(cx: &mut App) {
         for _ in 0..50 {
             if let Some(hwnd) = platform::windows::hwnd(Role::Notch) {
                 match platform::shelf::register_drop_target(hwnd) {
-                    Ok(()) => eprintln!("bloom: shelf drop target registered"),
-                    Err(e) => eprintln!("bloom: shelf drop target: {e}"),
+                    Ok(()) => eprintln!("kiri: shelf drop target registered"),
+                    Err(e) => eprintln!("kiri: shelf drop target: {e}"),
                 }
                 return;
             }
@@ -171,16 +171,16 @@ fn register_drop_target(cx: &mut App) {
                 .timer(Duration::from_millis(200))
                 .await;
         }
-        eprintln!("bloom: shelf drop target: no notch window");
+        eprintln!("kiri: shelf drop target: no notch window");
     })
     .detach();
 }
 
-/// Development only (`BLOOM_SHELF_DEMO=<path>|<path>…` in a `BLOOM_INSTANCE`): replays a
+/// Development only (`KIRI_SHELF_DEMO=<path>|<path>…` in a `KIRI_INSTANCE`): replays a
 /// drag-enter and a drop of those paths (or of the text after `text:`) through the bus,
 /// as the OLE target would.
 fn demo(cx: &mut App) {
-    let Ok(spec) = std::env::var("BLOOM_SHELF_DEMO") else {
+    let Ok(spec) = std::env::var("KIRI_SHELF_DEMO") else {
         return;
     };
     let payload = match spec.strip_prefix("text:") {
@@ -261,7 +261,7 @@ impl ShelfPanel {
             }
         };
         if let Err(e) = result {
-            eprintln!("bloom: saving the shelf failed: {e}");
+            eprintln!("kiri: saving the shelf failed: {e}");
         }
     }
 
@@ -436,7 +436,7 @@ impl ShelfPanel {
             return;
         }
         self.changed(cx);
-        if self.shelf.is_empty() && super::mode(cx) == Some(BloomMode::Shelf) {
+        if self.shelf.is_empty() && super::mode(cx) == Some(KiriMode::Shelf) {
             // Nothing left to show: an open notch moves to the remembered panel, a closed
             // one to its resting view, instead of an empty shelf.
             self.collapse_gen += 1;
@@ -472,7 +472,7 @@ impl ShelfPanel {
                             match platform::shelf_preview::open(&p) {
                                 Ok(()) => None,
                                 Err(e) => {
-                                    eprintln!("bloom: shelf: opening {p} failed: {e}");
+                                    eprintln!("kiri: shelf: opening {p} failed: {e}");
                                     // Only a confirmed-missing file leaves the shelf.
                                     Some(platform::shelf_preview::prune(vec![p]).is_empty())
                                 }
@@ -499,7 +499,7 @@ impl ShelfPanel {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COLLAPSE_DELAY).await;
             let _ = this.update(cx, |s, cx| {
-                if s.collapse_gen == gen && super::mode(cx) == Some(BloomMode::Shelf) {
+                if s.collapse_gen == gen && super::mode(cx) == Some(KiriMode::Shelf) {
                     super::release_hover(cx);
                 }
             });
@@ -526,7 +526,7 @@ impl ShelfPanel {
         }
         super::set_drag_outline(cx, true);
         let mode = super::mode(cx);
-        if matches!(mode, Some(BloomMode::Announcement | BloomMode::Shelf)) {
+        if matches!(mode, Some(KiriMode::Announcement | KiriMode::Shelf)) {
             return;
         }
         self.drag_restore = Some((mode, super::is_open(cx)));
@@ -538,10 +538,10 @@ impl ShelfPanel {
         let Some((mode, was_open)) = self.drag_restore.take() else {
             return;
         };
-        if super::mode(cx) != Some(BloomMode::Shelf) {
+        if super::mode(cx) != Some(KiriMode::Shelf) {
             return;
         }
-        match mode.and_then(BloomMode::panel).filter(|_| was_open) {
+        match mode.and_then(KiriMode::panel).filter(|_| was_open) {
             Some(panel) => super::show(cx, panel),
             None => super::release_hover(cx),
         }
@@ -559,7 +559,7 @@ impl ShelfPanel {
             return;
         }
         self.add(payload, cx);
-        if super::mode(cx) != Some(BloomMode::Announcement) {
+        if super::mode(cx) != Some(KiriMode::Announcement) {
             super::open(cx, PanelId::Shelf);
         }
         self.collapse_soon(cx);
@@ -629,7 +629,7 @@ impl ShelfPanel {
         // so GPUI keeps handling the messages it pumps.
         cx.spawn(async move |this, cx| {
             if let Err(e) = platform::shelf::start_file_drag(std::slice::from_ref(&path)) {
-                eprintln!("bloom: shelf: dragging {path} out failed: {e}");
+                eprintln!("kiri: shelf: dragging {path} out failed: {e}");
             }
             let _ = this.update(cx, |s, cx| {
                 s.self_drag = false;

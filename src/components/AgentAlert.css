@@ -11,7 +11,7 @@
 	align-items: stretch;
 	box-sizing: border-box;
 	pointer-events: auto;
-	color: var(--bloom-text, white);
+	color: var(--kiri-text, white);
 }
 .agent-compact {
 	position: relative;
@@ -52,7 +52,7 @@
 	background: rgba(128, 128, 128, 0.12);
 }
 .agent-session-toggle:focus-visible {
-	outline: 2px solid var(--bloom-text, white);
+	outline: 2px solid var(--kiri-text, white);
 	outline-offset: 2px;
 }
 .agent-session-toggle.is-static,
@@ -71,12 +71,12 @@
 	place-items: center;
 	box-sizing: border-box;
 	border-radius: 999px;
-	background: var(--bloom-bg-expanded, black);
-	color: var(--bloom-text, white);
+	background: var(--kiri-bg-expanded, black);
+	color: var(--kiri-text, white);
 	font-size: 8px;
 	font-weight: 700;
 	line-height: 1;
-	box-shadow: 0 0 0 1px color-mix(in srgb, var(--bloom-text, white) 32%, transparent);
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--kiri-text, white) 32%, transparent);
 	z-index: 2;
 }
 .agent-logo-wrap {
@@ -151,9 +151,9 @@
 		--agent-shimmer-start: 40%;
 		--agent-shimmer-end: 60%;
 		background-image: linear-gradient(110deg,
-			color-mix(in srgb, var(--bloom-text, white) 78%, transparent) var(--agent-shimmer-start),
-			var(--bloom-text, white) 50%,
-			color-mix(in srgb, var(--bloom-text, white) 78%, transparent) var(--agent-shimmer-end));
+			color-mix(in srgb, var(--kiri-text, white) 78%, transparent) var(--agent-shimmer-start),
+			var(--kiri-text, white) 50%,
+			color-mix(in srgb, var(--kiri-text, white) 78%, transparent) var(--agent-shimmer-end));
 		background-size: 250% 100%;
 		background-repeat: no-repeat;
 		background-clip: text;
@@ -182,7 +182,7 @@
 		color: transparent;
 		background-image: linear-gradient(110deg,
 			color-mix(in srgb, var(--agent-working) 70%, transparent) 40%,
-			var(--bloom-text, white) 50%,
+			var(--kiri-text, white) 50%,
 			color-mix(in srgb, var(--agent-working) 70%, transparent) 60%);
 		background-size: 250% 100%;
 		background-repeat: no-repeat;
@@ -210,12 +210,12 @@
 }
 .agent-alert.kind-stopped .agent-activity-status,
 .agent-alert.kind-resolved .agent-activity-status {
-	color: var(--bloom-text-muted, #999);
+	color: var(--kiri-text-muted, #999);
 }
 .agent-elapsed {
 	flex: none;
 	margin-left: auto;
-	color: var(--bloom-text-muted, #999);
+	color: var(--kiri-text-muted, #999);
 	font-size: 12px;
 	font-weight: 500;
 	font-variant-numeric: tabular-nums;
@@ -227,7 +227,7 @@
 	min-height: 0;
 	box-sizing: border-box;
 	padding: 4px 5px 6px;
-	border-top: 1px solid color-mix(in srgb, var(--bloom-text, white) 9%, transparent);
+	border-top: 1px solid color-mix(in srgb, var(--kiri-text, white) 9%, transparent);
 	overflow: hidden;
 	pointer-events: auto;
 }
@@ -255,7 +255,7 @@
 	border: 0;
 	border-radius: 9px;
 	background: transparent;
-	color: var(--bloom-text, white);
+	color: var(--kiri-text, white);
 	font-family: inherit;
 	text-align: left;
 	cursor: pointer;
@@ -265,7 +265,7 @@
 	background: rgba(128, 128, 128, 0.12);
 }
 .agent-session-row:focus-visible {
-	outline: 2px solid var(--bloom-text, white);
+	outline: 2px solid var(--kiri-text, white);
 	outline-offset: -2px;
 }
 .agent-session-row.is-unread.kind-ready {
@@ -306,7 +306,7 @@
 	letter-spacing: -0.005em;
 }
 .agent-session-agent {
-	color: var(--bloom-text-muted, #8a8a92);
+	color: var(--kiri-text-muted, #8a8a92);
 	font-size: 9.5px;
 	font-weight: 500;
 	white-space: nowrap;
@@ -348,16 +348,16 @@
 }
 .agent-session-status.kind-stopped,
 .agent-session-status.kind-resolved {
-	color: var(--bloom-text-muted, #999);
+	color: var(--kiri-text-muted, #999);
 }
 .agent-session-status.kind-stopped::before,
 .agent-session-status.kind-resolved::before {
-	background: var(--bloom-text-muted, #999);
+	background: var(--kiri-text-muted, #999);
 }
 .agent-session-row .agent-elapsed {
 	min-width: 30px;
 	margin-left: 0;
-	color: var(--bloom-text-muted, #8a8a92);
+	color: var(--kiri-text-muted, #8a8a92);
 	font-size: 10px;
 }
 .activity-bubble.agent-bubble {
@@ -396,7 +396,7 @@
 	.agent-alert.kind-working .agent-activity-status,
 	.agent-session-status.kind-working {
 		background: none;
-		color: var(--bloom-text, white);
+		color: var(--kiri-text, white);
 		animation: none;
 	}
 }

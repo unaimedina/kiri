@@ -14,10 +14,10 @@ use crate::ui::IconName;
 
 /// Saves a theme colour and the saturation/brightness derived from it.
 fn apply_colour(cx: &mut gpui::App, hex: &str) {
-    set(cx, "bloom-theme-color", Some(hex));
+    set(cx, "kiri-theme-color", Some(hex));
     let (s, l) = model::saturation_brightness(hex);
-    set(cx, "bloom-theme-saturation", Some(&s));
-    set(cx, "bloom-theme-brightness", Some(&l));
+    set(cx, "kiri-theme-saturation", Some(&s));
+    set(cx, "kiri-theme-brightness", Some(&l));
 }
 
 impl SettingsWindow {
@@ -28,7 +28,7 @@ impl SettingsWindow {
     ) -> Vec<AnyElement> {
         let p = Theme::global(cx).palette;
         let settings = Settings::global(cx).clone();
-        let mode = settings.string("bloom-theme-mode");
+        let mode = settings.string("kiri-theme-mode");
         let custom = mode == "custom";
         let advanced = custom || mode == "adaptive";
 
@@ -49,15 +49,15 @@ impl SettingsWindow {
                 mode.clone(),
             )
             .on_change(|v, _, cx| {
-                set(cx, "bloom-theme-mode", Some(v));
+                set(cx, "kiri-theme-mode", Some(v));
                 if v == "adaptive" {
                     match platform::accent::system_accent_color() {
                         Ok(hex) => {
                             let (s, l) = model::saturation_brightness(&hex);
-                            set(cx, "bloom-theme-saturation", Some(&s));
-                            set(cx, "bloom-theme-brightness", Some(&l));
+                            set(cx, "kiri-theme-saturation", Some(&s));
+                            set(cx, "kiri-theme-brightness", Some(&l));
                         }
-                        Err(e) => eprintln!("bloom: accent colour: {e}"),
+                        Err(e) => eprintln!("kiri: accent colour: {e}"),
                     }
                 }
             }),
@@ -87,7 +87,7 @@ impl SettingsWindow {
                     ),
             ));
         }
-        let opacity = self.slider_value("bloom-theme-opacity", cx);
+        let opacity = self.slider_value("kiri-theme-opacity", cx);
         theme.push(row(
             &p,
             "background-opacity",
@@ -97,11 +97,11 @@ impl SettingsWindow {
                 "settings.appearance.opacityDesc",
                 percent = (opacity * 100.0).round() as i64
             )),
-            self.slider_element("bloom-theme-opacity"),
+            self.slider_element("kiri-theme-opacity"),
         ));
         if advanced {
-            let sat = self.slider_value("bloom-theme-saturation", cx);
-            let bright = self.slider_value("bloom-theme-brightness", cx);
+            let sat = self.slider_value("kiri-theme-saturation", cx);
+            let bright = self.slider_value("kiri-theme-brightness", cx);
             theme.push(row(
                 &p,
                 "color-saturation",
@@ -111,7 +111,7 @@ impl SettingsWindow {
                     "settings.appearance.saturationDesc",
                     percent = (sat * 100.0).round() as i64
                 )),
-                self.slider_element("bloom-theme-saturation"),
+                self.slider_element("kiri-theme-saturation"),
             ));
             theme.push(row(
                 &p,
@@ -122,7 +122,7 @@ impl SettingsWindow {
                     "settings.appearance.brightnessDesc",
                     percent = (bright * 100.0).round() as i64
                 )),
-                self.slider_element("bloom-theme-brightness"),
+                self.slider_element("kiri-theme-brightness"),
             ));
         }
 
@@ -130,14 +130,14 @@ impl SettingsWindow {
         let display = vec![
             self.toggle_row(
                 cx,
-                "bloom-edge-shine-enabled",
+                "kiri-edge-shine-enabled",
                 IconName::SunDim,
                 "ui.appearanceTab.edgeShine",
                 "ui.appearanceTab.softReflectionsAroundTheDockAndNotchTurnOffIf",
             ),
             self.toggle_row(
                 cx,
-                "bloom-corners-enabled",
+                "kiri-corners-enabled",
                 IconName::Square,
                 "settings.appearance.corners",
                 "settings.appearance.cornersDesc",
@@ -160,11 +160,11 @@ impl SettingsWindow {
                     )
                     .on_decrement(move |_, _, cx| {
                         let next = model::fmt_num(model::step_scale(scale, -1));
-                        set(cx, "bloom-scale", Some(&next));
+                        set(cx, "kiri-scale", Some(&next));
                     })
                     .on_increment(move |_, _, cx| {
                         let next = model::fmt_num(model::step_scale(scale, 1));
-                        set(cx, "bloom-scale", Some(&next));
+                        set(cx, "kiri-scale", Some(&next));
                     }),
             ),
         ];

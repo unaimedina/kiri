@@ -22,20 +22,20 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use kiri_logic::battery_tooltip::BatteryDetails;
-use kiri_logic::notch_hover::{self, LeaveDecision, ScreenRect};
-use kiri_logic::window_region::{notch_pill_box, pad_rect, RegionRect, RegionSender};
 use gpui::{
     canvas, div, img, prelude::*, px, relative, rems, AnyElement, App, BorrowAppContext, Bounds,
     Context, FontWeight, HoverListenerMode, Hsla, MouseButton, ObjectFit, Pixels, ScrollEvent,
     Window,
 };
+use kiri_logic::battery_tooltip::BatteryDetails;
+use kiri_logic::notch_hover::{self, LeaveDecision, ScreenRect};
+use kiri_logic::window_region::{notch_pill_box, pad_rect, RegionRect, RegionSender};
 
 use self::alerts::{AlertQueue, DeviceAlert};
 use self::announcement::Announcement;
 use self::media::{MediaState, Visualizer};
 use self::mode::{
-    calendar_rows, cycle, default_panel_size, target_box, BloomMode, PanelDefaults, PanelId,
+    calendar_rows, cycle, default_panel_size, target_box, KiriMode, PanelDefaults, PanelId,
     PanelSwitches, SizeInput, StatusWidgets, ROW_HEIGHT,
 };
 use self::panels::{BubbleSide, NotchSlots};
@@ -53,7 +53,7 @@ use crate::ui::{self, glass, Icon, IconName};
 use crate::win::{self, LogicalRect};
 
 /// Whether the notch may persist settings and caches. A development instance
-/// (`BLOOM_INSTANCE`) shares the user's real config directory, so it never writes to it.
+/// (`KIRI_INSTANCE`) shares the user's real config directory, so it never writes to it.
 pub fn may_write_settings() -> bool {
     crate::app::dev_instance().is_none()
 }
@@ -120,7 +120,7 @@ pub struct Notch {
     created: Instant,
     frame: FrameClock,
     // view state
-    mode: BloomMode,
+    mode: KiriMode,
     open: bool,
     hovered: bool,
     pill_hovered: bool,
@@ -167,7 +167,7 @@ pub struct Notch {
     bg_mix: Tween,
     corners: Tween,
     content: Tween,
-    content_mode: Option<BloomMode>,
+    content_mode: Option<KiriMode>,
     roll: RollText,
     visualizer: Visualizer,
     // window
@@ -202,7 +202,7 @@ impl Notch {
         let mut this = Self {
             created: now,
             frame: FrameClock::new(),
-            mode: BloomMode::Status,
+            mode: KiriMode::Status,
             open: false,
             hovered: false,
             pill_hovered: false,
@@ -383,7 +383,7 @@ impl Notch {
                     cx.notify();
                 }
                 Ok(_) => {}
-                Err(e) => eprintln!("bloom: weather: {e}"),
+                Err(e) => eprintln!("kiri: weather: {e}"),
             });
         })
         .detach();
@@ -440,7 +440,7 @@ impl Notch {
             return;
         }
         self.announcement_shown = Some(a.id.clone());
-        self.mode = BloomMode::Announcement;
+        self.mode = KiriMode::Announcement;
         self.event_peek(6000, cx);
         cx.notify();
     }
@@ -472,7 +472,7 @@ impl Notch {
     fn on_event(&mut self, ev: &Event, cx: &mut Context<Self>) {
         let now = Instant::now();
         match ev {
-            Event::SettingChanged { key, value, .. } if key == "bloom-notch-mode" => {
+            Event::SettingChanged { key, value, .. } if key == "kiri-notch-mode" => {
                 let mode = EdgeMode::parse(value.as_deref().unwrap_or(""), EdgeMode::Fixed);
                 placement::apply_mode(mode_str(mode));
                 cx.notify();
@@ -560,10 +560,10 @@ impl Notch {
 
     fn offer_alert(&mut self, alert: DeviceAlert, cx: &mut Context<Self>) {
         let now = Instant::now();
-        let blocked = self.open || matches!(self.mode, BloomMode::Announcement | BloomMode::Shelf);
+        let blocked = self.open || matches!(self.mode, KiriMode::Announcement | KiriMode::Shelf);
         let duration = alert.duration();
         if self.alerts.offer(alert, blocked, now) {
-            self.mode = BloomMode::Device;
+            self.mode = KiriMode::Device;
             self.event_peek(duration.as_millis() as u64, cx);
             cx.notify();
         }
@@ -613,7 +613,7 @@ impl Notch {
         let default =
             PanelId::from_setting(s.notch_default_panel().as_str()).unwrap_or(PanelId::Calendar);
         let last = s
-            .raw("bloom-notch-last-panel")
+            .raw("kiri-notch-last-panel")
             .and_then(PanelId::from_setting);
         Self::switches(s).opening_panel(s.notch_remember_panel(), last, default)
     }
@@ -637,16 +637,16 @@ impl Notch {
     }
 
     /// What the collapsed notch shows (`collapsedMode`).
-    fn collapsed_mode(&self, cx: &App, now: Instant) -> BloomMode {
+    fn collapsed_mode(&self, cx: &App, now: Instant) -> KiriMode {
         let slots = NotchSlots::global(cx);
         if self.music_activity(cx, now) && slots.clock.is_none() && slots.live.is_none() {
-            BloomMode::Music
+            KiriMode::Music
         } else {
-            BloomMode::Status
+            KiriMode::Status
         }
     }
 
-    pub fn set_mode(&mut self, mode: BloomMode, cx: &mut Context<Self>) {
+    pub fn set_mode(&mut self, mode: KiriMode, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.mode = mode;
             cx.notify();
@@ -654,8 +654,8 @@ impl Notch {
     }
 
     /// Expands into a panel or an activity's own view (`openNotch`).
-    pub fn open_view(&mut self, mode: BloomMode, cx: &mut Context<Self>) {
-        if self.mode == BloomMode::Announcement {
+    pub fn open_view(&mut self, mode: KiriMode, cx: &mut Context<Self>) {
+        if self.mode == KiriMode::Announcement {
             return;
         }
         self.hovered = true;
@@ -687,9 +687,9 @@ impl Notch {
             return;
         }
         if let Some(value) = self.mode.tab_panel().and_then(PanelId::setting_value) {
-            if s.raw("bloom-notch-last-panel") != Some(value) {
-                if let Err(e) = Settings::set("bloom-notch-last-panel", Some(value)) {
-                    eprintln!("bloom: saving the last panel failed: {e}");
+            if s.raw("kiri-notch-last-panel") != Some(value) {
+                if let Err(e) = Settings::set("kiri-notch-last-panel", Some(value)) {
+                    eprintln!("kiri: saving the last panel failed: {e}");
                 }
             }
         }
@@ -779,7 +779,7 @@ impl Notch {
         }
     }
 
-    /// Wheel and swipe walk the tabs, even from the collapsed pill (`cycleBloomMode`).
+    /// Wheel and swipe walk the tabs, even from the collapsed pill (`cycleKiriMode`).
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         if self.last_wheel.is_some_and(|t| now < t + ms(250)) {
@@ -791,7 +791,7 @@ impl Notch {
         } else {
             -f32::from(d.y)
         };
-        if delta.abs() < 5. || self.mode == BloomMode::Announcement {
+        if delta.abs() < 5. || self.mode == KiriMode::Announcement {
             return;
         }
         let dir = if delta > 0. { 1 } else { -1 };
@@ -819,13 +819,13 @@ impl Notch {
             let panel = Self::opening_panel(cx);
             self.open_view(panel.mode(), cx);
         } else if Settings::global(cx).calendar_enabled() {
-            self.set_mode(BloomMode::Calendar, cx);
+            self.set_mode(KiriMode::Calendar, cx);
         }
     }
 
     fn visualizer_shown(&self, cx: &App) -> bool {
         Settings::global(cx).media_visualizer_enabled()
-            && matches!(self.mode, BloomMode::Music | BloomMode::Status)
+            && matches!(self.mode, KiriMode::Music | KiriMode::Status)
             && !self.open
     }
 
@@ -848,14 +848,14 @@ impl Notch {
                 collapsed
             }
         };
-        if self.mode == BloomMode::Device && self.alerts.current.is_none() {
+        if self.mode == KiriMode::Device && self.alerts.current.is_none() {
             self.mode = fallback(self.open, cx);
         }
-        if self.mode == BloomMode::Announcement && announcement.is_none() {
+        if self.mode == KiriMode::Announcement && announcement.is_none() {
             self.mode = if MediaState::global(cx).playing() {
-                BloomMode::Music
+                KiriMode::Music
             } else {
-                BloomMode::Status
+                KiriMode::Status
             };
         }
         if let Some(panel) = self.mode.tab_panel() {
@@ -863,12 +863,12 @@ impl Notch {
                 self.mode = fallback(self.open, cx);
             }
         }
-        if self.mode == BloomMode::Music && !Self::has_music(cx) {
+        if self.mode == KiriMode::Music && !Self::has_music(cx) {
             self.mode = fallback(self.open, cx);
         }
         if !self.open
             && announcement.is_none()
-            && matches!(self.mode, BloomMode::Status | BloomMode::Music)
+            && matches!(self.mode, KiriMode::Status | KiriMode::Music)
         {
             self.mode = collapsed;
         }
@@ -1070,12 +1070,12 @@ impl Render for Notch {
 
         let announcement = announcement::visible(&settings);
         let music_mode = media_state.info.has_media
-            && self.mode == BloomMode::Music
+            && self.mode == KiriMode::Music
             && settings.music_mode_enabled();
         let music_linger = self.music_activity(cx, now);
         let show_music_on_status_hover = !self.open
             && self.hovered
-            && self.mode == BloomMode::Status
+            && self.mode == KiriMode::Status
             && settings.music_mode_enabled()
             && media_state.info.has_media
             && (!music_linger || !settings.music_compact_notch());
@@ -1085,7 +1085,7 @@ impl Render for Notch {
         let pulse = (self.power_pulse_until.is_some_and(|t| now < t) || pulse_low || pulse_update)
             && live.is_none();
         let widgets = self.widgets(cx);
-        if !self.hovered || self.mode != BloomMode::Status {
+        if !self.hovered || self.mode != KiriMode::Status {
             self.status_fit = 0.;
         }
 
@@ -1197,7 +1197,7 @@ impl Render for Notch {
         let pill_y = y * scale;
 
         // Status strip fit (measured last frame).
-        if self.hovered && self.mode == BloomMode::Status {
+        if self.hovered && self.mode == KiriMode::Status {
             let m = self.measured.borrow();
             let side = m
                 .left
@@ -1270,7 +1270,7 @@ impl Render for Notch {
                                 d.on_click(cx.listener(|n, _, _, cx| {
                                     cx.stop_propagation();
                                     n.tooltip = None;
-                                    n.open_view(BloomMode::System, cx);
+                                    n.open_view(KiriMode::System, cx);
                                 }))
                             })
                             .into_any_element(),
@@ -1312,7 +1312,7 @@ impl Render for Notch {
                 .cursor_pointer()
                 .on_click(cx.listener(|n, _, _, cx| {
                     cx.stop_propagation();
-                    n.open_view(BloomMode::Music, cx);
+                    n.open_view(KiriMode::Music, cx);
                 }))
                 .on_mouse_down(MouseButton::Right, |_, _, cx| {
                     cx.stop_propagation();
@@ -1454,7 +1454,7 @@ impl Render for Notch {
         };
 
         let hide_row =
-            (live.is_some() && !self.open) || self.mode == BloomMode::Device || alert_on_screen;
+            (live.is_some() && !self.open) || self.mode == KiriMode::Device || alert_on_screen;
         let row_content = if pulse && !self.hovered {
             pulse_view()
         } else {
@@ -1500,7 +1500,7 @@ impl Render for Notch {
         // The view below the header.
         let content_opacity = self.content.value();
         let body: Option<AnyElement> = match self.mode {
-            BloomMode::Device => self.alerts.current.as_ref().map(|a| {
+            KiriMode::Device => self.alerts.current.as_ref().map(|a| {
                 let usb = a.usb;
                 alerts::alert_view(a, entrance, &p)
                     .id("device-alert")
@@ -1509,17 +1509,17 @@ impl Render for Notch {
                         cx.stop_propagation();
                         n.alerts.clear(Instant::now());
                         if !usb {
-                            n.open_view(BloomMode::Bluetooth, cx);
+                            n.open_view(KiriMode::Bluetooth, cx);
                         } else {
                             cx.notify();
                         }
                     }))
                     .into_any_element()
             }),
-            BloomMode::Announcement => announcement
+            KiriMode::Announcement => announcement
                 .as_ref()
                 .map(|a| announcement_card(a, &p, cx).into_any_element()),
-            mode if self.open || !matches!(mode, BloomMode::Music | BloomMode::CommandCenter) => {
+            mode if self.open || !matches!(mode, KiriMode::Music | KiriMode::CommandCenter) => {
                 mode.panel().map(|id| {
                     let inner: AnyElement = match slots.panels.get(&id) {
                         Some(slot) => slot.view.clone().into_any_element(),
@@ -1639,12 +1639,12 @@ impl Render for Notch {
                     .child(content)
                     .on_click(cx.listener(|n, _, _, cx| {
                         cx.stop_propagation();
-                        n.open_view(BloomMode::Music, cx);
+                        n.open_view(KiriMode::Music, cx);
                     }))
                     .into_any_element(),
             );
         }
-        if bubble_shown && self.mode != BloomMode::Announcement {
+        if bubble_shown && self.mode != KiriMode::Announcement {
             let mut left_edge = (win_w - target_w) / 2. - 8. * scale;
             let mut right_edge =
                 (win_w + target_w) / 2. + if music_bubble { 46. } else { 8. } * scale;
@@ -1754,7 +1754,7 @@ impl Render for Notch {
             .child(surface::screen_corners(win_w, self.corners.value()))
             .child(surface::surface(frame, p))
             .when(slots.drag_outline, |d| {
-                // `.bloom.drag-hover`: 2px dashed, 5px outside the pill.
+                // `.kiri.drag-hover`: 2px dashed, 5px outside the pill.
                 let gap = 7. * scale;
                 d.child(
                     div()
@@ -1898,7 +1898,7 @@ fn announcement_card(
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
                             if let Err(e) = announcement::dismiss(&dismiss) {
-                                eprintln!("bloom: dismissing the announcement failed: {e}");
+                                eprintln!("kiri: dismissing the announcement failed: {e}");
                             }
                             cx.notify();
                         })),
@@ -1936,7 +1936,7 @@ fn announcement_card(
                         let url = url.clone();
                         std::thread::spawn(move || {
                             if let Err(e) = platform::util::open_path(&url) {
-                                eprintln!("bloom: opening {url} failed: {e}");
+                                eprintln!("kiri: opening {url} failed: {e}");
                             }
                         });
                     }),

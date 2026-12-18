@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { dockOverlapSpan, menuInputRect, popupInputRect } from "../src/dockGeometry";
 
 test("smart overlap follows natural content, independently of pill and preview animation", () => {
-	// At 150% Bloom scale the same small window still intersects the expanded
+	// At 150% Kiri scale the same small window still intersects the expanded
 	// bar while the live hit area shrinks to a 34px pill. Preview padding is
 	// never an input to the overlap measurement.
 	const expanded = dockOverlapSpan(1920, 624, 16, 1.5);
@@ -28,8 +28,8 @@ test("Add App popup uses the untransformed anchor while it is collapsed", () => 
 	});
 });
 
-test("Add App popup follows Bloom zoom and high-resolution layouts", () => {
-	// 150% Bloom scale: 540x660 CSS px, anchored above the 150% dock.
+test("Add App popup follows Kiri zoom and high-resolution layouts", () => {
+	// 150% Kiri scale: 540x660 CSS px, anchored above the 150% dock.
 	expect(
 		popupInputRect(
 			{ x: 540, y: 600, width: 540, height: 0 },
@@ -57,7 +57,7 @@ test("Add App popup follows Bloom zoom and high-resolution layouts", () => {
 
 test("context menu input covers the open submenu", () => {
 	// An unpinned app's menu is short: the submenu grows upward from the
-	// Bloom Options row, so its top item reaches above the menu's own box.
+	// Kiri Options row, so its top item reaches above the menu's own box.
 	const menu = { x: 1000, y: 600, width: 180, height: 192 };
 	expect(menuInputRect(menu, { x: 1173, y: 566, width: 154, height: 151 })).toEqual({
 		x: 1000,
@@ -66,7 +66,7 @@ test("context menu input covers the open submenu", () => {
 		height: 226
 	});
 
-	// At 150% Bloom zoom the submenu reaches past a fixed 160 CSS px allowance.
+	// At 150% Kiri zoom the submenu reaches past a fixed 160 CSS px allowance.
 	expect(
 		menuInputRect(
 			{ x: 900, y: 500, width: 270, height: 288 },

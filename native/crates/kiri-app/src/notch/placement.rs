@@ -1,7 +1,7 @@
 //! Where the notch window lives: spanning the active monitor's top edge
-//! (`appbar::NOTCH_WINDOW_HEIGHT` × `bloom-scale` tall), with the top strip reserved as an
+//! (`appbar::NOTCH_WINDOW_HEIGHT` × `kiri-scale` tall), with the top strip reserved as an
 //! AppBar in fixed mode (`shell::change_notch_mode`). A development instance
-//! (`BLOOM_INSTANCE`) only places the window: it never registers AppBars.
+//! (`KIRI_INSTANCE`) only places the window: it never registers AppBars.
 use std::time::Duration;
 
 use crate::platform::{self, monitor::Monitor, types::IntRect};
@@ -9,7 +9,7 @@ use crate::platform::{self, monitor::Monitor, types::IntRect};
 /// The notch window's rect on a monitor (physical px).
 pub fn rect(m: &Monitor) -> IntRect {
     let height = (platform::appbar::NOTCH_WINDOW_HEIGHT
-        * platform::settings::bloom_scale()
+        * platform::settings::kiri_scale()
         * m.scale_factor) as i32;
     IntRect::new(m.rect.x, m.rect.y, m.rect.width, height)
 }
@@ -18,7 +18,7 @@ fn dev() -> bool {
     crate::app::dev_instance().is_some()
 }
 
-/// Applies `bloom-notch-mode` (fixed / smart / peek) and places the window. Runs the
+/// Applies `kiri-notch-mode` (fixed / smart / peek) and places the window. Runs the
 /// blocking AppBar calls off the UI thread; then reconciles once more after layout
 /// settles, like the TSX's `sync_appbar` a second later.
 pub fn apply_mode(mode: &'static str) {

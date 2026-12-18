@@ -15,17 +15,17 @@ function convertSettingValue(value: any): any {
 
 /**
  * Centralized settings sync hook. Listens to:
- * - `settings-changed` — emitted by save_setting (bloom keys, native values)
- * - `settings-external-changed` — emitted by file watcher for external edits (bloom keys, string values)
+ * - `settings-changed` — emitted by save_setting (kiri keys, native values)
+ * - `settings-external-changed` — emitted by file watcher for external edits (kiri keys, string values)
  *
- * Both events use the same bloom-prefixed keys (e.g. "bloom-dock-enabled").
+ * Both events use the same kiri-prefixed keys (e.g. "kiri-dock-enabled").
  * Values may pass through String() conversion in the frontend, producing
  * "true"/"false" strings — the hook auto-converts these to booleans.
  *
  * Uses a ref for handlers so listeners are registered once (not re-registered
  * on every render when a new object literal is passed).
  *
- * @param handlers - Map of bloom-prefixed keys to setters, optionally with a default for removed keys
+ * @param handlers - Map of kiri-prefixed keys to setters, optionally with a default for removed keys
  * @param deps - Optional additional dependency array
  */
 export function useSettingsSync(

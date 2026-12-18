@@ -1,5 +1,5 @@
 //! Theme colours (port of the math in `src/theme.ts`): hex/HSL conversion and
-//! the palette behind the `--bloom-*` CSS variables for the dark, light,
+//! the palette behind the `--kiri-*` CSS variables for the dark, light,
 //! custom and adaptive modes, plus the theme settings state `initTheme` kept.
 
 use std::collections::HashSet;
@@ -184,7 +184,7 @@ impl ThemeMode {
     }
 }
 
-/// The `--bloom-*` CSS variables as colours.
+/// The `--kiri-*` CSS variables as colours.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
     /// The mode actually applied (`theme-<mode>`): adaptive without an accent
@@ -307,20 +307,20 @@ pub fn palette(
 }
 
 pub const THEME_KEYS: [&str; 5] = [
-    "bloom-theme-mode",
-    "bloom-theme-color",
-    "bloom-theme-opacity",
-    "bloom-theme-saturation",
-    "bloom-theme-brightness",
+    "kiri-theme-mode",
+    "kiri-theme-color",
+    "kiri-theme-opacity",
+    "kiri-theme-saturation",
+    "kiri-theme-brightness",
 ];
 
 pub fn theme_default(key: &str) -> Option<&'static str> {
     Some(match key {
-        "bloom-theme-mode" => "dark",
-        "bloom-theme-color" => DEFAULT_ACCENT,
-        "bloom-theme-opacity" => "0.8",
-        "bloom-theme-saturation" => "0.5",
-        "bloom-theme-brightness" => "0.15",
+        "kiri-theme-mode" => "dark",
+        "kiri-theme-color" => DEFAULT_ACCENT,
+        "kiri-theme-opacity" => "0.8",
+        "kiri-theme-saturation" => "0.5",
+        "kiri-theme-brightness" => "0.15",
         _ => return None,
     })
 }
@@ -505,18 +505,18 @@ mod tests {
             ("custom", ThemeMode::Custom),
             ("dark", ThemeMode::Dark),
         ] {
-            assert!(values.on_setting("bloom-theme-mode", Some(mode)));
+            assert!(values.on_setting("kiri-theme-mode", Some(mode)));
             assert_eq!(values.palette(None).mode, expected);
-            assert_eq!(values.get("bloom-theme-mode"), Some(mode));
+            assert_eq!(values.get("kiri-theme-mode"), Some(mode));
         }
     }
 
     #[test]
     fn external_edits_apply_their_payload_and_deletion_restores_default() {
         let mut values = ThemeValues::default();
-        values.on_setting("bloom-theme-mode", Some("light"));
+        values.on_setting("kiri-theme-mode", Some("light"));
         assert_eq!(values.palette(None).mode, ThemeMode::Light);
-        values.on_setting("bloom-theme-mode", None);
+        values.on_setting("kiri-theme-mode", None);
         assert_eq!(values.palette(None).mode, ThemeMode::Dark);
     }
 
@@ -530,8 +530,8 @@ mod tests {
     #[test]
     fn a_startup_read_cannot_roll_back_a_newer_committed_theme() {
         let mut values = ThemeValues::default();
-        values.on_setting("bloom-theme-mode", Some("light"));
-        let taken = values.apply_startup(|key| (key == "bloom-theme-mode").then(|| "dark".into()));
+        values.on_setting("kiri-theme-mode", Some("light"));
+        let taken = values.apply_startup(|key| (key == "kiri-theme-mode").then(|| "dark".into()));
         assert!(taken.is_empty());
         assert_eq!(values.palette(None).mode, ThemeMode::Light);
     }
@@ -539,17 +539,17 @@ mod tests {
     #[test]
     fn a_theme_removed_during_startup_uses_defaults() {
         let mut values =
-            ThemeValues::from_cache(|key| (key == "bloom-theme-mode").then(|| "custom".into()));
-        values.on_setting("bloom-theme-mode", None);
-        values.apply_startup(|key| (key == "bloom-theme-mode").then(|| "custom".into()));
+            ThemeValues::from_cache(|key| (key == "kiri-theme-mode").then(|| "custom".into()));
+        values.on_setting("kiri-theme-mode", None);
+        values.apply_startup(|key| (key == "kiri-theme-mode").then(|| "custom".into()));
         assert_eq!(values.palette(None).mode, ThemeMode::Dark);
     }
 
     #[test]
     fn a_committed_bright_custom_theme_is_light() {
         let mut values = ThemeValues::default();
-        values.on_setting("bloom-theme-mode", Some("custom"));
-        values.on_setting("bloom-theme-brightness", Some("0.8"));
+        values.on_setting("kiri-theme-mode", Some("custom"));
+        values.on_setting("kiri-theme-brightness", Some("0.8"));
         let p = values.palette(None);
         assert_eq!(p.mode, ThemeMode::Custom);
         assert!(p.is_light);
@@ -558,7 +558,7 @@ mod tests {
     #[test]
     fn non_theme_keys_are_ignored() {
         let mut values = ThemeValues::default();
-        assert!(!values.on_setting("bloom-scale", Some("1.25")));
+        assert!(!values.on_setting("kiri-scale", Some("1.25")));
         assert_eq!(values, ThemeValues::default());
     }
 }

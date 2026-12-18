@@ -1,7 +1,7 @@
-//! Bloom's notch, dock and overlays live on one monitor at a time: the
+//! Kiri's notch, dock and overlays live on one monitor at a time: the
 //! "active" monitor. It starts as the primary monitor; with
-//! `bloom-follow-cursor-monitor` on (the default) it follows the mouse, so
-//! resting the pointer on another screen moves every Bloom window there.
+//! `kiri-follow-cursor-monitor` on (the default) it follows the mouse, so
+//! resting the pointer on another screen moves every Kiri window there.
 //!
 //! Everything that used to ask Tauri for the primary monitor asks
 //! [`active_monitor`] instead. A switch emits
@@ -18,9 +18,9 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 
-pub const FOLLOW_KEY: &str = "bloom-follow-cursor-monitor";
+pub const FOLLOW_KEY: &str = "kiri-follow-cursor-monitor";
 
-/// How long the pointer must rest on another monitor before Bloom moves there.
+/// How long the pointer must rest on another monitor before Kiri moves there.
 const DWELL: Duration = Duration::from_millis(400);
 const POLL: Duration = Duration::from_millis(100);
 
@@ -120,7 +120,7 @@ fn active_origin() -> Option<(i32, i32)> {
     *ACTIVE.lock().ok()?
 }
 
-/// The monitor Bloom's windows are on (fresh geometry).
+/// The monitor Kiri's windows are on (fresh geometry).
 pub fn active_monitor() -> Option<Monitor> {
     if let Some(origin) = active_origin() {
         if let Some(monitor) = available_monitors()
@@ -144,7 +144,7 @@ fn follow_enabled() -> bool {
 }
 
 /// Re-reads the active monitor after a display change: if it was unplugged
-/// Bloom falls back to the primary monitor.
+/// Kiri falls back to the primary monitor.
 pub fn refresh() {
     let Some(origin) = active_origin() else {
         return;
@@ -159,7 +159,7 @@ pub fn refresh() {
     }
 }
 
-/// Moves Bloom to the monitor at `origin` (physical top-left corner).
+/// Moves Kiri to the monitor at `origin` (physical top-left corner).
 pub fn switch_to(origin: (i32, i32)) {
     let Some(target) = available_monitors()
         .into_iter()
@@ -204,10 +204,10 @@ fn mouse_button_down() -> bool {
         .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } as u16 & 0x8000 != 0)
 }
 
-/// Watches the pointer and moves Bloom to the monitor it rests on.
+/// Watches the pointer and moves Kiri to the monitor it rests on.
 pub fn start_follow_cursor() {
     std::thread::Builder::new()
-        .name("bloom-follow-cursor".into())
+        .name("kiri-follow-cursor".into())
         .spawn(move || {
             let mut candidate: Option<((i32, i32), Instant)> = None;
             loop {
@@ -216,7 +216,7 @@ pub fn start_follow_cursor() {
                     return;
                 }
                 if !follow_enabled() {
-                    // Turning the setting off sends Bloom back to the primary monitor.
+                    // Turning the setting off sends Kiri back to the primary monitor.
                     if active_origin().is_some() {
                         if let Some(primary) = primary_monitor() {
                             switch_to(primary.origin());
@@ -229,7 +229,7 @@ pub fn start_follow_cursor() {
                     continue;
                 };
                 let current = active_origin().or_else(|| primary_monitor().map(|p| p.origin()));
-                // A drag (or a held button) never moves Bloom mid-gesture.
+                // A drag (or a held button) never moves Kiri mid-gesture.
                 if Some(origin) == current || mouse_button_down() {
                     candidate = None;
                     continue;

@@ -39,10 +39,10 @@ impl SettingsWindow {
             t!("settings.notch.behavior"),
             Some(t!("settings.notch.behaviorDesc")),
             Select::new("notch-mode", Self::behavior_options(), mode)
-                .on_change(|v, _, cx| set(cx, "bloom-notch-mode", Some(v))),
+                .on_change(|v, _, cx| set(cx, "kiri-notch-mode", Some(v))),
         )];
         if mode != "fixed" {
-            let delay = self.slider_value("bloom-notch-edge-delay", cx).round() as i64;
+            let delay = self.slider_value("kiri-notch-edge-delay", cx).round() as i64;
             notch.push(row(
                 &p,
                 "notch-peek-delay",
@@ -56,7 +56,7 @@ impl SettingsWindow {
                         notchEdgeDelay = delay
                     )
                 }),
-                self.slider_element("bloom-notch-edge-delay"),
+                self.slider_element("kiri-notch-edge-delay"),
             ));
         }
         out.push(group_label(&p, t!("settings.tabs.notch")));
@@ -82,9 +82,9 @@ impl SettingsWindow {
                 .child(control);
             row(&p, key, icon, label, Some(desc), control)
         };
-        let calendar_on = on("bloom-calendar-enabled");
+        let calendar_on = on("kiri-calendar-enabled");
         let mut panels = vec![panel_toggle(
-            "bloom-calendar-enabled",
+            "kiri-calendar-enabled",
             IconName::Calendar,
             t!("settings.notch.calendar"),
             t!("settings.notch.calendarDesc"),
@@ -92,33 +92,33 @@ impl SettingsWindow {
         if calendar_on {
             panels.push(self.toggle_row(
                 cx,
-                "bloom-calendar-monday-first",
+                "kiri-calendar-monday-first",
                 IconName::Calendar,
                 "ui.notchTab.mondayFirstCalendar",
                 "ui.notchTab.startEachWeekOnMondayInsteadOfSunday",
             ));
             panels.push(self.toggle_row(
                 cx,
-                "bloom-timer-sound-enabled",
+                "kiri-timer-sound-enabled",
                 IconName::BellRing,
                 "settings.notch.timerSound",
                 "settings.notch.timerSoundDesc",
             ));
         }
         panels.push(panel_toggle(
-            "bloom-notch-command-center-enabled",
+            "kiri-notch-command-center-enabled",
             IconName::SlidersHorizontal,
             t!("ui.notchTab.commandCenter"),
             t!("ui.notchTab.quickTogglesWiFiAndBluetooth"),
         ));
         panels.push(panel_toggle(
-            "bloom-notch-system-enabled",
+            "kiri-notch-system-enabled",
             IconName::Activity,
             t!("ui.notchTab.system"),
             t!("ui.notchTab.systemPanelDesc"),
         ));
         panels.push(panel_toggle(
-            "bloom-notch-devices-enabled",
+            "kiri-notch-devices-enabled",
             IconName::Headphones,
             t!("ui.notchTab.connectedDevices"),
             t!("ui.notchTab.batteriesAndAudioOfYourConnectedDevices"),
@@ -131,10 +131,10 @@ impl SettingsWindow {
             t!("ui.notchTab.rememberLastPanel"),
             Some(t!("ui.notchTab.reopenThePanelYouLastUsedTurnOffToChoose")),
             Toggle::new("remember-panel-toggle", remember)
-                .on_toggle(|v, _, cx| set(cx, "bloom-notch-remember-panel", Some(bool_str(v)))),
+                .on_toggle(|v, _, cx| set(cx, "kiri-notch-remember-panel", Some(bool_str(v)))),
         ));
         if !remember {
-            let stored = settings.string("bloom-notch-default-panel");
+            let stored = settings.string("kiri-notch-default-panel");
             let is_on = |panel: &str| {
                 model::PANELS
                     .iter()
@@ -156,7 +156,7 @@ impl SettingsWindow {
                 Some(t!("ui.notchTab.openThisPanelWhenYouClickTheNotch")),
                 Select::new("default-panel-select", options, value)
                     .min_width(120.)
-                    .on_change(|v, _, cx| set(cx, "bloom-notch-default-panel", Some(v))),
+                    .on_change(|v, _, cx| set(cx, "kiri-notch-default-panel", Some(v))),
             ));
         }
         out.push(group_label(&p, t!("ui.notchTab.panels")));
@@ -165,7 +165,7 @@ impl SettingsWindow {
         // ---- Music
         let mut music = vec![self.toggle_row(
             cx,
-            "bloom-music-mode-enabled",
+            "kiri-music-mode-enabled",
             IconName::EighthNotes,
             "settings.notch.music",
             "settings.notch.musicDesc",
@@ -177,7 +177,7 @@ impl SettingsWindow {
                 vec![
                     self.toggle_row(
                         cx,
-                        "bloom-music-compact-notch",
+                        "kiri-music-compact-notch",
                         IconName::Minimize2,
                         "settings.notch.compact",
                         "settings.notch.compactDesc",
@@ -198,19 +198,19 @@ impl SettingsWindow {
                         )
                         .on_select(|i, _, cx| {
                             let v = if i == 1 { "compact" } else { "classic" };
-                            set(cx, "bloom-media-layout", Some(v));
+                            set(cx, "kiri-media-layout", Some(v));
                         }),
                     ),
                     self.toggle_row(
                         cx,
-                        "bloom-media-ambience-enabled",
+                        "kiri-media-ambience-enabled",
                         IconName::Disc,
                         "settings.notch.ambience",
                         "settings.notch.ambienceDesc",
                     ),
                     self.toggle_row(
                         cx,
-                        "bloom-media-compact-glow-enabled",
+                        "kiri-media-compact-glow-enabled",
                         IconName::Circle,
                         "settings.notch.compactGlow",
                         "settings.notch.compactGlowDesc",
@@ -238,7 +238,7 @@ impl SettingsWindow {
             &p,
             vec![self.toggle_row(
                 cx,
-                "bloom-shelf-persist",
+                "kiri-shelf-persist",
                 IconName::Archive,
                 "ui.notchTab.keepItems",
                 "ui.notchTab.keepShelfItemsAfterAppCloses",
@@ -276,7 +276,7 @@ impl SettingsWindow {
     fn weather_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Theme::global(cx).palette;
         let settings = Settings::global(cx).clone();
-        let city = settings.string("bloom-weather-city");
+        let city = settings.string("kiri-weather-city");
         let fahrenheit = settings.temp_fahrenheit();
         let enabled = settings.weather_enabled();
         let controls = div()
@@ -292,14 +292,14 @@ impl SettingsWindow {
                 .on_select(|i, _, cx| {
                     set(
                         cx,
-                        "bloom-temp-unit",
+                        "kiri-temp-unit",
                         Some(if i == 1 { "fahrenheit" } else { "celsius" }),
                     )
                 }),
             )
             .child(
                 Toggle::new("weather-toggle", enabled)
-                    .on_toggle(|v, _, cx| set(cx, "bloom-weather-enabled", Some(bool_str(v)))),
+                    .on_toggle(|v, _, cx| set(cx, "kiri-weather-enabled", Some(bool_str(v)))),
             );
         let mut items = vec![row(
             &p,
