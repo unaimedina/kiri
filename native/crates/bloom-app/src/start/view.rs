@@ -7,9 +7,9 @@ use bloom_logic::start_menu::{
     self as logic, BlurGuard, Pin, PowerAction, Tab, COLUMNS, PINNED_KEY,
 };
 use gpui::{
-    anchored, deferred, div, img, prelude::*, px, Anchor, App, BoxShadow, Context, Entity,
-    Focusable, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
-    ScrollStrategy, SharedString, UniformListScrollHandle, WeakEntity, Window,
+    anchored, deferred, div, img, prelude::*, px, Anchor, App, Context, Entity, Focusable,
+    ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, ScrollStrategy,
+    SharedString, UniformListScrollHandle, WeakEntity, Window,
 };
 
 use super::icons::IconCache;
@@ -27,7 +27,7 @@ use crate::{t, win};
 const PAD_TOP: f32 = 20.;
 const PAD_X: f32 = 20.;
 const PAD_BOTTOM: f32 = 18.;
-const RADIUS: f32 = 26.;
+const RADIUS: f32 = ui::kiri::R_SCREEN;
 /// A grid row: the tile (10 + 48 + 7 + 14.5 + 8) plus the 4 px gap.
 const TILE_H: f32 = 88.;
 const ROW_H: f32 = TILE_H + 4.;
@@ -547,7 +547,7 @@ impl StartMenu {
                 .into_any_element(),
             _ => div()
                 .text_size(px(18.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.text_muted.hsla())
                 .child(SharedString::from(
                     app.name
@@ -558,18 +558,8 @@ impl StartMenu {
                 ))
                 .into_any_element(),
         };
-        // Flat icon plates one step above the panel (no gloss).
-        let (icon_bg, shadows) = if p.is_light {
-            (
-                glass::rgba(255, 255, 255, 0.72),
-                glass::glass_shadows(0.0, 0.0, 1., 2., 0.06),
-            )
-        } else {
-            (
-                glass::rgba(255, 255, 255, 0.10),
-                glass::glass_shadows(0.06, 0.0, 0., 0., 0.),
-            )
-        };
+        // Flat icon plates one step above the panel (no gloss, no shadow).
+        let icon_bg = glass::text_mix(p, ui::kiri::FILL_REST);
         let launch_app = app.clone();
         let menu_app = app.clone();
         div()
@@ -582,15 +572,10 @@ impl StartMenu {
             .pt(px(10.))
             .px(px(4.))
             .pb(px(8.))
-            .rounded(px(16.))
+            .rounded(px(ui::kiri::R_INSET))
             .cursor_pointer()
             .when(selected, |d| {
-                d.bg(glass::text_mix(p, 0.09)).shadow(vec![BoxShadow::new(
-                    px(0.),
-                    px(1.),
-                    glass::rgba(255, 255, 255, 0.08),
-                )
-                .inset()])
+                d.bg(glass::text_mix(p, ui::kiri::FILL_SELECTED))
             })
             .active(|s| s.opacity(0.85))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -618,19 +603,18 @@ impl StartMenu {
                 div()
                     .size(px(48.))
                     .flex_none()
-                    .rounded(px(12.))
+                    .rounded(px(ui::kiri::R_INSET))
                     .flex()
                     .items_center()
                     .justify_center()
                     .bg(icon_bg)
-                    .shadow(shadows)
                     .child(icon),
             )
             .child(
                 div()
                     .w_full()
                     .text_center()
-                    .text_size(px(11.5))
+                    .text_size(px(ui::kiri::TEXT_CAPTION))
                     .line_height(px(14.5))
                     .whitespace_nowrap()
                     .overflow_hidden()
@@ -664,9 +648,9 @@ impl StartMenu {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.))
+                    .rounded(px(ui::kiri::R_TAB))
                     .text_size(px(11.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .child(SharedString::from(letter.to_string()));
                 if present.contains(&letter) {
                     cell.text_color(p.text_muted.hsla())
@@ -794,11 +778,12 @@ impl Render for StartMenu {
         let vp = window.viewport_size();
         let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
         let (w, h) = (vw - 2. * PAD_X, vh - PAD_TOP - PAD_BOTTOM);
-        // transform: translateY(14 → 0) scale(0.97 → 1), origin bottom centre.
-        let scale = 0.97 + 0.03 * t;
+        // Rises a few px from the dock it opens from: translateY(RISE → 0) scale(0.98 → 1),
+        // origin bottom centre.
+        let scale = 0.98 + 0.02 * t;
         let inset_x = (1. - scale) * w / 2.;
         let inset_top = (1. - scale) * h;
-        let dy = 14. * (1. - t);
+        let dy = crate::anim::motion::RISE * (1. - t);
 
         let searching = self.searching();
         let focused = self.input_focused(window, cx);
@@ -861,9 +846,9 @@ impl Render for StartMenu {
                     .items_center()
                     .gap(px(9.))
                     .h(px(40.))
-                    .px(px(14.))
-                    .rounded(px(20.))
-                    .when(focused, |d| d.border_color(p.accent.with_alpha(0.7).hsla()))
+                    .px(px(12.))
+                    .rounded(px(ui::kiri::R_CONTROL))
+                    .when(focused, |d| d.border_color(p.accent.hsla()))
                     .child(
                         Icon::new(IconName::Search)
                             .size(15.)
@@ -878,7 +863,7 @@ impl Render for StartMenu {
                     .child(
                         glass::control(div().id("start-power"), &p, power_state)
                             .size(px(40.))
-                            .rounded_full()
+                            .rounded(px(ui::kiri::R_CONTROL))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -933,7 +918,6 @@ impl Render for StartMenu {
                 }),
             )
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(glass::panel_sheen(&p, RADIUS))
             .child(header)
             .children(tabs)
             .children(letters)

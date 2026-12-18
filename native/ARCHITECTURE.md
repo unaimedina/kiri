@@ -154,7 +154,7 @@ kiri::tab_corners(el, Edge, r)     // round only the free corners of an edge-att
 kiri::edge_tab(&p, Edge, length)   // the selection marker: accent tab hanging from an edge
 Glyph::new(GlyphName::X).size(16.) // ui::glyphs: Kiri glyphs on lucide's grid (media, CC tiles)
 Icon::new(IconName::X).size(20.).color(hsla)          // tinted SVG
-glass::{panel, panel_sheen, tile, edge_surface, well, track, control(el, &p, GlassState),
+glass::{panel, tile, edge_surface, well, track, control(el, &p, GlassState),
         control_fg, glass_shadows, vgradient, text_mix, rgba}
 PillButton::new(id).label(..).icon(..).active(..).height(..).on_click(..)
 RoundButton::new(id, icon).diameter(..).active(..).on_click(..)

@@ -133,12 +133,6 @@ pub fn panel(p: &Palette, radius: f32) -> Div {
     kiri::floating(p, radius)
 }
 
-/// Formerly a top-lit gradient over a [`panel`]; now an empty layer kept for layout
-/// compatibility (the panel itself carries all the depth it needs).
-pub fn panel_sheen(_p: &Palette, radius: f32) -> Div {
-    div().absolute().inset_0().rounded(px(radius))
-}
-
 /// An edge-attached surface (notch tab / dock bar) on `bg`, with a hairline on its free
 /// sides. `radius` applies to the free corners; the edge side stays square, like the tabs of
 /// the mark.
