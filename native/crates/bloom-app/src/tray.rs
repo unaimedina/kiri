@@ -38,6 +38,9 @@ impl TrayLabels {
 }
 
 const WM_TRAY: u32 = WM_APP + 1;
+/// Automation hook: posting this to the `BloomNativeTray` window acts like menu → Quit
+/// (used by smoke tests to exercise the real quit path).
+pub const WM_TRAY_QUIT: u32 = WM_APP + 2;
 const ID_SETTINGS: usize = 1;
 const ID_RESTART: usize = 2;
 const ID_QUIT: usize = 3;
@@ -185,6 +188,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(h),
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_TRAY_QUIT => {
+            send(TrayCommand::Quit);
             LRESULT(0)
         }
         WM_CLOSE => {

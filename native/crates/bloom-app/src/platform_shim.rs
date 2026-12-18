@@ -166,23 +166,41 @@ pub mod windows {
 
 /// NOT in the agreed contract: what bloom-app needs on every exit path. Ask bloom-platform
 /// for equivalents (`restore_taskbar`, `release_appbars`) when swapping the shim out.
+/// The shim never hides the taskbar, so restoring only acts after [`lifecycle::hide_taskbar`]
+/// (otherwise it would fight an installed Bloom that legitimately hides it).
 pub mod lifecycle {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
     use windows::core::w;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, FindWindowW, ShowWindow, SW_SHOW,
+        FindWindowExW, FindWindowW, ShowWindow, SHOW_WINDOW_CMD, SW_HIDE, SW_SHOW,
     };
 
-    /// Shows the primary and every secondary native taskbar.
-    pub fn restore_taskbar() {
+    static HIDDEN_BY_US: AtomicBool = AtomicBool::new(false);
+
+    fn set_all(cmd: SHOW_WINDOW_CMD) {
         unsafe {
             if let Ok(h) = FindWindowW(w!("Shell_TrayWnd"), None) {
-                let _ = ShowWindow(h, SW_SHOW);
+                let _ = ShowWindow(h, cmd);
             }
             let mut after = None;
             while let Ok(h) = FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) {
-                let _ = ShowWindow(h, SW_SHOW);
+                let _ = ShowWindow(h, cmd);
                 after = Some(h);
             }
+        }
+    }
+
+    /// Hides the primary and every secondary native taskbar (not called by the shell yet).
+    pub fn hide_taskbar() {
+        HIDDEN_BY_US.store(true, Relaxed);
+        set_all(SW_HIDE);
+    }
+
+    /// Re-shows the native taskbars if this process hid them.
+    pub fn restore_taskbar() {
+        if HIDDEN_BY_US.swap(false, Relaxed) {
+            set_all(SW_SHOW);
         }
     }
 

@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 
 use gpui::{App, AsyncApp, Global};
-use windows::core::w;
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0,
 };
@@ -24,22 +24,41 @@ static OPEN_EVENT: AtomicIsize = AtomicIsize::new(0);
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 
 /// Same names as src-tauri/src/main.rs, so the native shell and the Tauri app are mutually
-/// exclusive and a second launch asks the running one to open Settings.
-const MUTEX_NAME: windows::core::PCWSTR = w!("BloomSingleInstance");
-const EVENT_NAME: windows::core::PCWSTR = w!("BloomOpenSettings");
+/// exclusive and a second launch asks the running one to open Settings. Development only:
+/// `BLOOM_INSTANCE=<suffix>` appends `-<suffix>` so a dev build can run beside an installed
+/// Bloom.
+fn instance_names() -> (Vec<u16>, Vec<u16>) {
+    let suffix = std::env::var("BLOOM_INSTANCE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("-{s}"))
+        .unwrap_or_default();
+    let wide = |s: String| {
+        s.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    (
+        wide(format!("BloomSingleInstance{suffix}")),
+        wide(format!("BloomOpenSettings{suffix}")),
+    )
+}
 
 /// Claims the single-instance mutex. Returns false (after signalling the running instance to
 /// open Settings) if Bloom is already running. A second launch of this build emits
 /// `Event::OpenSettings` on the bus of the first.
 pub fn claim_single_instance() -> bool {
+    let (mutex_name, event_name) = instance_names();
+    let mutex_name = PCWSTR(mutex_name.as_ptr());
+    let event_name = PCWSTR(event_name.as_ptr());
     unsafe {
-        let mutex = CreateMutexW(None, true, MUTEX_NAME).ok();
+        let mutex = CreateMutexW(None, true, mutex_name).ok();
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // EVENT_MODIFY_STATE | SYNCHRONIZE, as today.
             if let Ok(ev) = OpenEventW(
                 SYNCHRONIZATION_ACCESS_RIGHTS(0x0010_0002),
                 false,
-                EVENT_NAME,
+                event_name,
             ) {
                 let _ = SetEvent(ev);
                 let _ = CloseHandle(ev);
@@ -52,7 +71,7 @@ pub fn claim_single_instance() -> bool {
         if let Some(m) = mutex {
             MUTEX.store(m.0 as isize, Relaxed);
         }
-        if let Ok(ev) = CreateEventW(None, false, false, EVENT_NAME) {
+        if let Ok(ev) = CreateEventW(None, false, false, event_name) {
             OPEN_EVENT.store(ev.0 as isize, Relaxed);
             let _ = std::thread::Builder::new()
                 .name("bloom-second-instance".into())
