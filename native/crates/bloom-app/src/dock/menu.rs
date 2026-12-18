@@ -341,16 +341,15 @@ impl Dock {
         div()
             .absolute()
             .p(px(layout::MENU_PAD * s))
-            .rounded(px(12. * s))
+            .rounded(px(crate::ui::kiri::R_INSET * s))
             .bg(p.bg_expanded.hsla())
             .border_1()
-            .border_color(p.border.hsla())
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(10. * s),
-                glass::rgba(0, 0, 0, if p.is_light { 0.08 } else { 0.5 }),
-            )
-            .blur_radius(px(30. * s))])
+            .border_color(crate::ui::kiri::hairline(p))
+            .shadow(crate::ui::kiri::shadow(
+                p,
+                crate::ui::kiri::Elevation::Floating,
+                0.,
+            ))
             .flex()
             .flex_col()
     }
@@ -392,7 +391,7 @@ impl Dock {
                     .px(px(12. * s))
                     .flex()
                     .items_center()
-                    .rounded(px(6. * s))
+                    .rounded(px(crate::ui::kiri::R_TAB * s))
                     .text_size(px(13. * s))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text.hsla())
@@ -414,7 +413,7 @@ impl Dock {
                 .flex()
                 .items_center()
                 .justify_between()
-                .rounded(px(6. * s))
+                .rounded(px(crate::ui::kiri::R_TAB * s))
                 .text_size(px(13. * s))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.text.hsla())

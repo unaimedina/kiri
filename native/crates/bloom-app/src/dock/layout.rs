@@ -4,20 +4,19 @@
 pub const TILE: f32 = 44.;
 /// `.dock` / `.dock-reorder-container` gap.
 pub const GAP: f32 = 12.;
-/// `.dock` padding (9px 10px; 16px horizontally while "impacted" during startup).
+/// `.dock` padding (9px 10px).
 pub const PAD_X: f32 = 10.;
-pub const PAD_X_IMPACTED: f32 = 16.;
 pub const PAD_Y: f32 = 9.;
 /// Expanded bar height (44 + 2×9).
 pub const BAR_H: f32 = TILE + 2. * PAD_Y;
 /// `.dock-app-divider`: 1px line with 2px margins.
 pub const DIVIDER_W: f32 = 5.;
 pub const DIVIDER_H: f32 = 32.;
-/// Top corner radius of the expanded bar; the collapsed "drop" is a 34px circle.
-pub const RADIUS: f32 = 22.;
-pub const BALL: f32 = 34.;
-/// Concave flares bridging the bar to the screen edge (EdgeSurface.css).
-pub const FLARE: f32 = 13.;
+/// The bar is the dock tab of the Kiri mark: it rises from the bottom edge, square where it
+/// meets the edge, with the mark's screen radius on its free corners.
+pub const RADIUS: f32 = crate::ui::kiri::R_SCREEN;
+/// Width of the collapsed tab before it widens (and while hidden).
+pub const TAB_W: f32 = 48.;
 /// Dock window height (logical, before `bloom-scale`): room for the Add App popup, menus
 /// and window previews above the bar (the Tauri dock window was 600px tall).
 pub const WINDOW_H: f32 = 600.;
