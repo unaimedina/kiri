@@ -650,6 +650,15 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.wifiPanel.saved` | Saved |
 | `ui.wifiPanel.secured` | Secured |
 
+## Tray Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.trayPanel.refresh` | Refresh tray icons |
+| `ui.trayPanel.empty` | No apps are in the system tray |
+| `ui.trayPanel.iconHint` | {{name}} — Click to open, right-click for its menu |
+| `ui.trayPanel.actionFailed` | Windows couldn't open this tray icon. Try again. |
+
 ## Device groups
 
 | Reference key | English text |
