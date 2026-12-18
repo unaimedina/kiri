@@ -1,6 +1,8 @@
-//! Win32 helpers layered on GPUI windows (hardened from spikes/gpui-spike/src/win.rs).
+//! GPUI-specific window helpers (hardened from spikes/gpui-spike/src/win.rs). Generic Win32
+//! work — regions, click-through, DWM backdrops, monitors, AppBars, placement of the notch and
+//! dock — lives in `bloom_platform` (`platform::windows`, `platform::monitor`,
+//! `platform::appbar`, `platform::shell`); this module only covers what GPUI needs on top:
 //!
-//! GPUI quirks these work around (see the spike):
 //! * `WindowKind::PopUp` creates a captioned window whose client area is inset by a stale
 //!   frame, so surfaces are restyled to a real `WS_POPUP` and placed with `SetWindowPos` in
 //!   **physical** pixels.
@@ -9,10 +11,7 @@
 //! * Never call `window.activate_window()`: it re-applies the creation-time size and injects
 //!   a synthetic Alt. Use [`focus`] plus `window.focus(&handle, cx)` instead.
 //! * Inactive windows are throttled to ~30 fps unless `inactive_frame_interval` is `None`.
-//!
-//! A window region ([`set_region`]) both clips painting and limits hit-testing, so it is the
-//! preferred click-through mechanism; [`set_click_through`] makes the whole window ignore
-//! the mouse.
+//! * Never change regions/styles/placement from inside `render`; defer with `cx.spawn`.
 use std::sync::OnceLock;
 
 use gpui::{
@@ -20,45 +19,16 @@ use gpui::{
     WindowHandle, WindowKind, WindowOptions,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::core::BOOL;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::platform::windows::{self as registry, Role};
-
-/// A rectangle in physical (device) pixels, screen coordinates unless stated otherwise.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PxRect {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-}
-
-impl PxRect {
-    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
-        Self { x, y, w, h }
-    }
-    pub fn right(&self) -> i32 {
-        self.x + self.w
-    }
-    pub fn bottom(&self) -> i32 {
-        self.y + self.h
-    }
-    pub fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
-    }
-    fn from_rect(r: RECT) -> Self {
-        Self::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
-    }
-}
+use crate::platform::monitor::Monitor;
+use crate::platform::types::IntRect;
+use crate::platform::windows::{self as registry, Backdrop, Role};
 
 /// A rectangle in logical pixels (GPUI units) relative to a window's top-left, optionally
-/// rounded. Used for regions.
+/// rounded. Converted to the platform's physical [`IntRect`]s by [`region_rects`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LogicalRect {
     pub x: f32,
@@ -75,70 +45,50 @@ impl LogicalRect {
     }
 }
 
-/// A display with its per-monitor scale.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Monitor {
-    pub handle: isize,
-    pub rect: PxRect,
-    pub work: PxRect,
-    /// Effective DPI (96 = 100 %).
-    pub dpi: u32,
-    pub primary: bool,
+// ---- monitor geometry (on top of platform::monitor::Monitor) ----------------------------
+
+/// Logical length → physical pixels on a monitor.
+pub fn to_px(m: &Monitor, logical: f32) -> i32 {
+    (logical as f64 * m.scale_factor).round() as i32
 }
 
-impl Monitor {
-    /// Logical→physical factor (1.0 at 96 DPI).
-    pub fn scale(&self) -> f32 {
-        self.dpi as f32 / 96.0
-    }
-    /// Converts a logical length to physical pixels on this monitor.
-    pub fn px(&self, logical: f32) -> i32 {
-        (logical * self.scale()).round() as i32
-    }
-    /// A physical rect of logical size `w`×`h` centred horizontally at the top of the monitor.
-    pub fn top_center(&self, w: f32, h: f32) -> PxRect {
-        let (pw, ph) = (self.px(w), self.px(h));
-        PxRect::new(self.rect.x + (self.rect.w - pw) / 2, self.rect.y, pw, ph)
-    }
-    /// A physical rect of logical size `w`×`h` centred horizontally at the bottom.
-    pub fn bottom_center(&self, w: f32, h: f32) -> PxRect {
-        let (pw, ph) = (self.px(w), self.px(h));
-        PxRect::new(
-            self.rect.x + (self.rect.w - pw) / 2,
-            self.rect.bottom() - ph,
-            pw,
-            ph,
-        )
-    }
-    /// A physical rect of logical size centred on the monitor's work area.
-    pub fn center(&self, w: f32, h: f32) -> PxRect {
-        let (pw, ph) = (self.px(w), self.px(h));
-        PxRect::new(
-            self.work.x + (self.work.w - pw) / 2,
-            self.work.y + (self.work.h - ph) / 2,
-            pw,
-            ph,
-        )
-    }
+/// A physical rect of logical size `w`×`h`, centred horizontally at the monitor's top.
+pub fn top_center(m: &Monitor, w: f32, h: f32) -> IntRect {
+    let (pw, ph) = (to_px(m, w), to_px(m, h));
+    IntRect::new(m.rect.x + (m.rect.width - pw) / 2, m.rect.y, pw, ph)
 }
 
-/// System backdrop material for a surface (DWM, Windows 11).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Backdrop {
-    #[default]
-    None,
-    Mica,
-    MicaAlt,
-    Acrylic,
+/// A physical rect of logical size `w`×`h`, centred horizontally at the monitor's bottom.
+pub fn bottom_center(m: &Monitor, w: f32, h: f32) -> IntRect {
+    let (pw, ph) = (to_px(m, w), to_px(m, h));
+    IntRect::new(
+        m.rect.x + (m.rect.width - pw) / 2,
+        m.rect.bottom() - ph,
+        pw,
+        ph,
+    )
 }
+
+/// A physical rect of logical size `w`×`h`, centred in the monitor's work area.
+pub fn center(m: &Monitor, w: f32, h: f32) -> IntRect {
+    let (pw, ph) = (to_px(m, w), to_px(m, h));
+    IntRect::new(
+        m.work_area.x + (m.work_area.width - pw) / 2,
+        m.work_area.y + (m.work_area.height - ph) / 2,
+        pw,
+        ph,
+    )
+}
+
+// ---- surfaces -------------------------------------------------------------------------------
 
 /// How a Bloom surface window is created.
 #[derive(Clone, Debug)]
 pub struct SurfaceOptions {
     pub role: Role,
-    /// Initial placement in physical px. Use a [`Monitor`] helper to compute it.
-    pub rect: PxRect,
-    /// Per-pixel transparent background (overlays). False = opaque (or backdrop).
+    /// Initial placement in physical px (see [`top_center`] & co.).
+    pub rect: IntRect,
+    /// Per-pixel transparent background (overlays). False = opaque or `backdrop`.
     pub transparent: bool,
     pub topmost: bool,
     /// Clicking never activates the window (notch, dock, HUDs).
@@ -154,7 +104,7 @@ pub struct SurfaceOptions {
 
 impl SurfaceOptions {
     /// Transparent, topmost, non-activating, unfocusable overlay (notch, dock, HUD).
-    pub fn overlay(role: Role, rect: PxRect) -> Self {
+    pub fn overlay(role: Role, rect: IntRect) -> Self {
         Self {
             role,
             rect,
@@ -169,7 +119,7 @@ impl SurfaceOptions {
     }
 
     /// Transparent, topmost popup that takes focus when shown (Start menu, popovers).
-    pub fn popup(role: Role, rect: PxRect) -> Self {
+    pub fn popup(role: Role, rect: IntRect) -> Self {
         Self {
             non_activating: false,
             focusable: true,
@@ -179,7 +129,7 @@ impl SurfaceOptions {
     }
 
     /// Normal-z, focusable window with a Mica backdrop and a taskbar entry (settings).
-    pub fn panel(role: Role, rect: PxRect) -> Self {
+    pub fn panel(role: Role, rect: IntRect) -> Self {
         Self {
             role,
             rect,
@@ -193,19 +143,21 @@ impl SurfaceOptions {
         }
     }
 
-    /// The GPUI options matching these surface options (bounds converted at `scale`).
+    /// The GPUI options for these surface options (bounds converted at `scale`).
     pub fn window_options(&self, scale: f32) -> WindowOptions {
         let s = scale.max(0.5);
+        let r = self.rect;
         let bounds = Bounds::new(
-            gpui::point(px(self.rect.x as f32 / s), px(self.rect.y as f32 / s)),
-            size(px(self.rect.w as f32 / s), px(self.rect.h as f32 / s)),
+            gpui::point(px(r.x as f32 / s), px(r.y as f32 / s)),
+            size(px(r.width as f32 / s), px(r.height as f32 / s)),
         );
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
             focus: false,
-            // Shown by `open_surface` after restyling and exact placement.
-            show: false,
+            // Windows created hidden keep a stale (CW_USEDEFAULT) viewport in GPUI even after
+            // SetWindowPos, so visible surfaces are created shown and restyled right after.
+            show: self.show,
             kind: WindowKind::PopUp,
             is_movable: false,
             is_resizable: false,
@@ -231,8 +183,9 @@ pub fn open_surface<V: Render + 'static>(
     opts: SurfaceOptions,
     build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V> + 'static,
 ) -> Task<anyhow::Result<WindowHandle<V>>> {
-    let scale = monitor_at(opts.rect.x + opts.rect.w / 2, opts.rect.y + opts.rect.h / 2)
-        .map(|m| m.scale())
+    let r = opts.rect;
+    let scale = crate::platform::monitor::monitor_from_point(r.x + r.width / 2, r.y + r.height / 2)
+        .map(|m| m.scale_factor as f32)
         .unwrap_or(1.0);
     let open = cx.open_window(opts.window_options(scale), build);
     cx.spawn(async move |cx| {
@@ -260,17 +213,8 @@ pub fn hwnd_of(window: &Window) -> HWND {
     }
 }
 
-/// The registered HWND for a role.
-pub fn hwnd_for(role: Role) -> Option<HWND> {
-    registry::hwnd(role).map(|h| HWND(h as *mut _))
-}
-
 pub fn style(h: HWND) -> u32 {
     unsafe { GetWindowLongPtrW(h, GWL_STYLE) as u32 }
-}
-
-pub fn ex_style(h: HWND) -> u32 {
-    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 }
 }
 
 fn frame_changed(h: HWND) {
@@ -287,18 +231,6 @@ fn frame_changed(h: HWND) {
     }
 }
 
-/// Adds and removes extended styles.
-pub fn set_ex_style(h: HWND, add: WINDOW_EX_STYLE, remove: WINDOW_EX_STYLE) {
-    unsafe {
-        let s = ex_style(h);
-        let next = (s | add.0) & !remove.0;
-        if next != s {
-            SetWindowLongPtrW(h, GWL_EXSTYLE, next as isize);
-            frame_changed(h);
-        }
-    }
-}
-
 /// Switches a GPUI PopUp window to a borderless `WS_POPUP` (client rect == window rect).
 pub fn make_popup_style(h: HWND) {
     unsafe {
@@ -311,54 +243,54 @@ pub fn make_popup_style(h: HWND) {
 /// Applies a surface's styles, subclass and backdrop to an existing GPUI window.
 pub fn style_surface(h: HWND, opts: &SurfaceOptions) {
     make_popup_style(h);
-    let mut add = WINDOW_EX_STYLE(0);
-    let mut remove = WINDOW_EX_STYLE(0);
+    let mut add = 0u32;
+    let mut remove = 0u32;
     if opts.tool_window {
-        add |= WS_EX_TOOLWINDOW;
-        remove |= WS_EX_APPWINDOW;
+        add |= WS_EX_TOOLWINDOW.0;
+        remove |= WS_EX_APPWINDOW.0;
     } else {
-        add |= WS_EX_APPWINDOW;
-        remove |= WS_EX_TOOLWINDOW;
+        add |= WS_EX_APPWINDOW.0;
+        remove |= WS_EX_TOOLWINDOW.0;
     }
     if opts.non_activating {
-        add |= WS_EX_NOACTIVATE;
+        add |= WS_EX_NOACTIVATE.0;
     } else {
-        remove |= WS_EX_NOACTIVATE;
+        remove |= WS_EX_NOACTIVATE.0;
     }
     if opts.topmost {
-        add |= WS_EX_TOPMOST;
+        add |= WS_EX_TOPMOST.0;
     }
-    set_ex_style(h, add, remove);
+    if registry::update_window_ex_style(h, |s| (s | add) & !remove) {
+        frame_changed(h);
+    }
     subclass(h, opts.non_activating);
     if !opts.transparent && opts.backdrop != Backdrop::None {
-        set_backdrop(h, opts.backdrop);
+        registry::set_backdrop(h, opts.backdrop, true);
+        registry::set_rounded_corners(h, true);
     }
 }
 
-// ---- subclass: MA_NOACTIVATE + DPI/display notifications --------------------------------
+// ---- subclass: MA_NOACTIVATE + DPI notifications ----------------------------------------
 
-/// Window-level notifications forwarded to the GPUI thread.
+/// Window-level notifications forwarded to the GPUI thread. (Display/monitor changes come
+/// from the platform as `Event::DisplayChanged` / `ActiveMonitorChanged`.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WinEvent {
     /// A surface moved to a monitor with a different DPI (GPUI already rescaled it; re-place).
     DpiChanged { hwnd: isize, dpi: u32 },
-    /// Monitors were added/removed/re-arranged or their resolution changed.
-    DisplayChanged,
 }
 
-fn win_channel() -> &'static (
+type WinChannel = (
     async_channel::Sender<WinEvent>,
     async_channel::Receiver<WinEvent>,
-) {
-    static CH: OnceLock<(
-        async_channel::Sender<WinEvent>,
-        async_channel::Receiver<WinEvent>,
-    )> = OnceLock::new();
+);
+
+fn win_channel() -> &'static WinChannel {
+    static CH: OnceLock<WinChannel> = OnceLock::new();
     CH.get_or_init(async_channel::unbounded)
 }
 
-/// Receiver for [`WinEvent`]s from every subclassed surface (clone per consumer; each event
-/// is delivered to one receiver).
+/// Receiver for [`WinEvent`]s from every subclassed surface (each event reaches one receiver).
 pub fn events() -> async_channel::Receiver<WinEvent> {
     win_channel().1.clone()
 }
@@ -380,37 +312,27 @@ unsafe extern "system" fn subclass_proc(
     no_activate: usize,
 ) -> LRESULT {
     match msg {
-        WM_MOUSEACTIVATE if no_activate != 0 => return LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE if no_activate != 0 => LRESULT(MA_NOACTIVATE as isize),
         WM_DPICHANGED => {
             let r = unsafe { DefSubclassProc(h, msg, w, l) };
             let _ = win_channel().0.try_send(WinEvent::DpiChanged {
                 hwnd: h.0 as isize,
                 dpi: (w.0 & 0xFFFF) as u32,
             });
-            return r;
+            r
         }
-        WM_DISPLAYCHANGE => {
-            let _ = win_channel().0.try_send(WinEvent::DisplayChanged);
-        }
-        _ => {}
+        _ => unsafe { DefSubclassProc(h, msg, w, l) },
     }
-    unsafe { DefSubclassProc(h, msg, w, l) }
 }
 
 // ---- placement / visibility / focus -----------------------------------------------------
 
 /// Places a window at physical coordinates without activating it.
-pub fn place(h: HWND, r: PxRect, topmost: bool) {
+pub fn place(h: HWND, r: IntRect, topmost: bool) {
     unsafe {
         let after = if topmost { HWND_TOPMOST } else { HWND_TOP };
-        let _ = SetWindowPos(h, Some(after), r.x, r.y, r.w, r.h, SWP_NOACTIVATE);
+        let _ = SetWindowPos(h, Some(after), r.x, r.y, r.width, r.height, SWP_NOACTIVATE);
     }
-}
-
-/// Places a window at a logical rect relative to a monitor's top-left.
-pub fn place_on(h: HWND, m: &Monitor, x: f32, y: f32, w: f32, hgt: f32, topmost: bool) {
-    let r = PxRect::new(m.rect.x + m.px(x), m.rect.y + m.px(y), m.px(w), m.px(hgt));
-    place(h, r, topmost);
 }
 
 /// Shows or hides; `activate = false` never steals focus.
@@ -425,10 +347,6 @@ pub fn show(h: HWND, visible: bool, activate: bool) {
     }
 }
 
-pub fn is_visible(h: HWND) -> bool {
-    unsafe { IsWindowVisible(h).as_bool() }
-}
-
 /// Shows and brings a focusable surface to the foreground. Follow with
 /// `window.focus(&focus_handle, cx)` for GPUI keyboard focus. Returns whether Windows
 /// granted foreground rights.
@@ -439,29 +357,11 @@ pub fn focus(h: HWND) -> bool {
     }
 }
 
-pub fn window_rect(h: HWND) -> PxRect {
-    let mut r = RECT::default();
-    unsafe {
-        let _ = GetWindowRect(h, &mut r);
-    }
-    PxRect::from_rect(r)
-}
-
-/// Whole-window click-through on/off (`WS_EX_LAYERED | WS_EX_TRANSPARENT`).
-pub fn set_click_through(h: HWND, on: bool) {
-    let flags = WS_EX_LAYERED | WS_EX_TRANSPARENT;
-    if on {
-        set_ex_style(h, flags, WINDOW_EX_STYLE(0));
-    } else {
-        set_ex_style(h, WINDOW_EX_STYLE(0), flags);
-    }
-}
-
 // ---- regions ------------------------------------------------------------------------------
 
 /// Physical rects (window-relative) covering `r` at `scale`, rounded outwards; rounded corners
 /// become stacked bands that never cut into partially covered (anti-aliased) pixels.
-pub fn region_rects(r: &LogicalRect, scale: f32) -> Vec<PxRect> {
+pub fn region_rects(r: &LogicalRect, scale: f32) -> Vec<IntRect> {
     if r.w <= 0.0 || r.h <= 0.0 {
         return Vec::new();
     }
@@ -473,7 +373,7 @@ pub fn region_rects(r: &LogicalRect, scale: f32) -> Vec<PxRect> {
     let radius = (r.radius * scale).min(w as f32 / 2.0).min(h as f32 / 2.0);
     let rows = radius.floor() as i32;
     if rows <= 0 {
-        return vec![PxRect::new(left, top, w, h)];
+        return vec![IntRect::new(left, top, w, h)];
     }
     // Inset of each corner row, measured at the row edge nearest the centre (superset).
     let inset = |row: i32| -> i32 {
@@ -481,15 +381,15 @@ pub fn region_rects(r: &LogicalRect, scale: f32) -> Vec<PxRect> {
         let dx = (radius * radius - dy * dy).max(0.0).sqrt();
         (radius - dx).floor().max(0.0) as i32
     };
-    let mut out: Vec<PxRect> = Vec::new();
+    let mut out: Vec<IntRect> = Vec::new();
     let mut push = |y: i32, hgt: i32, ins: i32| {
         if let Some(last) = out.last_mut() {
-            if last.x == left + ins && last.bottom() == y && last.w == w - 2 * ins {
-                last.h += hgt;
+            if last.x == left + ins && last.bottom() == y && last.width == w - 2 * ins {
+                last.height += hgt;
                 return;
             }
         }
-        out.push(PxRect::new(left + ins, y, w - 2 * ins, hgt));
+        out.push(IntRect::new(left + ins, y, w - 2 * ins, hgt));
     };
     for row in 0..rows {
         push(top + row, 1, inset(row));
@@ -501,183 +401,47 @@ pub fn region_rects(r: &LogicalRect, scale: f32) -> Vec<PxRect> {
     out
 }
 
-/// Restricts painting and hit-testing to the union of `rects` (logical, window-relative).
-/// An empty slice hides the window's content entirely (fully click-through).
+/// Restricts painting and hit-testing to the union of logical `rects`
+/// (`platform::windows::set_window_region` with rounded corners). An empty slice hides the
+/// window's content entirely (fully click-through).
 pub fn set_region(h: HWND, rects: &[LogicalRect], scale: f32) {
-    unsafe {
-        let region = CreateRectRgn(0, 0, 0, 0);
-        for lr in rects {
-            for r in region_rects(lr, scale) {
-                let part = CreateRectRgn(r.x, r.y, r.right(), r.bottom());
-                CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
-                let _ = DeleteObject(part.into());
-            }
-        }
-        if SetWindowRgn(h, Some(region), true) == 0 {
-            let _ = DeleteObject(region.into());
-        }
-    }
-}
-
-/// Removes any window region (the whole window paints and receives input again).
-pub fn clear_region(h: HWND) {
-    unsafe {
-        SetWindowRgn(h, None, true);
-    }
-}
-
-/// The current region as physical rects (window-relative), for diagnostics/tests.
-pub fn region_bounds(h: HWND) -> Option<PxRect> {
-    unsafe {
-        let rgn = CreateRectRgn(0, 0, 0, 0);
-        let kind = GetWindowRgn(h, rgn);
-        let mut r = RECT::default();
-        let ok = kind != GDI_REGION_TYPE(0) && GetRgnBox(rgn, &mut r) != GDI_REGION_TYPE(0);
-        let _ = DeleteObject(rgn.into());
-        ok.then(|| PxRect::from_rect(r))
-    }
-}
-
-// ---- DWM backdrop ---------------------------------------------------------------------------
-
-/// Applies a system backdrop (and dark mode for the frame) via DWM. No-op before Win11 22H2.
-pub fn set_backdrop(h: HWND, backdrop: Backdrop) {
-    let kind = match backdrop {
-        Backdrop::None => DWMSBT_NONE,
-        Backdrop::Mica => DWMSBT_MAINWINDOW,
-        Backdrop::MicaAlt => DWMSBT_TABBEDWINDOW,
-        Backdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
-    };
-    unsafe {
-        let dark = BOOL(1);
-        let _ = DwmSetWindowAttribute(
-            h,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark as *const _ as *const _,
-            std::mem::size_of::<BOOL>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            h,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &kind as *const _ as *const _,
-            std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-        );
-        let corner = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(
-            h,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &corner as *const _ as *const _,
-            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
-        );
-    }
-}
-
-// ---- monitors -------------------------------------------------------------------------------
-
-fn monitor_info(m: HMONITOR) -> Option<Monitor> {
-    unsafe {
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(m, &mut info).as_bool() {
-            return None;
-        }
-        let (mut dx, mut dy) = (96u32, 96u32);
-        if GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_err() {
-            dx = 96;
-        }
-        Some(Monitor {
-            handle: m.0 as isize,
-            rect: PxRect::from_rect(info.rcMonitor),
-            work: PxRect::from_rect(info.rcWork),
-            dpi: dx,
-            primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
-        })
-    }
-}
-
-/// All monitors with their effective DPI.
-pub fn monitors() -> Vec<Monitor> {
-    unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
-        let v = unsafe { &mut *(data.0 as *mut Vec<Monitor>) };
-        if let Some(info) = monitor_info(m) {
-            v.push(info);
-        }
-        true.into()
-    }
-    let mut v: Vec<Monitor> = Vec::new();
-    unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut v as *mut _ as isize));
-    }
-    v
-}
-
-pub fn primary_monitor() -> Option<Monitor> {
-    let all = monitors();
-    all.iter()
-        .find(|m| m.primary)
-        .cloned()
-        .or_else(|| all.into_iter().next())
-}
-
-/// The monitor containing (or nearest to) a physical point.
-pub fn monitor_at(x: i32, y: i32) -> Option<Monitor> {
-    unsafe { monitor_info(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)) }
-}
-
-/// The monitor a window is mostly on.
-pub fn monitor_of(h: HWND) -> Option<Monitor> {
-    unsafe { monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) }
-}
-
-/// The monitor under the mouse pointer.
-pub fn monitor_under_cursor() -> Option<Monitor> {
-    let mut p = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut p);
-    }
-    monitor_at(p.x, p.y)
-}
-
-pub fn window_dpi(h: HWND) -> u32 {
-    unsafe { GetDpiForWindow(h) }
+    let physical: Vec<IntRect> = rects.iter().flat_map(|r| region_rects(r, scale)).collect();
+    registry::set_window_region(h, &physical);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn contains(r: &IntRect, x: i32, y: i32) -> bool {
+        x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
+    }
+
     #[test]
     fn square_regions_round_outwards() {
         let r = region_rects(&LogicalRect::new(10.0, 0.0, 101.0, 45.0, 0.0), 1.25);
-        assert_eq!(r, vec![PxRect::new(12, 0, 127, 57)]);
+        assert_eq!(r, vec![IntRect::new(12, 0, 127, 57)]);
         assert!(region_rects(&LogicalRect::new(0.0, 0.0, 0.0, 10.0, 0.0), 1.0).is_empty());
     }
 
     #[test]
     fn rounded_regions_cover_the_shape() {
         let rects = region_rects(&LogicalRect::new(0.0, 0.0, 100.0, 40.0, 20.0), 1.0);
-        // Union covers full height and is symmetric.
         let top = rects.iter().map(|r| r.y).min().unwrap();
         let bottom = rects.iter().map(|r| r.bottom()).max().unwrap();
         assert_eq!((top, bottom), (0, 40));
-        let area: i32 = rects.iter().map(|r| r.w * r.h).sum();
+        let area: i32 = rects.iter().map(|r| r.width * r.height).sum();
         // Between the true pill area (~3657) and its bounding box (4000).
         let pill = 60.0 * 40.0 + std::f32::consts::PI * 400.0;
         assert!(area as f32 >= pill && area < 4000, "{area}");
-        // Middle band is full width; rows never overlap.
-        assert!(rects.iter().any(|r| r.w == 100));
-        let rows: i32 = rects.iter().map(|r| r.h).sum();
-        assert_eq!(rows, 40);
-        // Every pixel centre inside the ideal pill is covered.
+        assert!(rects.iter().any(|r| r.width == 100));
+        assert_eq!(rects.iter().map(|r| r.height).sum::<i32>(), 40);
         for y in 0..40 {
             for x in 0..100 {
                 let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
                 let nx = cx.clamp(20.0, 80.0);
-                let inside = (cx - nx).powi(2) + (cy - 20.0).powi(2) <= 400.0;
-                if inside {
-                    assert!(rects.iter().any(|r| r.contains(x, y)), "({x},{y})");
+                if (cx - nx).powi(2) + (cy - 20.0).powi(2) <= 400.0 {
+                    assert!(rects.iter().any(|r| contains(r, x, y)), "({x},{y})");
                 }
             }
         }
@@ -687,15 +451,16 @@ mod tests {
     fn monitor_geometry() {
         let m = Monitor {
             handle: 0,
-            rect: PxRect::new(0, 0, 2560, 1440),
-            work: PxRect::new(0, 0, 2560, 1392),
-            dpi: 144,
-            primary: true,
+            rect: IntRect::new(0, 0, 2560, 1440),
+            work_area: IntRect::new(0, 0, 2560, 1392),
+            scale_factor: 1.5,
+            is_primary: true,
         };
-        assert_eq!(m.top_center(400.0, 40.0), PxRect::new(980, 0, 600, 60));
+        assert_eq!(top_center(&m, 400.0, 40.0), IntRect::new(980, 0, 600, 60));
         assert_eq!(
-            m.bottom_center(400.0, 40.0),
-            PxRect::new(980, 1380, 600, 60)
+            bottom_center(&m, 400.0, 40.0),
+            IntRect::new(980, 1380, 600, 60)
         );
+        assert_eq!(center(&m, 400.0, 40.0), IntRect::new(980, 666, 600, 60));
     }
 }

@@ -1,136 +1,100 @@
-//! Process lifecycle: single instance, settings init, bus pump onto the GPUI thread, tray,
-//! and shutdown paths that ALWAYS restore the native taskbar and release AppBars.
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+//! Process lifecycle on top of `platform::lifecycle`: startup order, bus pump onto the GPUI
+//! thread, tray, and quit/restart paths that ALWAYS restore the native taskbar and release the
+//! AppBars (`platform::lifecycle::shutdown`).
+//!
+//! Order (see bloom-platform `lifecycle.rs`): `run_special_process` → `init` (single
+//! instance, settings, crash recovery) → bus sink → GPUI windows registered →
+//! `start_services` → … → `QuitRequested`/`RestartRequested` → `shutdown`/`restart` → exit.
+//!
+//! Development: `BLOOM_INSTANCE=<suffix>` runs a **shell-only** instance beside an installed
+//! Bloom: its own single-instance mutex (`BloomSingleInstance-<suffix>`), settings read but no
+//! platform services, no tray and no taskbar/AppBar changes; signalling the named event
+//! `BloomQuit-<suffix>` quits it through the normal `QuitRequested` path (smoke tests).
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::OnceLock;
 
-use gpui::{App, AsyncApp, Global};
+use gpui::{App, AsyncApp};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0,
-};
-use windows::Win32::System::Console::{
-    SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT,
-};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, INFINITE,
-    SYNCHRONIZATION_ACCESS_RIGHTS,
+    CreateEventW, CreateMutexW, WaitForSingleObject, INFINITE,
 };
 
 use crate::platform::{self, bus::Event};
-use crate::tray::{self, TrayCommand, TrayLabels};
 use crate::{shell, state, ui};
 
-static MUTEX: AtomicIsize = AtomicIsize::new(0);
-static OPEN_EVENT: AtomicIsize = AtomicIsize::new(0);
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
+static DEV_SUFFIX: OnceLock<Option<String>> = OnceLock::new();
 
-/// Same names as src-tauri/src/main.rs, so the native shell and the Tauri app are mutually
-/// exclusive and a second launch asks the running one to open Settings. Development only:
-/// `BLOOM_INSTANCE=<suffix>` appends `-<suffix>` so a dev build can run beside an installed
-/// Bloom.
-fn instance_names() -> (Vec<u16>, Vec<u16>) {
-    let suffix = std::env::var("BLOOM_INSTANCE")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("-{s}"))
-        .unwrap_or_default();
-    let wide = |s: String| {
-        s.encode_utf16()
-            .chain(std::iter::once(0))
-            .collect::<Vec<u16>>()
-    };
-    (
-        wide(format!("BloomSingleInstance{suffix}")),
-        wide(format!("BloomOpenSettings{suffix}")),
-    )
+/// The app icon shown in the tray (same artwork as the Tauri build).
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../../src-tauri/icons/32x32.png");
+
+/// `Some(suffix)` when running as a shell-only development instance (`BLOOM_INSTANCE`).
+pub fn dev_instance() -> Option<&'static str> {
+    DEV_SUFFIX
+        .get_or_init(|| {
+            std::env::var("BLOOM_INSTANCE")
+                .ok()
+                .filter(|s| !s.is_empty())
+        })
+        .as_deref()
 }
 
-/// Claims the single-instance mutex. Returns false (after signalling the running instance to
-/// open Settings) if Bloom is already running. A second launch of this build emits
-/// `Event::OpenSettings` on the bus of the first.
-pub fn claim_single_instance() -> bool {
-    let (mutex_name, event_name) = instance_names();
-    let mutex_name = PCWSTR(mutex_name.as_ptr());
-    let event_name = PCWSTR(event_name.as_ptr());
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Dev-only single instance + quit event. Returns false if this dev instance already runs.
+fn claim_dev_instance(suffix: &str) -> bool {
+    let mutex_name = wide(&format!("BloomSingleInstance-{suffix}"));
+    let quit_name = wide(&format!("BloomQuit-{suffix}"));
     unsafe {
-        let mutex = CreateMutexW(None, true, mutex_name).ok();
+        // Kept open for the life of the process.
+        let _mutex = CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()));
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            // EVENT_MODIFY_STATE | SYNCHRONIZE, as today.
-            if let Ok(ev) = OpenEventW(
-                SYNCHRONIZATION_ACCESS_RIGHTS(0x0010_0002),
-                false,
-                event_name,
-            ) {
-                let _ = SetEvent(ev);
-                let _ = CloseHandle(ev);
-            }
-            if let Some(m) = mutex {
-                let _ = CloseHandle(m);
-            }
             return false;
         }
-        if let Some(m) = mutex {
-            MUTEX.store(m.0 as isize, Relaxed);
-        }
-        if let Ok(ev) = CreateEventW(None, false, false, event_name) {
-            OPEN_EVENT.store(ev.0 as isize, Relaxed);
+        if let Ok(ev) = CreateEventW(None, false, false, PCWSTR(quit_name.as_ptr())) {
+            let raw = ev.0 as isize;
             let _ = std::thread::Builder::new()
-                .name("bloom-second-instance".into())
-                .spawn(move || loop {
-                    let h = HANDLE(OPEN_EVENT.load(Relaxed) as *mut _);
-                    if h.is_invalid() || WaitForSingleObject(h, INFINITE) != WAIT_OBJECT_0 {
-                        break;
+                .name("bloom-dev-quit".into())
+                .spawn(move || {
+                    let h = windows::Win32::Foundation::HANDLE(raw as *mut _);
+                    if WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 {
+                        platform::bus::emit(Event::QuitRequested);
                     }
-                    platform::bus::emit(Event::OpenSettings);
                 });
         }
-        true
     }
+    true
 }
 
-/// Releases the single-instance handles (before a restart spawns the next process).
-pub fn release_single_instance() {
-    for slot in [&MUTEX, &OPEN_EVENT] {
-        let h = slot.swap(0, Relaxed);
-        if h != 0 {
-            unsafe {
-                let _ = CloseHandle(HANDLE(h as *mut _));
-            }
-        }
-    }
-}
-
-/// Idempotent: unregisters AppBars and re-shows the native taskbar. Runs on every exit path
-/// (tray Quit/Restart, app quit, console close, panic, end of `run`).
+/// Idempotent: restores the taskbar/OSD, releases AppBars and removes the tray. Runs on
+/// every exit path (Quit/Restart, app quit, panic, end of `run`).
 pub fn cleanup() {
     if CLEANED_UP.swap(true, Relaxed) {
         return;
     }
-    platform::lifecycle::release_appbars();
-    platform::lifecycle::restore_taskbar();
-}
-
-unsafe extern "system" fn ctrl_handler(kind: u32) -> windows::core::BOOL {
-    if kind == CTRL_C_EVENT || kind == CTRL_BREAK_EVENT || kind == CTRL_CLOSE_EVENT {
-        cleanup();
+    if dev_instance().is_none() {
+        platform::lifecycle::shutdown();
+        platform::app_tray::stop();
     }
-    false.into()
 }
 
-/// The running tray, as a GPUI global.
-struct TrayGlobal(tray::Tray);
-impl Global for TrayGlobal {}
-
-/// Quits the app (cleanup first). With `restart`, relaunches the same executable.
+/// Quits the app. With `restart`, relaunches it (`platform::lifecycle::restart`).
 pub fn shutdown(cx: &mut App, restart: bool) {
-    cleanup();
-    if let Some(t) = cx.try_global::<TrayGlobal>() {
-        t.0.remove();
-    }
-    if restart {
-        release_single_instance();
-        if let Ok(exe) = std::env::current_exe() {
-            let args: Vec<String> = std::env::args().skip(1).collect();
-            let _ = std::process::Command::new(exe).args(args).spawn();
+    if restart && dev_instance().is_none() {
+        CLEANED_UP.store(true, Relaxed);
+        platform::app_tray::stop();
+        if let Err(e) = platform::lifecycle::restart() {
+            eprintln!("bloom: restart failed: {e}");
+        }
+    } else {
+        cleanup();
+        if restart {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).spawn();
+            }
         }
     }
     cx.quit();
@@ -138,11 +102,24 @@ pub fn shutdown(cx: &mut App, restart: bool) {
 
 /// Entry point used by `main`.
 pub fn run() {
-    if !claim_single_instance() {
+    if platform::lifecycle::run_special_process() {
         return;
     }
-    unsafe {
-        let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
+    let dev = dev_instance();
+    match dev {
+        Some(suffix) => {
+            if !claim_dev_instance(suffix) {
+                return;
+            }
+            if let Err(e) = platform::settings::init() {
+                eprintln!("bloom: settings init failed: {e}");
+            }
+        }
+        None => {
+            if !platform::lifecycle::init() {
+                return; // Another Bloom runs; it was asked to open Settings.
+            }
+        }
     }
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -150,16 +127,11 @@ pub fn run() {
         default_hook(info);
     }));
 
-    if let Err(e) = platform::settings::init() {
-        eprintln!("bloom: settings init failed: {e}");
-    }
-
     // Platform threads -> GPUI foreground.
     let (bus_tx, bus_rx) = async_channel::unbounded::<Event>();
     platform::bus::set_sink(move |ev| {
         let _ = bus_tx.try_send(ev);
     });
-    let (tray_tx, tray_rx) = async_channel::unbounded::<TrayCommand>();
 
     gpui_platform::application()
         .with_assets(ui::Assets)
@@ -167,15 +139,19 @@ pub fn run() {
             ui::init(cx);
             state::init(cx);
 
-            cx.set_global(TrayGlobal(tray::spawn(TrayLabels::current(), tray_tx)));
-            state::on_event(cx, |ev, cx| {
-                if let Event::SettingChanged { key, .. } = ev {
-                    if key == "bloom-language" {
-                        if let Some(t) = cx.try_global::<TrayGlobal>() {
-                            t.0.set_labels(TrayLabels::current());
-                        }
-                    }
+            if dev.is_none() {
+                if let Err(e) = platform::app_tray::start(TRAY_ICON_PNG) {
+                    eprintln!("bloom: tray failed: {e}");
                 }
+            }
+            state::on_event(cx, |ev, cx| match ev {
+                Event::SettingChanged { key, value, .. } if key == "bloom-language" => {
+                    platform::app_tray::set_language(value.as_deref().unwrap_or(""));
+                }
+                Event::QuitRequested => shutdown(cx, false),
+                Event::RestartRequested => shutdown(cx, true),
+                // Event::OpenSettings: the settings port subscribes via state::on_event.
+                _ => {}
             });
 
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -184,22 +160,10 @@ pub fn run() {
                 }
             })
             .detach();
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                while let Ok(cmd) = tray_rx.recv().await {
-                    cx.update(|cx| match cmd {
-                        // Settings window owners subscribe via state::on_event.
-                        TrayCommand::OpenSettings => state::dispatch(cx, &Event::OpenSettings),
-                        TrayCommand::Restart => shutdown(cx, true),
-                        TrayCommand::Quit => shutdown(cx, false),
-                    });
-                }
-            })
-            .detach();
 
             cx.on_app_quit(|_| async { cleanup() }).detach();
-            shell::open(cx);
+            shell::open(cx, dev.is_none());
         });
 
     cleanup();
-    release_single_instance();
 }

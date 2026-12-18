@@ -22,14 +22,10 @@ impl ColorExt for Rgba {
     }
 }
 
-/// The Windows accent colour as `#rrggbb` (DWM colorization), used until the platform
-/// reports `SystemAccentChanged`.
+/// The Windows accent colour as `#rrggbb`, used until the platform reports
+/// `SystemAccentChanged`.
 pub fn system_accent() -> Option<String> {
-    use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
-    let mut argb = 0u32;
-    let mut opaque = windows::core::BOOL(0);
-    unsafe { DwmGetColorizationColor(&mut argb, &mut opaque) }.ok()?;
-    Some(format!("#{:06x}", argb & 0x00FF_FFFF))
+    crate::platform::accent::system_accent_color().ok()
 }
 
 /// GPUI global: the active palette. Views observe it with `cx.observe_global::<Theme>`.

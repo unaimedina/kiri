@@ -3,10 +3,13 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, px, Context, FontWeight, Window};
 
-use crate::anim::{FrameClock, SpringConfig, SpringRect};
+use crate::anim::{FrameClock, SpringConfig, SpringValue};
+use crate::platform::monitor::Monitor;
+use crate::platform::types::IntRect;
+use crate::platform::windows::Role;
 use crate::state::{Settings, Theme};
 use crate::ui::{self, glass};
-use crate::win::{self, LogicalRect, Monitor, PxRect};
+use crate::win::{self, LogicalRect};
 
 /// Window size (logical): room for the expanded pill plus its shadow.
 pub const WINDOW: (f32, f32) = (440., 140.);
@@ -15,12 +18,13 @@ pub const EXPANDED: (f32, f32) = (380., 104.);
 const RADIUS: f32 = 17.;
 
 /// Physical window rect on a monitor.
-pub fn rect(m: &Monitor) -> PxRect {
-    m.top_center(WINDOW.0, WINDOW.1)
+pub fn rect(m: &Monitor) -> IntRect {
+    win::top_center(m, WINDOW.0, WINDOW.1)
 }
 
 pub struct Notch {
-    pill: SpringRect,
+    pill_w: SpringValue,
+    pill_h: SpringValue,
     clock: FrameClock,
     hovered: bool,
     last_region: Option<(i32, i32, i32, i32)>,
@@ -41,9 +45,9 @@ impl Notch {
             }
         })
         .detach();
-        let x = (WINDOW.0 - COLLAPSED.0) / 2.;
         Self {
-            pill: SpringRect::new(x, 0., COLLAPSED.0, COLLAPSED.1, SpringConfig::SNAPPY),
+            pill_w: SpringValue::new(COLLAPSED.0, SpringConfig::SNAPPY),
+            pill_h: SpringValue::new(COLLAPSED.1, SpringConfig::SNAPPY),
             clock: FrameClock::new(),
             hovered: false,
             last_region: None,
@@ -56,13 +60,14 @@ impl Notch {
         }
         self.hovered = hovered;
         let (w, h) = if hovered { EXPANDED } else { COLLAPSED };
-        self.pill.set_target((WINDOW.0 - w) / 2., 0., w, h);
+        self.pill_w.set_target(w);
+        self.pill_h.set_target(h);
         cx.notify();
     }
 
     /// Keeps the window region (hit-test + paint clip) on the pill. Applied outside render.
-    fn sync_region(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (x, _, w, h) = self.pill.value();
+    fn sync_region(&mut self, x: f32, window: &Window, cx: &mut Context<Self>) {
+        let (w, h) = (self.pill_w.value(), self.pill_h.value());
         let key = (x.floor() as i32, 0, w.ceil() as i32, h.ceil() as i32);
         if self.last_region == Some(key) {
             return;
@@ -72,12 +77,21 @@ impl Notch {
         let scale = window.scale_factor();
         // Extend above the window so only the bottom corners are rounded; pad 1px for AA.
         let rect = LogicalRect::new(x - 1., -RADIUS, w + 2., h + RADIUS + 1., RADIUS + 1.);
+        let pill = LogicalRect::new(x, 0., w, h, 0.);
         cx.spawn(async move |_, _| {
-            win::set_region(
-                windows::Win32::Foundation::HWND(hwnd as *mut _),
-                &[rect],
-                scale,
-            );
+            let h = windows::Win32::Foundation::HWND(hwnd as *mut _);
+            win::set_region(h, &[rect], scale);
+            // Tell the platform where the interactive notch is (physical screen px).
+            if let Some(origin) = crate::platform::windows::window_rect(Role::Notch) {
+                if let Some(r) = win::region_rects(&pill, scale).first() {
+                    crate::platform::shell::update_notch_rect(IntRect::new(
+                        origin.x + r.x,
+                        origin.y + r.y,
+                        r.width,
+                        r.height,
+                    ));
+                }
+            }
         })
         .detach();
     }
@@ -106,16 +120,18 @@ pub fn format_clock(hour: u16, minute: u16, h24: bool) -> String {
 impl Render for Notch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dt = self.clock.tick();
-        if self.pill.step(dt) {
+        let moving_w = self.pill_w.step(dt);
+        if self.pill_h.step(dt) | moving_w {
             window.request_animation_frame();
         } else {
             self.clock.idle();
         }
-        self.sync_region(window, cx);
+        let (w, h) = (self.pill_w.value(), self.pill_h.value());
+        let x = (f32::from(window.viewport_size().width) - w) / 2.;
+        self.sync_region(x, window, cx);
         let p = Theme::global(cx).palette;
         let (hour, minute, _) = local_time();
         let clock = format_clock(hour, minute, Settings::global(cx).time_format_24h());
-        let (x, _, w, h) = self.pill.value();
         div().size_full().relative().font_family(ui::FONT).child(
             glass::edge_surface(&p, true, RADIUS)
                 .id("notch-pill")

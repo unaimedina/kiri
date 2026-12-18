@@ -4,15 +4,12 @@
 pub mod anim;
 pub mod app;
 pub mod i18n;
-mod platform_shim;
 pub mod shell;
 pub mod state;
-pub mod tray;
 pub mod ui;
 pub mod win;
 
-// The one line to change when bloom-platform lands: `use bloom_platform as platform;`.
-use platform_shim as platform;
+use bloom_platform as platform;
 
 fn main() {
     app::run();
