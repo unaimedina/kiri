@@ -1,0 +1,140 @@
+name: Build
+
+# Builds, lints and tests the native GPUI app in `native/` on every push and
+# uploads the release exe as a workflow artifact. On `kiri-v*` tags the exe is
+# also attached to that tag's GitHub release.
+
+on:
+  push:
+    # Tag pushes ignore path filters, so `kiri-v*` tags always build.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    # Branches in this repository are already built by their push; only build
+    # pull requests that come from forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.meta.outputs.artifact }}
+      version: ${{ steps.meta.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read build metadata
+        id: meta
+        working-directory: .
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' native/rust-toolchain.toml)
+          if [ -z "$version" ] || [ -z "$toolchain" ]; then
+            echo "::error::Could not read VERSION or native/rust-toolchain.toml."
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "toolchain=$toolchain"
+            echo "artifact=kiri-$version-${GITHUB_SHA::7}-windows-x64"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: ${{ steps.meta.outputs.toolchain }}
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native
+          cache-on-failure: true
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build release
+        run: cargo build --release --workspace --locked
+
+      # Only the workspace binaries sit at the top of target/release; build
+      # scripts and dependency exes live in build/ and deps/.
+      - name: Stage artifact
+        run: |
+          shopt -s nullglob
+          exes=(target/release/*.exe)
+          if [ ${#exes[@]} -eq 0 ]; then
+            echo "::error::No exe found in native/target/release."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/dist"
+          cp "${exes[@]}" ../LICENSE "$RUNNER_TEMP/dist/"
+          {
+            echo "## Native build"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Version | \`${{ steps.meta.outputs.version }}\` |"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+            echo "| Artifact | \`${{ steps.meta.outputs.artifact }}\` |"
+            for exe in "${exes[@]}"; do
+              size=$(stat -c %s "$exe")
+              echo "| $(basename "$exe") | $(awk -v b="$size" 'BEGIN { printf "%.1f MiB", b / 1048576 }') ($size bytes) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  release-asset:
+    needs: native
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/kiri-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.native.outputs.artifact }}
+          path: dist
+
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          ARTIFACT: ${{ needs.native.outputs.artifact }}
+        run: |
+          zip_path="$RUNNER_TEMP/$ARTIFACT.zip"
+          (cd dist && zip -9 -r "$zip_path" .)
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            # release.yml may create the same release at the same time.
+            gh release create "$TAG" --draft --prerelease --verify-tag \
+              --title "Kiri ${TAG#kiri-v}" --notes "Native build of $TAG." \
+              || gh release view "$TAG" > /dev/null
+          fi
+          gh release upload "$TAG" "$zip_path" --clobber

@@ -18,6 +18,7 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 - `bun run version [major|minor|patch|x.y.z]` — prints, bumps or sets the version and syncs every file (`bump` is an alias). `bun run version --check` fails if any file disagrees with `VERSION` (runs in CI); `--sync` rewrites them from `VERSION`
 - `bun run changelog` — prints unreleased changes since the last `kiri-v*` tag from conventional commits; `--release <x.y.z>` adds that section to `CHANGELOG.md` (an existing section is kept), `--print <x.y.z>` prints it (used for the GitHub release notes)
 - `bun run release <major|minor|patch|x.y.z> [--push]` — on `main` with a clean tree: sets the version, adds the changelog section, commits `chore(release): v<x.y.z>` and tags `kiri-v<x.y.z>`. Pushes only with `--push`; the Release workflow runs on `kiri-v*` tags and fails unless `VERSION` matches the tag. Before/after releasing, follow `RELEASE_CHECKLIST.md` (updater manifest verification, N‑1 install smoke test)
+- Builds: `.github/workflows/build.yml` runs `cargo fmt --check`, clippy, tests and a release build of the `native/` workspace on every push (docs-only pushes skipped), uploads `kiri-<VERSION>-<sha>-windows-x64` (exe + `LICENSE`) as a 14-day artifact, and on `kiri-v*` tags attaches a zip of it to that tag's release
 - The website (https://bloom.sehaz.space) lives in `windows/` of [little-systems/bloom-web](https://github.com/little-systems/bloom-web), not in this repository
 
 ## Architecture
