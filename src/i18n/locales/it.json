@@ -27,6 +27,7 @@
 			"notch": "Notch",
 			"dock": "Dock",
 			"overlays": "Overlay",
+			"integrations": "Integrazioni",
 			"about": "Informazioni"
 		},
 		"groups": {
@@ -40,7 +41,8 @@
 			"widgets": "Widget",
 			"overlays": "Overlay",
 			"updates": "Aggiornamenti software",
-			"data": "Dati"
+			"data": "Dati",
+			"hardware": "Hardware"
 		},
 		"general": {
 			"language": "Lingua",
@@ -60,7 +62,17 @@
 			"restartDesc": "Reinizializza tutti i componenti",
 			"quit": "Esci da Bloom",
 			"quitDesc": "Chiudi completamente l'applicazione",
-			"languageFallbackDesc": "I testi non tradotti restano in inglese. Le traduzioni della community potrebbero essere incomplete."
+			"languageFallbackDesc": "I testi non tradotti restano in inglese. Le traduzioni della community potrebbero essere incomplete.",
+			"batteryModule": "Batteria",
+			"batteryModuleDesc": "Widget batteria, avvisi di ricarica e batteria scarica, pulsante Risparmio energia",
+			"brightnessModule": "Luminosità",
+			"brightnessModuleDesc": "Cursore luminosità, HUD e passaggio sul bordo destro",
+			"moduleAutoDetected": "Auto (rilevato)",
+			"moduleAutoNotDetected": "Auto (non rilevato)",
+			"moduleOn": "Attivo",
+			"moduleOff": "Disattivo",
+			"followCursorMonitor": "Segui il puntatore tra gli schermi",
+			"followCursorMonitorDesc": "Il notch e la dock si spostano sullo schermo in cui si trova il puntatore"
 		},
 		"appearance": {
 			"themeMode": "Modalità tema",
@@ -91,10 +103,14 @@
 			"behaviorDesc": "Scegli come viene mostrata la dock",
 			"previews": "Mostra anteprime app",
 			"previewsDesc": "Mostra le miniature delle finestre al passaggio del mouse",
+			"showHiddenIcons": "Mostra icone nascoste dell'area di notifica",
+			"showHiddenIconsDesc": "Aggiunge un pulsante alla dock; le app in background non fissate vengono spostate lì",
 			"iconOnly": "Solo icone",
 			"iconOnlyDesc": "Rimuovi lo sfondo e i margini delle icone",
 			"winNumber": "Scorciatoie Win+Numero",
 			"winNumberDesc": "Apri le app fissate con i tasti da Win+1 a Win+9",
+			"bloomStart": "Menu Start di Bloom",
+			"bloomStartDesc": "Apri un menu Liquid Glass essenziale da Start e dal tasto Win",
 			"adaptive": "Modalità adattiva",
 			"adaptiveDesc": "Estendi a tutta larghezza quando una finestra è ingrandita",
 			"startIcon": "Icona menu Start",
@@ -184,20 +200,30 @@
 		}
 	},
 	"dock": {
+		"tray": {
+			"title": "Mostra icone nascoste",
+			"empty": "Nessuna icona nascosta nell'area di notifica",
+			"iconLabel": "{{name}}, icona dell'area di notifica {{index}}"
+		},
 		"menu": {
 			"openNewInstance": "Apri nuova finestra",
 			"pin": "Fissa nella dock",
 			"unpin": "Rimuovi dalla dock",
 			"changeIcon": "Cambia icona...",
 			"resetIcon": "Ripristina icona",
+			"hideInBackground": "Nascondi dalla dock quando in background",
+			"showInBackground": "Mostra nella dock quando in background",
 			"addApp": "Aggiungi app alla dock...",
 			"bloomOptions": "Opzioni di Bloom",
-			"quitApp": "Chiudi {{name}}"
+			"quitApp": "Chiudi {{name}}",
+			"closeWindow": "Chiudi finestra",
+			"closeAllWindows": "Chiudi tutte le finestre"
 		},
 		"options": {
 			"openSettings": "Apri impostazioni",
 			"restart": "Riavvia Bloom",
 			"clearIconCache": "Svuota cache icone",
+			"showHiddenBackground": "Mostra app in background nascoste",
 			"quit": "Esci da Bloom"
 		},
 		"addApp": {
@@ -215,8 +241,31 @@
 			"imageAlt": "Anteprima {{index}}"
 		},
 		"toast": {
-			"setIconFailed": "Impossibile impostare l'icona"
+			"setIconFailed": "Impossibile impostare l'icona",
+			"actionFailed": "Impossibile completare l'azione."
+		},
+		"iconPicker": {
+			"images": "Immagini"
 		}
+	},
+	"startMenu": {
+		"searchPlaceholder": "Cerca app",
+		"pinned": "Fissate",
+		"allApps": "Tutte le app",
+		"pinnedEmpty": "Ancora nulla di fissato. Fai clic destro su un'app in Tutte le app per fissarla qui.",
+		"loading": "Caricamento app…",
+		"noApps": "Nessuna app trovata",
+		"noResults": "Nessuna app corrisponde a «{{query}}»",
+		"pin": "Fissa in Start",
+		"unpin": "Rimuovi da Start",
+		"moveLeft": "Sposta a sinistra",
+		"moveRight": "Sposta a destra",
+		"power": "Alimentazione",
+		"lock": "Blocca",
+		"sleep": "Sospendi",
+		"signOut": "Disconnetti",
+		"restart": "Riavvia",
+		"shutdown": "Arresta il sistema"
 	},
 	"notch": {
 		"status": {
@@ -269,7 +318,28 @@
 			"bloomSettings": "Impostazioni di Bloom",
 			"restartBloom": "Riavvia Bloom",
 			"volume": "Volume",
-			"brightness": "Luminosità"
+			"brightness": "Luminosità",
+			"ethernet": "Ethernet",
+			"ethernetAndWifi": "Ethernet + Wi-Fi",
+			"openEthernetSettings": "Apri impostazioni Ethernet"
+		},
+		"system": {
+			"title": "Sistema",
+			"processor": "Processore",
+			"memory": "Memoria",
+			"storage": "Archiviazione",
+			"network": "Rete",
+			"graphics": "Grafica",
+			"coreCount_one": "{{count}} core",
+			"coreCount_many": "{{count}} core",
+			"coreCount_other": "{{count}} core",
+			"ofTotal": "di {{total}}",
+			"freeOfTotal": "liberi su {{total}}",
+			"download": "↓ {{value}}",
+			"upload": "↑ {{value}}",
+			"quiet": "Tranquillo",
+			"active": "Attivo",
+			"busy": "Occupato"
 		}
 	},
 	"weather": {
@@ -316,6 +386,7 @@
 			"wiFiNetworks": "Reti Wi-Fi",
 			"leftClickToToggleRightClickForDevices": "Clic sinistro per attivare/disattivare, clic destro per i dispositivi",
 			"connectedCount_one": "{{count}} connesso",
+			"connectedCount_many": "{{count}} connessi",
 			"connectedCount_other": "{{count}} connessi",
 			"bluetoothDevices": "Dispositivi Bluetooth",
 			"doNotDisturbOpenWindowsNotificationSettings": "Non disturbare — Apri impostazioni notifiche di Windows",
@@ -329,6 +400,7 @@
 			"textValue1Chars": "Testo · {{value1}} caratteri",
 			"removeFromShelf": "Rimuovi dallo scaffale",
 			"openShelfCount_one": "Apri scaffale: {{count}} elemento",
+			"openShelfCount_many": "Apri scaffale: {{count}} elementi",
 			"openShelfCount_other": "Apri scaffale: {{count}} elementi",
 			"openMusicValue1": "Apri musica: {{value1}}",
 			"inserted": "Inserito",
@@ -477,6 +549,12 @@
 			"saved": "Salvata",
 			"secured": "Protetta"
 		},
+		"trayPanel": {
+			"refresh": "Aggiorna icone dell'area di notifica",
+			"empty": "Nessuna app nell'area di notifica",
+			"iconHint": "{{name}} — Clic per aprire, clic destro per il menu",
+			"actionFailed": "Windows non è riuscito ad aprire questa icona. Riprova."
+		},
 		"connectedDevices": {
 			"needsCharging": "Da ricaricare",
 			"thisPc": "Questo PC",
@@ -499,6 +577,7 @@
 		"dock": {
 			"runningInBackground": "In esecuzione in background",
 			"countOpenWindows_one": "{{count}} finestra aperta",
+			"countOpenWindows_many": "{{count}} finestre aperte",
 			"countOpenWindows_other": "{{count}} finestre aperte",
 			"taskView": "Visualizzazione attività",
 			"open": "Apri",
@@ -511,6 +590,7 @@
 			"close": "Chiudi",
 			"allWindows": "tutte le finestre",
 			"window": "finestra",
+			"installedApps": "App installate",
 			"powerOptions": "Opzioni risparmio energia",
 			"deviceManager": "Gestione dispositivi",
 			"networkConnections": "Connessioni di rete",
@@ -600,15 +680,19 @@
 		"generalTab": {
 			"welcomeToBloom": "Benvenuto in Bloom",
 			"replaySetupAndTheQuickGuide": "Rivedi la configurazione iniziale e la guida rapida",
-			"openSetup": "Apri configurazione"
+			"openSetup": "Apri configurazione",
+			"saveBeforeSetup": "Salva correttamente le impostazioni prima di aprire la configurazione."
 		},
 		"notchTab": {
+			"atLeastOnePanel": "Il notch richiede almeno un pannello",
 			"restOnTheTopEdgeForNotchedgedelayMsToReveal": "Attendi {{notchEdgeDelay}}ms sul bordo superiore per mostrare",
 			"panels": "Pannelli",
 			"mondayFirstCalendar": "Settimana dal lunedì",
 			"startEachWeekOnMondayInsteadOfSunday": "Inizia ogni settimana di lunedì anziché di domenica",
 			"commandCenter": "Centro di controllo",
 			"quickTogglesWiFiAndBluetooth": "Interruttori rapidi, Wi-Fi e Bluetooth",
+			"system": "Sistema",
+			"systemPanelDesc": "CPU, memoria, archiviazione, rete e grafica in tempo reale. Si apre dai widget di sistema.",
 			"connectedDevices": "Dispositivi connessi",
 			"batteriesAndAudioOfYourConnectedDevices": "Batterie e audio dei tuoi dispositivi connessi",
 			"rememberLastPanel": "Ricorda ultimo pannello",
@@ -625,7 +709,9 @@
 		},
 		"previewDock": {
 			"dockIsOff": "La dock è disattivata",
-			"previewName": "Anteprima {{name}}"
+			"previewName": "Anteprima {{name}}",
+			"folders": "Cartelle",
+			"customFolder": "Cartella personalizzata"
 		},
 		"previewMediaPlayer": {
 			"sampleTrack": "Brano di esempio",
@@ -657,6 +743,7 @@
 			"chooseWhatAppearsAtTheTopOfYourScreen": "Scegli cosa mostrare nella parte superiore dello schermo.",
 			"shapeTheTaskbarReplacementAroundYourWorkflow": "Personalizza la dock in base al tuo modo di lavorare.",
 			"keepQuickControlsVisibleOnlyWhenYouNeedThem": "Mostra i controlli rapidi solo quando ti servono.",
+			"connectYourAppsAndServicesToBloom": "Collega le tue app e i tuoi servizi a Bloom.",
 			"versionUpdatesAndYourSettingsData": "Versione, aggiornamenti e gestione dei dati delle impostazioni.",
 			"makeItYours": "Falli tuoi",
 			"changesCouldNotBeSavedYourSavedSettingsHaveBeen": "Impossibile salvare le modifiche. Sono state ripristinate le impostazioni precedenti.",
@@ -696,6 +783,7 @@
 		"panels": {
 			"calendar": "Calendario",
 			"command-center": "Centro di controllo",
+			"system": "Sistema",
 			"devices": "Dispositivi"
 		},
 		"themes": {
@@ -709,5 +797,74 @@
 		"pluggedCharging": "{{percent}}% disponibile (collegato, in carica)",
 		"pluggedNotCharging": "{{percent}}% disponibile (collegato, non in carica)",
 		"chargingPercent": "{{level}}%, in carica"
+	},
+	"agentIntegrations": {
+		"group": "Avvisi degli agenti",
+		"title": "Notifiche nel notch",
+		"description": "Un'attività in tempo reale mentre l'agente lavora, con avvisi quando ha bisogno di te",
+		"toggleLabel": "Notifiche degli agenti nel notch",
+		"previewLabel": "Anteprima notifica agente",
+		"previewAgent": "Agente di anteprima",
+		"previewEvent": "Evento di anteprima",
+		"test": "Prova notch",
+		"connectGroup": "Collega i tuoi agenti",
+		"updateOpenCode": "Aggiorna per il supporto a OpenCode 2",
+		"updateActivity": "Aggiorna per l'attività in tempo reale",
+		"connected": "Connesso",
+		"awaiting": "Installato · in attesa del primo evento",
+		"plugin": "Plugin di notifica locale",
+		"codexApproval": "Un'approvazione in Codex durante la configurazione",
+		"hooks": "Hook di notifica del ciclo di vita",
+		"help": "Guida alla configurazione",
+		"update": "Aggiorna",
+		"disconnect": "Disconnetti",
+		"setup": "Configura",
+		"connect": "Collega",
+		"loading": "Caricamento integrazioni…",
+		"verifyDescription": "Bloom segnerà questa connessione come verificata quando riceverà un evento.",
+		"allowHooks": "Consenti gli hook di Bloom",
+		"reviewHooks": "Controlla gli hook di Bloom nelle impostazioni di Codex o usa /hooks nella CLI.",
+		"restartOpenCode": "Riavvia OpenCode. Se usi il servizio condiviso di OpenCode 2, arrestalo con opencode service stop, poi riapri OpenCode.",
+		"restartDescription": "Riavvia l'agente per caricare l'integrazione.",
+		"openCodex": "Apri impostazioni di Codex",
+		"sendPrompt": "Invia un nuovo prompt",
+		"watch": "Osserva l'attività nel notch di Bloom.",
+		"close": "Chiudi",
+		"previewSent": "Anteprima inviata al notch. Attende che il notch sia libero e che Windows consenta le notifiche.",
+		"disconnected": "{{agent}} disconnesso. Riavvia l'agente per applicare.",
+		"setupLabel": "Configurazione di {{agent}}",
+		"verify": "Verifica {{agent}}",
+		"restart": "Riavvia {{agent}}",
+		"configurationNote": "La connessione aggiunge hook di Bloom o un plugin alla configurazione utente dell'agente. Gli hook esistenti vengono mantenuti. Riavvia l'agente dopo averlo collegato o scollegato; Codex richiede anche la revisione degli hook. Avvia un nuovo prompt dopo la configurazione. «Prova notch» verifica solo la visualizzazione di Bloom; «Connesso» significa che Bloom ha ricevuto un evento dall'agente. Solo sessioni Windows locali.",
+		"activityNote": "L'attività resta nel notch mentre l'agente lavora. Logo e stato sono a sinistra, il tempo trascorso a destra. Fai clic per aprire il solito pannello del notch. Il completamento resta visibile per quattro secondi. Prompt, risposte e argomenti degli strumenti non vengono mai inoltrati. Gli avvisi che richiedono attenzione lasciano un badge finché non vengono ignorati o il lavoro riprende."
+	},
+	"agentActivity": {
+		"thinking": "Sta pensando",
+		"reading": "Lettura",
+		"editing": "Modifica",
+		"running": "In esecuzione",
+		"working": "Al lavoro",
+		"ready": "Risposta pronta",
+		"attention": "Richiede attenzione",
+		"error": "Errore di sessione",
+		"resolved": "Ripreso",
+		"stopped": "Interrotto",
+		"description": "{{agent}} · {{project}}: {{status}}",
+		"sessions": "Sessioni degli agenti",
+		"showSessions_one": "Mostra 1 sessione agente",
+		"showSessions_many": "Mostra {{count}} sessioni agente",
+		"showSessions_other": "Mostra {{count}} sessioni agente",
+		"hideSessions": "Nascondi sessioni agente",
+		"unreadBadge_one": "{{count}} sessione agente da controllare. Porta in primo piano la prima sessione.",
+		"unreadBadge_many": "{{count}} sessioni agente da controllare. Porta in primo piano la prima sessione.",
+		"unreadBadge_other": "{{count}} sessioni agente da controllare. Porta in primo piano la prima sessione."
+	},
+	"integrations": {
+		"agents": "Agenti IA",
+		"agentsDescription": "Segui i progressi dei tuoi agenti e ricevi una notifica quando hanno bisogno di te.",
+		"calendars": "Calendari",
+		"calendarsDescription": "Porta i tuoi impegni in Bloom.",
+		"calendarPlanned": "I collegamenti ai calendari arriveranno in un aggiornamento futuro.",
+		"planned": "In programma"
 	}
 }

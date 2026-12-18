@@ -112,7 +112,9 @@ test("shipping catalogs work in plain i18next without a format adapter", () => {
 	expect(instance.t("ui.dock.countOpenWindows", { count: 2 })).toBe("2 open windows");
 	void instance.changeLanguage("ru");
 	expect(instance.t("settings.about.version", { version: "3.10.2" })).toBe("Версия 3.10.2");
-	expect(instance.t("ui.dock.countOpenWindows", { count: 21 })).toBe("21 open windows");
+	expect(instance.t("ui.dock.countOpenWindows", { count: 21 })).toBe("21 открытое окно");
+	expect(instance.t("ui.dock.countOpenWindows", { count: 3 })).toBe("3 открытых окна");
+	expect(instance.t("ui.dock.countOpenWindows", { count: 5 })).toBe("5 открытых окон");
 });
 
 describe("language settings", () => {
