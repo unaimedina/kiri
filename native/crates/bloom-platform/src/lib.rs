@@ -27,3 +27,10 @@ pub mod types;
 pub mod util;
 #[path = "window_registry.rs"]
 pub mod windows;
+
+// G5: shell
+pub mod appbar;
+pub mod display;
+pub mod hooks;
+pub mod shell;
+pub mod start_menu;
