@@ -2,7 +2,8 @@
 //!
 //! Order for the app's `main`:
 //! 1. [`run_special_process`] — if true, exit at once (taskbar watchdog or its
-//!    launcher, see [`crate::watchdog`]).
+//!    launcher, see [`crate::watchdog`], or an installer/updater helper
+//!    command, see [`crate::install`]).
 //! 2. [`init`] — if false, another Kiri is running (it was told to open
 //!    Settings): exit.
 //! 3. Install the bus sink, create the windows and register their HWNDs
@@ -19,10 +20,11 @@ use std::sync::OnceLock;
 static SERVICES_STARTED: OnceLock<()> = OnceLock::new();
 
 /// Handles a helper-process invocation (`--taskbar-watchdog`,
-/// `--taskbar-watchdog-launch`). Returns true when this process was one and
-/// has finished its work.
+/// `--taskbar-watchdog-launch`, `--quit`, `--before-uninstall`,
+/// `--apply-msi`). Returns true when this process was one and has finished
+/// its work.
 pub fn run_special_process() -> bool {
-    crate::watchdog::run_from_args()
+    crate::watchdog::run_from_args() || crate::install::run_from_args()
 }
 
 /// Single instance, diagnostics, settings, crash recovery and the work that

@@ -35,6 +35,12 @@ pub fn initialize() {
     record("startup", concat!("version=", env!("CARGO_PKG_VERSION")));
 }
 
+/// The folder of `diagnostics.log`, once [`initialize`] has run.
+pub fn directory() -> Option<PathBuf> {
+    let path = LOG_PATH.get()?.lock().ok()?;
+    path.parent().map(Path::to_path_buf)
+}
+
 pub fn record(event: &str, detail: &str) {
     let Some(path) = LOG_PATH.get() else {
         return;

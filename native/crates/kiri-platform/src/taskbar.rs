@@ -172,6 +172,30 @@ pub fn restore_taskbar_after_crash() {
     set_taskbar_visibility(true, true);
 }
 
+/// The pid of the Kiri that owns this user's crash marker, if one is left.
+pub fn current_marker_owner() -> Option<u32> {
+    init_marker();
+    marker_owner(TASKBAR_MARKER.get()?)
+}
+
+/// Restores the taskbar when a marker is left by a Kiri that no longer runs
+/// (`kiri.exe --quit` after Kiri exited or was ended). A marker whose process
+/// is alive is left alone. Returns true when it restored the taskbar.
+pub fn restore_if_orphaned() -> bool {
+    init_marker();
+    let Some(contents) = TASKBAR_MARKER
+        .get()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+    else {
+        return false;
+    };
+    if parse_marker_pid(&contents).is_some_and(process_is_running) {
+        return false;
+    }
+    restore_taskbar_after_crash();
+    true
+}
+
 pub fn secondary_taskbar_windows() -> Vec<windows::Win32::Foundation::HWND> {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM};

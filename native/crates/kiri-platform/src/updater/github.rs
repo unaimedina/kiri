@@ -1,5 +1,9 @@
 //! Pure parts of the update feed: GitHub release selection, version
 //! comparison, asset names and `.sha256` parsing. No network, no files.
+//!
+//! A release carries two packages: the portable zip (`kiri.exe` + `LICENSE`)
+//! and the MSI installer, each with a `.sha256`. Which one an update uses
+//! depends on how the running Kiri was installed ([`Package::for_install`]).
 
 use std::cmp::Ordering;
 
@@ -37,6 +41,26 @@ pub struct GhAsset {
     pub size: u64,
 }
 
+/// The release asset an update installs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Package {
+    /// `kiri-<version>-windows-x64.zip`: the exe is swapped in place.
+    Zip,
+    /// `kiri-<version>-x64.msi`: run through `msiexec`.
+    Msi,
+}
+
+impl Package {
+    /// The package that updates a Kiri installed as `kind`: the MSI for an MSI
+    /// install (so Windows' record of it stays right), the zip otherwise.
+    pub fn for_install(kind: crate::install::InstallKind) -> Self {
+        match kind {
+            crate::install::InstallKind::Msi => Self::Msi,
+            crate::install::InstallKind::Portable => Self::Zip,
+        }
+    }
+}
+
 /// A release newer than the running version, with what is needed to install it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -45,10 +69,11 @@ pub struct Release {
     /// Notes of every release newer than the running version up to this one (see
     /// [`notes_between`]).
     pub notes: Option<String>,
-    pub zip_name: String,
-    pub zip_url: String,
+    pub package: Package,
+    pub asset_name: String,
+    pub asset_url: String,
     /// Size reported by GitHub (0 when unknown).
-    pub zip_size: u64,
+    pub asset_size: u64,
     pub sha256_url: String,
 }
 
@@ -158,11 +183,14 @@ pub fn tag_version(tag: &str) -> Option<&str> {
     tag.strip_prefix(TAG_PREFIX)
 }
 
-/// The release's zip and checksum asset names for `version`.
-pub fn asset_names(version: &str) -> (String, String) {
-    let zip = format!("kiri-{version}-windows-x64.zip");
-    let sha = format!("{zip}.sha256");
-    (zip, sha)
+/// The release's `package` and checksum asset names for `version`.
+pub fn asset_names(version: &str, package: Package) -> (String, String) {
+    let asset = match package {
+        Package::Zip => format!("kiri-{version}-windows-x64.zip"),
+        Package::Msi => format!("kiri-{version}-x64.msi"),
+    };
+    let sha = format!("{asset}.sha256");
+    (asset, sha)
 }
 
 /// Prerelease policy: while the running version is below 1.0.0 (every Kiri
@@ -220,11 +248,12 @@ pub fn notes_of(releases: &[GhRelease], version: &str) -> Option<String> {
         .map(|body| format!("{body}\n"))
 }
 
-/// The newest installable release that is newer than `current`, if any.
-/// Drafts, foreign tags, unparsable versions, releases without both assets
-/// and (per [`include_prereleases`]) prereleases are skipped. Its notes cover
-/// every release between `current` and it ([`notes_between`]).
-pub fn select_release(releases: &[GhRelease], current: &str) -> Option<Release> {
+/// The newest release newer than `current` that can be installed as
+/// `package`, if any. Drafts, foreign tags, unparsable versions, releases
+/// without both the package and its checksum and (per
+/// [`include_prereleases`]) prereleases are skipped. Its notes cover every
+/// release between `current` and it ([`notes_between`]).
+pub fn select_release(releases: &[GhRelease], current: &str, package: Package) -> Option<Release> {
     let current_str = current;
     let current = Version::parse(current)?;
     let allow_pre = include_prereleases(&current);
@@ -234,8 +263,8 @@ pub fn select_release(releases: &[GhRelease], current: &str) -> Option<Release> 
         .filter_map(|r| {
             let version_str = tag_version(&r.tag_name)?;
             let version = Version::parse(version_str)?;
-            let (zip_name, sha_name) = asset_names(version_str);
-            let zip = r.assets.iter().find(|a| a.name == zip_name)?;
+            let (asset_name, sha_name) = asset_names(version_str, package);
+            let asset = r.assets.iter().find(|a| a.name == asset_name)?;
             let sha = r.assets.iter().find(|a| a.name == sha_name)?;
             Some((
                 version,
@@ -243,9 +272,10 @@ pub fn select_release(releases: &[GhRelease], current: &str) -> Option<Release> 
                     version: version_str.to_string(),
                     date: r.published_at.clone().filter(|d| !d.is_empty()),
                     notes: r.body.clone().filter(|b| !b.trim().is_empty()),
-                    zip_name,
-                    zip_url: zip.browser_download_url.clone(),
-                    zip_size: zip.size,
+                    package,
+                    asset_name,
+                    asset_url: asset.browser_download_url.clone(),
+                    asset_size: asset.size,
                     sha256_url: sha.browser_download_url.clone(),
                 },
             ))
@@ -332,6 +362,17 @@ mod tests {
             "name": "kiri-0.2.1-windows-x64.zip.sha256",
             "size": 93,
             "browser_download_url": "https://github.com/unaimedina/kiri/releases/download/kiri-v0.2.1/kiri-0.2.1-windows-x64.zip.sha256"
+          },
+          {
+            "name": "kiri-0.2.1-x64.msi",
+            "size": 7340032,
+            "content_type": "application/x-msi",
+            "browser_download_url": "https://github.com/unaimedina/kiri/releases/download/kiri-v0.2.1/kiri-0.2.1-x64.msi"
+          },
+          {
+            "name": "kiri-0.2.1-x64.msi.sha256",
+            "size": 85,
+            "browser_download_url": "https://github.com/unaimedina/kiri/releases/download/kiri-v0.2.1/kiri-0.2.1-x64.msi.sha256"
           }
         ]
       },
@@ -346,6 +387,11 @@ mod tests {
             "name": "kiri-0.10.0-windows-x64.zip",
             "size": 1,
             "browser_download_url": "https://example.invalid/0.10.0.zip"
+          },
+          {
+            "name": "kiri-0.10.0-x64.msi",
+            "size": 1,
+            "browser_download_url": "https://example.invalid/0.10.0.msi"
           }
         ]
       },
@@ -460,14 +506,14 @@ mod tests {
 
     #[test]
     fn one_version_behind_gets_that_release_notes() {
-        let release = select_release(&real_releases(), "0.2.0").expect("an update");
+        let release = select_release(&real_releases(), "0.2.0", Package::Zip).expect("an update");
         assert_eq!(release.version, "0.3.0");
         assert_eq!(release.notes.as_deref(), Some(NOTES_030));
     }
 
     #[test]
     fn skipped_versions_get_every_note_newest_first() {
-        let release = select_release(&real_releases(), "0.1.0").expect("an update");
+        let release = select_release(&real_releases(), "0.1.0", Package::Zip).expect("an update");
         assert_eq!(release.version, "0.3.0");
         let expected = format!(
             "## Kiri 0.3.0\n\n{NOTES_030}\n## Kiri 0.2.0\n\n### Features\n\n- **native:** install updates from GitHub releases\n"
@@ -560,7 +606,7 @@ mod tests {
 
     #[test]
     fn picks_the_newest_complete_release() {
-        let release = select_release(&releases(), "0.1.0").expect("an update");
+        let release = select_release(&releases(), "0.1.0", Package::Zip).expect("an update");
         // 0.3.0 is a draft, 0.10.0 lacks its checksum and v3.9.0 is a foreign tag.
         assert_eq!(release.version, "0.2.1");
         assert_eq!(release.date.as_deref(), Some("2026-12-10T10:00:00Z"));
@@ -568,19 +614,64 @@ mod tests {
             release.notes.as_deref(),
             Some("### Fixes\n\n- dock: keep pinned apps\n")
         );
-        assert_eq!(release.zip_name, "kiri-0.2.1-windows-x64.zip");
-        assert_eq!(release.zip_size, 9_123_456);
+        assert_eq!(release.package, Package::Zip);
+        assert_eq!(release.asset_name, "kiri-0.2.1-windows-x64.zip");
+        assert_eq!(release.asset_size, 9_123_456);
         assert!(release
-            .zip_url
+            .asset_url
             .ends_with("/kiri-v0.2.1/kiri-0.2.1-windows-x64.zip"));
         assert!(release.sha256_url.ends_with(".zip.sha256"));
     }
 
     #[test]
+    fn msi_installs_pick_the_msi() {
+        let release = select_release(&releases(), "0.1.0", Package::Msi).expect("an update");
+        // 0.10.0 has an MSI but no checksum for it.
+        assert_eq!(release.version, "0.2.1");
+        assert_eq!(release.package, Package::Msi);
+        assert_eq!(release.asset_name, "kiri-0.2.1-x64.msi");
+        assert_eq!(release.asset_size, 7_340_032);
+        assert_eq!(
+            release.asset_url,
+            "https://github.com/unaimedina/kiri/releases/download/kiri-v0.2.1/kiri-0.2.1-x64.msi"
+        );
+        assert!(release.sha256_url.ends_with("/kiri-0.2.1-x64.msi.sha256"));
+        assert_eq!(
+            release.notes.as_deref(),
+            Some("### Fixes\n\n- dock: keep pinned apps\n")
+        );
+    }
+
+    #[test]
+    fn msi_installs_skip_releases_without_an_msi() {
+        // The first releases shipped only the zip.
+        assert!(select_release(&real_releases(), "0.1.0", Package::Msi).is_none());
+        assert_eq!(
+            select_release(&real_releases(), "0.1.0", Package::Zip).map(|r| r.version),
+            Some("0.3.0".to_string())
+        );
+        // Without 0.2.1's MSI, nothing newer than 0.1.0 has one (0.2.0 is zip only).
+        let mut list = releases();
+        list[1].assets.retain(|a| !a.name.contains(".msi"));
+        assert!(select_release(&list, "0.1.0", Package::Msi).is_none());
+        assert_eq!(
+            select_release(&list, "0.1.0", Package::Zip).map(|r| r.version),
+            Some("0.2.1".to_string())
+        );
+    }
+
+    #[test]
+    fn the_install_kind_picks_the_package() {
+        use crate::install::InstallKind;
+        assert_eq!(Package::for_install(InstallKind::Msi), Package::Msi);
+        assert_eq!(Package::for_install(InstallKind::Portable), Package::Zip);
+    }
+
+    #[test]
     fn offers_nothing_when_up_to_date_or_ahead() {
-        assert!(select_release(&releases(), "0.2.1").is_none());
-        assert!(select_release(&releases(), "0.5.0").is_none());
-        assert!(select_release(&[], "0.1.0").is_none());
+        assert!(select_release(&releases(), "0.2.1", Package::Zip).is_none());
+        assert!(select_release(&releases(), "0.5.0", Package::Zip).is_none());
+        assert!(select_release(&[], "0.1.0", Package::Zip).is_none());
     }
 
     #[test]
@@ -595,15 +686,15 @@ mod tests {
             }
         }
         // Every 1.x entry is still marked prerelease: a stable 1.0.0 skips them.
-        assert!(select_release(&list, "1.0.0").is_none());
+        assert!(select_release(&list, "1.0.0", Package::Zip).is_none());
         // A pre-release build follows prereleases.
         assert_eq!(
-            select_release(&list, "1.0.0-rc.1").map(|r| r.version),
+            select_release(&list, "1.0.0-rc.1", Package::Zip).map(|r| r.version),
             Some("1.2.1".to_string())
         );
         list[1].prerelease = false;
         assert_eq!(
-            select_release(&list, "1.0.0").map(|r| r.version),
+            select_release(&list, "1.0.0", Package::Zip).map(|r| r.version),
             Some("1.2.1".to_string())
         );
     }
@@ -618,10 +709,17 @@ mod tests {
     #[test]
     fn builds_asset_names() {
         assert_eq!(
-            asset_names("0.2.1"),
+            asset_names("0.2.1", Package::Zip),
             (
                 "kiri-0.2.1-windows-x64.zip".to_string(),
                 "kiri-0.2.1-windows-x64.zip.sha256".to_string()
+            )
+        );
+        assert_eq!(
+            asset_names("0.2.1", Package::Msi),
+            (
+                "kiri-0.2.1-x64.msi".to_string(),
+                "kiri-0.2.1-x64.msi.sha256".to_string()
             )
         );
         assert_eq!(tag_version("kiri-v0.2.1"), Some("0.2.1"));

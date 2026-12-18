@@ -1,12 +1,22 @@
 //! Update checks, the auto-install rollout gate and the self-replacing install.
 //!
 //! The feed is the GitHub releases API of `unaimedina/kiri` (see
-//! [`github`] for release selection and the prerelease policy). An install
-//! downloads `kiri-<version>-windows-x64.zip`, checks it against the
-//! release's `.sha256` asset, extracts `kiri.exe` next to the running one and
-//! swaps the two (see [`replace`]), then asks the app to restart through its
-//! normal path (`Event::RestartRequested`), which restores the taskbar and
-//! releases the AppBars. The persisted state (`update-state.json` in the
+//! [`github`] for release selection and the prerelease policy). How the
+//! update is installed depends on how the running Kiri was
+//! ([`crate::install::current_kind`]):
+//!
+//! - Portable (the release zip): downloads `kiri-<version>-windows-x64.zip`,
+//!   checks it against the release's `.sha256` asset, extracts `kiri.exe` next
+//!   to the running one and swaps the two (see [`replace`]), then asks the app
+//!   to restart through its normal path (`Event::RestartRequested`), which
+//!   restores the taskbar and releases the AppBars.
+//! - MSI: downloads `kiri-<version>-x64.msi`, checks it against its `.sha256`,
+//!   starts the `--apply-msi` helper from a copy of `kiri.exe` in the download
+//!   folder and quits through the normal path (`Event::QuitRequested`). The
+//!   helper runs `msiexec`, whose major upgrade replaces the installed version,
+//!   then starts Kiri again.
+//!
+//! The persisted state (`update-state.json` in the
 //! config dir), caching, rollout gate and retry bookkeeping are unchanged
 //! from the Tauri app.
 //!
@@ -29,7 +39,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bus::{emit, Event};
 pub use crate::types::{AutoUpdateStatus, UpdateCheckResult, UpdateNotice, UpdateNoticeKind};
-use github::{GhRelease, Release};
+use github::{GhRelease, Package, Release};
 
 /// Minimum time between background update checks. Manual checks bypass this.
 const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
@@ -52,6 +62,10 @@ const STATE_FILE: &str = "update-state.json";
 /// process that installed the update may still be exiting).
 const LEFTOVER_RETRIES: u32 = 60;
 const LEFTOVER_RETRY_DELAY: Duration = Duration::from_millis(500);
+/// Download folders are `%TEMP%/kiri-update-<version>/`.
+const UPDATE_DIR_PREFIX: &str = "kiri-update-";
+/// The copy of `kiri.exe` that runs `msiexec` for an MSI update.
+const MSI_HELPER_NAME: &str = "kiri-update-helper.exe";
 
 /// Serializes feed requests so concurrent callers share a single network hit.
 static CHECK_LOCK: Mutex<()> = Mutex::new(());
@@ -281,9 +295,18 @@ fn fetch_releases() -> Result<Vec<GhRelease>, String> {
     result
 }
 
+/// The package updates use for the running exe.
+fn update_package() -> Package {
+    Package::for_install(crate::install::current_kind())
+}
+
 /// The newest installable release newer than the running version.
 fn fetch_release() -> Result<Option<Release>, String> {
-    Ok(github::select_release(&fetch_releases()?, CURRENT_VERSION))
+    Ok(github::select_release(
+        &fetch_releases()?,
+        CURRENT_VERSION,
+        update_package(),
+    ))
 }
 
 fn check_result(release: &Release) -> UpdateCheckResult {
@@ -343,8 +366,9 @@ pub fn check(force: bool) -> Result<UpdateCheckResult, String> {
 }
 
 /// Downloads, verifies and installs the newest release, then emits
-/// `Event::RestartRequested` so the app restarts into it through its normal
-/// shutdown path. Blocking. On `Err` nothing was changed (or it was rolled
+/// `Event::RestartRequested` (zip) or `Event::QuitRequested` (MSI, whose
+/// helper starts Kiri again) so the app leaves through its normal shutdown
+/// path. Blocking. On `Err` nothing was changed (or it was rolled
 /// back) and `AutoUpdateStatus::Done` has been emitted.
 pub fn install() -> Result<(), String> {
     if UPDATE_BUSY.swap(true, Ordering::SeqCst) {
@@ -374,23 +398,36 @@ fn install_inner() -> Result<(), String> {
     emit(Event::AutoUpdateStatus(AutoUpdateStatus::Downloading(0)));
 
     let checksum = get_text(&release.sha256_url, "application/octet-stream")?;
-    let expected = github::parse_sha256_file(&checksum, &release.zip_name)
+    let expected = github::parse_sha256_file(&checksum, &release.asset_name)
         .ok_or("the release checksum file is invalid")?;
 
-    let dir = std::env::temp_dir().join(format!("kiri-update-{}", release.version));
-    let new = replace::new_path(&exe);
-    let staged = (|| {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let zip = dir.join(&release.zip_name);
-        let digest = download(&release, &zip)?;
-        if digest != expected {
-            return Err(format!(
+    let dir = update_dir(&release.version);
+    // A previous attempt may have left the folder behind.
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let package = dir.join(&release.asset_name);
+    let verified = download(&release, &package).and_then(|digest| {
+        if digest == expected {
+            Ok(())
+        } else {
+            Err(format!(
                 "checksum mismatch for {} (expected {expected}, got {digest})",
-                release.zip_name
-            ));
+                release.asset_name
+            ))
         }
-        replace::extract_exe(&zip, &new)
-    })();
+    });
+    if release.package == Package::Msi {
+        return match verified.and_then(|()| start_msi_install(&release, &exe, &dir, &package)) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(error)
+            }
+        };
+    }
+
+    let new = replace::new_path(&exe);
+    let staged = verified.and_then(|()| replace::extract_exe(&package, &new));
     let _ = std::fs::remove_dir_all(&dir);
     staged?;
 
@@ -411,15 +448,38 @@ fn install_inner() -> Result<(), String> {
     Ok(())
 }
 
-/// Streams the release zip to `dest` with `Downloading` progress and returns
+/// Hands a verified MSI to the `--apply-msi` helper (a copy of this exe in
+/// `dir`, so the MSI can replace the installed one) and quits through the
+/// normal path; the helper starts Kiri again once `msiexec` is done.
+fn start_msi_install(release: &Release, exe: &Path, dir: &Path, msi: &Path) -> Result<(), String> {
+    let helper = dir.join(MSI_HELPER_NAME);
+    std::fs::copy(exe, &helper).map_err(|e| format!("cannot stage the installer helper: {e}"))?;
+    record_install(release);
+    crate::install::spawn_msi_helper(&helper, msi, &dir.join("install.log"), exe)
+        .map_err(|e| format!("cannot start the installer: {e}"))?;
+    crate::diagnostics::record(
+        "update_install",
+        &format!("installing {} with msiexec; quitting", release.version),
+    );
+    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Installing));
+    emit(Event::QuitRequested);
+    Ok(())
+}
+
+/// `%TEMP%/kiri-update-<version>/`, where an update is downloaded.
+fn update_dir(version: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{UPDATE_DIR_PREFIX}{version}"))
+}
+
+/// Streams the release package to `dest` with `Downloading` progress and returns
 /// its SHA-256.
 fn download(release: &Release, dest: &Path) -> Result<String, String> {
-    let mut response = get(&agent(None), &release.zip_url, "application/octet-stream")?;
+    let mut response = get(&agent(None), &release.asset_url, "application/octet-stream")?;
     let total = response
         .body()
         .content_length()
         .filter(|&n| n > 0)
-        .unwrap_or(release.zip_size);
+        .unwrap_or(release.asset_size);
     if total > replace::MAX_DOWNLOAD_BYTES {
         return Err("the update is larger than expected".into());
     }
@@ -466,15 +526,19 @@ pub fn roll_back_install() -> bool {
     }
 }
 
-/// Deletes the executable an update replaced (`kiri.exe.old`) and any
-/// half-staged `kiri.exe.new`. Retries while the previous process exits.
-/// Blocking; run it on a worker thread.
+/// Deletes the executable an update replaced (`kiri.exe.old`), any
+/// half-staged `kiri.exe.new` and the download folders of earlier updates
+/// (an MSI update leaves its folder to the helper that runs `msiexec`).
+/// Retries while the previous process and the helper exit. Blocking; run it
+/// on a worker thread.
 pub fn remove_previous_version() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
     for attempt in 0..LEFTOVER_RETRIES {
-        if replace::remove_leftovers(&exe) {
+        let exe_done = replace::remove_leftovers(&exe);
+        let dirs_done = remove_update_dirs();
+        if exe_done && dirs_done {
             return;
         }
         if attempt + 1 < LEFTOVER_RETRIES {
@@ -482,6 +546,27 @@ pub fn remove_previous_version() {
         }
     }
     crate::diagnostics::record("update_cleanup", "could not delete the previous version");
+}
+
+/// Deletes `%TEMP%/kiri-update-*` folders. True when none is left.
+fn remove_update_dirs() -> bool {
+    if UPDATE_BUSY.load(Ordering::SeqCst) {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return true;
+    };
+    entries
+        .flatten()
+        .filter(|entry| is_update_dir_name(&entry.file_name().to_string_lossy()))
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .all(|entry| std::fs::remove_dir_all(entry.path()).is_ok())
+}
+
+/// `kiri-update-<version>`, as [`update_dir`] names them.
+fn is_update_dir_name(name: &str) -> bool {
+    name.strip_prefix(UPDATE_DIR_PREFIX)
+        .is_some_and(|version| github::Version::parse(version).is_some())
 }
 
 /// Records that `release` is being installed, so a failed install is not
@@ -737,8 +822,9 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 mod tests {
     use super::{
         auto_install_due, days_from_civil, demo_version, install_attempted_recently,
-        notice_dismissed, parse_rfc3339_utc, result_from_state, state_is_current, status_error,
-        whats_new_due, whats_new_from, PersistedUpdateState, DISMISS_SECS,
+        is_update_dir_name, notice_dismissed, parse_rfc3339_utc, result_from_state,
+        state_is_current, status_error, whats_new_due, whats_new_from, PersistedUpdateState,
+        DISMISS_SECS,
     };
 
     #[test]
@@ -760,6 +846,16 @@ mod tests {
             "0.4.0",
             1_000
         ));
+    }
+
+    #[test]
+    fn only_update_folders_are_cleaned_up() {
+        assert!(is_update_dir_name("kiri-update-0.4.0"));
+        assert!(is_update_dir_name("kiri-update-1.0.0-rc.1"));
+        assert!(!is_update_dir_name("kiri-update-"));
+        assert!(!is_update_dir_name("kiri-update-notes"));
+        assert!(!is_update_dir_name("kiri-updater-test-swap-1"));
+        assert!(!is_update_dir_name("other-0.4.0"));
     }
 
     #[test]

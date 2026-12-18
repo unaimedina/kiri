@@ -45,6 +45,7 @@ pub mod app_tray;
 pub mod autostart;
 pub mod dock_extras;
 pub mod i18n;
+pub mod install;
 pub mod instance;
 pub mod legacy;
 pub mod onboarding;

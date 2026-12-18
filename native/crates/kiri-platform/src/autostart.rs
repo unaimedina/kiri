@@ -198,6 +198,20 @@ pub fn disable() -> Result<(), String> {
     Ok(())
 }
 
+/// Removes every trace of "Start with Windows" for the current user: the Run
+/// value ([`disable`]) and Task Manager's override. Used when Kiri is
+/// uninstalled, so nothing points at a deleted exe.
+pub fn remove() -> Result<(), String> {
+    let result = disable();
+    if let Ok(key) = open(HKEY_CURRENT_USER, APPROVED_KEY, KEY_SET_VALUE) {
+        let name = wide(APP_NAME);
+        unsafe {
+            let _ = RegDeleteValueW(key.0, PCWSTR(name.as_ptr()));
+        }
+    }
+    result
+}
+
 /// Deletes the current user's Run (and Task Manager override) values of older
 /// builds ([`crate::legacy::AUTOSTART_NAMES`]). Best effort.
 fn remove_legacy_values() {
