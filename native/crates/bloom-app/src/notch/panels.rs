@@ -22,6 +22,9 @@ use std::rc::Rc;
 
 use gpui::{AnyView, App, BorrowAppContext, Global, WeakEntity};
 
+/// Wi-Fi, Bluetooth, Connected devices and System (WP5).
+pub mod quick;
+
 pub use super::mode::PanelId;
 use super::Notch;
 
