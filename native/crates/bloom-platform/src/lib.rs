@@ -27,3 +27,9 @@ pub mod types;
 pub mod util;
 #[path = "window_registry.rs"]
 pub mod windows;
+
+// G4: media & audio
+pub mod audio;
+pub mod brightness;
+pub mod media;
+pub mod osd;
