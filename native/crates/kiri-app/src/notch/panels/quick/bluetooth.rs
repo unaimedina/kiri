@@ -26,7 +26,7 @@ use crate::win;
 pub fn error_text(code: &str) -> String {
     let key = match code {
         "not-found" => "ui.bluetoothPanel.refreshAndTryAgain",
-        "unsupported" => "ui.bluetoothPanel.bloomCanConnectHeadphonesAndSpeakersOnly",
+        "unsupported" => "ui.bluetoothPanel.canConnectHeadphonesAndSpeakersOnly",
         "timeout" => "ui.bluetoothPanel.theDeviceDidnTAnswerInTime",
         "cancelled" => "ui.bluetoothPanel.pairingWasCancelled",
         "failed" => "ui.bluetoothPanel.couldnTPairWithThisDevice",

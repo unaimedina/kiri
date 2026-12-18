@@ -241,7 +241,7 @@ impl SettingsWindow {
                 "bloom-shelf-persist",
                 IconName::Archive,
                 "ui.notchTab.keepItems",
-                "ui.notchTab.keepShelfItemsAfterBloomCloses",
+                "ui.notchTab.keepShelfItemsAfterAppCloses",
             )],
         ));
 

@@ -46,7 +46,7 @@ const ERROR_TEXT: Record<string, string> = {
 		return t("ui.bluetoothPanel.refreshAndTryAgain");
 	},
 	get unsupported() {
-		return t("ui.bluetoothPanel.bloomCanConnectHeadphonesAndSpeakersOnly");
+		return t("ui.bluetoothPanel.canConnectHeadphonesAndSpeakersOnly");
 	},
 	get timeout() {
 		return t("ui.bluetoothPanel.theDeviceDidnTAnswerInTime");

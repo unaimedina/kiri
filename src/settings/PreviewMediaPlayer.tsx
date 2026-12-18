@@ -16,15 +16,15 @@ function getTRACKS() {
 	return [
 		{
 			title: t("ui.previewMediaPlayer.sampleTrack"),
-			artist: t("ui.previewMediaPlayer.bloomPreview")
+			artist: t("ui.previewMediaPlayer.appPreview")
 		},
 		{
 			title: t("ui.previewMediaPlayer.nextTrack"),
-			artist: t("ui.previewMediaPlayer.bloomPreview")
+			artist: t("ui.previewMediaPlayer.appPreview")
 		},
 		{
 			title: t("ui.previewMediaPlayer.anotherTrack"),
-			artist: t("ui.previewMediaPlayer.bloomPreview")
+			artist: t("ui.previewMediaPlayer.appPreview")
 		}
 	];
 }

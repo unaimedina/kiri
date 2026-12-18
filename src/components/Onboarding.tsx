@@ -90,8 +90,8 @@ function getSTEPS(): {
 }[] {
 	return [
 		{
-			title: t("ui.onboarding.welcomeToBloom"),
-			description: t("ui.onboarding.bloomMakesYourWindowsDesktopFeelAlive"),
+			title: t("ui.onboarding.welcomeTitle"),
+			description: t("ui.onboarding.welcomeSummary"),
 			anchor: "center",
 			kind: "welcome"
 		},
@@ -130,7 +130,7 @@ function getSTEPS(): {
 		},
 		{
 			title: t("ui.onboarding.aLittleLessInterruption"),
-			description: t("ui.onboarding.bloomBringsVolumeAndBrightnessControlsToTheSidesOf"),
+			description: t("ui.onboarding.volumeAndBrightnessOnScreenSides"),
 			anchor: "center",
 			kind: "controls",
 			hints: [
@@ -145,14 +145,14 @@ function getSTEPS(): {
 			kind: "preferences"
 		},
 		{
-			title: t("ui.onboarding.alreadyBlooming"),
-			description: t("ui.onboarding.bloomIsAlreadyWorkingGoOnTryItOut"),
+			title: t("ui.onboarding.alreadySetUp"),
+			description: t("ui.onboarding.alreadyRunningTryIt"),
 			anchor: "center",
 			kind: "finish",
 			hints: [
 				t("ui.onboarding.openSettingsFromCommandCenter"),
-				t("ui.onboarding.orRightClickTheDockForBloomOptions"),
-				t("ui.onboarding.quitBloomToRestoreTheWindowsTaskbar")
+				t("ui.onboarding.orRightClickTheDockForOptions"),
+				t("ui.onboarding.quitToRestoreTheWindowsTaskbar")
 			]
 		}
 	];
@@ -588,7 +588,7 @@ export function Onboarding({
 										: page.kind === "welcome"
 											? t("ui.onboarding.showMeAround")
 											: page.kind === "finish"
-												? t("ui.onboarding.letSBloom")
+												? t("ui.onboarding.getStarted")
 												: t("ui.onboarding.continue")}
 									{page.kind !== "finish" && <ArrowRight size={15} />}
 								</button>

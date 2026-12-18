@@ -210,8 +210,8 @@ impl SettingsWindow {
                 (
                     "bloom-start-menu-enabled",
                     IconName::LayoutGrid,
-                    "settings.dock.bloomStart",
-                    "settings.dock.bloomStartDesc",
+                    "settings.dock.customStartMenu",
+                    "settings.dock.customStartMenuDesc",
                 ),
                 (
                     "bloom-dock-win-number-enabled",

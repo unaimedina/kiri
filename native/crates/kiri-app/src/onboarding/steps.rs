@@ -48,8 +48,8 @@ impl Step {
 
 pub const STEPS: [Step; 8] = [
     Step {
-        title: "ui.onboarding.welcomeToBloom",
-        description: "ui.onboarding.bloomMakesYourWindowsDesktopFeelAlive",
+        title: "ui.onboarding.welcomeTitle",
+        description: "ui.onboarding.welcomeSummary",
         anchor: Anchor::Center,
         kind: Kind::Welcome,
         hints: &[],
@@ -91,7 +91,7 @@ pub const STEPS: [Step; 8] = [
     },
     Step {
         title: "ui.onboarding.aLittleLessInterruption",
-        description: "ui.onboarding.bloomBringsVolumeAndBrightnessControlsToTheSidesOf",
+        description: "ui.onboarding.volumeAndBrightnessOnScreenSides",
         anchor: Anchor::Center,
         kind: Kind::Controls,
         hints: &[
@@ -107,14 +107,14 @@ pub const STEPS: [Step; 8] = [
         hints: &[],
     },
     Step {
-        title: "ui.onboarding.alreadyBlooming",
-        description: "ui.onboarding.bloomIsAlreadyWorkingGoOnTryItOut",
+        title: "ui.onboarding.alreadySetUp",
+        description: "ui.onboarding.alreadyRunningTryIt",
         anchor: Anchor::Center,
         kind: Kind::Finish,
         hints: &[
             "ui.onboarding.openSettingsFromCommandCenter",
-            "ui.onboarding.orRightClickTheDockForBloomOptions",
-            "ui.onboarding.quitBloomToRestoreTheWindowsTaskbar",
+            "ui.onboarding.orRightClickTheDockForOptions",
+            "ui.onboarding.quitToRestoreTheWindowsTaskbar",
         ],
     },
 ];

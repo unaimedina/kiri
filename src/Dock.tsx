@@ -2374,7 +2374,7 @@ const Dock = memo(function Dock() {
 								onMouseEnter={() => setActiveSubmenu("bloom")}
 								onMouseLeave={() => setActiveSubmenu(null)}
 							>
-								{t("dock.menu.bloomOptions")}
+								{t("dock.menu.appOptions")}
 								<span className="submenu-arrow">▶</span>
 								<div className="submenu">
 									<div
@@ -2486,7 +2486,7 @@ const Dock = memo(function Dock() {
 								onMouseEnter={() => setActiveSubmenu("bloom")}
 								onMouseLeave={() => setActiveSubmenu(null)}
 							>
-								{t("dock.menu.bloomOptions")}
+								{t("dock.menu.appOptions")}
 								<span className="submenu-arrow">▶</span>
 								<div className="submenu">
 									<div

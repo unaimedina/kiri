@@ -230,7 +230,7 @@ export function GeneralTab({
 				<SettingRow
 					previewId="welcome-to-bloom"
 					icon={Compass}
-					label={t("ui.generalTab.welcomeToBloom")}
+					label={t("ui.generalTab.setupGuide")}
 					desc={t("ui.generalTab.replaySetupAndTheQuickGuide")}
 				>
 					<button

@@ -113,7 +113,7 @@ pub(super) fn rows(target: &MenuTarget, ctx: &MenuCtx) -> Vec<Row> {
     let mut rows = Vec::new();
     let bloom_tail = |rows: &mut Vec<Row>| {
         rows.push(item("dock.menu.addApp", Action::AddApp));
-        rows.push(Row::Submenu(i18n::t("dock.menu.bloomOptions")));
+        rows.push(Row::Submenu(i18n::t("dock.menu.appOptions")));
     };
     match target {
         MenuTarget::Bar => {

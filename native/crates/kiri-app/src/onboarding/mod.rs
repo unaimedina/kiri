@@ -1069,7 +1069,7 @@ impl Onboarding {
         } else if page.kind == Kind::Welcome {
             t!("ui.onboarding.showMeAround")
         } else if finish {
-            t!("ui.onboarding.letSBloom")
+            t!("ui.onboarding.getStarted")
         } else {
             t!("ui.onboarding.continue")
         };

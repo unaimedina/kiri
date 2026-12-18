@@ -4405,7 +4405,7 @@ function App() {
 														e.stopPropagation();
 														openSettingsWindow();
 													}}
-													title={t("notch.commandCenter.bloomSettings")}
+													title={t("notch.commandCenter.appSettings")}
 												>
 													<SettingsIcon />
 												</button>
@@ -4415,7 +4415,7 @@ function App() {
 														e.stopPropagation();
 														invoke("restart_bloom");
 													}}
-													title={t("notch.commandCenter.restartBloom")}
+													title={t("notch.commandCenter.restartApp")}
 												>
 													<ReloadIcon />
 												</button>

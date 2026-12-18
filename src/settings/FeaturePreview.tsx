@@ -57,7 +57,7 @@ function getFEATURES(): Partial<
 			{
 				id: "theme",
 				label: t("settings.groups.theme"),
-				description: t("ui.featurePreview.yourCurrentThemeAppliedToBloomSActualNotchAnd")
+				description: t("ui.featurePreview.yourThemeOnTheNotchAndDock")
 			}
 		],
 		notch: [
@@ -69,7 +69,7 @@ function getFEATURES(): Partial<
 			{
 				id: "device",
 				label: t("ui.featurePreview.deviceAlert"),
-				description: t("ui.featurePreview.bloomSUsbAlertWakesTheNotchEvenWhenIt")
+				description: t("ui.featurePreview.usbAlertWakesTheNotch")
 			},
 			{
 				id: "music",
@@ -81,14 +81,14 @@ function getFEATURES(): Partial<
 			{
 				id: "dock",
 				label: t("settings.tabs.dock"),
-				description: t("ui.featurePreview.theBloomDockRisesFromTheBottomEdge")
+				description: t("ui.featurePreview.theDockRisesFromTheBottomEdge")
 			}
 		],
 		overlays: [
 			{
 				id: "volume",
 				label: t("notch.music.volume"),
-				description: t("ui.featurePreview.bloomSVolumeHudSlidesInFromTheLeftEdge")
+				description: t("ui.featurePreview.volumeHudSlidesInFromTheLeftEdge")
 			},
 			{
 				id: "brightness",

@@ -164,15 +164,15 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.iconOnlyDesc` | No tile behind app icons |
 | `settings.dock.winNumber` | Win+number shortcuts |
 | `settings.dock.winNumberDesc` | Open pinned apps with Win+1 through Win+9 |
-| `settings.dock.bloomStart` | Kiri Start menu |
-| `settings.dock.bloomStartDesc` | Open Kiri's Start menu from the Start button and the Win key |
+| `settings.dock.customStartMenu` | Kiri Start menu |
+| `settings.dock.customStartMenuDesc` | Open Kiri's Start menu from the Start button and the Win key |
 | `settings.dock.adaptive` | Adaptive width |
 | `settings.dock.adaptiveDesc` | Stretch to full width when a window is maximized |
 | `settings.dock.startIcon` | Start button icon |
 | `settings.dock.startIconDesc` | The icon on the dock's Start button |
 | `settings.dock.startIconCustom` | Custom icon |
 | `settings.dock.startIconReset` | Reset to default |
-| `settings.dock.iconBloom` | Default |
+| `settings.dock.iconDefault` | Default |
 | `settings.dock.iconColorful` | Colorful |
 | `settings.dock.iconGolden` | Golden |
 | `settings.dock.iconOrange` | Orange |
@@ -289,7 +289,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.menu.hideInBackground` | Hide from dock when in background |
 | `dock.menu.showInBackground` | Show in dock when in background |
 | `dock.menu.addApp` | Add app to dock… |
-| `dock.menu.bloomOptions` | Kiri options |
+| `dock.menu.appOptions` | Kiri options |
 | `dock.menu.quitApp` | Quit {{name}} |
 | `dock.menu.closeWindow` | Close window |
 | `dock.menu.closeAllWindows` | Close all windows |
@@ -429,8 +429,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.energySaver` | Energy saver: {{state}} — click to open Settings |
 | `notch.commandCenter.systemTray` | System tray |
 | `notch.commandCenter.notificationCenter` | Notification center |
-| `notch.commandCenter.bloomSettings` | Kiri settings |
-| `notch.commandCenter.restartBloom` | Restart Kiri |
+| `notch.commandCenter.appSettings` | Kiri settings |
+| `notch.commandCenter.restartApp` | Restart Kiri |
 | `notch.commandCenter.volume` | Volume |
 | `notch.commandCenter.brightness` | Brightness |
 | `notch.commandCenter.ethernet` | Ethernet |
@@ -568,7 +568,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.bluetoothPanel.bluetoothIsOff` | Bluetooth is off |
 | `ui.bluetoothPanel.moreBluetoothSettings` | More Bluetooth settings |
 | `ui.bluetoothPanel.refreshAndTryAgain` | Refresh and try again |
-| `ui.bluetoothPanel.bloomCanConnectHeadphonesAndSpeakersOnly` | Kiri can connect headphones and speakers only |
+| `ui.bluetoothPanel.canConnectHeadphonesAndSpeakersOnly` | Kiri can connect headphones and speakers only |
 | `ui.bluetoothPanel.theDeviceDidnTAnswerInTime` | The device didn't answer in time |
 | `ui.bluetoothPanel.pairingWasCancelled` | Pairing was cancelled |
 | `ui.bluetoothPanel.couldnTPairWithThisDevice` | Couldn't pair with this device |
@@ -621,8 +621,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.onboarding.theIsland` | The Island |
 | `ui.onboarding.theDock` | The Dock |
 | `ui.onboarding.default` | Default:  |
-| `ui.onboarding.welcomeToBloom` | Welcome to Kiri |
-| `ui.onboarding.bloomMakesYourWindowsDesktopFeelAlive` | A dock, a notch and quick controls for your Windows desktop. |
+| `ui.onboarding.welcomeTitle` | Welcome to Kiri |
+| `ui.onboarding.welcomeSummary` | A dock, a notch and quick controls for your Windows desktop. |
 | `ui.onboarding.meetTheIsland` | Meet the Island |
 | `ui.onboarding.musicWidgetsAndQuickControlsTogetherAtTheTopOf` | Music, widgets and quick controls, together at the top of your screen. |
 | `ui.onboarding.keepItInReach` | Keep it in reach |
@@ -632,11 +632,11 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.onboarding.giveYourAppsSomeSpace` | Give your apps some space |
 | `ui.onboarding.chooseWhenYourDockStaysOnScreen` | Choose when your Dock stays on screen. |
 | `ui.onboarding.aLittleLessInterruption` | A little less interruption |
-| `ui.onboarding.bloomBringsVolumeAndBrightnessControlsToTheSidesOf` | Kiri puts volume and brightness controls on the sides of your screen. |
+| `ui.onboarding.volumeAndBrightnessOnScreenSides` | Kiri puts volume and brightness controls on the sides of your screen. |
 | `ui.onboarding.makeYourselfAtHome` | Make yourself at home |
 | `ui.onboarding.aFewSmallChoicesYourWay` | A few small choices, your way. |
-| `ui.onboarding.alreadyBlooming` | Already set up |
-| `ui.onboarding.bloomIsAlreadyWorkingGoOnTryItOut` | Kiri is running. Try the notch and the dock. |
+| `ui.onboarding.alreadySetUp` | Already set up |
+| `ui.onboarding.alreadyRunningTryIt` | Kiri is running. Try the notch and the dock. |
 | `ui.onboarding.closeSetup` | Close setup |
 | `ui.onboarding.dark` | Dark |
 | `ui.onboarding.light` | Light |
@@ -650,7 +650,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.onboarding.skip` | Skip |
 | `ui.onboarding.saving` | Saving… |
 | `ui.onboarding.showMeAround` | Show me around |
-| `ui.onboarding.letSBloom` | Get started |
+| `ui.onboarding.getStarted` | Get started |
 | `ui.onboarding.continue` | Continue |
 | `ui.onboarding.hoverToRevealWidgets` | Hover to reveal widgets. |
 | `ui.onboarding.whileHoveringClickSwipeOrScrollToOpenAndSwitch` | While hovering, click, swipe or scroll to open and switch modes. |
@@ -660,8 +660,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.onboarding.useYourKeyboardControlsAsUsual` | Use your keyboard controls as usual. |
 | `ui.onboarding.enableEdgeHoverInSettings` | Enable edge hover in Settings. |
 | `ui.onboarding.openSettingsFromCommandCenter` | Open Settings from Command Center. |
-| `ui.onboarding.orRightClickTheDockForBloomOptions` | Or right-click the dock for Kiri options. |
-| `ui.onboarding.quitBloomToRestoreTheWindowsTaskbar` | Quit Kiri to restore the Windows taskbar. |
+| `ui.onboarding.orRightClickTheDockForOptions` | Or right-click the dock for Kiri options. |
+| `ui.onboarding.quitToRestoreTheWindowsTaskbar` | Quit Kiri to restore the Windows taskbar. |
 | `ui.onboarding.couldnTLoadSetupValue1` | Couldn't load setup: {{value1}} |
 | `ui.onboarding.couldnTFinishSetupPleaseTryAgainValue1` | Couldn't finish setup. Please try again. {{value1}} |
 | `ui.onboarding.couldnTChangeAppearancePleaseTryAgainValue1` | Couldn't change appearance. Please try again. {{value1}} |
@@ -768,7 +768,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `ui.aboutTab.bloomLogo` | Kiri logo |
+| `ui.aboutTab.appLogo` | Kiri logo |
 | `ui.aboutTab.sehaz` | sehaz |
 | `ui.aboutTab.exportFailedTryAgain` | Export failed. Try again. |
 | `ui.aboutTab.importFailedCheckTheFileAndTryAgain` | Import failed. Check the file and try again. |
@@ -815,14 +815,14 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.featurePreview.timeFormatAndUpdateStatusAsTheyAppearInThe` | Time format and update status as they appear in the notch. |
 | `ui.featurePreview.batteryAlert` | Battery alert |
 | `ui.featurePreview.theAlertThresholdControlsWhenTheLowBatteryPulseAppears` | The alert threshold controls when the low-battery pulse appears. |
-| `ui.featurePreview.yourCurrentThemeAppliedToBloomSActualNotchAnd` | Your theme on the notch and dock. |
+| `ui.featurePreview.yourThemeOnTheNotchAndDock` | Your theme on the notch and dock. |
 | `ui.featurePreview.resting` | Resting |
 | `ui.featurePreview.theSameCompactNotchShownOnYourDesktop` | The same compact notch shown on your desktop. |
 | `ui.featurePreview.deviceAlert` | Device alert |
-| `ui.featurePreview.bloomSUsbAlertWakesTheNotchEvenWhenIt` | A USB alert wakes the notch, even when it is hidden. |
+| `ui.featurePreview.usbAlertWakesTheNotch` | A USB alert wakes the notch, even when it is hidden. |
 | `ui.featurePreview.musicControlsAppearWhenAPlayerIsActive` | Music controls appear when a player is active. |
-| `ui.featurePreview.theBloomDockRisesFromTheBottomEdge` | The dock rises from the bottom edge. |
-| `ui.featurePreview.bloomSVolumeHudSlidesInFromTheLeftEdge` | The volume overlay slides in from the left edge. |
+| `ui.featurePreview.theDockRisesFromTheBottomEdge` | The dock rises from the bottom edge. |
+| `ui.featurePreview.volumeHudSlidesInFromTheLeftEdge` | The volume overlay slides in from the left edge. |
 | `ui.featurePreview.theBrightnessHudAppearsOnTheRightEdge` | The brightness overlay appears on the right edge. |
 | `ui.featurePreview.1mb` | 1MB |
 | `ui.featurePreview.musicModeIsOff` | Music mode is off |
@@ -851,7 +851,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `ui.generalTab.welcomeToBloom` | Setup guide |
+| `ui.generalTab.setupGuide` | Setup guide |
 | `ui.generalTab.replaySetupAndTheQuickGuide` | Replay setup and the quick guide |
 | `ui.generalTab.openSetup` | Open setup |
 | `ui.generalTab.saveBeforeSetup` | Save your settings successfully before opening setup. |
@@ -879,7 +879,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.notchTab.layoutAndVisualEffects` | Layout and visual effects |
 | `ui.notchTab.shelf` | Shelf |
 | `ui.notchTab.keepItems` | Keep items |
-| `ui.notchTab.keepShelfItemsAfterBloomCloses` | Keep shelf items after Kiri closes |
+| `ui.notchTab.keepShelfItemsAfterAppCloses` | Keep shelf items after Kiri closes |
 | `ui.notchTab.chooseStatusWidgets` | Status widgets |
 | `ui.notchTab.arrangeWhatAppearsBesideTheClock` | Arrange what appears beside the clock |
 
@@ -897,7 +897,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `ui.previewMediaPlayer.sampleTrack` | Sample track |
-| `ui.previewMediaPlayer.bloomPreview` | Kiri preview |
+| `ui.previewMediaPlayer.appPreview` | Kiri preview |
 | `ui.previewMediaPlayer.nextTrack` | Next track |
 | `ui.previewMediaPlayer.anotherTrack` | Another track |
 | `ui.previewMediaPlayer.previousSampleTrack` | Previous sample track |
@@ -926,12 +926,12 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 
 | Reference key | English text |
 | --- | --- |
-| `ui.settings.theEssentialsForHowBloomStartsAndRuns` | Startup, language and hardware |
+| `ui.settings.startupLanguageAndHardware` | Startup, language and hardware |
 | `ui.settings.makeEverySurfaceFeelAtHomeOnYourDesktop` | Theme, transparency and scale |
 | `ui.settings.chooseWhatAppearsAtTheTopOfYourScreen` | What the notch shows at the top of the screen |
 | `ui.settings.shapeTheTaskbarReplacementAroundYourWorkflow` | The dock that replaces the Windows taskbar |
 | `ui.settings.keepQuickControlsVisibleOnlyWhenYouNeedThem` | Volume and brightness on the screen edges |
-| `ui.settings.connectYourAppsAndServicesToBloom` | Agents and calendars connected to Kiri |
+| `ui.settings.connectedAgentsAndCalendars` | Agents and calendars connected to Kiri |
 | `ui.settings.versionUpdatesAndYourSettingsData` | Version, updates and settings data |
 | `ui.settings.makeItYours` | Make it yours |
 | `ui.settings.changesCouldNotBeSavedYourSavedSettingsHaveBeen` | Changes could not be saved. Your saved settings have been restored. |

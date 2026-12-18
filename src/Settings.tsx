@@ -36,12 +36,12 @@ const TABS: { id: SettingsTab; icon: typeof Settings }[] = [
 
 function getTAB_COPY(): Record<SettingsTab, string> {
 	return {
-		general: t("ui.settings.theEssentialsForHowBloomStartsAndRuns"),
+		general: t("ui.settings.startupLanguageAndHardware"),
 		appearance: t("ui.settings.makeEverySurfaceFeelAtHomeOnYourDesktop"),
 		notch: t("ui.settings.chooseWhatAppearsAtTheTopOfYourScreen"),
 		dock: t("ui.settings.shapeTheTaskbarReplacementAroundYourWorkflow"),
 		overlays: t("ui.settings.keepQuickControlsVisibleOnlyWhenYouNeedThem"),
-		integrations: t("ui.settings.connectYourAppsAndServicesToBloom"),
+		integrations: t("ui.settings.connectedAgentsAndCalendars"),
 		about: t("ui.settings.versionUpdatesAndYourSettingsData")
 	};
 }

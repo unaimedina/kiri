@@ -173,7 +173,7 @@ impl SettingsWindow {
             &p,
             "welcome-to-bloom",
             IconName::Compass,
-            t!("ui.generalTab.welcomeToBloom"),
+            t!("ui.generalTab.setupGuide"),
             Some(t!("ui.generalTab.replaySetupAndTheQuickGuide")),
             rows::button(
                 &p,

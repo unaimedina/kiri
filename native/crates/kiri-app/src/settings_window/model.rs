@@ -274,7 +274,7 @@ pub fn import_label_key(s: FileStatus) -> &'static str {
 pub const START_ICONS: [(&str, &str, &[u8]); 2] = [
     (
         "default",
-        "settings.dock.iconBloom",
+        "settings.dock.iconDefault",
         include_bytes!("../../assets/start-icons/kiri.png"),
     ),
     (

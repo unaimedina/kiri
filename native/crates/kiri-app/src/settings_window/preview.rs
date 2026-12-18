@@ -45,7 +45,7 @@ fn features(tab: Tab) -> &'static [(Feature, &'static str, &'static str)] {
         Tab::Appearance => &[(
             Feature::Theme,
             "settings.groups.theme",
-            "ui.featurePreview.yourCurrentThemeAppliedToBloomSActualNotchAnd",
+            "ui.featurePreview.yourThemeOnTheNotchAndDock",
         )],
         Tab::Notch => &[
             (
@@ -56,7 +56,7 @@ fn features(tab: Tab) -> &'static [(Feature, &'static str, &'static str)] {
             (
                 Feature::Device,
                 "ui.featurePreview.deviceAlert",
-                "ui.featurePreview.bloomSUsbAlertWakesTheNotchEvenWhenIt",
+                "ui.featurePreview.usbAlertWakesTheNotch",
             ),
             (
                 Feature::Music,
@@ -67,13 +67,13 @@ fn features(tab: Tab) -> &'static [(Feature, &'static str, &'static str)] {
         Tab::Dock => &[(
             Feature::Dock,
             "settings.tabs.dock",
-            "ui.featurePreview.theBloomDockRisesFromTheBottomEdge",
+            "ui.featurePreview.theDockRisesFromTheBottomEdge",
         )],
         Tab::Overlays => &[
             (
                 Feature::Volume,
                 "notch.music.volume",
-                "ui.featurePreview.bloomSVolumeHudSlidesInFromTheLeftEdge",
+                "ui.featurePreview.volumeHudSlidesInFromTheLeftEdge",
             ),
             (
                 Feature::Brightness,

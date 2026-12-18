@@ -427,7 +427,7 @@ export function NotchTab({
 					previewId="keep-items"
 					icon={Archive}
 					label={t("ui.notchTab.keepItems")}
-					desc={t("ui.notchTab.keepShelfItemsAfterBloomCloses")}
+					desc={t("ui.notchTab.keepShelfItemsAfterAppCloses")}
 					divider={false}
 				>
 					<label className="toggle-switch">

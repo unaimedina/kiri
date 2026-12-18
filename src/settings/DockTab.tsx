@@ -83,7 +83,7 @@ function DrivePicker({
 }
 
 const START_ICON_PRESETS = [
-	{ key: "default", src: "/bloom.png", labelKey: "settings.dock.iconBloom" },
+	{ key: "default", src: "/bloom.png", labelKey: "settings.dock.iconDefault" },
 	{ key: "bloom-colorful", src: "/bloom-colorful.png", labelKey: "settings.dock.iconColorful" },
 	{ key: "bloom-golden", src: "/bloom-golden.png", labelKey: "settings.dock.iconGolden" },
 	{ key: "bloom-biscuit", src: "/bloom-biscuit.png", labelKey: "settings.dock.iconOrange" },
@@ -349,8 +349,8 @@ export function DockTab({
 						<SettingRow
 							previewId="bloom-start-menu"
 							icon={LayoutGrid}
-							label={t("settings.dock.bloomStart")}
-							desc={t("settings.dock.bloomStartDesc")}
+							label={t("settings.dock.customStartMenu")}
+							desc={t("settings.dock.customStartMenuDesc")}
 						>
 							<label className="toggle-switch">
 								<input type="checkbox" checked={startMenuEnabled} onChange={toggleStartMenu} />

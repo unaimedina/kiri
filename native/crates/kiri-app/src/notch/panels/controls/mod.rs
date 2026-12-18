@@ -945,7 +945,7 @@ impl Render for CommandCenter {
                 GlyphName::Settings,
                 16.,
                 false,
-                t!("notch.commandCenter.bloomSettings"),
+                t!("notch.commandCenter.appSettings"),
                 |_| platform::bus::emit(Event::OpenSettings),
             ))
             .child(round_button(
@@ -955,7 +955,7 @@ impl Render for CommandCenter {
                 GlyphName::Reload,
                 16.,
                 false,
-                t!("notch.commandCenter.restartBloom"),
+                t!("notch.commandCenter.restartApp"),
                 |_| platform::bus::emit(Event::RestartRequested),
             ));
 

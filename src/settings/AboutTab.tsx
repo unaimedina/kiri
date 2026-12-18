@@ -76,7 +76,7 @@ export function AboutTab({
 				<img
 					src="/bloom.png"
 					className="about-logo"
-					alt={t("ui.aboutTab.bloomLogo")}
+					alt={t("ui.aboutTab.appLogo")}
 					draggable={false}
 				/>
 				<h1 className="about-title">Bloom</h1>
