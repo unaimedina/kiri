@@ -946,7 +946,7 @@ impl Render for CommandCenter {
                 SfIconName::CcTray,
                 14.,
                 false,
-                t!("notch.commandCenter.systemTray"),
+                t!("notch.backgroundApps.title"),
                 |cx| super::show(cx, PanelId::Tray),
             ))
             .child(round_button(

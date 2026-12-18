@@ -87,7 +87,7 @@ impl PanelId {
             Self::Devices => "ui.notchTab.connectedDevices",
             Self::Wifi => "notch.commandCenter.wifi",
             Self::Bluetooth => "notch.commandCenter.bluetooth",
-            Self::Tray => "notch.commandCenter.systemTray",
+            Self::Tray => "notch.backgroundApps.title",
             Self::Shelf => "ui.notchTab.shelf",
         }
     }

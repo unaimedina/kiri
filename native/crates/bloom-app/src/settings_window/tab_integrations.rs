@@ -25,12 +25,12 @@ const AGENTS: [(&str, &str); 3] = [
 const ACTIVITIES: [&str; 5] = ["thinking", "reading", "editing", "running", "working"];
 const KINDS: [&str; 3] = ["ready", "attention", "error"];
 
-fn agent_name(agent: &str) -> &'static str {
+fn agent_name(agent: &str) -> String {
     AGENTS
         .iter()
         .find(|(a, _)| *a == agent)
-        .map(|(_, n)| *n)
-        .unwrap_or("Agent")
+        .map(|(_, n)| (*n).to_owned())
+        .unwrap_or_else(|| t!("agentIntegrations.genericAgent"))
 }
 
 fn logo_bytes(agent: &str, light: bool) -> &'static [u8] {

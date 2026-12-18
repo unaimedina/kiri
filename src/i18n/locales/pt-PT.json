@@ -197,7 +197,8 @@
 			"resetConfirm": "Repor e reiniciar",
 			"exportTitle": "Exportar definições do Bloom",
 			"importTitle": "Importar definições do Bloom"
-		}
+		},
+		"couldNotOpen": "Não foi possível abrir {{url}}"
 	},
 	"dock": {
 		"tray": {
@@ -265,7 +266,12 @@
 		"sleep": "Suspender",
 		"signOut": "Terminar sessão",
 		"restart": "Reiniciar",
-		"shutdown": "Encerrar"
+		"shutdown": "Encerrar",
+		"filter": {
+			"all": "Todas",
+			"desktop": "Clássicas",
+			"store": "Loja"
+		}
 	},
 	"notch": {
 		"status": {
@@ -340,6 +346,11 @@
 			"quiet": "Calmo",
 			"active": "Ativo",
 			"busy": "Ocupado"
+		},
+		"backgroundApps": {
+			"title": "Aplicações em segundo plano",
+			"empty": "Nenhuma aplicação em segundo plano",
+			"loading": "A carregar…"
 		}
 	},
 	"weather": {
@@ -638,7 +649,8 @@
 			"customFolders": "Pastas personalizadas",
 			"addAnyFolderToTheExtrasSection": "Adicionar qualquer pasta à secção de extras",
 			"removeFolder": "Remover pasta",
-			"addFolder": "Adicionar pasta..."
+			"addFolder": "Adicionar pasta...",
+			"driveNotConnected": "{{letter}}: (não ligada)"
 		},
 		"featurePreview": {
 			"clock": "Relógio",
@@ -836,7 +848,8 @@
 		"verify": "Verificar {{agent}}",
 		"restart": "Reiniciar {{agent}}",
 		"configurationNote": "Ao ligar, são adicionados hooks do Bloom ou um plugin à configuração de utilizador do agente. Os hooks existentes são mantidos. Reinicie o agente depois de ligar ou desligar; o Codex também exige a revisão dos hooks. Inicie um novo prompt após a configuração. “Testar notch” só verifica a apresentação do Bloom; “Ligado” significa que o Bloom recebeu um evento do agente. Apenas sessões locais do Windows.",
-		"activityNote": "A atividade permanece no notch enquanto o agente trabalha. O logótipo e o estado ficam à esquerda, com o tempo decorrido à direita. Clique para abrir o painel habitual do notch. A conclusão aparece durante quatro segundos. Os prompts, respostas e argumentos de ferramentas nunca são reencaminhados. Os alertas de atenção deixam um distintivo até serem ignorados ou o trabalho ser retomado."
+		"activityNote": "A atividade permanece no notch enquanto o agente trabalha. O logótipo e o estado ficam à esquerda, com o tempo decorrido à direita. Clique para abrir o painel habitual do notch. A conclusão aparece durante quatro segundos. Os prompts, respostas e argumentos de ferramentas nunca são reencaminhados. Os alertas de atenção deixam um distintivo até serem ignorados ou o trabalho ser retomado.",
+		"genericAgent": "Agente"
 	},
 	"agentActivity": {
 		"thinking": "A pensar",

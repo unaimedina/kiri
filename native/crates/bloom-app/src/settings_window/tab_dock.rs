@@ -295,7 +295,10 @@ impl SettingsWindow {
             let mut drives = self.drives.clone().unwrap_or_default();
             for letter in &hidden {
                 if !drives.iter().any(|(l, _)| l == letter) {
-                    drives.push((letter.clone(), format!("{letter}: (not connected)")));
+                    drives.push((
+                        letter.clone(),
+                        t!("ui.dockTab.driveNotConnected", letter = letter),
+                    ));
                 }
             }
             body.push(

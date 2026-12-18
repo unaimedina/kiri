@@ -6,6 +6,7 @@
 //! on screen through [`watch_shown`] (the notch's mode), which stands in for the React
 //! component mounting: lists load and scans/timers run only while it shows.
 pub mod art;
+mod background;
 mod bluetooth;
 mod devices;
 mod style;
@@ -32,6 +33,8 @@ pub fn init(cx: &mut App) {
     super::register_panel(cx, PanelId::Devices, devices, Some(size));
     let system = cx.new(system::SystemPanel::new);
     super::register_panel(cx, PanelId::System, system, None);
+    let background = cx.new(background::BackgroundPanel::new);
+    super::register_panel(cx, PanelId::Tray, background, None);
     dev_driver(cx);
 }
 
@@ -112,7 +115,7 @@ pub(crate) fn dev_mock() -> bool {
     crate::app::dev_instance().is_some() && std::env::var_os("BLOOM_DEV_MOCK").is_some()
 }
 
-/// Development only (`BLOOM_INSTANCE` + `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system`):
+/// Development only (`BLOOM_INSTANCE` + `BLOOM_DEV_PANEL=wifi|bluetooth|devices|system|tray`):
 /// switches that tab on in memory, opens and pins it shortly after start, and starts the read-only Wi-Fi/Bluetooth/
 /// USB/jack watchers a shell-only instance otherwise skips, so the panels refresh live.
 fn dev_driver(cx: &mut App) {
@@ -126,6 +129,7 @@ fn dev_driver(cx: &mut App) {
             "bluetooth" => Some(PanelId::Bluetooth),
             "devices" => Some(PanelId::Devices),
             "system" => Some(PanelId::System),
+            "tray" => Some(PanelId::Tray),
             _ => None,
         })
     else {

@@ -197,7 +197,8 @@
 			"resetConfirm": "Restablecer y reiniciar",
 			"exportTitle": "Exportar configuración de Bloom",
 			"importTitle": "Importar configuración de Bloom"
-		}
+		},
+		"couldNotOpen": "No se pudo abrir {{url}}"
 	},
 	"dock": {
 		"tray": {
@@ -265,7 +266,12 @@
 		"sleep": "Suspender",
 		"signOut": "Cerrar sesión",
 		"restart": "Reiniciar",
-		"shutdown": "Apagar"
+		"shutdown": "Apagar",
+		"filter": {
+			"all": "Todas",
+			"desktop": "Escritorio",
+			"store": "Tienda"
+		}
 	},
 	"notch": {
 		"status": {
@@ -340,6 +346,11 @@
 			"quiet": "En calma",
 			"active": "Activo",
 			"busy": "Ocupado"
+		},
+		"backgroundApps": {
+			"title": "Apps en segundo plano",
+			"empty": "No hay apps en segundo plano",
+			"loading": "Cargando…"
 		}
 	},
 	"weather": {
@@ -638,7 +649,8 @@
 			"customFolders": "Carpetas personalizadas",
 			"addAnyFolderToTheExtrasSection": "Agrega cualquier carpeta a la sección de extras",
 			"removeFolder": "Quitar carpeta",
-			"addFolder": "Agregar carpeta..."
+			"addFolder": "Agregar carpeta...",
+			"driveNotConnected": "{{letter}}: (no conectada)"
 		},
 		"featurePreview": {
 			"clock": "Reloj",
@@ -836,7 +848,8 @@
 		"verify": "Verificar {{agent}}",
 		"restart": "Reiniciar {{agent}}",
 		"configurationNote": "Al conectar se agregan hooks o un plugin de Bloom a la configuración de usuario de tu agente. Los hooks existentes se conservan. Reinicia el agente después de conectar o desconectar; Codex también requiere revisar los hooks. Envía un nuevo prompt después de configurar. «Probar notch» solo comprueba la pantalla de Bloom; «Conectado» significa que Bloom recibió un evento del agente. Solo sesiones locales de Windows.",
-		"activityNote": "La actividad se queda en el notch mientras tu agente trabaja. El logo y el estado van a la izquierda, y el tiempo transcurrido a la derecha. Haz clic para abrir tu panel habitual del notch. El aviso de terminado aparece durante cuatro segundos. Los prompts, las respuestas y los argumentos de herramientas nunca se envían. Las alertas de atención dejan una insignia hasta que las descartes o el trabajo continúe."
+		"activityNote": "La actividad se queda en el notch mientras tu agente trabaja. El logo y el estado van a la izquierda, y el tiempo transcurrido a la derecha. Haz clic para abrir tu panel habitual del notch. El aviso de terminado aparece durante cuatro segundos. Los prompts, las respuestas y los argumentos de herramientas nunca se envían. Las alertas de atención dejan una insignia hasta que las descartes o el trabajo continúe.",
+		"genericAgent": "Agente"
 	},
 	"agentActivity": {
 		"thinking": "Pensando",

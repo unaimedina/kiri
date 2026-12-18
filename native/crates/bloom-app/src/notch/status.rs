@@ -15,25 +15,6 @@ use crate::ui::{glass, Icon, IconName};
 /// The clock like `toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })`:
 /// `14:05` or `02:05 PM` (AM/PM localized by Windows).
 pub fn clock_text(h24: bool) -> String {
-    use windows::core::PCWSTR;
-    use windows::Win32::Globalization::GetTimeFormatEx;
-    let locale = crate::i18n::locale();
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let format = wide(if h24 { "HH':'mm" } else { "hh':'mm tt" });
-    let name = wide(locale);
-    let mut buf = [0u16; 64];
-    let n = unsafe {
-        GetTimeFormatEx(
-            PCWSTR(name.as_ptr()),
-            Default::default(),
-            None,
-            PCWSTR(format.as_ptr()),
-            Some(&mut buf),
-        )
-    };
-    if n > 1 {
-        return String::from_utf16_lossy(&buf[..n as usize - 1]);
-    }
     let (h, m, _) = local_time();
     format_clock(h, m, h24)
 }
@@ -50,18 +31,45 @@ pub fn local_month() -> (i32, u32) {
     (t.wYear as i32, t.wMonth as u32)
 }
 
-/// English fallback: `14:05` or `02:05 PM`.
+/// `hour:minute` as `HH:mm` or `hh:mm tt`, with the AM/PM designators of the app's
+/// language (then the user's Windows locale); plain `HH:mm` if Windows formats neither.
 pub fn format_clock(hour: u16, minute: u16, h24: bool) -> String {
-    if h24 {
-        format!("{hour:02}:{minute:02}")
-    } else {
-        let suffix = if hour < 12 { "AM" } else { "PM" };
-        let h = match hour % 12 {
-            0 => 12,
-            h => h,
-        };
-        format!("{h:02}:{minute:02} {suffix}")
-    }
+    let st = windows::Win32::Foundation::SYSTEMTIME {
+        wYear: 2000,
+        wMonth: 1,
+        wDay: 1,
+        wHour: hour,
+        wMinute: minute,
+        ..Default::default()
+    };
+    let format = if h24 { "HH':'mm" } else { "hh':'mm tt" };
+    time_format(Some(crate::i18n::locale()), &st, format)
+        .or_else(|| time_format(None, &st, format))
+        .unwrap_or_else(|| format!("{hour:02}:{minute:02}"))
+}
+
+/// `GetTimeFormatEx` for `locale` (`None`: the user's default locale).
+fn time_format(
+    locale: Option<&str>,
+    st: &windows::Win32::Foundation::SYSTEMTIME,
+    format: &str,
+) -> Option<String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Globalization::GetTimeFormatEx;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let name = locale.map(wide);
+    let format = wide(format);
+    let mut buf = [0u16; 64];
+    let n = unsafe {
+        GetTimeFormatEx(
+            name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())),
+            Default::default(),
+            Some(st),
+            PCWSTR(format.as_ptr()),
+            Some(&mut buf),
+        )
+    };
+    (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
 }
 
 /// Battery reading for the pill.
@@ -335,10 +343,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clock_fallback_formats() {
+    fn clock_formats() {
         assert_eq!(format_clock(14, 5, true), "14:05");
-        assert_eq!(format_clock(14, 5, false), "02:05 PM");
-        assert_eq!(format_clock(0, 0, false), "12:00 AM");
+        let twelve = format_clock(14, 5, false);
+        assert!(twelve.starts_with("02:05"), "{twelve}");
+        assert!(format_clock(0, 0, false).starts_with("12:00"));
     }
 
     #[test]
