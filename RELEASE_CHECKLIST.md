@@ -15,8 +15,8 @@ the conventional commits since the last `kiri-v*` tag call for it (`feat` →
 minor, `fix`/`perf`/`revert` → patch, breaking → major, or minor below 1.0),
 commits `chore(release): vX.Y.Z`, tags `kiri-vX.Y.Z` and publishes the GitHub
 release with `kiri-X.Y.Z-windows-x64.zip`, the MSI installer
-`kiri-X.Y.Z-x64.msi` and a `.sha256` for each. Releases below
-1.0 are marked as prereleases. Nobody runs release commands or pushes tags.
+`kiri-X.Y.Z-x64.msi` and a `.sha256` for each, marked as the latest release.
+Nobody runs release commands or pushes tags.
 
 What lands on `main` ships, so the checks happen before merging.
 
@@ -138,9 +138,9 @@ tab with "Use workflow from" set to the `kiri-vX.Y.Z` tag, then:
 
 - [ ] Fix forward: merge a `fix:` commit and the Release workflow publishes a
       patch release.
-- [ ] Rollback lever: below 1.0 every release is a prerelease and the app
-      follows prereleases, so delete the bad release (or turn it back into a
-      draft) and update checks fall back to the previous one. From 1.0 on,
+- [ ] Rollback lever: below 1.0 the app also follows prereleases, so delete
+      the bad release (or turn it back into a draft) and update checks fall
+      back to the previous one. From 1.0 on,
       marking it **pre-release** is enough: stable installs ignore
       prereleases. Installs that already took it get the fix-forward release.
 - [ ] The 24 h age gate before auto-install gives a window to pull a bad
