@@ -1,0 +1,231 @@
+//! About tab (src/settings/AboutTab.tsx): version, updates, export/import.
+use std::time::Duration;
+
+use gpui::{div, img, prelude::*, px, AnyElement, AsyncApp, Context, WeakEntity, Window};
+
+use super::model::{self, FileStatus, UpdateStatus};
+use super::rows::{action_row, group, group_label};
+use super::{dialogs, open_url, SettingsWindow};
+use crate::platform;
+use crate::state::theme::ColorExt;
+use crate::state::Theme;
+use crate::t;
+use crate::ui::{glass, tooltip, IconName};
+
+const AUTHOR_URL: &str = "https://github.com/SehajveerSingh2005";
+
+impl SettingsWindow {
+    /// Shows a finished export/import state, then returns to idle.
+    fn reset_file_status_later(&mut self, export: bool, after: Duration, cx: &mut Context<Self>) {
+        let key = if export { "export" } else { "import" };
+        self.tasks.insert(
+            key,
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(after).await;
+                let _ = this.update(cx, |this, cx| {
+                    if export {
+                        this.export = FileStatus::Idle;
+                    } else {
+                        this.import = FileStatus::Idle;
+                    }
+                    cx.notify();
+                });
+            }),
+        );
+    }
+
+    fn export_settings(&mut self, cx: &mut Context<Self>) {
+        if self.export == FileStatus::Busy {
+            return;
+        }
+        self.export = FileStatus::Busy;
+        let owner = self.owner();
+        let title = t!("settings.dialogs.exportTitle");
+        self.tasks.insert(
+            "export",
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let result = match dialogs::save_json(owner, title).await {
+                    None => None,
+                    Some(path) => {
+                        dialogs::blocking(move || platform::settings::export_to(&path)).await
+                    }
+                };
+                let _ = this.update(cx, |this, cx| {
+                    match result {
+                        None => this.export = FileStatus::Idle,
+                        Some(Ok(())) => {
+                            this.export = FileStatus::Success;
+                            this.reset_file_status_later(true, Duration::from_secs(2), cx);
+                        }
+                        Some(Err(e)) => {
+                            eprintln!("bloom: export failed: {e}");
+                            this.export = FileStatus::Error;
+                            this.reset_file_status_later(true, Duration::from_secs(3), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }),
+        );
+        cx.notify();
+    }
+
+    fn import_settings(&mut self, cx: &mut Context<Self>) {
+        if self.import == FileStatus::Busy {
+            return;
+        }
+        self.import = FileStatus::Busy;
+        let owner = self.owner();
+        let title = t!("settings.dialogs.importTitle");
+        self.tasks.insert(
+            "import",
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                // import_from emits SettingChanged for every key, so the window updates itself.
+                let result = match dialogs::open_json(owner, title).await {
+                    None => None,
+                    Some(path) => {
+                        dialogs::blocking(move || platform::settings::import_from(&path)).await
+                    }
+                };
+                let _ = this.update(cx, |this, cx| {
+                    match result {
+                        None => this.import = FileStatus::Idle,
+                        Some(Ok(())) => {
+                            this.import = FileStatus::Success;
+                            this.reset_file_status_later(false, Duration::from_secs(2), cx);
+                        }
+                        Some(Err(e)) => {
+                            eprintln!("bloom: import failed: {e}");
+                            this.import = FileStatus::Error;
+                            this.reset_file_status_later(false, Duration::from_secs(3), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }),
+        );
+        cx.notify();
+    }
+
+    pub(super) fn about_tab(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Theme::global(cx).palette;
+        let version = platform::updater::CURRENT_VERSION;
+        let logo = self.preset_image(0);
+        let header = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .pt(px(6.))
+            .pb(px(10.))
+            .child(img(logo).size(px(64.)))
+            .child(
+                div()
+                    .text_size(px(24.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child("Bloom"),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.text_muted.hsla())
+                    .child(t!("settings.about.version", version = version)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(11.))
+                    .text_color(p.text_muted.hsla())
+                    .child(t!("settings.about.madeWith"))
+                    .child(
+                        div()
+                            .text_color(glass::rgba(255, 69, 58, 1.0))
+                            .child("\u{2764}"),
+                    )
+                    .child(t!("settings.about.by"))
+                    .child(
+                        div()
+                            .id("author")
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .text_color(p.text.hsla())
+                            .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
+                            .tooltip(tooltip(t!("settings.about.authorTitle")))
+                            .child(t!("ui.aboutTab.sehaz"))
+                            .on_click(|_, _, _| {
+                                if let Err(e) = open_url(AUTHOR_URL) {
+                                    eprintln!("bloom: {e}");
+                                }
+                            }),
+                    ),
+            );
+
+        let status = self.update.clone();
+        let label = match &status {
+            UpdateStatus::Available(v) => t!(status.label_key(), version = v),
+            s => t!(s.label_key()),
+        };
+        let desc = match &status {
+            UpdateStatus::Available(_) => t!("settings.about.installDesc"),
+            UpdateStatus::Error(e) => format!(
+                "{} \u{00b7} {e}",
+                t!("settings.about.currentVersion", version = version)
+            ),
+            _ => t!("settings.about.currentVersion", version = version),
+        };
+        let updates = vec![
+            self.toggle_row(
+                cx,
+                "bloom-auto-update",
+                IconName::Download,
+                "settings.about.autoUpdate",
+                "settings.about.autoUpdateDesc",
+            ),
+            action_row(
+                &p,
+                "update-action",
+                IconName::RefreshCw,
+                label,
+                Some(desc),
+                false,
+                cx.listener(|this, _, _, cx| match this.update {
+                    UpdateStatus::Available(_) => this.install_update(cx),
+                    ref s if s.busy() => {}
+                    _ => this.check_updates(true, cx),
+                }),
+            ),
+        ];
+        let data = vec![
+            action_row(
+                &p,
+                "export-settings",
+                IconName::FileDown,
+                t!(model::export_label_key(self.export)),
+                Some(t!("settings.about.exportDesc")),
+                false,
+                cx.listener(|this, _, _, cx| this.export_settings(cx)),
+            ),
+            action_row(
+                &p,
+                "import-settings",
+                IconName::Upload,
+                t!(model::import_label_key(self.import)),
+                Some(t!("settings.about.importDesc")),
+                false,
+                cx.listener(|this, _, _, cx| this.import_settings(cx)),
+            ),
+        ];
+        vec![
+            header.into_any_element(),
+            group_label(&p, t!("settings.groups.updates")),
+            group(&p, updates),
+            div().h(px(6.)).into_any_element(),
+            group_label(&p, t!("settings.groups.data")),
+            group(&p, data),
+        ]
+    }
+}

@@ -1,0 +1,516 @@
+//! Dock tab (src/settings/DockTab.tsx), including the new "Bloom Start menu" toggle, dock
+//! extras (drives, special and custom folders) and the Start button icon picker.
+use std::sync::Arc;
+
+use gpui::{
+    div, img, prelude::*, px, AnyElement, AsyncApp, Context, ImageFormat, WeakEntity, Window,
+};
+
+use bloom_logic::dock_extras as extras;
+
+use super::rows::{chip, disclosure, group, group_label, row, stacked_row};
+use super::{dialogs, model, set, SettingsWindow};
+use crate::platform;
+use crate::state::settings::EdgeMode;
+use crate::state::theme::ColorExt;
+use crate::state::{Settings, Theme};
+use crate::t;
+use crate::ui::select::{Select, SelectOption};
+use crate::ui::{glass, tooltip, Icon, IconName};
+
+/// GPUI image format for a start-icon MIME type.
+fn image_format(mime: &str) -> Option<ImageFormat> {
+    Some(match mime {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,
+        "image/svg+xml" => ImageFormat::Svg,
+        "image/bmp" => ImageFormat::Bmp,
+        "image/x-icon" | "image/vnd.microsoft.icon" => ImageFormat::Ico,
+        "image/gif" => ImageFormat::Gif,
+        "image/webp" => ImageFormat::Webp,
+        _ => return None,
+    })
+}
+
+impl SettingsWindow {
+    pub(super) fn load_drives(&mut self, cx: &mut Context<Self>) {
+        self.tasks.insert(
+            "drives",
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let drives = dialogs::blocking(platform::dock_extras::get_dock_drives)
+                    .await
+                    .unwrap_or_default();
+                let list: Vec<(String, String)> = drives
+                    .into_iter()
+                    .filter_map(|d| model::drive_letter(&d.id).map(|l| (l, d.name)))
+                    .collect();
+                let _ = this.update(cx, |this, cx| {
+                    this.drives = Some(list);
+                    cx.notify();
+                });
+            }),
+        );
+    }
+
+    pub(super) fn preset_image(&mut self, index: usize) -> Arc<gpui::Image> {
+        if self.icon_images.is_empty() {
+            self.icon_images = model::START_ICONS
+                .iter()
+                .map(|(_, _, bytes)| {
+                    Arc::new(gpui::Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
+                })
+                .collect();
+        }
+        self.icon_images[index].clone()
+    }
+
+    fn custom_image(&mut self, value: &str) -> Option<Arc<gpui::Image>> {
+        if let Some((v, image)) = &self.custom_icon {
+            if v == value {
+                return Some(image.clone());
+            }
+        }
+        let (mime, bytes) = model::decode_custom_icon(value)?;
+        let image = Arc::new(gpui::Image::from_bytes(image_format(&mime)?, bytes));
+        self.custom_icon = Some((value.to_string(), image.clone()));
+        Some(image)
+    }
+
+    fn pick_custom_icon(&mut self, cx: &mut Context<Self>) {
+        let owner = self.owner();
+        let title = t!("settings.dock.startIconCustom");
+        self.tasks.insert(
+            "start-icon",
+            cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let Some(path) = dialogs::pick_icon(owner, title.clone(), title).await else {
+                    return;
+                };
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let Some(mime) = model::icon_mime(&ext) else {
+                    return;
+                };
+                let Some(Ok(bytes)) = dialogs::blocking(move || std::fs::read(path)).await else {
+                    return;
+                };
+                let value = model::custom_icon_value(mime, &bytes);
+                cx.update(|cx| set(cx, "bloom-start-icon", Some(&value)));
+            }),
+        );
+    }
+
+    fn add_custom_folder(&mut self, cx: &mut Context<Self>) {
+        let owner = self.owner();
+        let title = t!("ui.useSettings.addAFolderToTheDock");
+        self.tasks.insert(
+            "folder",
+            cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let Some(path) = dialogs::pick_folder(owner, title).await else {
+                    return;
+                };
+                let path = path.display().to_string();
+                cx.update(|cx| {
+                    let raw = Settings::global(cx).string("bloom-dock-extras-custom-folders");
+                    let next = extras::add_custom_folder(Some(&raw), &path);
+                    set(cx, "bloom-dock-extras-custom-folders", Some(&next));
+                });
+            }),
+        );
+    }
+
+    pub(super) fn dock_tab(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Theme::global(cx).palette;
+        let settings = Settings::global(cx).clone();
+        let mut items = vec![self.toggle_row(
+            cx,
+            "bloom-dock-enabled",
+            IconName::Monitor,
+            "settings.dock.enabled",
+            "settings.dock.enabledDesc",
+        )];
+        if settings.dock_enabled() {
+            let mode = match settings.dock_mode() {
+                EdgeMode::Fixed => "fixed",
+                EdgeMode::Smart => "smart",
+                EdgeMode::Peek => "peek",
+            };
+            items.push(row(
+                &p,
+                "dock-behavior",
+                if mode == "fixed" {
+                    IconName::EyeOff
+                } else {
+                    IconName::Eye
+                },
+                t!("settings.dock.behavior"),
+                Some(t!("settings.dock.behaviorDesc")),
+                Select::new("dock-mode", Self::behavior_options(), mode)
+                    .on_change(|v, _, cx| set(cx, "bloom-dock-mode", Some(v))),
+            ));
+            if mode != "fixed" {
+                let delay = self.slider_value("bloom-dock-edge-delay", cx).round() as i64;
+                items.push(row(
+                    &p,
+                    "dock-peek-delay",
+                    IconName::Timer,
+                    t!("settings.notch.peekDelay"),
+                    Some(if delay == 0 {
+                        t!("ui.dockTab.revealInstantlyOnBottomEdgeContact")
+                    } else {
+                        t!(
+                            "ui.dockTab.restOnTheBottomEdgeForDockedgedelayMsToReveal",
+                            dockEdgeDelay = delay
+                        )
+                    }),
+                    self.slider_element("bloom-dock-edge-delay"),
+                ));
+            }
+            for (key, icon, label, desc) in [
+                (
+                    "bloom-dock-preview-enabled",
+                    IconName::Eye,
+                    "settings.dock.previews",
+                    "settings.dock.previewsDesc",
+                ),
+                (
+                    "bloom-dock-show-background-apps",
+                    IconName::Layers,
+                    "ui.dockTab.showBackgroundApps",
+                    "ui.dockTab.keepAppsInTheDockWhenTheyCloseToThe",
+                ),
+                (
+                    "bloom-dock-show-hidden-icons",
+                    IconName::ChevronUp,
+                    "settings.dock.showHiddenIcons",
+                    "settings.dock.showHiddenIconsDesc",
+                ),
+                (
+                    "bloom-dock-icon-only",
+                    IconName::Circle,
+                    "settings.dock.iconOnly",
+                    "settings.dock.iconOnlyDesc",
+                ),
+                (
+                    "bloom-dock-separator-enabled",
+                    IconName::Columns2,
+                    "ui.dockTab.appSeparator",
+                    "ui.dockTab.showADividerBeforeUnpinnedApps",
+                ),
+                (
+                    "bloom-dock-task-view",
+                    IconName::Copy,
+                    "ui.dock.taskView",
+                    "ui.dockTab.showTheTaskViewButtonBesideStart",
+                ),
+                (
+                    "bloom-start-menu-enabled",
+                    IconName::LayoutGrid,
+                    "settings.dock.bloomStart",
+                    "settings.dock.bloomStartDesc",
+                ),
+                (
+                    "bloom-dock-win-number-enabled",
+                    IconName::Keyboard,
+                    "settings.dock.winNumber",
+                    "settings.dock.winNumberDesc",
+                ),
+            ] {
+                items.push(self.toggle_row(cx, key, icon, label, desc));
+            }
+            if mode == "fixed" {
+                items.push(self.toggle_row(
+                    cx,
+                    "bloom-dock-adaptive",
+                    IconName::Maximize2,
+                    "settings.dock.adaptive",
+                    "settings.dock.adaptiveDesc",
+                ));
+            }
+            let position = settings.string("bloom-dock-extras-position");
+            items.push(row(
+                &p,
+                "dock-extras",
+                IconName::LayoutPanelLeft,
+                t!("ui.dockTab.dockExtras"),
+                Some(t!(
+                    "ui.dockTab.showDrivesFoldersAndTheRecycleBinBesideTheApps"
+                )),
+                Select::new(
+                    "dock-extras-position",
+                    vec![
+                        SelectOption::new("off", t!("notch.commandCenter.off")),
+                        SelectOption::new("left", t!("common.left")),
+                        SelectOption::new("right", t!("common.right")),
+                    ],
+                    position.clone(),
+                )
+                .on_change(|v, _, cx| set(cx, "bloom-dock-extras-position", Some(v))),
+            ));
+            if position != "off" {
+                let open = self.disclosures.contains("dock-extras");
+                let body = if open {
+                    self.extras_body(cx)
+                } else {
+                    Vec::new()
+                };
+                items.push(disclosure(
+                    &p,
+                    "dock-extras-disclosure",
+                    t!("ui.dockTab.manageDockExtras"),
+                    t!("ui.dockTab.drivesFoldersAndRecycleBin"),
+                    open,
+                    cx.listener(|this, _, _, cx| {
+                        this.toggle_disclosure("dock-extras", cx);
+                        if this.drives.is_none() {
+                            this.load_drives(cx);
+                        }
+                    }),
+                    body,
+                ));
+            }
+            items.push(self.start_icon_row(cx));
+        }
+        vec![
+            group_label(&p, t!("settings.groups.dock")),
+            group(&p, items),
+        ]
+    }
+
+    fn extras_body(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Theme::global(cx).palette;
+        let settings = Settings::global(cx).clone();
+        let mut body = vec![self.toggle_row(
+            cx,
+            "bloom-dock-extras-drives",
+            IconName::HardDrive,
+            "ui.dockTab.drives",
+            "ui.dockTab.fixedRemovableAndConnectedNetworkDrives",
+        )];
+        if settings.dock_extras_drives() {
+            let hidden_raw = settings.string("bloom-dock-extras-hidden-drives");
+            let hidden = extras::parse_hidden_drives(Some(&hidden_raw));
+            let mut drives = self.drives.clone().unwrap_or_default();
+            for letter in &hidden {
+                if !drives.iter().any(|(l, _)| l == letter) {
+                    drives.push((letter.clone(), format!("{letter}: (not connected)")));
+                }
+            }
+            body.push(
+                div()
+                    .pl(px(54.))
+                    .pr(px(14.))
+                    .pb(px(12.))
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .children(drives.into_iter().map(|(letter, name)| {
+                        let active = !hidden.contains(&letter);
+                        let l = letter.clone();
+                        chip(
+                            &p,
+                            gpui::SharedString::from(format!("drive-{letter}")),
+                            name,
+                            active,
+                            None,
+                            move |_, _, cx| {
+                                let raw =
+                                    Settings::global(cx).string("bloom-dock-extras-hidden-drives");
+                                let next = extras::toggle_hidden_drive(Some(&raw), &l);
+                                set(cx, "bloom-dock-extras-hidden-drives", Some(&next));
+                            },
+                        )
+                    }))
+                    .into_any_element(),
+            );
+        }
+        body.push(self.toggle_row(
+            cx,
+            "bloom-dock-extras-recycle-bin",
+            IconName::Trash,
+            "ui.dockTab.recycleBin",
+            "ui.dockTab.showTheRecycleBinInTheExtras",
+        ));
+
+        let folders_raw = settings
+            .raw("bloom-dock-extras-folders")
+            .map(str::to_string);
+        let enabled = extras::parse_enabled_folders(folders_raw.as_deref());
+        body.push(stacked_row(
+            &p,
+            "special-folders",
+            IconName::FolderOpen,
+            t!("ui.dockTab.specialFolders"),
+            Some(t!("ui.dockTab.pickTheFoldersThatAppearInTheExtras")),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(extras::KNOWN_FOLDER_OPTIONS.iter().map(|f| {
+                    let id = f.id;
+                    chip(
+                        &p,
+                        gpui::SharedString::from(format!("folder-{id}")),
+                        t!(f.label_key),
+                        enabled.iter().any(|e| e == id),
+                        None,
+                        move |_, _, cx| {
+                            let raw = Settings::global(cx)
+                                .raw("bloom-dock-extras-folders")
+                                .map(str::to_string);
+                            let next = extras::toggle_enabled_folder(raw.as_deref(), id);
+                            set(cx, "bloom-dock-extras-folders", Some(&next));
+                        },
+                    )
+                })),
+        ));
+
+        let custom = extras::parse_custom_folders(Some(
+            &settings.string("bloom-dock-extras-custom-folders"),
+        ));
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children(custom.into_iter().enumerate().map(|(i, folder)| {
+                let path = folder.path.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(folder.name),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(11.))
+                            .text_color(p.text_muted.hsla())
+                            .child(folder.path),
+                    )
+                    .child(
+                        div()
+                            .id(("remove-folder", i))
+                            .p(px(3.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
+                            .tooltip(tooltip(t!("ui.dockTab.removeFolder")))
+                            .child(Icon::new(IconName::X).size(14.).color(p.text_muted.hsla()))
+                            .on_click(move |_, _, cx| {
+                                let raw =
+                                    Settings::global(cx).string("bloom-dock-extras-custom-folders");
+                                let next = extras::remove_custom_folder(Some(&raw), &path);
+                                set(cx, "bloom-dock-extras-custom-folders", Some(&next));
+                            }),
+                    )
+            }))
+            .child(div().flex().child(chip(
+                &p,
+                "add-folder",
+                t!("ui.dockTab.addFolder"),
+                false,
+                Some(IconName::Plus),
+                cx.listener(|this, _, _, cx| this.add_custom_folder(cx)),
+            )));
+        body.push(stacked_row(
+            &p,
+            "custom-folders",
+            IconName::FolderPlus,
+            t!("ui.dockTab.customFolders"),
+            Some(t!("ui.dockTab.addAnyFolderToTheExtrasSection")),
+            list,
+        ));
+        body
+    }
+
+    fn start_icon_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Theme::global(cx).palette;
+        let current = Settings::global(cx).string("bloom-start-icon");
+        let tile = move |id: gpui::SharedString, active: bool| {
+            div()
+                .id(id)
+                .size(px(48.))
+                .p(px(6.))
+                .rounded(px(12.))
+                .border_2()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .map(|d| {
+                    if active {
+                        d.border_color(p.accent.hsla())
+                            .bg(p.accent.with_alpha(0.15).hsla())
+                    } else {
+                        d.border_color(glass::text_mix(&p, 0.10))
+                            .bg(glass::text_mix(&p, 0.05))
+                            .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
+                    }
+                })
+        };
+        let mut tiles: Vec<AnyElement> = Vec::new();
+        for (i, (key, label, _)) in model::START_ICONS.iter().enumerate() {
+            let image = self.preset_image(i);
+            let key: &'static str = key;
+            tiles.push(
+                tile(format!("start-icon-{key}").into(), current == key)
+                    .tooltip(tooltip(t!(label)))
+                    .child(img(image).size_full())
+                    .on_click(move |_, _, cx| set(cx, "bloom-start-icon", Some(key)))
+                    .into_any_element(),
+            );
+        }
+        let custom = current.starts_with("custom:");
+        let custom_image = if custom {
+            self.custom_image(&current)
+        } else {
+            None
+        };
+        tiles.push(
+            tile("start-icon-custom".into(), custom)
+                .tooltip(tooltip(t!("settings.dock.startIconCustom")))
+                .map(|d| match custom_image {
+                    Some(image) => d.child(img(image).size_full().rounded(px(8.))),
+                    None => d.child(
+                        Icon::new(IconName::Plus)
+                            .size(20.)
+                            .color(p.text_muted.hsla()),
+                    ),
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.pick_custom_icon(cx)))
+                .into_any_element(),
+        );
+        if current != "default" {
+            tiles.push(
+                tile("start-icon-reset".into(), false)
+                    .tooltip(tooltip(t!("settings.dock.startIconReset")))
+                    .child(
+                        Icon::new(IconName::RotateCcw)
+                            .size(18.)
+                            .color(p.text_muted.hsla()),
+                    )
+                    .on_click(|_, _, cx| set(cx, "bloom-start-icon", Some("default")))
+                    .into_any_element(),
+            );
+        }
+        stacked_row(
+            &p,
+            "start-menu-icon",
+            IconName::Sparkles,
+            t!("settings.dock.startIcon"),
+            Some(t!("settings.dock.startIconDesc")),
+            div().flex().flex_wrap().gap(px(8.)).children(tiles),
+        )
+    }
+}

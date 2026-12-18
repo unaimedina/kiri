@@ -1,8 +1,11 @@
 //! Shared UI: assets (embedded lucide icons), the [`Icon`] element, fonts, Liquid Glass
 //! styles ([`glass`]) and controls ([`controls`]), and the themed [`TextInput`].
+pub mod color_picker;
 pub mod controls;
 pub mod glass;
 mod icon_names;
+pub mod select;
+pub mod stepper;
 pub mod text_input;
 
 use std::borrow::Cow;
