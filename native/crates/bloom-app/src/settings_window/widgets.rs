@@ -344,7 +344,7 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .children(chips)
                     .when(empty, |d| {
                         d.child(
