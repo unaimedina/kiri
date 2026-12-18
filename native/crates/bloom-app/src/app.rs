@@ -163,6 +163,7 @@ pub fn run() {
 
             cx.on_app_quit(|_| async { cleanup() }).detach();
             shell::open(cx, dev.is_none());
+            crate::notch::panels::quick::init(cx);
             overlay::open(cx);
             start::init(cx);
             // Development: `BLOOM_OPEN_SETTINGS=1` opens Settings at startup (no tray in dev).
