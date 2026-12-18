@@ -6,6 +6,16 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 0.4.0 - 2026-12-18
+
+### Features
+
+- **native:** show the release notes of an available update
+
+### Fixes
+
+- **i18n:** put the update card strings under notch and test native keys
+
 ## 0.3.0 - 2026-12-18
 
 ### Features
