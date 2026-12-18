@@ -15,9 +15,25 @@ on:
   push:
     branches: [main]
     tags: ["kiri-v*"]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
+    # Pushes to main that don't change what the app is built from (docs, the
+    # website, the legacy frontend) release nothing and start no build; their
+    # commits are counted by the next run. Tag pushes ignore this filter.
+    paths:
+      - "native/**"
+      - "installer/**"
+      - "integrations/**"
+      - "public/**"
+      - "src/i18n/**"
+      - "src-tauri/icons/**"
+      - "VERSION"
+      - "LICENSE"
+      - "package.json"
+      - "bun.lock"
+      - "scripts/version.mjs"
+      - ".github/workflows/build.yml"
+      - "scripts/next-version.mjs"
+      - "scripts/changelog.mjs"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: read

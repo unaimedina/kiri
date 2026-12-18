@@ -1,10 +1,44 @@
 name: CI
 
+# Lints the workflows and checks the legacy Tauri app and its frontend; runs
+# only when those (or the files `bun run version --check` compares) change.
 on:
   pull_request:
     branches: [main]
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "scripts/**"
+      - "public/**"
+      - "*.html"
+      - "package.json"
+      - "bun.lock"
+      - "tsconfig*.json"
+      - "vite.config.ts"
+      - "rust-toolchain.toml"
+      - "VERSION"
+      - "native/Cargo.toml"
+      - "native/Cargo.lock"
+      - "docs/TRANSLATION_REFERENCE.md"
+      - ".github/workflows/**"
   push:
     branches: [main]
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "scripts/**"
+      - "public/**"
+      - "*.html"
+      - "package.json"
+      - "bun.lock"
+      - "tsconfig*.json"
+      - "vite.config.ts"
+      - "rust-toolchain.toml"
+      - "VERSION"
+      - "native/Cargo.toml"
+      - "native/Cargo.lock"
+      - "docs/TRANSLATION_REFERENCE.md"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 concurrency:

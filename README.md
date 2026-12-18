@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.png">
-  <img src="docs/readme/hero-light.png" width="100%" alt="Kiri: a small mist cloud above the word Kiri, on a desktop with the notch at the top edge and the dock at the bottom edge">
+  <img src="docs/readme/hero-light.png" width="100%" alt="Kiri: a small mist cloud above the word Kiri and the tagline">
 </picture>
 
 <br>
@@ -26,7 +26,7 @@ Kiri is being rebuilt as a native Rust app on GPUI, Zed's UI framework, in [`nat
   <img src="docs/readme/banner-dock-light.png" width="100%" alt="Dock">
 </picture>
 
-<img src="docs/readme/dock.png" width="100%" alt="The dock at the bottom edge with pinned and running apps, and a window thumbnail above the Terminal tile">
+<p align="center"><img src="docs/readme/dock.png" width="840" alt="The dock at the bottom edge with the Start button, pinned apps and T3 Code running, and a window thumbnail above the T3 Code tile"></p>
 
 - Pinned and running apps, with drag to reorder, window thumbnails on hover and context menus.
 - Three modes: fixed (reserves screen space like the taskbar), smart (hides when a full-screen window covers it) and peek (appears when the cursor rests on the bottom edge).
@@ -43,7 +43,7 @@ Kiri is being rebuilt as a native Rust app on GPUI, Zed's UI framework, in [`nat
   <img src="docs/readme/banner-notch-light.png" width="100%" alt="Notch">
 </picture>
 
-<img src="docs/readme/notch.png" width="100%" alt="Two expanded notches: the Music panel with album art and playback controls, and Command Center with Wi-Fi, Bluetooth and Do not disturb tiles, volume and brightness sliders and background apps">
+<p align="center"><img src="docs/readme/notch.png" width="896" alt="Two expanded notches: the Music panel with album art, playback controls and a volume slider, and Command Center with Ethernet, Bluetooth, dock mode and notch mode tiles, quick buttons and a volume slider"></p>
 
 <p align="center"><sub>The Music panel and Command Center</sub></p>
 
@@ -67,7 +67,7 @@ Like the dock, the notch can be fixed, smart or peek.
   <img src="docs/readme/banner-start-light.png" width="100%" alt="Start menu">
 </picture>
 
-<img src="docs/readme/start-menu.png" width="100%" alt="The Start menu above the dock, showing the search field, the power button, the Pinned and All apps tabs, the All, Desktop and Store filter and apps grouped by letter with an A to Z index">
+<p align="center"><img src="docs/readme/start-menu.png" width="720" alt="The Start menu above the dock, showing the search field, the power button, the Pinned and All apps tabs, the All, Desktop and Store filter and installed apps with an A to Z index"></p>
 
 - Opens from the dock's Start button or a single press of the Win key.
 - Search, a Pinned tab you arrange yourself, and power options.
@@ -80,7 +80,7 @@ Like the dock, the notch can be fixed, smart or peek.
   <img src="docs/readme/banner-overlays-light.png" width="100%" alt="Overlays">
 </picture>
 
-<img src="docs/readme/overlays.png" width="100%" alt="The volume HUD with its per-app mixer on the left edge of the screen and the brightness HUD on the right edge">
+<p align="center"><img src="docs/readme/overlays.png" width="360" alt="The volume HUD on the left edge of the screen at 80%"></p>
 
 - A volume HUD on the left edge of the screen with a per-app mixer.
 - A brightness HUD on the right edge.
@@ -92,7 +92,7 @@ Like the dock, the notch can be fixed, smart or peek.
   <img src="docs/readme/banner-settings-light.png" width="100%" alt="Settings">
 </picture>
 
-<img src="docs/readme/settings.png" width="100%" alt="The Settings window on the General page, with a searchable sidebar grouped into App, Desktop and More">
+<p align="center"><img src="docs/readme/settings.png" width="840" alt="The Settings window on the General page, with a clock preview, a searchable sidebar grouped into App, Desktop and More, and the language, start with Windows and update indicator settings"></p>
 
 - A Settings window with General, Appearance, Notch, Dock, Overlays, Integrations and About tabs.
 - A first-run tour that introduces the dock and notch.

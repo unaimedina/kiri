@@ -6,15 +6,42 @@ name: Build
 # it as a second artifact. Runs on pushes to other branches and on
 # pull requests; pushes to main are built by release.yml, which calls this
 # workflow with the version it is about to release.
+#
+# Only changes to what the native app is built from start a run: native/, the
+# installer and the files it embeds from outside native/ (see AGENTS.md).
+# Docs, the website and the legacy frontend don't.
 
 on:
   push:
     branches-ignore: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
+    paths:
+      - "native/**"
+      - "installer/**"
+      - "integrations/**"
+      - "public/**"
+      - "src/i18n/**"
+      - "src-tauri/icons/**"
+      - "VERSION"
+      - "LICENSE"
+      - "package.json"
+      - "bun.lock"
+      - "scripts/version.mjs"
+      - ".github/workflows/build.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "native/**"
+      - "installer/**"
+      - "integrations/**"
+      - "public/**"
+      - "src/i18n/**"
+      - "src-tauri/icons/**"
+      - "VERSION"
+      - "LICENSE"
+      - "package.json"
+      - "bun.lock"
+      - "scripts/version.mjs"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
   workflow_call:
     inputs:
