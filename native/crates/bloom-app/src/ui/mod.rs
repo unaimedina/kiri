@@ -1,6 +1,7 @@
 //! Shared UI: assets (embedded lucide icons), the [`Icon`] element, fonts, Liquid Glass
 //! styles ([`glass`]) and controls ([`controls`]), and the themed [`TextInput`].
 pub mod controls;
+pub mod file_dialog;
 pub mod glass;
 mod icon_names;
 pub mod text_input;
