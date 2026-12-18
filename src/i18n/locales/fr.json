@@ -41,7 +41,8 @@
       "widgets": "Widgets",
       "overlays": "Affichages à l’écran",
       "updates": "Mises à jour logicielles",
-      "data": "Données"
+      "data": "Données",
+      "hardware": "Matériel"
     },
     "general": {
       "language": "Langue",
@@ -61,7 +62,17 @@
       "restartDesc": "Redémarrer tous les composants",
       "quit": "Quitter Bloom",
       "quitDesc": "Fermer complètement l’application",
-      "languageFallbackDesc": "Le texte non traduit reste en anglais. Les traductions de la communauté peuvent être incomplètes."
+      "languageFallbackDesc": "Le texte non traduit reste en anglais. Les traductions de la communauté peuvent être incomplètes.",
+      "batteryModule": "Batterie",
+      "batteryModuleDesc": "Widget de batterie, alertes de charge et de batterie faible, bouton Économiseur d’énergie",
+      "brightnessModule": "Luminosité",
+      "brightnessModuleDesc": "Curseur de luminosité, HUD et survol du bord droit",
+      "moduleAutoDetected": "Auto (détecté)",
+      "moduleAutoNotDetected": "Auto (non détecté)",
+      "moduleOn": "Activé",
+      "moduleOff": "Désactivé",
+      "followCursorMonitor": "Suivre le pointeur d’un écran à l’autre",
+      "followCursorMonitorDesc": "Le notch et le Dock se déplacent vers l’écran où se trouve le pointeur"
     },
     "appearance": {
       "themeMode": "Thème",
@@ -92,10 +103,14 @@
       "behaviorDesc": "Choisir comment le Dock apparaît",
       "previews": "Afficher les aperçus des apps",
       "previewsDesc": "Afficher les miniatures des fenêtres au survol",
+      "showHiddenIcons": "Afficher les icônes masquées",
+      "showHiddenIconsDesc": "Ajoute un bouton au Dock ; les apps en arrière-plan non épinglées y sont regroupées",
       "iconOnly": "Icônes uniquement",
       "iconOnlyDesc": "Supprimer l’arrière-plan et les marges des icônes",
       "winNumber": "Raccourcis Win+chiffre",
       "winNumberDesc": "Ouvrir les apps épinglées avec Win+1 à Win+9",
+      "bloomStart": "Menu Démarrer Bloom",
+      "bloomStartDesc": "Ouvrir un menu Liquid Glass minimal depuis Démarrer et la touche Win",
       "adaptive": "Mode adaptatif",
       "adaptiveDesc": "S’étendre sur toute la largeur quand une fenêtre est agrandie",
       "startIcon": "Icône du menu Démarrer",
@@ -185,20 +200,30 @@
     }
   },
   "dock": {
+    "tray": {
+      "title": "Afficher les icônes masquées",
+      "empty": "Aucune icône masquée",
+      "iconLabel": "{{name}}, icône de notification {{index}}"
+    },
     "menu": {
       "openNewInstance": "Ouvrir une nouvelle instance",
       "pin": "Épingler au Dock",
       "unpin": "Désépingler du Dock",
       "changeIcon": "Changer l’icône...",
       "resetIcon": "Réinitialiser l’icône",
+      "hideInBackground": "Masquer du Dock en arrière-plan",
+      "showInBackground": "Afficher dans le Dock en arrière-plan",
       "addApp": "Ajouter une app au Dock...",
       "bloomOptions": "Options de Bloom",
-      "quitApp": "Quitter {{name}}"
+      "quitApp": "Quitter {{name}}",
+      "closeWindow": "Fermer la fenêtre",
+      "closeAllWindows": "Fermer toutes les fenêtres"
     },
     "options": {
       "openSettings": "Ouvrir les paramètres",
       "restart": "Redémarrer Bloom",
       "clearIconCache": "Vider le cache des icônes",
+      "showHiddenBackground": "Afficher les apps masquées en arrière-plan",
       "quit": "Quitter Bloom"
     },
     "addApp": {
@@ -216,8 +241,31 @@
       "imageAlt": "Aperçu {{index}}"
     },
     "toast": {
-      "setIconFailed": "Impossible de modifier l’icône"
+      "setIconFailed": "Impossible de modifier l’icône",
+      "actionFailed": "Impossible d’effectuer cette action."
+    },
+    "iconPicker": {
+      "images": "Images"
     }
+  },
+  "startMenu": {
+    "searchPlaceholder": "Rechercher des apps",
+    "pinned": "Épinglées",
+    "allApps": "Toutes les apps",
+    "pinnedEmpty": "Rien d’épinglé pour l’instant. Faites un clic droit sur une app dans Toutes les apps pour l’épingler ici.",
+    "loading": "Chargement des apps…",
+    "noApps": "Aucune app trouvée",
+    "noResults": "Aucune app ne correspond à « {{query}} »",
+    "pin": "Épingler à Démarrer",
+    "unpin": "Désépingler de Démarrer",
+    "moveLeft": "Déplacer à gauche",
+    "moveRight": "Déplacer à droite",
+    "power": "Marche/Arrêt",
+    "lock": "Verrouiller",
+    "sleep": "Mettre en veille",
+    "signOut": "Se déconnecter",
+    "restart": "Redémarrer",
+    "shutdown": "Arrêter"
   },
   "notch": {
     "status": {
@@ -270,7 +318,28 @@
       "bloomSettings": "Paramètres de Bloom",
       "restartBloom": "Redémarrer Bloom",
       "volume": "Volume",
-      "brightness": "Luminosité"
+      "brightness": "Luminosité",
+      "ethernet": "Ethernet",
+      "ethernetAndWifi": "Ethernet + Wi-Fi",
+      "openEthernetSettings": "Ouvrir les paramètres Ethernet"
+    },
+    "system": {
+      "title": "Système",
+      "processor": "Processeur",
+      "memory": "Mémoire",
+      "storage": "Stockage",
+      "network": "Réseau",
+      "graphics": "Graphiques",
+      "coreCount_one": "{{count}} cœur",
+      "coreCount_many": "{{count}} cœurs",
+      "coreCount_other": "{{count}} cœurs",
+      "ofTotal": "sur {{total}}",
+      "freeOfTotal": "libres sur {{total}}",
+      "download": "↓ {{value}}",
+      "upload": "↑ {{value}}",
+      "quiet": "Calme",
+      "active": "Actif",
+      "busy": "Occupé"
     }
   },
   "weather": {
@@ -308,6 +377,8 @@
   },
   "ui": {
     "app": {
+      "f": "F",
+      "c": "C",
       "previousPanel": "Panneau précédent",
       "nextPanel": "Panneau suivant",
       "openMusic": "Ouvrir la musique",
@@ -315,6 +386,7 @@
       "wiFiNetworks": "Réseaux Wi-Fi",
       "leftClickToToggleRightClickForDevices": "Clic gauche pour activer ou désactiver, clic droit pour afficher les appareils",
       "connectedCount_one": "Appareils connectés : {{count}}",
+      "connectedCount_many": "Appareils connectés : {{count}}",
       "connectedCount_other": "Appareils connectés : {{count}}",
       "bluetoothDevices": "Appareils Bluetooth",
       "doNotDisturbOpenWindowsNotificationSettings": "Ne pas déranger — Ouvrir les paramètres de notification Windows",
@@ -328,6 +400,7 @@
       "textValue1Chars": "Texte · {{value1}} car.",
       "removeFromShelf": "Retirer de l’étagère",
       "openShelfCount_one": "Ouvrir l’étagère : {{count}} élément",
+      "openShelfCount_many": "Ouvrir l’étagère : {{count}} éléments",
       "openShelfCount_other": "Ouvrir l’étagère : {{count}} éléments",
       "openMusicValue1": "Ouvrir la musique : {{value1}}",
       "inserted": "Inséré",
@@ -395,6 +468,7 @@
       "value1Left": "Autonomie restante : {{value1}}",
       "onBattery": "Sur batterie",
       "headphoneJack": "Prise casque",
+      "usb": "USB",
       "eachBudAndTheCase": "Chaque écouteur et le boîtier de charge"
     },
     "onboarding": {
@@ -475,6 +549,12 @@
       "saved": "Enregistré",
       "secured": "Sécurisé"
     },
+    "trayPanel": {
+      "refresh": "Actualiser les icônes de notification",
+      "empty": "Aucune app dans la zone de notification",
+      "iconHint": "{{name}} — Cliquez pour ouvrir, clic droit pour son menu",
+      "actionFailed": "Windows n’a pas pu ouvrir cette icône de notification. Réessayez."
+    },
     "connectedDevices": {
       "needsCharging": "À recharger",
       "thisPc": "Ce PC",
@@ -510,6 +590,7 @@
       "close": "Fermer",
       "allWindows": "toutes les fenêtres",
       "window": "fenêtre",
+      "installedApps": "Apps installées",
       "powerOptions": "Options d’alimentation",
       "deviceManager": "Gestionnaire de périphériques",
       "networkConnections": "Connexions réseau",
@@ -528,6 +609,7 @@
     },
     "aboutTab": {
       "bloomLogo": "Logo de Bloom",
+      "sehaz": "sehaz",
       "exportFailedTryAgain": "Échec de l’exportation. Réessayez.",
       "importFailedCheckTheFileAndTryAgain": "Échec de l’importation. Vérifiez le fichier et réessayez."
     },
@@ -572,6 +654,7 @@
       "theBloomDockRisesFromTheBottomEdge": "Le Dock de Bloom monte depuis le bord inférieur.",
       "bloomSVolumeHudSlidesInFromTheLeftEdge": "L’indicateur de volume de Bloom glisse depuis le bord gauche.",
       "theBrightnessHudAppearsOnTheRightEdge": "L’indicateur de luminosité apparaît sur le bord droit.",
+      "1mb": "1 Mo",
       "musicModeIsOff": "Le mode musique est désactivé",
       "flashDrive": "Clé USB",
       "pluggedIn": "Branché",
@@ -597,15 +680,19 @@
     "generalTab": {
       "welcomeToBloom": "Bienvenue dans Bloom",
       "replaySetupAndTheQuickGuide": "Relancer la configuration et le guide rapide",
-      "openSetup": "Ouvrir la configuration"
+      "openSetup": "Ouvrir la configuration",
+      "saveBeforeSetup": "Enregistrez vos paramètres avant d’ouvrir la configuration."
     },
     "notchTab": {
+      "atLeastOnePanel": "Le notch doit contenir au moins un panneau",
       "restOnTheTopEdgeForNotchedgedelayMsToReveal": "Laissez le curseur sur le bord supérieur pendant {{notchEdgeDelay}} ms pour l’afficher",
       "panels": "Panneaux",
       "mondayFirstCalendar": "Calendrier commençant le lundi",
       "startEachWeekOnMondayInsteadOfSunday": "Commencer chaque semaine le lundi plutôt que le dimanche",
       "commandCenter": "Centre de contrôle",
       "quickTogglesWiFiAndBluetooth": "Commandes rapides, Wi-Fi et Bluetooth",
+      "system": "Système",
+      "systemPanelDesc": "Processeur, mémoire, stockage, réseau et graphiques en direct. Les widgets Système l’ouvrent.",
       "connectedDevices": "Appareils connectés",
       "batteriesAndAudioOfYourConnectedDevices": "Niveau de batterie et réglages audio de vos appareils connectés",
       "rememberLastPanel": "Mémoriser le dernier panneau",
@@ -622,7 +709,9 @@
     },
     "previewDock": {
       "dockIsOff": "Le Dock est désactivé",
-      "previewName": "Aperçu {{name}}"
+      "previewName": "Aperçu {{name}}",
+      "folders": "Dossiers",
+      "customFolder": "Dossier personnalisé"
     },
     "previewMediaPlayer": {
       "sampleTrack": "Morceau d’exemple",
@@ -694,6 +783,7 @@
     "panels": {
       "calendar": "Calendrier",
       "command-center": "Centre de contrôle",
+      "system": "Système",
       "devices": "Appareils"
     },
     "themes": {
@@ -759,7 +849,15 @@
     "error": "Erreur de session",
     "resolved": "Travail repris",
     "stopped": "Arrêté",
-    "description": "{{agent}} · {{project}} : {{status}}"
+    "description": "{{agent}} · {{project}} : {{status}}",
+    "sessions": "Sessions d’agents",
+    "showSessions_one": "Afficher 1 session d’agent",
+    "showSessions_many": "Afficher {{count}} sessions d’agents",
+    "showSessions_other": "Afficher {{count}} sessions d’agents",
+    "hideSessions": "Masquer les sessions d’agents",
+    "unreadBadge_one": "{{count}} session d’agent à examiner. Afficher la première session.",
+    "unreadBadge_many": "{{count}} sessions d’agents à examiner. Afficher la première session.",
+    "unreadBadge_other": "{{count}} sessions d’agents à examiner. Afficher la première session."
   },
   "integrations": {
     "agents": "Agents IA",
