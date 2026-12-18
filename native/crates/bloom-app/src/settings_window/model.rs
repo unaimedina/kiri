@@ -54,16 +54,36 @@ impl Tab {
         format!("settings.tabs.{}", self.id())
     }
 
-    /// The page subtitle (`TAB_COPY`).
-    pub fn copy_key(self) -> &'static str {
+    /// The sidebar group the tab sits in.
+    pub fn group(self) -> NavGroup {
         match self {
-            Tab::General => "ui.settings.theEssentialsForHowBloomStartsAndRuns",
-            Tab::Appearance => "ui.settings.makeEverySurfaceFeelAtHomeOnYourDesktop",
-            Tab::Notch => "ui.settings.chooseWhatAppearsAtTheTopOfYourScreen",
-            Tab::Dock => "ui.settings.shapeTheTaskbarReplacementAroundYourWorkflow",
-            Tab::Overlays => "ui.settings.keepQuickControlsVisibleOnlyWhenYouNeedThem",
-            Tab::Integrations => "ui.settings.connectYourAppsAndServicesToBloom",
-            Tab::About => "ui.settings.versionUpdatesAndYourSettingsData",
+            Tab::General | Tab::Appearance => NavGroup::App,
+            Tab::Notch | Tab::Dock | Tab::Overlays => NavGroup::Desktop,
+            Tab::Integrations | Tab::About => NavGroup::More,
+        }
+    }
+}
+
+/// Sidebar groups, in display order; each holds a run of [`Tab::ALL`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NavGroup {
+    /// How Kiri runs and looks.
+    App,
+    /// The surfaces Kiri puts on the desktop.
+    Desktop,
+    /// Connections and the app itself.
+    More,
+}
+
+impl NavGroup {
+    pub const ALL: [NavGroup; 3] = [NavGroup::App, NavGroup::Desktop, NavGroup::More];
+
+    /// `settings.nav.groups.<id>`.
+    pub fn label_key(self) -> &'static str {
+        match self {
+            NavGroup::App => "settings.nav.groups.app",
+            NavGroup::Desktop => "settings.nav.groups.desktop",
+            NavGroup::More => "settings.nav.groups.more",
         }
     }
 }
@@ -308,6 +328,15 @@ pub fn drive_letter(id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_groups_keep_the_tab_order() {
+        let grouped: Vec<Tab> = NavGroup::ALL
+            .into_iter()
+            .flat_map(|g| Tab::ALL.into_iter().filter(move |t| t.group() == g))
+            .collect();
+        assert_eq!(grouped, Tab::ALL.to_vec());
+    }
 
     #[test]
     fn numbers_format_like_javascript() {

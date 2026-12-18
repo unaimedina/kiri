@@ -13,6 +13,7 @@ mod dialogs;
 pub mod model;
 mod preview;
 mod rows;
+mod search;
 mod tab_about;
 mod tab_appearance;
 mod tab_dock;
@@ -26,10 +27,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{
-    div, point, prelude::*, px, size, AnyElement, App, AsyncApp, Bounds, Context, Entity, Global,
-    ScrollHandle, Subscription, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowKind,
-    WindowOptions,
+    div, point, prelude::*, px, size, AnyElement, App, AsyncApp, Bounds, Context, Entity,
+    Focusable, Global, KeyDownEvent, MouseButton, ScrollHandle, SharedString, Subscription, Task,
+    TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowHandle, WindowKind, WindowOptions,
 };
 
 use crate::platform::{self, bus::Event, windows::Role};
@@ -40,11 +41,18 @@ use crate::ui::kiri;
 use crate::ui::{glass, tooltip, Icon, IconName, Slider, SliderEvent, TextInput, TextInputEvent};
 use crate::win;
 
-use model::{FileStatus, Range, Tab, UpdateStatus};
+use model::{FileStatus, NavGroup, Range, Tab, UpdateStatus};
 
 /// Logical size before `bloom-scale` (Settings.tsx `resize_settings_window`).
 const BASE_W: f32 = 800.;
 const BASE_H: f32 = 600.;
+
+/// Sidebar width and the height of the strip above the content (title bar, search field row).
+const SIDEBAR_W: f32 = 240.;
+const HEADER_H: f32 = 48.;
+/// Sidebar rows and the search field.
+const NAV_ROW_H: f32 = 28.;
+const SEARCH_H: f32 = 32.;
 
 /// GPUI global: the open settings window, if any.
 #[derive(Default)]
@@ -220,6 +228,10 @@ pub struct SettingsWindow {
     tab: Tab,
     hwnd: isize,
     scroll: ScrollHandle,
+    nav_scroll: ScrollHandle,
+    /// The sidebar search field and its current text.
+    search_input: Entity<TextInput>,
+    search: SharedString,
     sliders: Vec<BoundSlider>,
     city_input: Entity<TextInput>,
     /// Text we put into the city input ourselves (no search for it).
@@ -272,6 +284,9 @@ impl SettingsWindow {
         subs.push(cx.observe_global::<state::Locale>(|this, cx| {
             let placeholder = t!("settings.notch.cityPlaceholder");
             this.city_input
+                .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+            let placeholder = t!("settings.nav.search");
+            this.search_input
                 .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
             cx.notify();
         }));
@@ -341,10 +356,24 @@ impl SettingsWindow {
             |this: &mut Self, _, ev: &TextInputEvent, cx| this.on_city_input(ev, cx),
         ));
 
+        let search_input = cx.new(|cx| {
+            let mut input = TextInput::new(t!("settings.nav.search"), cx);
+            input.set_text_size(px(kiri::TEXT_BODY), px(20.), cx);
+            input.set_tab_stop(true);
+            input
+        });
+        subs.push(cx.subscribe(
+            &search_input,
+            |this: &mut Self, _, ev: &TextInputEvent, cx| this.on_search_input(ev, cx),
+        ));
+
         let mut this = Self {
             tab: Tab::General,
             hwnd,
             scroll: ScrollHandle::new(),
+            nav_scroll: ScrollHandle::new(),
+            search_input,
+            search: SharedString::default(),
             sliders,
             city_input,
             city_programmatic: Some(city_text.clone()),
@@ -655,6 +684,36 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    // ---- search -------------------------------------------------------------------------------
+
+    fn on_search_input(&mut self, ev: &TextInputEvent, cx: &mut Context<Self>) {
+        match ev {
+            TextInputEvent::Changed(text) => {
+                self.search = text.clone();
+                self.nav_scroll.set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }
+            // Enter opens the first match.
+            TextInputEvent::Submit(_) => {
+                if let Some(&tab) = self.visible_tabs().first() {
+                    self.select_tab(tab, cx);
+                }
+            }
+            TextInputEvent::Cancel => self.clear_search(cx),
+        }
+    }
+
+    fn clear_search(&mut self, cx: &mut Context<Self>) {
+        if !self.search.is_empty() {
+            self.search_input.update(cx, |i, cx| i.set_text("", cx));
+        }
+    }
+
+    /// The tabs the sidebar lists: all of them, or those matching the search in this language.
+    fn visible_tabs(&self) -> Vec<Tab> {
+        search::matching_tabs(&self.search, |key| t!(key))
+    }
+
     fn toggle_disclosure(&mut self, id: &'static str, cx: &mut Context<Self>) {
         if !self.disclosures.remove(id) {
             self.disclosures.insert(id);
@@ -698,23 +757,46 @@ impl SettingsWindow {
 
     // ---- chrome -------------------------------------------------------------------------------
 
+    /// The strip above the content: a drag region with the breadcrumb and the close button.
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Theme::global(cx).palette;
         div()
             .id("title-bar")
             .flex_none()
-            .h(px(40.))
+            .h(px(HEADER_H))
             .flex()
             .items_center()
             .justify_between()
-            .pl(px(16.))
+            .pl(px(24.))
             .pr(px(4.))
             .window_control_area(WindowControlArea::Drag)
             .child(
+                // Breadcrumb: where this page sits, in place of a page title.
                 div()
-                    .text_size(px(12.))
-                    .text_color(p.text_muted.hsla())
-                    .child(t!("settings.title")),
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(kiri::TEXT_BODY))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(p.text_muted.hsla())
+                            .child(t!("settings.title")),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(glass::text_mix(&p, 0.32))
+                            .child("/"),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.text.hsla())
+                            .child(t!(&self.tab.label_key())),
+                    ),
             )
             .child(
                 div()
@@ -736,71 +818,183 @@ impl SettingsWindow {
             )
     }
 
+    /// The search field at the top of the sidebar.
+    fn search_field(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Theme::global(cx).palette;
+        let has_text = !self.search.is_empty();
+        div()
+            .id("settings-search")
+            // The field sits in the sidebar's drag strip; it takes its own clicks.
+            .occlude()
+            .h(px(SEARCH_H))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(8.))
+            .pr(px(4.))
+            .rounded(px(kiri::R_CONTROL))
+            .bg(p.bg_expanded.hsla())
+            .border_1()
+            .border_color(kiri::hairline(&p))
+            .cursor_text()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.search_input.focus_handle(cx), cx);
+                }),
+            )
+            // Down moves from the field into the results.
+            .on_key_down(cx.listener(|_, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key == "down" {
+                    window.focus_next(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                Icon::new(IconName::Search)
+                    .size(16.)
+                    .color(p.text_muted.hsla()),
+            )
+            .child(div().flex_1().min_w_0().child(self.search_input.clone()))
+            .when(has_text, |d| {
+                d.child(
+                    div()
+                        .id("settings-search-clear")
+                        .flex_none()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(kiri::R_TAB))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(glass::text_mix(&p, kiri::FILL_HOVER)))
+                        .tooltip(tooltip(t!("settings.nav.clearSearch")))
+                        .child(Icon::new(IconName::X).size(12.).color(p.text_muted.hsla()))
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx))),
+                )
+            })
+    }
+
+    /// One sidebar row: icon and label; the current page has a neutral fill.
+    fn nav_row(&self, tab: Tab, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Theme::global(cx).palette;
+        let active = tab == self.tab;
+        let icon = if active {
+            p.text.hsla()
+        } else {
+            p.text_muted.hsla()
+        };
+        div()
+            .id(tab.id())
+            .tab_index(0)
+            .flex_none()
+            .h(px(NAV_ROW_H))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .rounded(px(kiri::R_CONTROL))
+            // A transparent ring that only shows for keyboard focus, so focus never shifts layout.
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(p.accent.hsla()))
+            .text_size(px(kiri::TEXT_BODY))
+            .text_color(p.text.hsla())
+            .cursor_pointer()
+            .when(active, |d| d.bg(glass::text_mix(&p, kiri::FILL_HOVER)))
+            .when(!active, |d| {
+                d.hover(move |s| s.bg(glass::text_mix(&p, kiri::FILL_REST)))
+            })
+            .child(Icon::new(tab.icon()).size(16.).color(icon))
+            .child(div().min_w_0().truncate().child(t!(&tab.label_key())))
+            .on_click(cx.listener(move |this, _, _, cx| this.select_tab(tab, cx)))
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                match e.keystroke.key.as_str() {
+                    "enter" | "space" => this.select_tab(tab, cx),
+                    "down" => window.focus_next(cx),
+                    "up" => window.focus_prev(cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+    }
+
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Theme::global(cx).palette;
+        let visible = self.visible_tabs();
+        let mut nav: Vec<AnyElement> = Vec::new();
+        for group in NavGroup::ALL {
+            let tabs: Vec<Tab> = visible
+                .iter()
+                .copied()
+                .filter(|t| t.group() == group)
+                .collect();
+            if tabs.is_empty() {
+                continue;
+            }
+            nav.push(
+                div()
+                    .flex_none()
+                    .px(px(8.))
+                    .pt(px(if nav.is_empty() { 8. } else { 16. }))
+                    .pb(px(4.))
+                    .text_size(px(kiri::TEXT_CAPTION))
+                    .line_height(px(16.))
+                    .text_color(p.text_muted.hsla())
+                    .child(t!(group.label_key()))
+                    .into_any_element(),
+            );
+            for tab in tabs {
+                nav.push(self.nav_row(tab, cx).into_any_element());
+            }
+        }
+        if nav.is_empty() {
+            nav.push(
+                div()
+                    .px(px(8.))
+                    .pt(px(8.))
+                    .text_size(px(kiri::TEXT_BODY))
+                    .text_color(p.text_muted.hsla())
+                    .child(t!("settings.nav.noResults"))
+                    .into_any_element(),
+            );
+        }
         div()
             .flex_none()
-            .w(px(208.))
+            .w(px(SIDEBAR_W))
             .h_full()
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .px(px(8.))
-            .pb(px(16.))
+            // One neutral step below the content, divided from it by a hairline.
+            .bg(sidebar_fill(&p))
+            .border_r_1()
+            .border_color(kiri::hairline(&p))
             .child(
                 div()
-                    .h(px(36.))
-                    .mb(px(12.))
+                    .id("sidebar-drag")
+                    .flex_none()
+                    .h(px(HEADER_H))
                     .px(px(12.))
                     .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(kiri::TEXT_TITLE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(p.text.hsla())
-                    // The logo: the mark beside the name.
-                    .child(
-                        gpui::svg()
-                            .data(crate::ui::MARK_SVG)
-                            .size(px(20.))
-                            .flex_none()
-                            .text_color(p.text.hsla()),
-                    )
-                    .child("Kiri"),
+                    .flex_col()
+                    .justify_center()
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(self.search_field(cx)),
             )
-            .children(Tab::ALL.into_iter().map(|tab| {
-                let active = tab == self.tab;
-                let fg = if active {
-                    p.text.hsla()
-                } else {
-                    p.text_muted.hsla()
-                };
+            .child(
                 div()
-                    .id(tab.id())
-                    .relative()
+                    .id("sidebar-nav")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.nav_scroll)
                     .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .h(px(36.))
+                    .flex_col()
+                    .gap(px(2.))
                     .px(px(12.))
-                    .rounded(px(kiri::R_CONTROL))
-                    .text_size(px(13.))
-                    .text_color(fg)
-                    .cursor_pointer()
-                    .when(active, |d| {
-                        d.bg(glass::text_mix(&p, 0.07))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            // The signature: the accent tab hanging from the row's edge marks
-                            // the current page.
-                            .child(kiri::edge_tab(&p, kiri::Edge::Left, kiri::TAB_LENGTH))
-                    })
-                    .when(!active, |d| {
-                        d.hover(move |s| s.bg(glass::text_mix(&p, 0.04)).text_color(p.text.hsla()))
-                    })
-                    .child(Icon::new(tab.icon()).size(16.).color(fg))
-                    .child(t!(&tab.label_key()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.select_tab(tab, cx)))
-            }))
+                    .pb(px(16.))
+                    .children(nav),
+            )
     }
 
     fn save_error_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -849,52 +1043,48 @@ impl SettingsWindow {
     }
 }
 
+/// The sidebar's tone: the content's neutral one step darker in either theme.
+fn sidebar_fill(p: &state::Palette) -> gpui::Hsla {
+    glass::rgba(0, 0, 0, if p.is_light { 0.04 } else { 0.12 })
+}
+
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Theme::global(cx).palette;
-        let heading = div()
-            .mx(px(4.))
-            .mb(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_size(px(24.))
-                    .line_height(px(32.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(p.text.hsla())
-                    .child(t!(&self.tab.label_key())),
-            )
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(p.text_muted.hsla())
-                    .child(t!(self.tab.copy_key())),
-            );
         let banner = self.save_error_banner(cx);
         let preview = self.preview(cx);
         let content = self.tab_content(window, cx);
         div()
+            .id("settings-root")
             .size_full()
             .flex()
-            .flex_col()
             .font_family(crate::ui::FONT)
             .text_color(p.text.hsla())
             .bg(p.bg.with_alpha(if p.is_light { 0.35 } else { 0.4 }).hsla())
-            .child(self.title_bar(cx))
+            // Tab walks the search field and the sidebar rows; Escape clears the search.
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                match e.keystroke.key.as_str() {
+                    "tab" if e.keystroke.modifiers.shift => window.focus_prev(cx),
+                    "tab" => window.focus_next(cx),
+                    "escape" => this.clear_search(cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(self.sidebar(cx))
             .child(
                 div()
                     .flex_1()
-                    .min_h_0()
+                    .min_w_0()
+                    .h_full()
                     .flex()
-                    .child(self.sidebar(cx))
+                    .flex_col()
+                    .child(self.title_bar(cx))
                     .child(
                         div()
                             .id("content")
                             .flex_1()
-                            .min_w_0()
-                            .h_full()
+                            .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
                             .child(
@@ -906,7 +1096,6 @@ impl Render for SettingsWindow {
                                     .px(px(24.))
                                     .pb(px(32.))
                                     .children(banner)
-                                    .child(heading)
                                     .children(preview)
                                     .children(content),
                             ),
