@@ -376,7 +376,7 @@ impl SettingsWindow {
         let list = div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .children(custom.into_iter().enumerate().map(|(i, folder)| {
                 let path = folder.path.clone();
                 div()

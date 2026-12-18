@@ -190,7 +190,7 @@ impl RenderOnce for Select {
                             .p(px(4.))
                             .flex()
                             .flex_col()
-                            .gap(px(1.))
+                            .gap(px(2.))
                             .occlude()
                             .on_mouse_down_out(move |_, _, cx| {
                                 close_state.update(cx, |s, cx| {

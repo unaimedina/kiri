@@ -48,7 +48,7 @@ fn logo(agent: &str, light: bool) -> impl IntoElement {
         ImageFormat::Svg,
         logo_bytes(agent, light).to_vec(),
     ));
-    img(image).size(px(22.)).flex_none()
+    img(image).size(px(20.)).flex_none()
 }
 
 /// Status line for one integration (AgentIntegrations.tsx).
