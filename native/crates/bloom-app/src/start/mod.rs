@@ -44,7 +44,12 @@ impl Global for StartWindow {}
 pub fn init(cx: &mut App) {
     cx.set_global(StartWindow::default());
     state::on_event(cx, |event, cx| match event {
-        Event::StartMenuToggle => toggle(cx),
+        Event::StartMenuToggle => {
+            if app::dev_instance().is_some() {
+                eprintln!("bloom: StartMenuToggle");
+            }
+            toggle(cx)
+        }
         Event::InstalledAppsUpdated => {
             if let Some(handle) = cx.global::<StartWindow>().handle {
                 let _ = handle.update(cx, |view, _, cx| view.reload_apps(cx));
@@ -211,6 +216,7 @@ fn start_dev_trigger(suffix: &str) {
             if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
                 break;
             }
+            eprintln!("bloom: dev start trigger");
             platform::start_menu::request_toggle();
         });
 }

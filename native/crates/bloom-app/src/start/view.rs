@@ -113,7 +113,7 @@ impl StartMenu {
             }
             if window.is_window_active() {
                 this.was_active = true;
-            } else if this.was_active {
+            } else if this.was_active && !dev_keep_open() {
                 this.close(Close::Blur, cx);
             }
         })
@@ -185,6 +185,9 @@ impl StartMenu {
             .spawn(async { platform::apps::get_installed_apps() });
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let apps = task.await;
+            if crate::app::dev_instance().is_some() {
+                eprintln!("bloom: start menu got {} installed apps", apps.len());
+            }
             let list = model::installed_list(apps.into_iter().map(|a| (a.name, a.path)));
             let _ = this.update(cx, |view, cx| {
                 view.apps = list;
@@ -337,6 +340,9 @@ impl StartMenu {
     pub fn close(&mut self, reason: Close, cx: &mut Context<Self>) {
         if self.phase != Phase::Open {
             return;
+        }
+        if crate::app::dev_instance().is_some() {
+            eprintln!("bloom: start menu closes ({reason:?})");
         }
         self.phase = Phase::Hiding;
         self.power_open = false;
@@ -647,6 +653,12 @@ impl StartMenu {
         .pt(px(6.))
         .into_any_element()
     }
+}
+
+/// Development only (`BLOOM_INSTANCE` + `BLOOM_START_KEEP_OPEN=1`): losing the focus doesn't
+/// close the menu, so it can be driven with posted messages while another window is active.
+fn dev_keep_open() -> bool {
+    crate::app::dev_instance().is_some() && std::env::var_os("BLOOM_START_KEEP_OPEN").is_some()
 }
 
 fn power_icon(action: PowerAction) -> IconName {
