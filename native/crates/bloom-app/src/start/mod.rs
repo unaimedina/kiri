@@ -7,13 +7,20 @@
 //! launching something, and reports its visibility with `start_menu::set_visible` /
 //! `on_hidden` so the dock stays up underneath.
 //!
-//! The window is created on the first open and then only hidden between opens, so it
-//! reopens instantly; a hidden window draws no frames (GPUI only paints presentable
+//! The window is created hidden shortly after startup ([`PRECREATE_AFTER`]; or on the
+//! first open, if that comes sooner) and then only hidden between opens, so a Win press
+//! opens it at once; a hidden window draws no frames (GPUI only paints presentable
 //! windows). Win32 visibility and focus changes run outside GPUI updates (they re-enter
 //! the window procedure), and `window.activate_window()` is never used: the window is
 //! brought forward with `start_menu::force_foreground` and the search field focused with
 //! `window.focus`. When it closes on Escape, a toggle or a click outside, the window that
 //! was active before gets the focus back explicitly.
+//!
+//! One Win press must open it focused. The press is swallowed by Bloom's hook, so the
+//! app in front keeps the right to the foreground; `force_foreground` takes it (and is
+//! retried once, [`FOCUS_RETRY_AFTER`]), and losing the focus only closes the menu once
+//! a later check confirms another window is in front (`BlurGuard`), never on the
+//! activation churn of the open itself.
 //!
 //! Development: in a `BLOOM_INSTANCE=<x>` instance, setting the named event
 //! `BloomStart-<x>` toggles the menu (the installed Bloom owns the Win key), and
@@ -26,6 +33,8 @@ pub mod icons;
 pub mod model;
 mod view;
 
+use std::time::Duration;
+
 use gpui::{App, AppContext, AsyncApp, Global, WindowHandle};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -37,10 +46,17 @@ pub use view::{Close, StartMenu};
 use crate::platform::{self, bus::Event, types::IntRect, windows::Role};
 use crate::{app, state, win};
 
+/// Delay before the hidden window is created at startup (off the startup path).
+const PRECREATE_AFTER: Duration = Duration::from_millis(1500);
+/// When the open's focus handshake is retried if the window did not get the foreground.
+const FOCUS_RETRY_AFTER: Duration = Duration::from_millis(30);
+
 #[derive(Default)]
 struct StartWindow {
     handle: Option<WindowHandle<StartMenu>>,
     creating: bool,
+    /// Open the window as soon as it is created.
+    open_when_created: bool,
 }
 
 impl Global for StartWindow {}
@@ -60,16 +76,28 @@ pub fn init(cx: &mut App) {
     if let Some(suffix) = app::dev_instance() {
         start_dev_trigger(suffix);
     }
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        cx.background_executor().timer(PRECREATE_AFTER).await;
+        cx.update(|cx| {
+            let global = cx.global::<StartWindow>();
+            if global.handle.is_none() && !global.creating {
+                create(cx, false);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Opens the menu, or closes it when it is open.
 pub fn toggle(cx: &mut App) {
     let global = cx.global::<StartWindow>();
     if global.creating {
+        // A press while the window is being created (at startup) opens it when ready.
+        cx.global_mut::<StartWindow>().open_when_created = true;
         return;
     }
     let Some(handle) = global.handle else {
-        create(cx);
+        create(cx, true);
         return;
     };
     let is_open = handle
@@ -94,14 +122,20 @@ pub fn close(cx: &mut App, reason: Close) {
     }
 }
 
-fn create(cx: &mut App) {
+/// Creates the window; it opens right away when `open` (or a press came meanwhile),
+/// else it is hidden until the first open.
+fn create(cx: &mut App, open: bool) {
     let Some(rect) = platform::start_menu::placement() else {
         eprintln!("bloom: no monitor for the Start menu");
         return;
     };
-    let previous = previous_foreground(HWND::default());
-    cx.global_mut::<StartWindow>().creating = true;
-    // Created shown: a GPUI window created hidden keeps a stale viewport.
+    {
+        let global = cx.global_mut::<StartWindow>();
+        global.creating = true;
+        global.open_when_created = open;
+    }
+    // Created shown: a GPUI window created hidden keeps a stale viewport. Until it opens
+    // it draws nothing (transparent).
     let mut options = win::SurfaceOptions::popup(Role::Start, rect);
     options.show = true;
     let task = win::open_surface(cx, options, |window, cx| {
@@ -113,11 +147,18 @@ fn create(cx: &mut App) {
             cx.global_mut::<StartWindow>().creating = false;
             match result {
                 Ok(handle) => {
-                    cx.global_mut::<StartWindow>().handle = Some(handle);
+                    let global = cx.global_mut::<StartWindow>();
+                    global.handle = Some(handle);
+                    let open = std::mem::take(&mut global.open_when_created);
                     let hwnd = handle
                         .update(cx, |_, window, _| win::hwnd_of(window))
                         .unwrap_or_default();
-                    show(handle, hwnd, previous, None, cx);
+                    if open {
+                        let previous = previous_foreground(hwnd);
+                        show(handle, hwnd, previous, None, cx);
+                    } else {
+                        win::show(hwnd, false, false);
+                    }
                 }
                 Err(e) => eprintln!("bloom: Start menu window failed: {e:#}"),
             }
@@ -145,9 +186,36 @@ fn show(
         win::place(hwnd, rect, true);
     }
     platform::start_menu::set_visible(true);
-    win::show(hwnd, true, true);
-    platform::start_menu::force_foreground(hwnd.0 as isize);
-    let _ = handle.update(cx, |view, window, cx| view.focus_input(window, cx));
+    // Shown without activation: a background activation (the press left another app in
+    // front) would only be undone by the handshake below.
+    win::show(hwnd, true, false);
+    let focused = platform::start_menu::force_foreground(hwnd.0 as isize);
+    let _ = handle.update(cx, |view, window, cx| {
+        if focused {
+            view.mark_active();
+        }
+        view.focus_input(window, cx)
+    });
+    if !focused {
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            cx.background_executor().timer(FOCUS_RETRY_AFTER).await;
+            let open = handle
+                .update(cx, |view, _, _| view.is_open())
+                .unwrap_or(false);
+            if !open {
+                return;
+            }
+            // Outside any GPUI update (re-enters the window procedure).
+            let focused = cx.update(|_| platform::start_menu::force_foreground(hwnd.0 as isize));
+            let _ = handle.update(cx, |view, window, cx| {
+                if focused {
+                    view.mark_active();
+                }
+                view.focus_input(window, cx)
+            });
+        })
+        .detach();
+    }
     std::thread::spawn(platform::apps::refresh_installed_apps);
 
     if app::dev_instance().is_some() {
