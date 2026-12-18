@@ -927,6 +927,7 @@ pub fn interact(key: &str, context_menu: bool) -> Result<(), String> {
             let _ = options.SetTransactionTimeout(2000);
         }
         let mut exposure = TrayExposure::new()?;
+        allow_app_foreground();
         let element = if icon.promoted {
             find_promoted_icon(&automation, icon)?
         } else {
@@ -954,10 +955,198 @@ pub fn interact(key: &str, context_menu: bool) -> Result<(), String> {
             let pattern = element
                 .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
                 .map_err(|e| e.to_string())?;
+            let before = app_windows(&icon.path);
             pattern
                 .Invoke()
-                .map_err(|_| "Windows could not activate this tray icon.".to_string())
+                .map_err(|_| "Windows could not activate this tray icon.".to_string())?;
+            drop(exposure);
+            bring_app_forward(&icon.path, &before);
+            Ok(())
         }
+    }
+}
+
+/// A top-level window of the app whose tray icon was clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AppWindow {
+    hwnd: isize,
+    /// Shown (minimized counts) and not cloaked.
+    visible: bool,
+    /// Looks like the app's main window: unowned, captioned, titled, not a
+    /// tool window and of a usable size. Only these are ever shown by Bloom.
+    main: bool,
+    area: i64,
+}
+
+/// What to do after clicking a tray icon, given the app's windows before the
+/// click and now.
+#[derive(Debug, PartialEq, Eq)]
+enum FollowUp {
+    /// The app reacted on its own (took the foreground or opened something).
+    Done,
+    /// Keep watching.
+    Wait,
+    /// Bring this (visible) window to the front.
+    Focus(isize),
+    /// Show this hidden main window: the app ignored a single click (many only
+    /// open on a double click) and has nothing on screen.
+    Restore(isize),
+    /// The app hid its window in response (a toggling icon): leave it.
+    Leave,
+}
+
+fn follow_up(
+    before: &[AppWindow],
+    now: &[AppWindow],
+    foreground_is_app: bool,
+    timed_out: bool,
+) -> FollowUp {
+    if foreground_is_app {
+        return FollowUp::Done;
+    }
+    let was_visible = |hwnd: isize| before.iter().any(|w| w.hwnd == hwnd && w.visible);
+    let appeared: Vec<&AppWindow> = now
+        .iter()
+        .filter(|w| w.visible && !was_visible(w.hwnd))
+        .collect();
+    if let Some(w) = appeared.iter().find(|w| w.main) {
+        return FollowUp::Focus(w.hwnd);
+    }
+    if !timed_out {
+        return FollowUp::Wait;
+    }
+    if !appeared.is_empty() {
+        // A flyout or popup of the app's own: it handles its focus.
+        return FollowUp::Done;
+    }
+    if let Some(w) = now.iter().find(|w| w.main && w.visible) {
+        return FollowUp::Focus(w.hwnd);
+    }
+    if before.iter().any(|w| w.main && w.visible) {
+        return FollowUp::Leave;
+    }
+    now.iter()
+        .filter(|w| w.main)
+        .max_by_key(|w| w.area)
+        .map_or(FollowUp::Leave, |w| FollowUp::Restore(w.hwnd))
+}
+
+/// The top-level windows of `app_path`'s process family.
+unsafe fn app_windows(app_path: &str) -> Vec<AppWindow> {
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let windows = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+        windows.push(hwnd);
+        BOOL(1)
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    let _ = EnumWindows(Some(collect), LPARAM(&mut all as *mut _ as isize));
+    let mut paths: HashMap<u32, Option<String>> = HashMap::new();
+    all.into_iter()
+        .filter_map(|hwnd| {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let path = paths
+                .entry(pid)
+                .or_insert_with(|| crate::app_names::process_image_path(pid));
+            if !path
+                .as_deref()
+                .is_some_and(|p| is_same_app_family(p, app_path))
+            {
+                return None;
+            }
+            let mut cloaked = 0u32;
+            let is_cloaked = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut _ as *mut _,
+                std::mem::size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0;
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+            let titled = GetWindowTextLengthW(hwnd) > 0;
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut rect);
+            let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+            Some(AppWindow {
+                hwnd: hwnd.0 as isize,
+                visible: IsWindowVisible(hwnd).as_bool() && !is_cloaked,
+                main: !owned
+                    && titled
+                    && style & WS_CAPTION.0 == WS_CAPTION.0
+                    && style & WS_CHILD.0 == 0
+                    && ex_style & WS_EX_TOOLWINDOW.0 == 0
+                    && w >= 200
+                    && h >= 120,
+                area: w as i64 * h as i64,
+            })
+        })
+        .collect()
+}
+
+/// Whether the foreground window belongs to `app_path`'s process family.
+unsafe fn foreground_is_app(app_path: &str) -> bool {
+    let foreground = GetForegroundWindow();
+    if foreground.is_invalid() {
+        return false;
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(foreground, Some(&mut pid));
+    crate::app_names::process_image_path(pid).is_some_and(|p| is_same_app_family(&p, app_path))
+}
+
+/// Shows and raises `hwnd` without the dock's minimize-on-second-click toggle.
+unsafe fn raise(hwnd: isize, show: bool) {
+    let hwnd = HWND(hwnd as _);
+    if !IsWindow(Some(hwnd)).as_bool() {
+        return;
+    }
+    if show && !IsWindowVisible(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+    }
+    if IsIconic(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+    if !SetForegroundWindow(hwnd).as_bool() {
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// After a tray click, makes sure the app actually comes forward: Explorer
+/// only lets an app take the foreground for a click it received itself, and
+/// many apps open their window on a double click only. Waits briefly for the
+/// app to react, then raises what it opened or restores its hidden main window.
+unsafe fn bring_app_forward(app_path: &str, before: &[AppWindow]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1200);
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let timed_out = std::time::Instant::now() >= deadline;
+        match follow_up(
+            before,
+            &app_windows(app_path),
+            foreground_is_app(app_path),
+            timed_out,
+        ) {
+            FollowUp::Wait => continue,
+            FollowUp::Focus(hwnd) => raise(hwnd, false),
+            FollowUp::Restore(hwnd) => raise(hwnd, true),
+            FollowUp::Done | FollowUp::Leave => {}
+        }
+        return;
+    }
+}
+
+/// Bloom received the click that started a tray interaction, so it may pass
+/// its foreground right on: the app answering the icon (opening its window or
+/// its menu, which needs its owner window in front to stay open) is then
+/// allowed to come to the front even though Explorer did not see a real click.
+fn allow_app_foreground() {
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
 }
 
@@ -1225,6 +1414,54 @@ pub fn open_system_tray() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn win(hwnd: isize, visible: bool, main: bool, area: i64) -> AppWindow {
+        AppWindow {
+            hwnd,
+            visible,
+            main,
+            area,
+        }
+    }
+
+    #[test]
+    fn tray_click_follow_up_trusts_an_app_that_reacted() {
+        let hidden = [win(1, false, true, 500), win(2, false, false, 10)];
+        assert_eq!(follow_up(&hidden, &hidden, true, false), FollowUp::Done);
+        // Its main window appeared without the foreground: raise it at once.
+        let shown = [win(1, true, true, 500), win(2, false, false, 10)];
+        assert_eq!(follow_up(&hidden, &shown, false, false), FollowUp::Focus(1));
+        // A flyout of its own: nothing else is opened.
+        let flyout = [win(1, false, true, 500), win(2, true, false, 10)];
+        assert_eq!(follow_up(&hidden, &flyout, false, false), FollowUp::Wait);
+        assert_eq!(follow_up(&hidden, &flyout, false, true), FollowUp::Done);
+    }
+
+    #[test]
+    fn tray_click_follow_up_restores_an_app_that_ignored_a_single_click() {
+        let hidden = [
+            win(1, false, true, 500),
+            win(2, false, true, 9000),
+            win(3, false, false, 99999),
+        ];
+        assert_eq!(follow_up(&hidden, &hidden, false, false), FollowUp::Wait);
+        assert_eq!(
+            follow_up(&hidden, &hidden, false, true),
+            FollowUp::Restore(2)
+        );
+        // Nothing that looks like a main window: never show helper windows.
+        let helpers = [win(3, false, false, 99999)];
+        assert_eq!(follow_up(&helpers, &helpers, false, true), FollowUp::Leave);
+    }
+
+    #[test]
+    fn tray_click_follow_up_raises_a_window_behind_and_respects_a_toggle() {
+        let behind = [win(1, true, true, 500)];
+        assert_eq!(follow_up(&behind, &behind, false, true), FollowUp::Focus(1));
+        // The click hid the window (the icon toggles it): leave it hidden.
+        let toggled = [win(1, false, true, 500)];
+        assert_eq!(follow_up(&behind, &toggled, false, true), FollowUp::Leave);
+    }
 
     #[test]
     fn overflow_labels_match_the_start_menu_name_of_a_packaged_app() {
