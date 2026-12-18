@@ -7,7 +7,7 @@ use gpui::{
     anchored, deferred, div, prelude::*, px, Anchor, App, ElementId, Hsla, SharedString, Window,
 };
 
-use super::glass;
+use super::{glass, kiri};
 use crate::state::theme::{ColorExt, Rgba};
 use crate::state::Theme;
 
@@ -78,7 +78,7 @@ impl RenderOnce for ColorPicker {
             .id(self.id.clone())
             .w(px(40.))
             .h(px(28.))
-            .rounded(px(6.))
+            .rounded(px(kiri::R_CONTROL))
             .border_1()
             .border_color(glass::text_mix(&p, 0.16))
             .bg(color_of(&current))
@@ -103,7 +103,7 @@ impl RenderOnce for ColorPicker {
                         format!("c-{i}").into(),
                     ))
                     .size(px(24.))
-                    .rounded(px(4.))
+                    .rounded(px(kiri::R_TAB))
                     .bg(color_of(hex))
                     .border_2()
                     .border_color(if selected {
@@ -126,7 +126,7 @@ impl RenderOnce for ColorPicker {
             deferred(
                 anchored().anchor(Anchor::TopRight).snap_to_window().child(
                     div().pt(px(4.)).child(
-                        glass::panel(&p, 12.)
+                        glass::panel(&p, kiri::R_INSET)
                             .id(ElementId::NamedChild(
                                 std::sync::Arc::new(self.id.clone()),
                                 "grid".into(),

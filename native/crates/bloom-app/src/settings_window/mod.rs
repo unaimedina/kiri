@@ -36,6 +36,7 @@ use crate::platform::{self, bus::Event, windows::Role};
 use crate::state::theme::ColorExt;
 use crate::state::{self, Settings, Theme};
 use crate::t;
+use crate::ui::kiri;
 use crate::ui::{glass, tooltip, Icon, IconName, Slider, SliderEvent, TextInput, TextInputEvent};
 use crate::win;
 
@@ -723,7 +724,7 @@ impl SettingsWindow {
                     .occlude()
                     .w(px(40.))
                     .h(px(32.))
-                    .rounded(px(6.))
+                    .rounded(px(kiri::R_CONTROL))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -773,24 +774,16 @@ impl SettingsWindow {
                     .gap(px(12.))
                     .h(px(36.))
                     .px(px(12.))
-                    .rounded(px(6.))
+                    .rounded(px(kiri::R_CONTROL))
                     .text_size(px(13.))
                     .text_color(fg)
                     .cursor_pointer()
                     .when(active, |d| {
                         d.bg(glass::text_mix(&p, 0.07))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            // The signature: a short accent bar marks the current page.
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .top(px(10.))
-                                    .w(px(3.))
-                                    .h(px(16.))
-                                    .rounded_full()
-                                    .bg(p.accent.hsla()),
-                            )
+                            // The signature: the accent tab hanging from the row's edge marks
+                            // the current page.
+                            .child(kiri::edge_tab(&p, kiri::Edge::Left, kiri::TAB_LENGTH))
                     })
                     .when(!active, |d| {
                         d.hover(move |s| s.bg(glass::text_mix(&p, 0.04)).text_color(p.text.hsla()))
@@ -812,7 +805,7 @@ impl SettingsWindow {
                 .mb(px(16.))
                 .px(px(16.))
                 .py(px(12.))
-                .rounded(px(8.))
+                .rounded(px(kiri::R_INSET))
                 .bg(glass::danger(&p).opacity(0.10))
                 .border_1()
                 .border_color(glass::danger(&p).opacity(0.36))

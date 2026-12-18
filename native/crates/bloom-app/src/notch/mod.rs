@@ -63,10 +63,10 @@ pub fn rect(m: &Monitor) -> IntRect {
     placement::rect(m)
 }
 
-const W_SPRING: SpringConfig = SpringConfig::new(400., 31., 1.);
-const H_SPRING: SpringConfig = SpringConfig::new(450., 29., 1.);
+const W_SPRING: SpringConfig = SpringConfig::new(400., 40., 1.);
+const H_SPRING: SpringConfig = SpringConfig::new(450., 43., 1.);
 const Y_SPRING: SpringConfig = SpringConfig::new(550., 45., 0.8);
-const R_SPRING: SpringConfig = SpringConfig::new(1000., 40., 1.);
+const R_SPRING: SpringConfig = SpringConfig::new(1000., 64., 1.);
 /// Region padding around the pill (shadow and flares), CSS px.
 const REGION_PAD: f64 = 24.;
 const HOVER_GRACE: Duration = Duration::from_millis(800);
@@ -243,11 +243,11 @@ impl Notch {
             h: SpringValue::new(44.2, H_SPRING),
             top_radius: SpringValue::new(18., R_SPRING),
             bottom_radius: SpringValue::new(18., R_SPRING),
-            opacity: Tween::new(0., ms(200), Easing::EASE),
-            bg_mix: Tween::new(0., ms(300), Easing::EASE),
-            flares: Tween::new(0., ms(300), Easing::EASE),
-            corners: Tween::new(0., ms(300), Easing::EASE),
-            content: Tween::new(1., ms(200), Easing::EASE),
+            opacity: Tween::new(0., ms(200), Easing::KIRI),
+            bg_mix: Tween::new(0., ms(300), Easing::KIRI),
+            flares: Tween::new(0., ms(300), Easing::KIRI),
+            corners: Tween::new(0., ms(300), Easing::KIRI),
+            content: Tween::new(1., ms(200), Easing::KIRI),
             content_mode: None,
             roll: RollText::new(&status::clock_text(settings.time_format_24h())),
             visualizer: Visualizer::default(),

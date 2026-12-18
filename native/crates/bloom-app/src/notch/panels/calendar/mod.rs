@@ -19,7 +19,7 @@ use crate::notch::mode::{calendar_rows, days_in_month, weekday};
 use crate::state::theme::{ColorExt, Palette};
 use crate::state::{Settings, Theme};
 use crate::t;
-use crate::ui::sf_icons::{SfIcon, SfIconName};
+use crate::ui::glyphs::{Glyph, GlyphName};
 use crate::ui::{Icon, IconName};
 
 /// Inner width of the split view (480 − 2×16 padding − 16 gap), shared 1.2 : 1.
@@ -620,9 +620,9 @@ impl CalendarPanel {
             );
 
         let play_icon = if running {
-            SfIconName::Pause
+            GlyphName::Pause
         } else {
-            SfIconName::Play
+            GlyphName::Play
         };
         let play = div()
             .id("timer-play")
@@ -644,7 +644,7 @@ impl CalendarPanel {
                 cx.stop_propagation();
                 this.timer.update(cx, |t, cx| t.primary(cx));
             }))
-            .child(SfIcon::new(play_icon).height(12. * s).color(on_text))
+            .child(Glyph::new(play_icon).height(12. * s).color(on_text))
             .child(primary_label);
         let reset_enabled = remaining > 0 || finished;
         let reset = div()

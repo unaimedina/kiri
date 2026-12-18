@@ -207,8 +207,17 @@ pub const DEFAULT_SATURATION: f64 = 0.5;
 pub const DEFAULT_BRIGHTNESS: f64 = 0.15;
 pub const DEFAULT_ACCENT: &str = "#007aff";
 
-const IOS_BLUE: Rgba = Rgba::new(0, 122, 255, 1.0);
-const NEAR_BLACK: Rgba = Rgba::new(28, 28, 30, 1.0);
+/// Windows' default accent, used when the system accent cannot be read.
+const WINDOWS_BLUE: Rgba = Rgba::new(0, 120, 212, 1.0);
+/// Kiri's material is the Windows desktop's: grey neutrals close to the Mica base tones,
+/// translucent over the wallpaper. Dark: a graphite one step above Mica's #202020.
+const GRAPHITE: (u8, u8, u8) = (32, 32, 32);
+const GRAPHITE_RAISED: (u8, u8, u8) = (40, 40, 40);
+/// Light: Mica's #f3f3f3 and the raised #f9f9f9.
+const MIST: (u8, u8, u8) = (243, 243, 243);
+const MIST_RAISED: (u8, u8, u8) = (249, 249, 249);
+/// Primary text on light surfaces (Windows' text primary on Mica, opaque).
+const INK: Rgba = Rgba::new(26, 26, 26, 1.0);
 const WHITE: Rgba = Rgba::new(255, 255, 255, 1.0);
 
 fn tinted(
@@ -223,7 +232,7 @@ fn tinted(
     let expanded = (opacity + 0.12).min(1.0);
     let is_light = brightness > 0.55;
     let (ink, muted_ink) = if is_light {
-        (NEAR_BLACK, (28, 28, 30))
+        (INK, (26, 26, 26))
     } else {
         (WHITE, (255, 255, 255))
     };
@@ -259,15 +268,15 @@ pub fn palette(
     // in the chrome matches the rest of the system.
     let accent = system_accent
         .map(|hex| hex_to_rgba(hex, 1.0))
-        .unwrap_or(IOS_BLUE);
+        .unwrap_or(WINDOWS_BLUE);
     match (mode, system_accent) {
         (ThemeMode::Light, _) => Palette {
             mode,
             is_light: true,
-            bg: Rgba::new(255, 255, 255, opacity),
-            bg_expanded: Rgba::new(245, 245, 247, expanded),
-            text: NEAR_BLACK,
-            text_muted: Rgba::new(28, 28, 30, 0.65),
+            bg: Rgba::new(MIST.0, MIST.1, MIST.2, opacity),
+            bg_expanded: Rgba::new(MIST_RAISED.0, MIST_RAISED.1, MIST_RAISED.2, expanded),
+            text: INK,
+            text_muted: Rgba::new(26, 26, 26, 0.62),
             border: Rgba::new(0, 0, 0, 0.12),
             group_bg: Rgba::new(0, 0, 0, 0.04),
             accent,
@@ -280,10 +289,15 @@ pub fn palette(
         _ => Palette {
             mode: ThemeMode::Dark,
             is_light: false,
-            bg: Rgba::new(0, 0, 0, opacity),
-            bg_expanded: Rgba::new(0, 0, 0, expanded),
+            bg: Rgba::new(GRAPHITE.0, GRAPHITE.1, GRAPHITE.2, opacity),
+            bg_expanded: Rgba::new(
+                GRAPHITE_RAISED.0,
+                GRAPHITE_RAISED.1,
+                GRAPHITE_RAISED.2,
+                expanded,
+            ),
             text: WHITE,
-            text_muted: Rgba::new(255, 255, 255, 0.6),
+            text_muted: Rgba::new(255, 255, 255, 0.62),
             border: Rgba::new(255, 255, 255, 0.1),
             group_bg: Rgba::new(255, 255, 255, 0.04),
             accent,
@@ -432,12 +446,13 @@ mod tests {
     #[test]
     fn dark_and_light_palettes_match_the_css_variables() {
         let dark = palette(ThemeMode::Dark, DEFAULT_ACCENT, None, 0.8, 0.5, 0.15);
-        assert_eq!(dark.bg.to_css(), "rgba(0, 0, 0, 0.8)");
-        assert_eq!(dark.bg_expanded.to_css(), "rgba(0, 0, 0, 0.92)");
+        assert_eq!(dark.bg.to_css(), "rgba(32, 32, 32, 0.8)");
+        assert_eq!(dark.bg_expanded.to_css(), "rgba(40, 40, 40, 0.92)");
         assert_eq!(dark.text.to_hex(), "#ffffff");
-        assert_eq!(dark.text_muted.to_css(), "rgba(255, 255, 255, 0.6)");
+        assert_eq!(dark.text_muted.to_css(), "rgba(255, 255, 255, 0.62)");
         assert_eq!(dark.border.to_css(), "rgba(255, 255, 255, 0.1)");
-        assert_eq!(dark.accent.to_hex(), "#007aff");
+        // Without the system accent: Windows' default blue.
+        assert_eq!(dark.accent.to_hex(), "#0078d4");
         let windows = palette(
             ThemeMode::Dark,
             DEFAULT_ACCENT,
@@ -450,8 +465,9 @@ mod tests {
         assert_eq!(windows.bg, dark.bg);
         assert!(!dark.is_light);
         let light = palette(ThemeMode::Light, DEFAULT_ACCENT, None, 0.95, 0.5, 0.15);
-        assert_eq!(light.bg_expanded.to_css(), "rgba(245, 245, 247, 1)");
-        assert_eq!(light.text.to_hex(), "#1c1c1e");
+        assert_eq!(light.bg.to_css(), "rgba(243, 243, 243, 0.95)");
+        assert_eq!(light.bg_expanded.to_css(), "rgba(249, 249, 249, 1)");
+        assert_eq!(light.text.to_hex(), "#1a1a1a");
         assert!(light.is_light);
     }
 
@@ -473,7 +489,7 @@ mod tests {
         assert_eq!(adaptive.mode, ThemeMode::Adaptive);
         assert_eq!(adaptive.accent.to_hex(), "#007aff");
         assert!(adaptive.is_light);
-        assert_eq!(adaptive.text.to_hex(), "#1c1c1e");
+        assert_eq!(adaptive.text.to_hex(), "#1a1a1a");
         // Without the system accent, adaptive falls back to dark.
         let fallback = palette(ThemeMode::Adaptive, "#ff0000", None, 0.8, 0.5, 0.8);
         assert_eq!(fallback.mode, ThemeMode::Dark);

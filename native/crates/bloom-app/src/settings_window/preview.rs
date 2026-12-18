@@ -11,6 +11,7 @@ use crate::state::settings::EdgeMode;
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Settings, Theme};
 use crate::t;
+use crate::ui::kiri;
 use crate::ui::{glass, tooltip, Icon, IconName, Segmented};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -206,7 +207,7 @@ fn dock_mock(p: &Palette, s: &Settings) -> AnyElement {
     let tile = |c: u32| {
         div()
             .size(px(28.))
-            .rounded(px(8.))
+            .rounded(px(kiri::R_INSET))
             .bg(
                 crate::state::theme::Rgba::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 1.0)
                     .hsla(),
@@ -332,7 +333,7 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.))
+                    .rounded(px(kiri::R_CONTROL))
                     .cursor_pointer()
                     .hover(move |st| st.bg(glass::text_mix(&p, 0.08)))
                     .tooltip(tooltip(if open {
@@ -360,7 +361,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .rounded(px(8.))
+            .rounded(px(kiri::R_INSET))
             .border_1()
             .border_color(glass::text_mix(&p, 0.07))
             .bg(glass::text_mix(&p, 0.035))
@@ -432,7 +433,7 @@ impl SettingsWindow {
         let (wall_top, wall_bottom) = wallpaper(&p);
         let mut stage = div()
             .h(px(168.))
-            .rounded(px(6.))
+            .rounded(px(kiri::R_CONTROL))
             .overflow_hidden()
             .border_1()
             .border_color(glass::text_mix(&p, 0.06))

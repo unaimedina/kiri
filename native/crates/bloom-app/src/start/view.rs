@@ -32,7 +32,7 @@ const RADIUS: f32 = 26.;
 const TILE_H: f32 = 88.;
 const ROW_H: f32 = TILE_H + 4.;
 /// framer-motion `{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }`.
-const ENTRANCE: SpringConfig = SpringConfig::new(520., 38., 0.7).unit();
+const ENTRANCE: SpringConfig = SpringConfig::new(520., 39., 0.7).unit();
 /// How long the blank frame stays up before the window hides (see [`StartMenu::close`]).
 const HIDE_AFTER: Duration = Duration::from_millis(40);
 /// How long after an "inactive" report the menu checks that it really lost the

@@ -12,6 +12,7 @@ use crate::platform::{self, agent_alerts::IntegrationStatus};
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Theme};
 use crate::t;
+use crate::ui::kiri;
 use crate::ui::select::{Select, SelectOption};
 use crate::ui::{glass, tooltip, IconName, Toggle};
 
@@ -262,7 +263,7 @@ impl SettingsWindow {
             .flex_col()
             .items_center()
             .gap(px(16.))
-            .rounded(px(8.))
+            .rounded(px(kiri::R_INSET))
             .border_1()
             .border_color(glass::text_mix(&p, 0.07))
             .bg(glass::text_mix(&p, 0.035))

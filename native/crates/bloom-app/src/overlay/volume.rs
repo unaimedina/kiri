@@ -71,7 +71,7 @@ fn percent(volume: f32, muted: bool) -> i32 {
 }
 
 fn swap_tween(v: f32) -> Tween {
-    Tween::new(v, Duration::from_secs_f32(hud::SWAP), Easing::EASE)
+    Tween::new(v, Duration::from_secs_f32(hud::SWAP), Easing::KIRI)
 }
 
 pub struct VolumeHud {
@@ -142,7 +142,7 @@ impl VolumeHud {
             pct_op: swap_tween(0.),
             expanded: false,
             width: SpringValue::new(hud::CARD_W, hud::WIDTH_SPRING),
-            panel_op: Tween::new(0., Duration::from_millis(200), Easing::EASE_OUT),
+            panel_op: Tween::new(0., Duration::from_millis(200), Easing::KIRI),
             tiles: Vec::new(),
             sessions_loaded: false,
             sessions_error: false,

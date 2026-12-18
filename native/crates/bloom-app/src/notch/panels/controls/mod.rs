@@ -21,7 +21,7 @@ use crate::state::theme::{ColorExt, Palette};
 use crate::state::{self, Settings, Theme};
 use crate::t;
 use crate::ui::glass::{self, GlassState};
-use crate::ui::sf_icons::{SfIcon, SfIconName};
+use crate::ui::glyphs::{Glyph, GlyphName};
 use crate::ui::{Icon, IconName};
 
 /// Registers the panel (called once the notch exists).
@@ -418,7 +418,7 @@ fn pill(
     p: &Palette,
     s: f32,
     active: bool,
-    icon: SfIconName,
+    icon: GlyphName,
     icon_opacity: f32,
     title: String,
     status: String,
@@ -451,7 +451,7 @@ fn pill(
         .child(
             div()
                 .opacity(icon_opacity)
-                .child(SfIcon::new(icon).height(12. * s).color(fg)),
+                .child(Glyph::new(icon).height(12. * s).color(fg)),
         );
     let base = div()
         .id(id)
@@ -533,7 +533,7 @@ fn round_button(
     id: &'static str,
     p: &Palette,
     s: f32,
-    icon: SfIconName,
+    icon: GlyphName,
     icon_size: f32,
     active: bool,
     title: String,
@@ -572,7 +572,7 @@ fn round_button(
         cx.stop_propagation();
         on_click(cx);
     })
-    .child(SfIcon::new(icon).height(icon_size * s).color(fg))
+    .child(Glyph::new(icon).height(icon_size * s).color(fg))
 }
 
 impl CommandCenter {
@@ -740,7 +740,7 @@ impl Render for CommandCenter {
                 &p,
                 s,
                 true,
-                SfIconName::CcEthernet,
+                GlyphName::Ethernet,
                 1.,
                 title,
                 status,
@@ -777,7 +777,7 @@ impl Render for CommandCenter {
                 &p,
                 s,
                 wifi_on,
-                SfIconName::CcWifi,
+                GlyphName::Wifi,
                 opacity,
                 t!("notch.commandCenter.wifi"),
                 wifi_status_text(wifi.as_ref()),
@@ -808,7 +808,7 @@ impl Render for CommandCenter {
             &p,
             s,
             dock_mode == EdgeMode::Fixed,
-            SfIconName::CcDock,
+            GlyphName::Dock,
             1.,
             t!("notch.commandCenter.dockMode"),
             mode_label(dock_mode),
@@ -830,7 +830,7 @@ impl Render for CommandCenter {
             &p,
             s,
             self.bluetooth,
-            SfIconName::CcBluetooth,
+            GlyphName::Bluetooth,
             1.,
             t!("notch.commandCenter.bluetooth"),
             bluetooth_status_text(self.bluetooth, &self.bt_names),
@@ -857,7 +857,7 @@ impl Render for CommandCenter {
             &p,
             s,
             notch_mode == EdgeMode::Fixed,
-            SfIconName::CcNotch,
+            GlyphName::Notch,
             1.,
             t!("notch.commandCenter.notchMode"),
             mode_label(notch_mode),
@@ -911,7 +911,7 @@ impl Render for CommandCenter {
                 "cc-dnd",
                 &p,
                 s,
-                SfIconName::CcMoon,
+                GlyphName::Moon,
                 18.,
                 false,
                 t!("ui.app.doNotDisturbOpenWindowsNotificationSettings"),
@@ -922,7 +922,7 @@ impl Render for CommandCenter {
                     "cc-saver",
                     &p,
                     s,
-                    SfIconName::CcBatterySaver,
+                    GlyphName::BatterySaver,
                     18.,
                     self.saver,
                     t!("notch.commandCenter.energySaver", state = saver_state),
@@ -937,7 +937,7 @@ impl Render for CommandCenter {
                 "cc-tray",
                 &p,
                 s,
-                SfIconName::CcTray,
+                GlyphName::Tray,
                 14.,
                 false,
                 t!("notch.backgroundApps.title"),
@@ -947,7 +947,7 @@ impl Render for CommandCenter {
                 "cc-notifications",
                 &p,
                 s,
-                SfIconName::CcBell,
+                GlyphName::Bell,
                 14.,
                 false,
                 t!("notch.commandCenter.notificationCenter"),
@@ -959,7 +959,7 @@ impl Render for CommandCenter {
                 "cc-settings",
                 &p,
                 s,
-                SfIconName::CcSettings,
+                GlyphName::Settings,
                 14.,
                 false,
                 t!("notch.commandCenter.bloomSettings"),
@@ -969,7 +969,7 @@ impl Render for CommandCenter {
                 "cc-restart",
                 &p,
                 s,
-                SfIconName::CcReload,
+                GlyphName::Reload,
                 14.,
                 false,
                 t!("notch.commandCenter.restartBloom"),

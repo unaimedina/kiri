@@ -9,7 +9,7 @@ use gpui::{div, px, relative, rems, AnyElement, IntoElement, ParentElement, Styl
 use crate::anim::{Easing, Tween};
 
 const DURATION: Duration = Duration::from_millis(400);
-const EASE: Easing = Easing::CubicBezier(0.22, 1.0, 0.36, 1.0);
+const EASE: Easing = Easing::KIRI;
 /// How far a character travels, as a share of the line height.
 const TRAVEL: f32 = 0.72;
 

@@ -16,6 +16,7 @@ use crate::state::settings::EdgeMode;
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Theme};
 use crate::t;
+use crate::ui::kiri;
 use crate::ui::select::{Select, SelectOption};
 use crate::ui::{self, glass, tooltip, Icon, IconName};
 
@@ -404,7 +405,7 @@ impl SettingsWindow {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(4.))
+                            .rounded(px(kiri::R_TAB))
                             .cursor_pointer()
                             .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
                             .tooltip(tooltip(t!("ui.dockTab.removeFolder")))
@@ -445,7 +446,7 @@ impl SettingsWindow {
                 .id(id)
                 .size(px(48.))
                 .p(px(8.))
-                .rounded(px(8.))
+                .rounded(px(kiri::R_INSET))
                 .border_1()
                 .flex()
                 .items_center()
@@ -495,7 +496,7 @@ impl SettingsWindow {
             tile("start-icon-custom".into(), custom)
                 .tooltip(tooltip(t!("settings.dock.startIconCustom")))
                 .map(|d| match custom_image {
-                    Some(image) => d.child(img(image).size_full().rounded(px(4.))),
+                    Some(image) => d.child(img(image).size_full().rounded(px(kiri::R_TAB))),
                     None => d.child(
                         Icon::new(IconName::Plus)
                             .size(16.)

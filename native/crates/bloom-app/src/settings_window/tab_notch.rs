@@ -7,6 +7,7 @@ use super::{model, set, SettingsWindow};
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Theme};
 use crate::t;
+use crate::ui::kiri;
 use crate::ui::select::{Select, SelectOption};
 use crate::ui::{glass, tooltip, Icon, IconName, Segmented, Toggle};
 
@@ -320,7 +321,7 @@ impl SettingsWindow {
                 .gap(px(8.))
                 .h(px(32.))
                 .px(px(8.))
-                .rounded(px(6.))
+                .rounded(px(kiri::R_CONTROL))
                 .child(
                     Icon::new(IconName::MapPin)
                         .size(16.)
@@ -341,7 +342,7 @@ impl SettingsWindow {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(4.))
+                            .rounded(px(kiri::R_TAB))
                             .cursor_pointer()
                             .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
                             .tooltip(tooltip(t!("settings.notch.cityClear")))
@@ -349,7 +350,7 @@ impl SettingsWindow {
                             .on_click(cx.listener(|this, _, _, cx| this.clear_city(cx))),
                     )
                 });
-            let input = glass::well(&p).rounded(px(6.)).child(input);
+            let input = glass::well(&p).rounded(px(kiri::R_CONTROL)).child(input);
             let dropdown =
                 (self.city_dropdown && !self.city_results.is_empty()).then(|| {
                     div()
@@ -357,7 +358,7 @@ impl SettingsWindow {
                         .p(px(4.))
                         .flex()
                         .flex_col()
-                        .rounded(px(8.))
+                        .rounded(px(kiri::R_INSET))
                         .border_1()
                         .border_color(glass::text_mix(&p, 0.10))
                         .bg(p.bg_expanded.hsla())
@@ -371,7 +372,7 @@ impl SettingsWindow {
                                 .justify_between()
                                 .h(px(32.))
                                 .px(px(8.))
-                                .rounded(px(4.))
+                                .rounded(px(kiri::R_TAB))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
                                 .child(div().text_size(px(13.)).child(c.name.clone()))

@@ -1,4 +1,5 @@
-//! Small spring + tween engine (framer-motion replacement) for size/position/opacity morphs.
+//! Small spring + tween engine (framer-motion replacement) for size/position/opacity morphs,
+//! and Kiri's motion tokens ([`motion`]).
 //!
 //! Everything is target-based: calling `set_target` mid-flight keeps the current value and
 //! velocity, so interruptions retarget smoothly. Drive it from `render`:
@@ -41,12 +42,17 @@ impl SpringConfig {
             ..self
         }
     }
-    /// The notch's morph spring today (`stiffness: 400, damping: 30`).
-    pub const SNAPPY: Self = Self::new(400.0, 30.0, 1.0);
-    /// Softer, slightly bouncy.
-    pub const GENTLE: Self = Self::new(260.0, 24.0, 1.0);
+    /// Geometry that follows the pointer or content: critically damped, no overshoot.
+    pub const SNAPPY: Self = Self::new(400.0, 40.0, 1.0);
+    /// Softer, still critically damped.
+    pub const GENTLE: Self = Self::new(260.0, 33.0, 1.0);
     /// Fast with no overshoot.
     pub const STIFF: Self = Self::new(600.0, 50.0, 1.0);
+
+    /// Whether this spring settles without overshooting (damping ≥ 2·√(k·m)).
+    pub fn is_critically_damped(&self) -> bool {
+        self.damping + 0.5 >= 2.0 * (self.stiffness * self.mass).sqrt()
+    }
 }
 
 impl Default for SpringConfig {
@@ -131,8 +137,8 @@ impl Easing {
     pub const EASE: Self = Self::CubicBezier(0.25, 0.1, 0.25, 1.0);
     pub const EASE_OUT: Self = Self::CubicBezier(0.0, 0.0, 0.58, 1.0);
     pub const EASE_IN_OUT: Self = Self::CubicBezier(0.42, 0.0, 0.58, 1.0);
-    /// The dock's `cubic-bezier(0.32, 0.72, 0, 1)`.
-    pub const BLOOM: Self = Self::CubicBezier(0.32, 0.72, 0.0, 1.0);
+    /// Kiri's one curve, `cubic-bezier(0.22, 1, 0.36, 1)`: quick start, long quiet settle.
+    pub const KIRI: Self = Self::CubicBezier(0.22, 1.0, 0.36, 1.0);
 
     /// Eased progress for linear progress `t` in 0..=1.
     pub fn apply(self, t: f32) -> f32 {
@@ -316,6 +322,30 @@ impl FrameClock {
     }
 }
 
+/// Kiri's motion: one curve ([`Easing::KIRI`]) and three durations. Motion explains where
+/// something comes from (the notch opening from its tab, the dock rising from its edge, a menu
+/// rising a few px from where it opens); nothing loops, bounces or wobbles for decoration.
+pub mod motion {
+    use std::time::Duration;
+
+    use super::{Easing, SpringConfig};
+
+    /// The curve every tween uses.
+    pub const EASE: Easing = Easing::KIRI;
+    /// Hover, press, toggles, content cross-fades.
+    pub const FEEDBACK: Duration = Duration::from_millis(150);
+    /// Menus, popovers, tooltips, HUDs.
+    pub const MENU: Duration = Duration::from_millis(200);
+    /// Surfaces entering or changing shape.
+    pub const ENTER: Duration = Duration::from_millis(320);
+    /// How far a menu or popup rises as it enters (px).
+    pub const RISE: f32 = 8.;
+    /// Geometry springs (size/position that can be retargeted mid-flight): critically damped.
+    pub const SETTLE: SpringConfig = SpringConfig::new(400.0, 40.0, 1.0);
+    /// A quicker settle for small things (radius, indicators).
+    pub const SETTLE_FAST: SpringConfig = SpringConfig::new(900.0, 60.0, 1.0);
+}
+
 /// Linear interpolation helper.
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -393,7 +423,7 @@ mod tests {
             Easing::Linear,
             Easing::EASE,
             Easing::EASE_IN_OUT,
-            Easing::BLOOM,
+            Easing::KIRI,
         ] {
             assert!((e.apply(0.0)).abs() < 1e-4);
             assert!((e.apply(1.0) - 1.0).abs() < 1e-4);
@@ -405,7 +435,23 @@ mod tests {
             }
         }
         assert!((Easing::EASE_IN_OUT.apply(0.5) - 0.5).abs() < 1e-3);
-        assert!(Easing::BLOOM.apply(0.25) > 0.5);
+        assert!(Easing::KIRI.apply(0.25) > 0.5);
+    }
+
+    #[test]
+    fn kiri_springs_do_not_bounce() {
+        for c in [
+            SpringConfig::SNAPPY,
+            SpringConfig::GENTLE,
+            SpringConfig::STIFF,
+            motion::SETTLE,
+            motion::SETTLE_FAST,
+        ] {
+            assert!(c.is_critically_damped(), "{c:?}");
+            let mut s = SpringValue::new(0.0, c);
+            s.set_target(100.0);
+            assert!(run(&mut s, 2.0).1 <= 100.0 + 1e-3, "{c:?} overshoots");
+        }
     }
 
     #[test]

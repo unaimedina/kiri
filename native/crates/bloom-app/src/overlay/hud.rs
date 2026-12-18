@@ -216,7 +216,7 @@ pub fn edge_surface(p: &Palette, scale: f32, right: bool) -> impl IntoElement {
 // ---- presence -----------------------------------------------------------------------------
 
 /// `motion.div` enter: `{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }`.
-pub const ENTER_SPRING: SpringConfig = SpringConfig::new(450., 25., 0.7).unit();
+pub const ENTER_SPRING: SpringConfig = SpringConfig::new(450., 36., 0.7).unit();
 /// Exit: 0.2 s `cubic-bezier(0.32, 0.72, 0, 1)` (0.22 s for an expanded mixer).
 pub const EXIT: Duration = Duration::from_millis(200);
 pub const EXIT_EXPANDED: Duration = Duration::from_millis(220);
@@ -344,7 +344,7 @@ impl Presence {
             (Some(at), _) => {
                 let p = self.enter.value();
                 let t = now.duration_since(at).as_secs_f32();
-                let c = progress(t, CONTENT_DELAY, CONTENT_IN, Easing::EASE_OUT);
+                let c = progress(t, CONTENT_DELAY, CONTENT_IN, Easing::KIRI);
                 Pose {
                     sx: p.max(0.),
                     sy: 0.5 + 0.5 * p,
@@ -356,8 +356,8 @@ impl Presence {
             }
             (None, Some(at)) => {
                 let t = now.duration_since(at).as_secs_f32();
-                let e = progress(t, 0., self.exit_duration.as_secs_f32(), Easing::BLOOM);
-                let c = progress(t, 0., CONTENT_OUT, Easing::EASE_OUT);
+                let e = progress(t, 0., self.exit_duration.as_secs_f32(), Easing::KIRI);
+                let c = progress(t, 0., CONTENT_OUT, Easing::KIRI);
                 let from = self.exit_from;
                 let mix = |a: f32, b: f32| a + (b - a) * e;
                 if self.exit_slide {

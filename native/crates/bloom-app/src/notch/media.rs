@@ -146,7 +146,7 @@ pub struct Visualizer {
 }
 
 pub const BARS: usize = 5;
-const BAR_SPRING: SpringConfig = SpringConfig::new(600., 30., 0.5).unit();
+const BAR_SPRING: SpringConfig = SpringConfig::new(600., 35., 0.5).unit();
 
 impl Default for Visualizer {
     fn default() -> Self {
