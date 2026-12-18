@@ -184,6 +184,10 @@ impl Notch {
         state::on_event(cx, move |ev, cx| {
             let _ = weak.update(cx, |this, cx| this.on_event(ev, cx));
         });
+        cx.defer(|cx| {
+            panels::shelf::init(cx);
+            panels::agents::init(cx);
+        });
 
         let settings = Settings::global(cx).clone();
         let now = Instant::now();
@@ -1688,6 +1692,22 @@ impl Render for Notch {
             .text_size(rems(13.))
             .child(surface::screen_corners(win_w, self.corners.value()))
             .child(surface::surface(frame, p))
+            .when(slots.drag_outline, |d| {
+                // `.bloom.drag-hover`: 2px dashed, 5px outside the pill.
+                let gap = 7. * scale;
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(pill_x - gap))
+                        .top(px(pill_y - gap))
+                        .w(px(pill_w + 2. * gap))
+                        .h(px(pill_h + 2. * gap))
+                        .rounded(px(self.bottom_radius.value().max(0.) * scale + gap))
+                        .border(px(2. * scale))
+                        .border_dashed()
+                        .border_color(glass::rgba(255, 255, 255, 0.75)),
+                )
+            })
             .child(pill)
             .children(bubble_els)
             .children(tooltip_el)
