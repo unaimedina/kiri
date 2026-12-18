@@ -170,6 +170,15 @@ impl SettingsWindow {
                     self.slider_element("kiri-dock-edge-delay"),
                 ));
             }
+            let icon_size = self.slider_value("kiri-dock-icon-size", cx).round() as i64;
+            items.push(row(
+                &p,
+                "dock-icon-size",
+                IconName::Maximize2,
+                t!("settings.dock.iconSize"),
+                Some(t!("settings.dock.iconSizeDesc", size = icon_size)),
+                self.slider_element("kiri-dock-icon-size"),
+            ));
             for (key, icon, label, desc) in [
                 (
                     "kiri-dock-preview-enabled",

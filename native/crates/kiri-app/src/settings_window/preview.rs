@@ -202,11 +202,14 @@ fn clock_text(s: &Settings) -> &'static str {
 }
 
 fn dock_mock(p: &Palette, s: &Settings) -> AnyElement {
-    // Stand-ins for app icons: content, so they keep their own (muted) colours.
+    // Stand-ins for app icons: content, so they keep their own (muted) colours. They follow
+    // `kiri-dock-icon-size` (28px stand for the default 34px icons).
     let colors: [u32; 5] = [0x3b82c4, 0x3f9d6a, 0xd08a2e, 0x8a6cc2, 0xc4566a];
+    let k = s.dock_icon_size() / crate::platform::settings::DOCK_ICON_SIZE_DEFAULT as f32;
+    let icon = 28. * k;
     let tile = |c: u32| {
         div()
-            .size(px(28.))
+            .size(px(icon))
             .rounded(px(kiri::R_INSET))
             .bg(
                 crate::state::theme::Rgba::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 1.0)
@@ -214,14 +217,14 @@ fn dock_mock(p: &Palette, s: &Settings) -> AnyElement {
             )
     };
     glass::edge_surface(p, false, kiri::R_SCREEN)
-        .h(px(44.))
+        .h(px(icon + 16.))
         .px(px(8.))
         .flex()
         .items_center()
         .gap(px(8.))
         .child(
             div()
-                .size(px(28.))
+                .size(px(icon))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -233,7 +236,12 @@ fn dock_mock(p: &Palette, s: &Settings) -> AnyElement {
         )
         .children(colors.into_iter().map(tile))
         .when(s.dock_separator_enabled(), |d| {
-            d.child(div().w(px(1.)).h(px(24.)).bg(glass::text_mix(p, 0.16)))
+            d.child(
+                div()
+                    .w(px(1.))
+                    .h(px(icon - 4.))
+                    .bg(glass::text_mix(p, 0.16)),
+            )
         })
         .child(tile(0x8a8a8a))
         .into_any_element()

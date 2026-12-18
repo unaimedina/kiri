@@ -32,7 +32,9 @@ pub fn start() {
     crate::display::start();
     start_overlap_loop();
     crate::bus::add_listener(|event| match event {
-        Event::SettingChanged { key, .. } if key == "kiri-scale" => {
+        Event::SettingChanged { key, .. }
+            if key == "kiri-scale" || key == crate::settings::DOCK_ICON_SIZE_KEY =>
+        {
             std::thread::spawn(re_register_appbars);
         }
         Event::ActiveMonitorChanged { .. } => {
@@ -42,7 +44,7 @@ pub fn start() {
     });
 }
 
-/// A scale change alters the reserved strips: reconcile the notch from the
+/// A scale or dock icon size change alters the reserved strips: reconcile the notch from the
 /// live mode (peek/smart never hold a reservation) and re-register a fixed dock.
 fn re_register_appbars() {
     crate::appbar::reconcile_notch();
@@ -599,7 +601,9 @@ fn overlap_loop() {
                                     span,
                                     (rect.left, rect.right, rect.bottom),
                                     screen.bottom
-                                        - (crate::appbar::DOCK_RESERVED_HEIGHT * cached_scale)
+                                        - (crate::appbar::dock_reserved_height(
+                                            crate::settings::dock_icon_size(),
+                                        ) * cached_scale)
                                             as i32,
                                 );
                             }

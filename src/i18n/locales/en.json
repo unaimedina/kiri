@@ -117,6 +117,8 @@
 			"showHiddenIconsDesc": "Add a dock button; unpinned background apps move there",
 			"iconOnly": "Icons only",
 			"iconOnlyDesc": "No tile behind app icons",
+			"iconSize": "Icon size",
+			"iconSizeDesc": "App icons are {{size}} px; the dock grows with them",
 			"winNumber": "Win+number shortcuts",
 			"winNumberDesc": "Open pinned apps with Win+1 through Win+9",
 			"customStartMenu": "Kiri Start menu",

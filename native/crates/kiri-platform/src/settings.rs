@@ -176,6 +176,33 @@ pub fn kiri_scale() -> f64 {
         .unwrap_or(1.0)
 }
 
+/// `kiri-dock-icon-size`: the logical size (before `kiri-scale`) of an app icon in the dock.
+pub const DOCK_ICON_SIZE_KEY: &str = "kiri-dock-icon-size";
+/// The dock's original icon size (`.dock-icon img` in `src/Dock.css`: 34px in a 44px tile).
+pub const DOCK_ICON_SIZE_DEFAULT: f64 = 34.0;
+pub const DOCK_ICON_SIZE_MIN: f64 = 24.0;
+pub const DOCK_ICON_SIZE_MAX: f64 = 56.0;
+pub const DOCK_ICON_SIZE_STEP: f64 = 2.0;
+
+/// A stored `kiri-dock-icon-size` as a size on its 2px grid within 24–56; anything unreadable
+/// is the default.
+pub fn parse_dock_icon_size(raw: Option<&str>) -> f64 {
+    let Some(value) = raw
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+    else {
+        return DOCK_ICON_SIZE_DEFAULT;
+    };
+    let snapped = DOCK_ICON_SIZE_MIN
+        + ((value - DOCK_ICON_SIZE_MIN) / DOCK_ICON_SIZE_STEP).round() * DOCK_ICON_SIZE_STEP;
+    snapped.clamp(DOCK_ICON_SIZE_MIN, DOCK_ICON_SIZE_MAX)
+}
+
+/// The current `kiri-dock-icon-size`.
+pub fn dock_icon_size() -> f64 {
+    parse_dock_icon_size(get(DOCK_ICON_SIZE_KEY).as_deref())
+}
+
 fn dock_setting_enabled(value: Option<&Value>) -> bool {
     value.is_none_or(|value| value.as_str() == Some("true"))
 }
@@ -446,6 +473,18 @@ unsafe fn watch(config_dir: PathBuf, settings_path: PathBuf) {
 mod tests {
     use super::*;
     use std::io::{Cursor, Read};
+
+    #[test]
+    fn dock_icon_sizes_snap_to_the_grid_and_range() {
+        assert_eq!(parse_dock_icon_size(None), 34.);
+        assert_eq!(parse_dock_icon_size(Some("abc")), 34.);
+        assert_eq!(parse_dock_icon_size(Some("NaN")), 34.);
+        assert_eq!(parse_dock_icon_size(Some("40")), 40.);
+        assert_eq!(parse_dock_icon_size(Some(" 41.2 ")), 42.);
+        assert_eq!(parse_dock_icon_size(Some("39")), 40.);
+        assert_eq!(parse_dock_icon_size(Some("8")), 24.);
+        assert_eq!(parse_dock_icon_size(Some("500")), 56.);
+    }
 
     static TEST_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 

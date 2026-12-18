@@ -21,9 +21,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
-/// Height the expanded dock takes at scale 1 (44px icons plus padding),
-/// reserved as an AppBar in fixed mode.
-pub const DOCK_RESERVED_HEIGHT: f64 = 66.0;
+/// What the dock adds around an icon vertically at scale 1: 5px tile padding above and
+/// below the icon, the bar's 9px padding above and below the tile, and 4px of air.
+pub const DOCK_CHROME_HEIGHT: f64 = 32.0;
+
+/// Height the expanded dock takes at scale 1 for icons of `icon_size` (66 for the default
+/// 34px icons), reserved as an AppBar in fixed mode.
+pub fn dock_reserved_height(icon_size: f64) -> f64 {
+    icon_size + DOCK_CHROME_HEIGHT
+}
 /// Height of the notch window at scale 1 (it spans the monitor's width).
 pub const NOTCH_WINDOW_HEIGHT: f64 = 420.0;
 /// Height of the notch's reserved top strip at scale 1.
@@ -277,7 +283,9 @@ fn register_dock_inner(attempt: i32) {
         }
         return;
     }
-    let pr = (DOCK_RESERVED_HEIGHT * crate::settings::kiri_scale() * monitor.scale_factor) as i32;
+    let pr = (dock_reserved_height(crate::settings::dock_icon_size())
+        * crate::settings::kiri_scale()
+        * monitor.scale_factor) as i32;
 
     // Serialize with disable_dock, then check the setting again.
     let _guard = lock(&DOCK_APPBAR_LOCK);
@@ -368,7 +376,14 @@ pub fn place_dock_bottom(attempts: u32, delay_ms: u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::notch_mode_reserves_work_area;
+    use super::{dock_reserved_height, notch_mode_reserves_work_area};
+
+    #[test]
+    fn the_dock_reserves_its_bar_for_any_icon_size() {
+        assert_eq!(dock_reserved_height(34.), 66.);
+        assert_eq!(dock_reserved_height(24.), 56.);
+        assert_eq!(dock_reserved_height(56.), 88.);
+    }
 
     #[test]
     fn only_fixed_notch_mode_reserves_the_work_area() {

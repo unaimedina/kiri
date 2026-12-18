@@ -37,6 +37,10 @@ pub(super) type PreviewGeometry = (f32, f32, f32, f32, Vec<(f32, f32)>);
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
     pub s: f32,
+    /// Display scale (physical pixels per logical pixel).
+    pub dpr: f32,
+    /// Sizes derived from `kiri-dock-icon-size`, before `s`.
+    pub m: layout::Metrics,
     pub vw: f32,
     pub vh: f32,
     pub bar_left: f32,
@@ -90,6 +94,7 @@ impl Dock {
             }
             self.start_icon = Some((preset.clone(), light, None));
             let key = preset.clone();
+            let px = self.icon_sizes.icon;
             Self::bg(
                 cx,
                 move || {
@@ -99,9 +104,9 @@ impl Dock {
                         None => icons::start_preset_bytes(&key),
                     };
                     if light {
-                        icons::decode_light_glyph(bytes, icons::ICON_PX)
+                        icons::decode_light_glyph(bytes, px)
                     } else {
-                        icons::decode(bytes, icons::ICON_PX)
+                        icons::decode(bytes, px)
                     }
                 },
                 move |this, image, cx| {
@@ -119,9 +124,10 @@ impl Dock {
         {
             // Placeholder until decoded, so this runs once.
             self.settings_sliders = icons::decode(&[], 1);
+            let px = self.icon_sizes.large;
             Self::bg(
                 cx,
-                || icons::decode(icons::SETTINGS_SLIDERS, icons::ICON_PX),
+                move || icons::decode(icons::SETTINGS_SLIDERS, px),
                 |this, image, cx| {
                     this.settings_sliders = image;
                     cx.notify();
@@ -236,8 +242,9 @@ impl Dock {
         cx: &App,
     ) -> gpui::Div {
         let s = f.s;
+        let m = f.m;
         let icon_only = Settings::global(cx).dock_icon_only();
-        let k = size / (layout::TILE * s);
+        let k = size / (m.tile * s);
         let mut tile = div()
             .size(px(size))
             .flex()
@@ -258,16 +265,21 @@ impl Dock {
         } else {
             glass::rgba(255, 255, 255, 0.9)
         };
-        let image_px = |base: f32| px((if icon_only { 40. } else { base }) * s * k);
+        // Images are decoded for the size they are drawn at; one smaller than that (an app
+        // with only a small icon) is drawn at its own pixel size instead of being stretched.
         let picture = |image: Arc<RenderImage>, base: f32, radius: f32| {
+            let wanted = (if icon_only { m.large_icon() } else { base }) * s;
+            let frame = image.size(0);
+            let bitmap = frame.width.0.max(frame.height.0).max(0) as u32;
+            let drawn = layout::sharp_size(wanted, bitmap, f.dpr) * k;
             img(image)
-                .size(image_px(base))
+                .size(px(drawn))
                 .object_fit(ObjectFit::Contain)
                 .rounded(px(radius * s * k))
         };
         let fallback = |name: &str| {
             div()
-                .text_size(px(16. * s * k))
+                .text_size(px(m.fallback_text() * s * k))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(glass::text_mix(p, 0.7))
                 .child(first_letter(name))
@@ -281,12 +293,12 @@ impl Dock {
                     0.
                 };
                 match self.start_icon.as_ref().and_then(|(_, _, i)| i.clone()) {
-                    Some(image) => tile.child(picture(image, 34., radius)),
+                    Some(image) => tile.child(picture(image, m.icon, radius)),
                     None => tile,
                 }
             }
             SlotContent::TaskView => {
-                tile.child(super::surface::task_view_glyph(28. * s * k, glyph))
+                tile.child(super::surface::task_view_glyph(m.glyph() * s * k, glyph))
             }
             SlotContent::Tray => {
                 let icon = if self.tray_open {
@@ -294,18 +306,18 @@ impl Dock {
                 } else {
                     IconName::ChevronUp
                 };
-                tile.child(Icon::new(icon).size(28. * s * k).color(glyph))
+                tile.child(Icon::new(icon).size(m.glyph() * s * k).color(glyph))
             }
             SlotContent::Extra(e) => match &e.image {
-                Some(image) => tile.child(picture(image.clone(), 34., 0.)),
+                Some(image) => tile.child(picture(image.clone(), m.icon, 0.)),
                 None => tile.child(fallback(&e.name)),
             },
             SlotContent::App(app) => match self.item_image(app) {
                 Some(image) if image.size(0).width.0 > 1 => {
                     let base = if app.path == items::KIRI_SETTINGS {
-                        40.
+                        m.large_icon()
                     } else {
-                        34.
+                        m.icon
                     };
                     tile.child(picture(image, base, 0.))
                 }
@@ -569,13 +581,14 @@ impl Dock {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let s = f.s;
+        let m = f.m;
         let key = slot.key();
         if matches!(content, SlotContent::Divider) {
-            let h = layout::DIVIDER_H * s;
+            let h = m.divider_h * s;
             return div()
                 .absolute()
                 .left(px(left + 2. * s))
-                .top(px(top + (layout::TILE * s - h) / 2.))
+                .top(px(top + (m.tile * s - h) / 2.))
                 .w(px(1. * s.max(1.)))
                 .h(px(h))
                 .rounded(px(1.))
@@ -592,16 +605,16 @@ impl Dock {
                 a.opacity.value(),
             )
         });
-        let size = layout::TILE * s * zoom * appear.max(0.);
-        let tile_left = (layout::TILE * s - size) / 2.;
-        let tile_top = (layout::TILE * s - size) / 2. + lift * s;
+        let size = m.tile * s * zoom * appear.max(0.);
+        let tile_left = (m.tile * s - size) / 2.;
+        let tile_top = (m.tile * s - size) / 2. + lift * s;
         let element_id = gpui::ElementId::Name(format!("dock-slot-{key}").into());
         let mut wrapper = div()
             .id(element_id)
             .absolute()
             .left(px(left))
             .top(px(top))
-            .size(px(layout::TILE * s))
+            .size(px(m.tile * s))
             .rounded(px(crate::ui::kiri::R_INSET * s))
             .hover(|st| st.bg(glass::text_mix(p, crate::ui::kiri::FILL_REST)))
             .cursor_pointer()
@@ -621,7 +634,7 @@ impl Dock {
                         .absolute()
                         .left_0()
                         .w_full()
-                        .top(px((layout::TILE + layout::PAD_Y - 3.) * s))
+                        .top(px((m.tile + layout::PAD_Y - 3.) * s))
                         .flex()
                         .justify_center()
                         .child(self.window_dots(app, f, p)),
@@ -816,11 +829,12 @@ impl Dock {
         };
         drag.left = x - drag.grab;
         // The dragged icon's centre in content coordinates (unscaled).
-        let center = (drag.left + layout::TILE * s / 2. - f.vw / 2.) / s + content_w / 2.;
+        let tile = f.m.tile;
+        let center = (drag.left + tile * s / 2. - f.vw / 2.) / s + content_w / 2.;
         let n = drag.order.len();
         if n > 1 {
-            let step = layout::TILE + layout::GAP;
-            let idx = ((center - layout::TILE / 2. - pins_start) / step)
+            let step = tile + layout::GAP;
+            let idx = ((center - tile / 2. - pins_start) / step)
                 .round()
                 .clamp(0., (n - 1) as f32) as usize;
             if let Some(cur) = drag.order.iter().position(|k| *k == drag.key) {
@@ -874,6 +888,9 @@ impl Render for Dock {
         let p = Theme::global(cx).palette;
         let settings = Settings::global(cx).clone();
         let s = settings.scale();
+        let dpr = window.scale_factor();
+        let m = layout::Metrics::new(settings.dock_icon_size());
+        self.set_icon_sizes(super::IconSizes::new(&settings, dpr), cx);
         self.ensure_static_images(&p, cx);
         let vp = window.viewport_size();
         let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
@@ -897,7 +914,7 @@ impl Render for Dock {
         // -- slots --
         let slots = self.build_slots(cx);
         let only: Vec<Slot> = slots.iter().map(|(s, _)| s.clone()).collect();
-        let (xs, content_w) = layout::positions(&only);
+        let (xs, content_w) = layout::positions(&only, &m);
         let pins_start = only
             .iter()
             .position(|s| matches!(s, Slot::Pinned(_)))
@@ -917,10 +934,10 @@ impl Render for Dock {
             layout::TAB_W
         };
         self.bar_w.set_target(bar_w_target);
-        self.bar_h.set_target(layout::BAR_H);
+        self.bar_h.set_target(m.bar_h);
         // Below the bottom edge until ready, then up out of it; hiding sinks back into it.
         self.bar_y.set_target(if !self.ready {
-            layout::BAR_H + 8.
+            m.bar_h + 8.
         } else if visible {
             if hidden {
                 100.
@@ -941,7 +958,7 @@ impl Render for Dock {
                 continue;
             }
             let key = slot.key();
-            let x = xs[i] + slot.width() / 2. - content_w / 2.;
+            let x = xs[i] + slot.width(&m) / 2. - content_w / 2.;
             let (lift, zoom, fade) = self.tile_targets(&key, matches!(slot, Slot::Pinned(_)));
             let expanded = self.expanded;
             let anim = self
@@ -1017,6 +1034,8 @@ impl Render for Dock {
         let bar_h = self.bar_h.value() * s;
         let f = super::render::Frame {
             s,
+            dpr,
+            m,
             vw,
             vh,
             bar_left: (vw - bar_w) / 2.,
@@ -1056,23 +1075,23 @@ impl Render for Dock {
             let key = slot.key();
             let x_rel = match self.slots.get(&key) {
                 Some(a) => a.x.value(),
-                None => xs[i] + slot.width() / 2. - content_w / 2.,
+                None => xs[i] + slot.width(&m) / 2. - content_w / 2.,
             };
-            let mut left = bar_w / 2. + (x_rel - slot.width() / 2.) * s;
+            let mut left = bar_w / 2. + (x_rel - slot.width(&m) / 2.) * s;
             if let Some(d) = &self.drag {
                 if d.key == key {
                     left = d.left - f.bar_left;
                 }
             }
-            let top = (bar_h - layout::TILE * s) / 2.;
+            let top = (bar_h - m.tile * s) / 2.;
             slot_boxes.push((key.clone(), f.bar_left + left, f.bar_top + top));
             if matches!(slot, Slot::Tray) {
-                self.tray_btn_right = f.bar_left + left + layout::TILE * s;
+                self.tray_btn_right = f.bar_left + left + m.tile * s;
             }
             if self.expanded || content_alpha > 0. {
                 slot_els.push(self.slot_el(slot, content, left, top, &f, &p, cx));
             }
-            let center_x = f.bar_left + left + layout::TILE * s / 2.;
+            let center_x = f.bar_left + left + m.tile * s / 2.;
             if self.tooltip_key.as_deref() == Some(key.as_str()) {
                 let text = match content {
                     SlotContent::Start => i18n::t("dock.tooltip.start"),
@@ -1300,7 +1319,7 @@ impl Dock {
         if let (Some(pv), Some(h)) = (&self.preview, &self.hovered) {
             if &pv.key == h {
                 if let Some((_, x, y)) = slot_boxes.iter().find(|(k, _, _)| k == h) {
-                    let cx_ = x + layout::TILE * s / 2.;
+                    let cx_ = x + f.m.tile * s / 2.;
                     if let Some((l, t, w, hh, _)) = self.preview_geometry(cx_, y - 20. * s, f) {
                         wanted.push(pad(rr(l, t, w, hh + 25. * s), 40.));
                     }

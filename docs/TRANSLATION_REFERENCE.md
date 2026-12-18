@@ -162,6 +162,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.showHiddenIconsDesc` | Add a dock button; unpinned background apps move there |
 | `settings.dock.iconOnly` | Icons only |
 | `settings.dock.iconOnlyDesc` | No tile behind app icons |
+| `settings.dock.iconSize` | Icon size |
+| `settings.dock.iconSizeDesc` | App icons are {{size}} px; the dock grows with them |
 | `settings.dock.winNumber` | Win+number shortcuts |
 | `settings.dock.winNumberDesc` | Open pinned apps with Win+1 through Win+9 |
 | `settings.dock.customStartMenu` | Kiri Start menu |
