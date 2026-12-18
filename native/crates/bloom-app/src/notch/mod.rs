@@ -241,6 +241,7 @@ impl Notch {
             wake: None,
         };
         this.start_tasks(cx);
+        cx.defer(panels::register_builtin);
         this.refresh_weather(cx);
         this
     }
