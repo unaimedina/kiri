@@ -45,6 +45,22 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.closeTitle` | Close Settings |
 | `settings.couldNotOpen` | Could not open {{url}} |
 
+## Settings → Nav
+
+| Reference key | English text |
+| --- | --- |
+| `settings.nav.search` | Search settings |
+| `settings.nav.clearSearch` | Clear search |
+| `settings.nav.noResults` | No results |
+
+## Settings → Nav → Groups
+
+| Reference key | English text |
+| --- | --- |
+| `settings.nav.groups.app` | App |
+| `settings.nav.groups.desktop` | Desktop |
+| `settings.nav.groups.more` | More |
+
 ## Settings → Tabs
 
 | Reference key | English text |
