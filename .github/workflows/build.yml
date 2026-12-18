@@ -1,7 +1,9 @@
 name: Build
 
-# Builds, lints and tests the native GPUI app in `native/` and uploads the
-# release exe as a workflow artifact. Runs on pushes to other branches and on
+# Builds, lints and tests the native GPUI app in `native/`, uploads the
+# release exe as a workflow artifact, then builds the MSI installer
+# (installer/), installs, upgrades and uninstalls it on the runner and uploads
+# it as a second artifact. Runs on pushes to other branches and on
 # pull requests; pushes to main are built by release.yml, which calls this
 # workflow with the version it is about to release.
 
@@ -22,8 +24,11 @@ on:
         default: ""
     outputs:
       artifact:
-        description: Name of the uploaded artifact.
+        description: Name of the uploaded artifact (kiri.exe and LICENSE).
         value: ${{ jobs.native.outputs.artifact }}
+      msi-artifact:
+        description: Name of the uploaded MSI artifact (kiri-<version>-x64.msi and its .sha256).
+        value: ${{ jobs.native.outputs.msi-artifact }}
       version:
         description: Version the exe was built with.
         value: ${{ jobs.native.outputs.version }}
@@ -44,6 +49,7 @@ jobs:
     timeout-minutes: 60
     outputs:
       artifact: ${{ steps.meta.outputs.artifact }}
+      msi-artifact: ${{ steps.meta.outputs.msi-artifact }}
       version: ${{ steps.meta.outputs.version }}
     defaults:
       run:
@@ -80,6 +86,7 @@ jobs:
             echo "version=$version"
             echo "toolchain=$toolchain"
             echo "artifact=kiri-$version-${GITHUB_SHA::7}-windows-x64"
+            echo "msi-artifact=kiri-$version-${GITHUB_SHA::7}-windows-x64-msi"
           } >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -134,5 +141,64 @@ jobs:
         with:
           name: ${{ steps.meta.outputs.artifact }}
           path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      # The MSI installer (installer/kiri.wxs), with the WiX v5 CLI pinned.
+      - name: Install WiX
+        shell: pwsh
+        working-directory: .
+        env:
+          WIX_VERSION: "5.0.2"
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'wix'
+          dotnet tool install wix --version $env:WIX_VERSION --tool-path $tools
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $tools 'wix.exe') extension add -g "WixToolset.UI.wixext/$env:WIX_VERSION" "WixToolset.Util.wixext/$env:WIX_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tools | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      # The release MSI, plus the same build one patch version higher for the
+      # upgrade test.
+      - name: Build MSI
+        shell: pwsh
+        working-directory: .
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          ./installer/build.ps1 -BinDir native/target/release -OutDir (Join-Path $env:RUNNER_TEMP 'msi')
+          if ($env:VERSION -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "Unexpected version $env:VERSION" }
+          $next = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)"
+          ./installer/build.ps1 -Version $next -BinDir native/target/release -OutDir (Join-Path $env:RUNNER_TEMP 'msi-upgrade')
+
+      # Quiet install, upgrade, refused downgrade and uninstall (with kiri.exe in
+      # use) for the runner's user. Quiet installs never start Kiri.
+      - name: Test MSI
+        shell: pwsh
+        working-directory: .
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if ($env:VERSION -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "Unexpected version $env:VERSION" }
+          $next = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)"
+          ./installer/test.ps1 `
+            -Msi (Join-Path $env:RUNNER_TEMP "msi/kiri-$env:VERSION-x64.msi") `
+            -UpgradeMsi (Join-Path $env:RUNNER_TEMP "msi-upgrade/kiri-$next-x64.msi") `
+            -LogDir (Join-Path $env:RUNNER_TEMP 'msi-logs')
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: ${{ steps.meta.outputs.msi-artifact }}-logs
+          path: ${{ runner.temp }}/msi-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.meta.outputs.msi-artifact }}
+          path: |
+            ${{ runner.temp }}/msi/kiri-${{ steps.meta.outputs.version }}-x64.msi
+            ${{ runner.temp }}/msi/kiri-${{ steps.meta.outputs.version }}-x64.msi.sha256
           if-no-files-found: error
           retention-days: 14
