@@ -1,0 +1,14 @@
+[package]
+name = "bloom-app"
+description = "Bloom's native GPUI shell."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bloom"
+path = "src/main.rs"
+
+[dependencies]
+bloom-logic = { path = "../bloom-logic" }
+bloom-platform = { path = "../bloom-platform" }
