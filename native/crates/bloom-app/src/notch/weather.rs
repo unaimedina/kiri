@@ -376,6 +376,9 @@ fn icon_for(condition_key: &str, is_day: bool) -> IconName {
 /// Persists the reading like `persistWeather` + the city update in the hook. Only writes keys
 /// whose value changed, so a refresh doesn't emit no-op `SettingChanged` events.
 fn persist(data: &WeatherData) {
+    if !super::may_write_settings() {
+        return;
+    }
     let temp = format!("{}", data.temperature);
     let mut writes: Vec<(&str, &str)> = vec![(KEY_CACHED_TEMP, temp.as_str())];
     if !data.condition_key.is_empty() {

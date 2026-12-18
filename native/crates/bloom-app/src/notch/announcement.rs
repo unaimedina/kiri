@@ -24,6 +24,10 @@ const CACHE_FILE: &str = "announcement-cache.json";
 /// Serialises fetches so concurrent callers don't double-fetch (the hook's shared `inflight`):
 /// the second caller finds a fresh cache and returns it.
 static FETCH_LOCK: Mutex<()> = Mutex::new(());
+/// In-memory copy of the cache's announcement (`None` = not read yet).
+static MEMO: Mutex<Option<Option<Announcement>>> = Mutex::new(None);
+/// Dismissed id of a development instance, which never persists it.
+static DEV_DISMISSED: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -106,12 +110,26 @@ impl Announcement {
 
 /// The announcement to show for `settings`, if any: cached and not dismissed.
 pub fn visible(settings: &Settings) -> Option<Announcement> {
-    cached().filter(|a| !a.is_dismissed(settings.raw(DISMISSED_KEY)))
+    let dev_dismissed = DEV_DISMISSED.lock().ok().and_then(|d| d.clone());
+    cached().filter(|a| {
+        !a.is_dismissed(settings.raw(DISMISSED_KEY)) && !a.is_dismissed(dev_dismissed.as_deref())
+    })
 }
 
-/// The last payload fetched (possibly in an earlier session).
+/// The last payload fetched (possibly in an earlier session). Read from disk once, then
+/// kept in memory (the notch asks on every frame).
 pub fn cached() -> Option<Announcement> {
-    read_cache(&cache_path()).announcement
+    let Ok(mut memo) = MEMO.lock() else {
+        return None;
+    };
+    memo.get_or_insert_with(|| read_cache(&cache_path()).announcement)
+        .clone()
+}
+
+fn remember(announcement: Option<Announcement>) {
+    if let Ok(mut memo) = MEMO.lock() {
+        *memo = Some(announcement);
+    }
 }
 
 /// The hook's `refresh`: if the last check is under [`CHECK_INTERVAL`] old, returns the cached
@@ -127,18 +145,29 @@ pub fn fetch() -> Result<Option<Announcement>, String> {
         return Ok(cache.announcement);
     }
     let next = fetch_remote()?;
-    write_cache(
-        &path,
-        &Cache {
-            checked_at_ms: now,
-            announcement: next.clone(),
-        },
-    )?;
+    remember(next.clone());
+    // A development instance (`BLOOM_INSTANCE`) never writes the real config directory.
+    if super::may_write_settings() {
+        write_cache(
+            &path,
+            &Cache {
+                checked_at_ms: now,
+                announcement: next.clone(),
+            },
+        )?;
+    }
     Ok(next)
 }
 
 /// Hides `announcement` in every window by persisting its id.
+/// A development instance only hides it for this process.
 pub fn dismiss(announcement: &Announcement) -> Result<(), String> {
+    if !super::may_write_settings() {
+        if let Ok(mut d) = DEV_DISMISSED.lock() {
+            *d = Some(announcement.id.clone());
+        }
+        return Ok(());
+    }
     Settings::set(DISMISSED_KEY, Some(&announcement.id))
 }
 
