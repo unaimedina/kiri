@@ -289,9 +289,9 @@ pub(crate) struct SlotAnim {
 impl SlotAnim {
     fn new(x: f32, animate_in: bool) -> Self {
         let mut s = Self {
-            x: SpringValue::new(x, SpringConfig::new(300., 25., 1.)),
-            appear: SpringValue::new(1., SpringConfig::new(400., 25., 1.)),
-            opacity: Tween::new(1., Duration::from_millis(150), Easing::EASE),
+            x: SpringValue::new(x, SpringConfig::new(300., 35., 1.)),
+            appear: SpringValue::new(1., SpringConfig::new(400., 40., 1.)),
+            opacity: Tween::new(1., Duration::from_millis(150), Easing::KIRI),
             delay: 0.,
             lift: SpringValue::new(0., HOVER_SPRING),
             zoom: SpringValue::new(1., HOVER_SPRING),
@@ -309,7 +309,7 @@ impl SlotAnim {
 }
 
 /// Framer Motion's default spring for transforms (`stiffness: 500, damping: 25`).
-const HOVER_SPRING: SpringConfig = SpringConfig::new(500., 25., 1.);
+const HOVER_SPRING: SpringConfig = SpringConfig::new(500., 45., 1.);
 
 /// Interaction grace after the pointer leaves (smart/peek stay up 800ms).
 const INTERACTION_GRACE: Duration = Duration::from_millis(800);
@@ -470,12 +470,12 @@ impl Dock {
             add: None,
             tray_open: false,
             tray_hovered: None,
-            popup_anim: SpringValue::new(0., SpringConfig::new(300., 28., 0.9)),
+            popup_anim: SpringValue::new(0., SpringConfig::new(300., 33., 0.9)),
             native_menu_open: false,
             preview: None,
             preview_task: None,
             toast: None,
-            toast_anim: Tween::new(0., Duration::from_millis(200), Easing::EASE),
+            toast_anim: Tween::new(0., Duration::from_millis(200), Easing::KIRI),
             toast_task: None,
             focus_request: 0,
             submenu_close: None,
@@ -484,15 +484,15 @@ impl Dock {
             popup_geo: None,
             tray_btn_right: 0.,
             clock: FrameClock::new(),
-            bar_y: SpringValue::new(-800., SpringConfig::new(400., 35., 0.8)),
-            bar_w: SpringValue::new(layout::BALL, SpringConfig::new(250., 22., 0.8)),
-            bar_h: SpringValue::new(layout::BALL, SpringConfig::new(250., 22., 0.8)),
-            radius_top: SpringValue::new(17., SpringConfig::new(500., 30., 1.)),
-            radius_bottom: SpringValue::new(17., SpringConfig::new(500., 30., 1.)),
-            pad: Tween::new(layout::PAD_X, Duration::from_millis(300), Easing::BLOOM),
-            opacity: Tween::new(1., Duration::from_millis(200), Easing::EASE),
-            content_opacity: Tween::new(0., Duration::from_millis(150), Easing::EASE),
-            tooltip: Tween::new(0., Duration::from_millis(200), Easing::EASE),
+            bar_y: SpringValue::new(-800., SpringConfig::new(400., 36., 0.8)),
+            bar_w: SpringValue::new(layout::BALL, SpringConfig::new(250., 29., 0.8)),
+            bar_h: SpringValue::new(layout::BALL, SpringConfig::new(250., 29., 0.8)),
+            radius_top: SpringValue::new(17., SpringConfig::new(500., 45., 1.)),
+            radius_bottom: SpringValue::new(17., SpringConfig::new(500., 45., 1.)),
+            pad: Tween::new(layout::PAD_X, Duration::from_millis(300), Easing::KIRI),
+            opacity: Tween::new(1., Duration::from_millis(200), Easing::KIRI),
+            content_opacity: Tween::new(0., Duration::from_millis(150), Easing::KIRI),
+            tooltip: Tween::new(0., Duration::from_millis(200), Easing::KIRI),
             tooltip_key: None,
             slots: HashMap::new(),
             band_h: 0.,
@@ -1425,7 +1425,7 @@ impl Dock {
                     this.retired.extend(old.shots.into_iter().map(|s| s.image));
                 }
                 if !shots.is_empty() {
-                    let mut appear = Tween::new(0., Duration::from_millis(150), Easing::EASE);
+                    let mut appear = Tween::new(0., Duration::from_millis(150), Easing::KIRI);
                     appear.set_target(1.);
                     let shots = shots
                         .into_iter()

@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gpui::{anchored, deferred, div, prelude::*, px, Anchor, App, ElementId, SharedString, Window};
 
-use super::glass;
+use super::{glass, kiri};
 use super::{Icon, IconName};
 use crate::state::theme::ColorExt;
 use crate::state::Theme;
@@ -115,7 +115,7 @@ impl RenderOnce for Select {
             .items_center()
             .justify_between()
             .gap(px(8.))
-            .rounded(px(6.))
+            .rounded(px(kiri::R_CONTROL))
             .bg(glass::text_mix(&p, 0.06))
             .border_1()
             .border_color(glass::text_mix(&p, 0.10))
@@ -153,7 +153,7 @@ impl RenderOnce for Select {
                     .gap(px(8.))
                     .h(px(28.))
                     .px(px(8.))
-                    .rounded(px(6.))
+                    .rounded(px(kiri::R_TAB))
                     .text_size(px(12.))
                     .text_color(if opt.disabled { muted } else { text })
                     .when(opt.disabled, |d| d.opacity(0.5))
@@ -181,7 +181,7 @@ impl RenderOnce for Select {
             deferred(
                 anchored().anchor(Anchor::TopRight).snap_to_window().child(
                     div().pt(px(4.)).child(
-                        glass::panel(&p, 10.)
+                        glass::panel(&p, kiri::R_INSET)
                             .id(ElementId::NamedChild(
                                 std::sync::Arc::new(self.id.clone()),
                                 "menu".into(),

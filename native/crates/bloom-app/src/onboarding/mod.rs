@@ -242,7 +242,7 @@ pub struct Onboarding {
     last_region: Option<Vec<(i32, i32, i32, i32)>>,
 }
 
-const MOVE: Easing = Easing::CubicBezier(0.22, 1.0, 0.36, 1.0);
+const MOVE: Easing = Easing::KIRI;
 
 impl Onboarding {
     fn new(fit: f32, cx: &mut Context<Self>) -> Self {
@@ -267,7 +267,7 @@ impl Onboarding {
             card_y: Tween::new(0., Duration::from_millis(360), MOVE),
             travel_from: 0.,
             placed: false,
-            content: Tween::new(0., Duration::from_millis(160), Easing::EASE),
+            content: Tween::new(0., Duration::from_millis(160), Easing::KIRI),
             phase: Phase::Delay(0.12),
             clock: FrameClock::new(),
             last_region: None,
@@ -301,7 +301,7 @@ impl Onboarding {
         }
         self.appearance_open = false;
         let current = self.content.value();
-        self.content = Tween::new(current, Duration::from_millis(100), Easing::EASE);
+        self.content = Tween::new(current, Duration::from_millis(100), Easing::KIRI);
         self.content.set_target(0.);
         self.phase = Phase::FadingOut { next };
         cx.notify();
@@ -317,7 +317,7 @@ impl Onboarding {
             _ => TourSurface::None,
         };
         cx.set_global(TourReveal(surface));
-        self.content = Tween::new(0., Duration::from_millis(160), Easing::EASE);
+        self.content = Tween::new(0., Duration::from_millis(160), Easing::KIRI);
         self.phase = Phase::Delay(0.12);
     }
 

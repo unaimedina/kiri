@@ -1,5 +1,6 @@
-//! Shared Liquid Glass controls. Stateless ones are `RenderOnce` builders that read the
-//! `Theme` global; the slider is an entity because it tracks a drag.
+//! Shared controls in Kiri's language (`ui::kiri`): rounded rectangles from the radius family,
+//! the flat material, the accent tab for selection. Stateless ones are `RenderOnce` builders
+//! that read the `Theme` global; the slider is an entity because it tracks a drag.
 use std::rc::Rc;
 
 use gpui::{
@@ -9,6 +10,7 @@ use gpui::{
 };
 
 use super::glass::{self, GlassState};
+use super::kiri;
 use super::{Icon, IconName};
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Theme};
@@ -23,7 +25,7 @@ fn palette(cx: &App) -> Palette {
 
 // ---- pill button --------------------------------------------------------------------------
 
-/// `.cc-pill-tile`: a rounded-full glass button with an optional icon and label.
+/// `.cc-pill-tile`: a flat button with an optional icon and label.
 #[derive(IntoElement)]
 pub struct PillButton {
     id: ElementId,
@@ -78,8 +80,8 @@ impl RenderOnce for PillButton {
         let fg = glass::control_fg(&p, state);
         let mut el = glass::control(div().id(self.id), &p, state)
             .h(px(self.height))
-            .px(px(14.))
-            .rounded_full()
+            .px(px(12.))
+            .rounded(px(kiri::R_CONTROL))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -90,7 +92,7 @@ impl RenderOnce for PillButton {
             el = el.hover(move |s| glass::control(s, &p, GlassState::Hover));
         }
         if let Some(icon) = self.icon {
-            el = el.child(Icon::new(icon).size(18.).color(fg));
+            el = el.child(Icon::new(icon).size(16.).color(fg));
         }
         if let Some(label) = self.label {
             el = el.child(label);
@@ -104,7 +106,7 @@ impl RenderOnce for PillButton {
 
 // ---- round button --------------------------------------------------------------------------
 
-/// `.cc-circular-btn` / `.start-round-btn`: a circular glass icon button.
+/// `.cc-circular-btn` / `.start-round-btn`: a square icon button.
 #[derive(IntoElement)]
 pub struct RoundButton {
     id: ElementId,
@@ -150,7 +152,7 @@ impl RenderOnce for RoundButton {
         let mut el = glass::control(div().id(self.id), &p, state)
             .size(px(self.diameter))
             .flex_none()
-            .rounded_full()
+            .rounded(px(kiri::R_CONTROL))
             .flex()
             .items_center()
             .justify_center()
@@ -233,7 +235,8 @@ impl RenderOnce for Toggle {
 
 // ---- segmented control -----------------------------------------------------------------------
 
-/// A segmented control: a flat recessed track with one raised selected segment.
+/// A segmented control: a flat recessed track with one raised selected segment, marked by
+/// the accent tab rising from its bottom edge.
 #[derive(IntoElement)]
 pub struct Segmented {
     id: ElementId,
@@ -270,7 +273,7 @@ impl RenderOnce for Segmented {
             .flex()
             .gap(px(2.))
             .p(px(2.))
-            .rounded(px(8.))
+            .rounded(px(kiri::R_INSET))
             .children(self.options.into_iter().enumerate().map(|(i, label)| {
                 let active = i == self.selected;
                 let cb = self.on_select.clone();
@@ -279,11 +282,12 @@ impl RenderOnce for Segmented {
                         std::sync::Arc::new(id.clone()),
                         format!("seg-{i}").into(),
                     ))
+                    .relative()
                     .h(px(24.))
                     .px(px(12.))
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(px(kiri::R_CONTROL))
                     .text_size(px(12.))
                     .cursor_pointer()
                     .child(label);
@@ -292,6 +296,7 @@ impl RenderOnce for Segmented {
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .bg(glass::text_mix(&p, 0.12))
                         .shadow(glass::glass_shadows(0.08, 0.0, 1., 2., 0.10))
+                        .child(kiri::edge_tab(&p, kiri::Edge::Bottom, 12.))
                 } else {
                     seg.text_color(p.text_muted.hsla())
                         .hover(move |s| s.text_color(p.text.hsla()))
@@ -527,7 +532,7 @@ impl RenderOnce for Menu {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = palette(cx);
         let id = self.id.clone();
-        glass::panel(&p, 12.)
+        glass::panel(&p, kiri::R_INSET)
             .id(self.id)
             .min_w(px(self.min_width))
             .p(px(4.))
@@ -567,7 +572,7 @@ impl RenderOnce for Menu {
                             .gap(px(10.))
                             .h(px(32.))
                             .px(px(8.))
-                            .rounded(px(8.))
+                            .rounded(px(kiri::R_TAB))
                             .text_color(color)
                             .cursor_pointer()
                             .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
@@ -604,10 +609,10 @@ impl Render for TooltipView {
         div()
             .px(px(8.))
             .py(px(4.))
-            .rounded(px(6.))
+            .rounded(px(kiri::R_TAB))
             .bg(p.bg_expanded.with_alpha(0.97).hsla())
             .border_1()
-            .border_color(glass::text_mix(&p, 0.10))
+            .border_color(kiri::hairline(&p))
             .shadow(glass::glass_shadows(0.0, 0.0, 2., 8., 0.16))
             .text_color(p.text.hsla())
             .text_size(px(12.))

@@ -26,11 +26,11 @@ use crate::state::theme::{ColorExt, Palette};
 use crate::state::{Settings, Theme};
 use crate::t;
 use crate::ui::glass;
-use crate::ui::sf_icons::{SfIcon, SfIconName};
+use crate::ui::glyphs::{Glyph, GlyphName};
 
 /// The slide-push of the skip buttons (0.18 s, `[0.4, 0, 0.2, 1]`).
 const SKIP: Duration = Duration::from_millis(180);
-const SKIP_EASE: Easing = Easing::CubicBezier(0.4, 0., 0.2, 1.);
+const SKIP_EASE: Easing = Easing::KIRI;
 /// `MARQUEE_SPEED` px/s and `MARQUEE_MIN_DURATION` s.
 const MARQUEE_SPEED: f32 = 30.;
 const MARQUEE_MIN: f32 = 5.;
@@ -81,7 +81,7 @@ pub fn extrapolate(base_ms: i64, base_at: u64, now: u64, playing: bool, duration
 /// 80 %, each step eased like `cubic-bezier(0.25, 0.1, 0.25, 1)`).
 pub fn marquee_phase(t: f32, period: f32) -> f32 {
     let f = (t / period).rem_euclid(1.);
-    let ease = |x: f32| Easing::EASE.apply(x.clamp(0., 1.));
+    let ease = |x: f32| Easing::KIRI.apply(x.clamp(0., 1.));
     if f < 0.12 {
         0.
     } else if f < 0.42 {
@@ -181,7 +181,7 @@ impl NowPlaying {
                 break;
             };
         });
-        let fade = |ms| Tween::new(1., Duration::from_millis(ms), Easing::EASE);
+        let fade = |ms| Tween::new(1., Duration::from_millis(ms), Easing::KIRI);
         Self {
             levels,
             visualizer: Visualizer::default(),
@@ -409,7 +409,7 @@ impl NowPlaying {
                     ))
                     .opacity(opacity)
                     .child(
-                        SfIcon::new(SfIconName::MusicNote)
+                        Glyph::new(GlyphName::MusicNote)
                             .height(note * s)
                             .color(glass::rgba(255, 255, 255, 0.65)),
                     ),
@@ -496,9 +496,9 @@ impl NowPlaying {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let icon = if next {
-            SfIconName::Forward
+            GlyphName::Next
         } else {
-            SfIconName::Backward
+            GlyphName::Previous
         };
         let t = match &self.skip {
             Some((n, tw)) if *n == next => tw.value().clamp(0., 1.),
@@ -515,7 +515,7 @@ impl NowPlaying {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(SfIcon::new(icon).width(icon_w * s).color(fg))
+                .child(Glyph::new(icon).width(icon_w * s).color(fg))
         };
         let slide = div()
             .relative()
@@ -554,9 +554,9 @@ impl NowPlaying {
     ) -> impl IntoElement {
         let t = self.play_swap.value().clamp(0., 1.);
         let icon = if playing {
-            SfIconName::Pause
+            GlyphName::Pause
         } else {
-            SfIconName::Play
+            GlyphName::Play
         };
         let size = 26. * (0.8 + 0.2 * t);
         div()
@@ -576,7 +576,7 @@ impl NowPlaying {
                 div()
                     .opacity(t)
                     .when(!playing, |d| d.ml(rems(1.)))
-                    .child(SfIcon::new(icon).height(size * s).color(fg)),
+                    .child(Glyph::new(icon).height(size * s).color(fg)),
             )
     }
 
@@ -662,11 +662,7 @@ impl NowPlaying {
                             cx.stop_propagation();
                             std::thread::spawn(platform::system::open_sound_settings);
                         })
-                        .child(
-                            SfIcon::new(SfIconName::Headphones)
-                                .height(20. * s)
-                                .color(fg),
-                        ),
+                        .child(Glyph::new(GlyphName::Headphones).height(20. * s).color(fg)),
                 )
             });
         let controls = div()
@@ -686,13 +682,13 @@ impl NowPlaying {
             .items_center()
             .gap(rems(8.))
             .child(
-                SfIcon::new(SfIconName::SpeakerWave1)
+                Glyph::new(GlyphName::SpeakerLow)
                     .height(12. * s)
                     .color(half),
             )
             .child(self.volume_track(p, 5., volume))
             .child(
-                SfIcon::new(SfIconName::SpeakerWave3)
+                Glyph::new(GlyphName::SpeakerHigh)
                     .height(14. * s)
                     .color(half),
             );
@@ -834,11 +830,11 @@ impl NowPlaying {
                 .child(time(format_remaining(position, duration)))
         });
         let speaker = if volume <= 0. {
-            SfIconName::SpeakerSlash
+            GlyphName::SpeakerMuted
         } else {
-            SfIconName::SpeakerWave2
+            GlyphName::SpeakerMid
         };
-        let side = |id: &'static str, icon: SfIconName| {
+        let side = |id: &'static str, icon: GlyphName| {
             div()
                 .id(id)
                 .p(rems(5.))
@@ -849,7 +845,7 @@ impl NowPlaying {
                 .cursor_pointer()
                 .opacity(0.5)
                 .hover(|st| st.opacity(0.8))
-                .child(SfIcon::new(icon).height(22. * s).color(fg))
+                .child(Glyph::new(icon).height(22. * s).color(fg))
         };
         let controls = div()
             .w_full()
@@ -878,7 +874,7 @@ impl NowPlaying {
                     .child(self.skip_button(true, 30., 32., 5., s, fg, cx)),
             )
             .child(
-                side("np-output", SfIconName::Headphones)
+                side("np-output", GlyphName::Headphones)
                     .tooltip(crate::ui::tooltip(t!("notch.music.audioOutput")))
                     .on_click(|_, _, cx| {
                         cx.stop_propagation();
@@ -896,13 +892,13 @@ impl NowPlaying {
                 .gap(rems(8.))
                 .py(rems(6.))
                 .child(
-                    SfIcon::new(SfIconName::SpeakerWave1)
+                    Glyph::new(GlyphName::SpeakerLow)
                         .height(12. * s)
                         .color(half),
                 )
                 .child(self.volume_track(p, 4., volume))
                 .child(
-                    SfIcon::new(SfIconName::SpeakerWave3)
+                    Glyph::new(GlyphName::SpeakerHigh)
                         .height(14. * s)
                         .color(half),
                 )

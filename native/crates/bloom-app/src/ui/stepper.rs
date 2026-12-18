@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, SharedString, Window};
 
 use super::controls::tooltip;
-use super::glass;
+use super::{glass, kiri};
 use crate::state::theme::ColorExt;
 use crate::state::Theme;
 
@@ -88,7 +88,7 @@ impl RenderOnce for Stepper {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(kiri::R_CONTROL))
                 .bg(glass::text_mix(&p, 0.06))
                 .border_1()
                 .border_color(glass::text_mix(&p, 0.10))

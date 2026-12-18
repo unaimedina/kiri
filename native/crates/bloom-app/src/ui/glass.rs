@@ -1,12 +1,14 @@
-//! Shared surface styles for every shell surface (notch, dock, Start menu, overlays, menus).
+//! Shared surface styles for every shell surface (notch, dock, Start menu, overlays, menus),
+//! built from the tokens in [`super::kiri`].
 //!
 //! Depth comes from flat surface steps and hairlines, never from glossy gradients or glows:
 //! a control is a faint fill of the text colour with a hairline, a floating panel adds one
 //! soft neutral shadow. Colours derive from the palette's text colour so light and custom
-//! themes keep working (`text_mix(p, a)` = the text colour at alpha `a`). The names are
-//! historical (the web UI called these "Liquid Glass"); the look is flat.
+//! themes keep working (`text_mix(p, a)` = the text colour at alpha `a`). The module name is
+//! historical (the web UI called these "Liquid Glass"); the look is Kiri's flat material.
 use gpui::{div, linear_color_stop, linear_gradient, px, Background, BoxShadow, Div, Hsla, Styled};
 
+use super::kiri::{self, Elevation};
 use crate::state::theme::{ColorExt, Palette, Rgba};
 
 /// `rgb(r g b / a)` → Hsla.
@@ -90,13 +92,13 @@ pub enum GlassState {
 pub fn control<E: Styled>(el: E, p: &Palette, state: GlassState) -> E {
     match state {
         GlassState::Rest => el
-            .bg(text_mix(p, 0.08))
+            .bg(text_mix(p, kiri::FILL_REST))
             .border_1()
             .border_color(text_mix(p, 0.08)),
         GlassState::Hover => el
-            .bg(text_mix(p, 0.13))
+            .bg(text_mix(p, kiri::FILL_HOVER))
             .border_1()
-            .border_color(text_mix(p, 0.10)),
+            .border_color(text_mix(p, kiri::HAIRLINE)),
         GlassState::Active => el.bg(p.text.hsla()).border_1().border_color(p.text.hsla()),
     }
 }
@@ -109,34 +111,23 @@ pub fn control_fg(p: &Palette, state: GlassState) -> Hsla {
     }
 }
 
-/// `.dock-icon`: 44×44, radius 12, a flat tile one step above the dock.
+/// `.dock-icon`: 44×44, a flat inset tile one step above the dock.
 pub fn tile(p: &Palette) -> Div {
     div()
         .size(px(44.))
-        .rounded(px(12.))
+        .rounded(px(kiri::R_INSET))
         .flex()
         .items_center()
         .justify_center()
         .text_color(p.text.hsla())
-        .bg(text_mix(p, 0.08))
+        .bg(text_mix(p, kiri::FILL_REST))
         .border_1()
         .border_color(text_mix(p, 0.06))
 }
 
-/// A floating panel (Start menu, expanded notch, menus) on `bg_expanded`: a hairline and
-/// one soft neutral shadow, since it floats over the desktop.
+/// A floating panel (Start menu, expanded notch, menus): [`kiri::floating`].
 pub fn panel(p: &Palette, radius: f32) -> Div {
-    let drop_a = if p.is_light { 0.12 } else { 0.32 };
-    div()
-        .relative()
-        .rounded(px(radius))
-        .text_color(p.text.hsla())
-        .bg(p.bg_expanded.hsla())
-        .border_1()
-        .border_color(text_mix(p, 0.10))
-        .shadow(vec![
-            BoxShadow::new(px(0.), px(8.), rgba(0, 0, 0, drop_a)).blur_radius(px(24.))
-        ])
+    kiri::floating(p, radius)
 }
 
 /// Formerly a top-lit gradient over a [`panel`]; now an empty layer kept for layout
@@ -145,42 +136,41 @@ pub fn panel_sheen(_p: &Palette, radius: f32) -> Div {
     div().absolute().inset_0().rounded(px(radius))
 }
 
-/// An edge-attached surface (notch pill / dock bar) on `bg`, with a hairline on its free
-/// sides. `radius` applies to the free corners; the edge side stays square.
+/// An edge-attached surface (notch tab / dock bar) on `bg`, with a hairline on its free
+/// sides. `radius` applies to the free corners; the edge side stays square, like the tabs of
+/// the mark.
 pub fn edge_surface(p: &Palette, edge_top: bool, radius: f32) -> Div {
     let el = div()
         .relative()
         .text_color(p.text.hsla())
         .bg(p.bg.hsla())
-        .border_color(text_mix(p, 0.10));
+        .border_color(kiri::hairline(p));
     let el = if edge_top {
-        el.rounded_b(px(radius))
-            .border_b_1()
-            .border_l_1()
-            .border_r_1()
+        el.border_b_1().border_l_1().border_r_1()
     } else {
-        el.rounded_t(px(radius))
-            .border_t_1()
-            .border_l_1()
-            .border_r_1()
+        el.border_t_1().border_l_1().border_r_1()
     };
-    el.shadow(vec![BoxShadow::new(
-        px(0.),
-        px(if edge_top { 2. } else { -2. }),
-        rgba(0, 0, 0, 0.14),
-    )
-    .blur_radius(px(12.))])
+    let edge = if edge_top {
+        kiri::Edge::Top
+    } else {
+        kiri::Edge::Bottom
+    };
+    kiri::tab_corners(el, edge, radius).shadow(kiri::shadow(
+        p,
+        Elevation::Edge,
+        if edge_top { 1. } else { -1. },
+    ))
 }
 
 /// A text field well: a flat recessed fill with a hairline.
 pub fn well(p: &Palette) -> Div {
     div()
-        .bg(text_mix(p, 0.06))
+        .bg(text_mix(p, kiri::FILL_REST))
         .border_1()
-        .border_color(text_mix(p, 0.10))
+        .border_color(kiri::hairline(p))
 }
 
 /// A segmented-control track: a flat recessed group.
 pub fn track(p: &Palette) -> Div {
-    div().bg(text_mix(p, 0.06))
+    div().bg(text_mix(p, kiri::FILL_REST))
 }

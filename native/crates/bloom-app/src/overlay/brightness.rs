@@ -23,7 +23,7 @@ const BAR_H: f32 = 136.;
 /// `.brightness-notch-icon`: 20px, 10px below the bar.
 const ICON_TOP: f32 = BAR_TOP + BAR_H + 10.;
 /// Sun rotation: `{ type: "spring", stiffness: 200, damping: 25 }`, 180° at 100%.
-const SUN_SPRING: SpringConfig = SpringConfig::new(200., 25., 1.);
+const SUN_SPRING: SpringConfig = SpringConfig::new(200., 29., 1.);
 
 pub struct BrightnessHud {
     overlay: WeakEntity<Overlay>,

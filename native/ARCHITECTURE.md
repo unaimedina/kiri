@@ -21,6 +21,7 @@ features = ["font-kit", "windows-manifest"]` (from `spikes/gpui-spike`).
   (defer with `cx.spawn`). Create windows with `win::open_surface`.
 * All user-visible text goes through `i18n` (`t!`), with English in `src/i18n/locales/en.json`.
 * Colours come from `Theme::global(cx).palette`; reuse `ui::glass` / `ui::controls`.
+* Shape, material, type and motion come from `ui::kiri` and `anim::motion` (see `ui`).
 * Every exit path must call `app::shutdown`/`app::cleanup` (restores the taskbar, releases AppBars).
 
 ## `platform` = `bloom_platform`
@@ -127,10 +128,15 @@ regions from inside `render`: `cx.spawn(async move |_, _| win::set_region(..)).d
 SpringConfig { stiffness, damping, mass, rest_speed, rest_delta }  // ::SNAPPY/GENTLE/STIFF, .unit()
 SpringValue::new(v, cfg) .set_target(t) .snap(v) .step(dt) -> bool .value() .is_settled()
 Tween::new(v, Duration, Easing) .set_target .snap .step .value      // retargets from current value
-Easing::{Linear, CubicBezier(..), EASE, EASE_OUT, EASE_IN_OUT, BLOOM}
+Easing::{Linear, CubicBezier(..), EASE, EASE_OUT, EASE_IN_OUT, KIRI}
+motion::{EASE (= KIRI), FEEDBACK 150 ms, MENU 200 ms, ENTER 320 ms, RISE, SETTLE, SETTLE_FAST}
 SpringRect { x, y, w, h }  .set_target(x, y, w, h) .step(dt) .value() -> (x, y, w, h)
 FrameClock::tick() -> dt, idle()
 ```
+
+Motion rules: one curve (`Easing::KIRI`), the three `motion` durations, springs critically
+damped (`SpringConfig::is_critically_damped`; a test keeps the presets so). Motion explains where
+something comes from; nothing bounces, loops or wobbles for decoration.
 
 Per frame in `render`: `let dt = clock.tick(); if anim.step(dt) { window.request_animation_frame() } else { clock.idle() }`.
 
@@ -139,7 +145,14 @@ Per frame in `render`: `let dt = clock.tick(); if anim.step(dt) { window.request
 ```rust
 ui::Assets                         // AssetSource: "icons/<lucide-name>.svg" (embedded)
 ui::init(cx)                       // key bindings for TextInput
-ui::FONT                           // "Segoe UI Variable Text"
+ui::FONT                           // "Segoe UI Variable Text"; kiri::FONT_DISPLAY from 20 px
+kiri::{R_SCREEN 14, R_INSET 8, R_CONTROL 6, R_TAB 4}   // radius family from the mark
+kiri::{HAIRLINE, FILL_REST, FILL_HOVER, FILL_SELECTED, TEXT_CAPTION..TEXT_DISPLAY}
+kiri::floating(&p, radius)         // the floating material (bg_expanded + hairline + shadow)
+kiri::shadow(&p, Elevation::{Flat, Edge, Floating}, away)
+kiri::tab_corners(el, Edge, r)     // round only the free corners of an edge-attached tab
+kiri::edge_tab(&p, Edge, length)   // the selection marker: accent tab hanging from an edge
+Glyph::new(GlyphName::X).size(16.) // ui::glyphs: Kiri glyphs on lucide's grid (media, CC tiles)
 Icon::new(IconName::X).size(20.).color(hsla)          // tinted SVG
 glass::{panel, panel_sheen, tile, edge_surface, well, track, control(el, &p, GlassState),
         control_fg, glass_shadows, vgradient, text_mix, rgba}
@@ -256,8 +269,8 @@ shared volume/brightness model (throttled writes, echo grace); `controls::track:
 drag layer of the notch's range inputs. Now Playing bakes its ambience glow per track on the CPU
 (`now_playing::ambience`). The timer (`calendar::timer`) is a global entity that sets the header
 clock override while set, persists `bloom-timer-last-duration` (not in dev) and plays a
-synthesized WAV chime via `PlaySoundW`. Non-lucide icons (SF Symbols, App.tsx SVGs) are served
-by `ui::sf_icons` (`bloom-icons/*.svg`). Dev: `BLOOM_NOTCH_DEMO=music|music-compact|
+synthesized WAV chime via `PlaySoundW`. Non-lucide icons are Kiri glyphs on lucide's grid,
+served by `ui::glyphs` (`kiri-glyphs/*.svg`). Dev: `BLOOM_NOTCH_DEMO=music|music-compact|
 music-classic|controls|calendar|timer` with `BLOOM_INSTANCE` opens a panel with fake data.
 
 - `set_drag_outline(cx, bool)` draws the dashed drag-hover outline around the pill; `mode(cx)`,

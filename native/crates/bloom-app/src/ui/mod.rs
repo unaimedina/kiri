@@ -1,12 +1,14 @@
-//! Shared UI: assets (embedded lucide icons), the [`Icon`] element, fonts, Liquid Glass
-//! styles ([`glass`]) and controls ([`controls`]), and the themed [`TextInput`].
+//! Shared UI: Kiri's design tokens ([`kiri`]), assets (embedded lucide icons and Kiri glyphs),
+//! the [`Icon`] element, fonts, surface styles ([`glass`]) and controls ([`controls`]), and the
+//! themed [`TextInput`].
 pub mod color_picker;
 pub mod controls;
 pub mod file_dialog;
 pub mod glass;
+pub mod glyphs;
 mod icon_names;
+pub mod kiri;
 pub mod select;
-pub mod sf_icons;
 pub mod stepper;
 pub mod text_input;
 
@@ -24,7 +26,8 @@ pub use text_input::{TextInput, TextInputEvent};
 use crate::state::theme::ColorExt;
 use crate::state::Theme;
 
-/// UI font family (Windows 11 system font; GPUI falls back to the default if missing).
+/// UI font family: Segoe UI Variable, text optical size (Windows 11 system font; GPUI falls
+/// back to the default if missing). Large text uses [`kiri::FONT_DISPLAY`].
 pub const FONT: &str = "Segoe UI Variable Text";
 
 /// The Kiri mark (`public/kiri.svg`): a screen with the island hanging from its top edge and
@@ -36,7 +39,7 @@ pub struct Assets;
 
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = sf_icons::lookup(path) {
+        if let Some(bytes) = glyphs::lookup(path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         let name = path

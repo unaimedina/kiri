@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Theme};
 use crate::t;
+use crate::ui::kiri;
 use crate::ui::{glass, tooltip, Icon, IconName};
 
 /// Most widgets per zone.
@@ -189,7 +190,7 @@ fn chip_body(p: &Palette, id: &str) -> gpui::Div {
         .h(px(28.))
         .pl(px(8.))
         .pr(px(8.))
-        .rounded(px(6.))
+        .rounded(px(kiri::R_CONTROL))
         .bg(p.bg_expanded.with_alpha(0.9).hsla())
         .border_1()
         .border_color(glass::text_mix(p, 0.10))
@@ -217,7 +218,7 @@ fn small_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(kiri::R_TAB))
         .cursor_pointer()
         .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
         .when_some(title, |d, t| d.tooltip(tooltip(t)))
@@ -252,7 +253,7 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
                     .flex()
                     .items_center()
                     .gap(px(2.))
-                    .rounded(px(6.))
+                    .rounded(px(kiri::R_CONTROL))
                     .drag_over::<DraggedWidget>(move |s, _, _, _| s.border_color(p.accent.hsla()))
                     .on_drop(move |d: &DraggedWidget, _, cx| {
                         if let Some(next) = c_drop.drop_on(d.id, z, Some(id)) {
@@ -317,7 +318,7 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
             .min_h(px(44.))
             .px(px(8.))
             .py(px(8.))
-            .rounded(px(8.))
+            .rounded(px(kiri::R_INSET))
             .border_1()
             .border_dashed()
             .border_color(glass::text_mix(&p, 0.14))

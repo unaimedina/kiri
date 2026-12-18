@@ -9,6 +9,7 @@ use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, SharedSt
 
 use crate::state::theme::ColorExt;
 use crate::state::Palette;
+use crate::ui::kiri;
 use crate::ui::{glass, Icon, IconName};
 
 /// Side padding of a row.
@@ -59,7 +60,7 @@ pub fn group(p: &Palette, rows: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .rounded(px(8.))
+        .rounded(px(kiri::R_INSET))
         .overflow_hidden()
         .bg(glass::text_mix(p, 0.035))
         .border_1()
@@ -276,7 +277,7 @@ pub fn chip(
         .gap(px(6.))
         .h(px(28.))
         .px(px(10.))
-        .rounded(px(6.))
+        .rounded(px(kiri::R_CONTROL))
         .border_1()
         .text_size(px(12.))
         .text_color(p.text.hsla())
@@ -318,7 +319,7 @@ pub fn button(
         .h(px(28.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .rounded(px(kiri::R_CONTROL))
         .bg(glass::text_mix(p, 0.06))
         .border_1()
         .border_color(glass::text_mix(p, 0.10))

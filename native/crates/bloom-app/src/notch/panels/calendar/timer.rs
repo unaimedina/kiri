@@ -419,7 +419,7 @@ impl Timer {
 // ---- rolling digits -------------------------------------------------------------------------
 
 const ROLL: Duration = Duration::from_millis(400);
-const ROLL_EASE: Easing = Easing::CubicBezier(0.22, 1.0, 0.36, 1.0);
+const ROLL_EASE: Easing = Easing::KIRI;
 const TRAVEL: f32 = 0.72;
 
 #[derive(Clone, Debug)]
@@ -552,11 +552,7 @@ impl TimerClock {
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
         Self {
             timer,
-            pop: Tween::new(
-                1.,
-                Duration::from_millis(650),
-                Easing::CubicBezier(0.22, 1., 0.36, 1.),
-            ),
+            pop: Tween::new(1., Duration::from_millis(650), Easing::KIRI),
             frame: FrameClock::new(),
             seen_finish: None,
         }

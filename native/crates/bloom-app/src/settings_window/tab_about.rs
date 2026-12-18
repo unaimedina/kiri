@@ -10,6 +10,7 @@ use crate::platform;
 use crate::state::theme::ColorExt;
 use crate::state::Theme;
 use crate::t;
+use crate::ui::kiri;
 use crate::ui::{self, glass, tooltip, IconName};
 
 const AUTHOR_URL: &str = "https://github.com/SehajveerSingh2005";
@@ -118,7 +119,7 @@ impl SettingsWindow {
             .gap(px(4.))
             .px(px(16.))
             .py(px(16.))
-            .rounded(px(8.))
+            .rounded(px(kiri::R_INSET))
             .border_1()
             .border_color(glass::text_mix(&p, 0.07))
             .bg(glass::text_mix(&p, 0.035))
@@ -156,7 +157,7 @@ impl SettingsWindow {
                         div()
                             .id("author")
                             .px(px(2.))
-                            .rounded(px(4.))
+                            .rounded(px(kiri::R_TAB))
                             .cursor_pointer()
                             .text_color(p.text.hsla())
                             .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
