@@ -1,10 +1,10 @@
 //! Status widget arrangement (`src/components/StatusWidgetConfig.tsx`): two zones (left and
 //! right of the clock, at most two widgets each) plus a pool of unused widgets. Chips are
 //! dragged with GPUI drag and drop; placed chips also have move, swap-side and remove buttons.
-use gpui::{div, prelude::*, px, App, ElementId, Hsla, Window};
+use gpui::{div, prelude::*, px, App, ElementId, Window};
 use serde::{Deserialize, Serialize};
 
-use crate::state::theme::{ColorExt, Rgba};
+use crate::state::theme::ColorExt;
 use crate::state::{Palette, Theme};
 use crate::t;
 use crate::ui::{glass, tooltip, Icon, IconName};
@@ -25,39 +25,15 @@ pub enum Zone {
     Right,
 }
 
-/// (id, label key, icon, colour) — `WIDGET_DEFS`.
-pub const WIDGETS: [(&str, &str, IconName, u32); 6] = [
-    (
-        "weather",
-        "settings.widgets.weather",
-        IconName::CloudSun,
-        0x60a5fa,
-    ),
-    (
-        "battery",
-        "settings.widgets.battery",
-        IconName::BatteryFull,
-        0x4ade80,
-    ),
-    ("cpu", "settings.widgets.cpu", IconName::Cpu, 0xf97316),
-    (
-        "ram",
-        "settings.widgets.ram",
-        IconName::MemoryStick,
-        0xa78bfa,
-    ),
-    (
-        "disk",
-        "settings.widgets.disk",
-        IconName::HardDrive,
-        0x38bdf8,
-    ),
-    (
-        "net",
-        "settings.widgets.net",
-        IconName::ArrowUpDown,
-        0x2dd4bf,
-    ),
+/// (id, label key, icon) — `WIDGET_DEFS`. Icons take the muted text colour, like every
+/// other icon in the window.
+pub const WIDGETS: [(&str, &str, IconName); 6] = [
+    ("weather", "settings.widgets.weather", IconName::CloudSun),
+    ("battery", "settings.widgets.battery", IconName::BatteryFull),
+    ("cpu", "settings.widgets.cpu", IconName::Cpu),
+    ("ram", "settings.widgets.ram", IconName::MemoryStick),
+    ("disk", "settings.widgets.disk", IconName::HardDrive),
+    ("net", "settings.widgets.net", IconName::ArrowUpDown),
 ];
 
 impl WidgetConfig {
@@ -196,33 +172,30 @@ pub struct DragGhost {
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let p = Theme::global(cx).palette;
-        chip_body(&p, self.id).shadow(glass::glass_shadows(0.16, 0.0, 6., 18., 0.35))
+        chip_body(&p, self.id).shadow(glass::glass_shadows(0.0, 0.0, 4., 12., 0.18))
     }
 }
 
-fn def(id: &str) -> Option<&'static (&'static str, &'static str, IconName, u32)> {
+fn def(id: &str) -> Option<&'static (&'static str, &'static str, IconName)> {
     WIDGETS.iter().find(|w| w.0 == id)
 }
 
-fn widget_color(c: u32) -> Hsla {
-    Rgba::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 1.0).hsla()
-}
-
 fn chip_body(p: &Palette, id: &str) -> gpui::Div {
-    let (_, key, icon, color) = def(id).copied().unwrap_or(WIDGETS[0]);
+    let (_, key, icon) = def(id).copied().unwrap_or(WIDGETS[0]);
     div()
         .flex()
         .items_center()
         .gap(px(6.))
-        .h(px(26.))
-        .px(px(10.))
-        .rounded_full()
-        .bg(glass::text_mix(p, 0.08))
+        .h(px(28.))
+        .pl(px(8.))
+        .pr(px(8.))
+        .rounded(px(6.))
+        .bg(p.bg_expanded.with_alpha(0.9).hsla())
         .border_1()
-        .border_color(p.border.hsla())
-        .text_size(px(11.5))
+        .border_color(glass::text_mix(p, 0.10))
+        .text_size(px(12.))
         .text_color(p.text.hsla())
-        .child(Icon::new(icon).size(12.).color(widget_color(color)))
+        .child(Icon::new(icon).size(16.).color(p.text_muted.hsla()))
         .child(t!(key))
 }
 
@@ -240,15 +213,15 @@ fn small_button(
     let p = *p;
     div()
         .id(id)
-        .size(px(18.))
+        .size(px(20.))
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(4.))
         .cursor_pointer()
-        .hover(move |s| s.bg(glass::text_mix(&p, 0.14)))
+        .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
         .when_some(title, |d, t| d.tooltip(tooltip(t)))
-        .child(Icon::new(icon).size(10.).color(p.text_muted.hsla()))
+        .child(Icon::new(icon).size(12.).color(p.text_muted.hsla()))
         .on_click(move |_, _, cx| on_click(cx))
 }
 
@@ -279,7 +252,7 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
                     .flex()
                     .items_center()
                     .gap(px(2.))
-                    .rounded_full()
+                    .rounded(px(6.))
                     .drag_over::<DraggedWidget>(move |s, _, _, _| s.border_color(p.accent.hsla()))
                     .on_drop(move |d: &DraggedWidget, _, cx| {
                         if let Some(next) = c_drop.drop_on(d.id, z, Some(id)) {
@@ -340,16 +313,16 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
             .id(zone_id)
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(12.))
             .min_h(px(44.))
-            .px(px(12.))
+            .px(px(8.))
             .py(px(8.))
-            .rounded(px(10.))
+            .rounded(px(8.))
             .border_1()
             .border_dashed()
-            .border_color(p.border.hsla())
+            .border_color(glass::text_mix(&p, 0.14))
             .drag_over::<DraggedWidget>(move |s, _, _, _| {
-                s.bg(p.accent.with_alpha(0.12).hsla())
+                s.bg(p.accent.with_alpha(0.10).hsla())
                     .border_color(p.accent.hsla())
             })
             .on_drop(move |d: &DraggedWidget, _, cx| {
@@ -359,13 +332,13 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
             })
             .child(
                 div()
-                    .w(px(64.))
+                    .w(px(56.))
+                    .pl(px(4.))
                     .flex_none()
                     .whitespace_nowrap()
-                    .text_size(px(10.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(12.))
                     .text_color(p.text_muted.hsla())
-                    .child(label.to_uppercase()),
+                    .child(label),
             )
             .child(
                 div()
@@ -376,7 +349,7 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
                     .when(empty, |d| {
                         d.child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(p.text_muted.hsla())
                                 .child(t!("common.dropHere")),
                         )
@@ -388,7 +361,10 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
         .flex()
         .flex_col()
         .gap(px(8.))
-        .p(px(12.))
+        .pl(px(super::rows::LABEL_X))
+        .pr(px(super::rows::ROW_X))
+        .pt(px(4.))
+        .pb(px(16.))
         .child(zone(Zone::Left))
         .child(zone(Zone::Right))
         .when(!pool.is_empty(), |d| {
@@ -396,14 +372,14 @@ pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElemen
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .pt(px(4.))
                     .children(pool.into_iter().map(|id| {
                         chip_body(&p, id)
                             .id(ElementId::Name(format!("pool-{id}").into()))
                             .cursor_grab()
-                            .opacity(0.85)
-                            .hover(|s| s.opacity(1.0))
+                            .bg(glass::text_mix(&p, 0.04))
+                            .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
                             .on_drag(DraggedWidget { id }, |d, _, _, cx| {
                                 cx.new(|_| DragGhost { id: d.id })
                             })

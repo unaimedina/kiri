@@ -73,13 +73,13 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .child(
                         div()
-                            .text_size(px(11.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(12.))
+                            .font_family("Cascadia Mono")
                             .text_color(p.text_muted.hsla())
-                            .child(color.to_uppercase()),
+                            .child(color.clone()),
                     )
                     .child(
                         ColorPicker::new("theme-color-picker", color)
@@ -131,7 +131,7 @@ impl SettingsWindow {
             self.toggle_row(
                 cx,
                 "bloom-edge-shine-enabled",
-                IconName::Sparkles,
+                IconName::SunDim,
                 "ui.appearanceTab.edgeShine",
                 "ui.appearanceTab.softReflectionsAroundTheDockAndNotchTurnOffIf",
             ),

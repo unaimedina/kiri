@@ -108,22 +108,23 @@ impl RenderOnce for Select {
         let button = div()
             .id(self.id.clone())
             .min_w(px(self.min_width))
-            .h(px(24.))
-            .px(px(8.))
+            .h(px(28.))
+            .pl(px(10.))
+            .pr(px(8.))
             .flex()
             .items_center()
-            .justify_center()
-            .gap(px(6.))
+            .justify_between()
+            .gap(px(8.))
             .rounded(px(6.))
-            .bg(p.group_bg.hsla())
+            .bg(glass::text_mix(&p, 0.06))
             .border_1()
-            .border_color(p.border.hsla())
-            .text_size(px(11.))
+            .border_color(glass::text_mix(&p, 0.10))
+            .text_size(px(12.))
             .text_color(text)
             .when(self.disabled, |d| d.opacity(0.5))
             .when(!self.disabled, |d| {
                 d.cursor_pointer()
-                    .hover(move |s| s.bg(p.border.hsla()))
+                    .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
                     .on_click(move |_, _, cx| {
                         toggle_state.update(cx, |s, cx| {
                             s.open = !s.open;
@@ -132,7 +133,7 @@ impl RenderOnce for Select {
                     })
             })
             .child(label)
-            .child(Icon::new(IconName::ChevronDown).size(11.).color(muted));
+            .child(Icon::new(IconName::ChevronDown).size(12.).color(muted));
 
         let menu = open.then(|| {
             let close_state = state.clone();
@@ -151,8 +152,8 @@ impl RenderOnce for Select {
                     .items_center()
                     .gap(px(8.))
                     .h(px(28.))
-                    .px(px(10.))
-                    .rounded(px(7.))
+                    .px(px(8.))
+                    .rounded(px(6.))
                     .text_size(px(12.))
                     .text_color(if opt.disabled { muted } else { text })
                     .when(opt.disabled, |d| d.opacity(0.5))

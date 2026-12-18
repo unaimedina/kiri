@@ -203,7 +203,7 @@ impl SettingsWindow {
                     self.toggle_row(
                         cx,
                         "bloom-media-ambience-enabled",
-                        IconName::Sparkles,
+                        IconName::Disc,
                         "settings.notch.ambience",
                         "settings.notch.ambienceDesc",
                     ),
@@ -281,7 +281,7 @@ impl SettingsWindow {
         let controls = div()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(12.))
             .child(
                 Segmented::new(
                     "temp-unit",
@@ -319,11 +319,11 @@ impl SettingsWindow {
                 .items_center()
                 .gap(px(8.))
                 .h(px(32.))
-                .px(px(10.))
-                .rounded(px(8.))
+                .px(px(8.))
+                .rounded(px(6.))
                 .child(
                     Icon::new(IconName::MapPin)
-                        .size(14.)
+                        .size(16.)
                         .color(p.text_muted.hsla()),
                 )
                 .child(
@@ -337,29 +337,29 @@ impl SettingsWindow {
                     d.child(
                         div()
                             .id("city-clear")
-                            .size(px(18.))
+                            .size(px(20.))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(4.))
                             .cursor_pointer()
-                            .bg(glass::text_mix(&p, 0.10))
-                            .hover(move |s| s.bg(glass::text_mix(&p, 0.18)))
+                            .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
                             .tooltip(tooltip(t!("settings.notch.cityClear")))
-                            .child(Icon::new(IconName::X).size(10.).color(p.text.hsla()))
+                            .child(Icon::new(IconName::X).size(12.).color(p.text_muted.hsla()))
                             .on_click(cx.listener(|this, _, _, cx| this.clear_city(cx))),
                     )
                 });
-            let input = glass::well(&p).rounded(px(8.)).child(input);
+            let input = glass::well(&p).rounded(px(6.)).child(input);
             let dropdown =
                 (self.city_dropdown && !self.city_results.is_empty()).then(|| {
                     div()
-                        .mt(px(6.))
+                        .mt(px(4.))
+                        .p(px(4.))
                         .flex()
                         .flex_col()
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(p.border.hsla())
+                        .border_color(glass::text_mix(&p, 0.10))
                         .bg(p.bg_expanded.hsla())
                         .overflow_hidden()
                         .children(self.city_results.iter().enumerate().map(|(i, c)| {
@@ -369,14 +369,15 @@ impl SettingsWindow {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .px(px(12.))
-                                .py(px(7.))
+                                .h(px(32.))
+                                .px(px(8.))
+                                .rounded(px(4.))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
-                                .child(div().text_size(px(12.)).child(c.name.clone()))
+                                .child(div().text_size(px(13.)).child(c.name.clone()))
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(px(12.))
                                         .text_color(p.text_muted.hsla())
                                         .child(c.country.clone()),
                                 )
@@ -387,9 +388,9 @@ impl SettingsWindow {
                 });
             items.push(
                 div()
-                    .px(px(14.))
-                    .pb(px(12.))
-                    .pt(px(2.))
+                    .pl(px(super::rows::LABEL_X))
+                    .pr(px(super::rows::ROW_X))
+                    .pb(px(16.))
                     .child(input)
                     .children(dropdown)
                     .into_any_element(),
