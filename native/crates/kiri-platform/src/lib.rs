@@ -26,6 +26,7 @@ pub mod state;
 pub mod taskbar;
 pub mod types;
 pub mod util;
+pub mod watchdog;
 #[path = "window_registry.rs"]
 pub mod windows;
 

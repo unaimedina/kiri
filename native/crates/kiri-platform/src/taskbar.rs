@@ -15,7 +15,6 @@ static TASKBAR_OWNER_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 static TASKBAR_OWNER_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 static TASKBAR_MARKER: OnceLock<PathBuf> = OnceLock::new();
-static TASKBAR_WATCHDOG_STARTED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 
 /// Points the crash-recovery marker at the app config dir. Called by
 /// [`init_marker`]; idempotent.
@@ -23,86 +22,32 @@ pub fn init_marker() {
     let _ = TASKBAR_MARKER.set(crate::settings::config_dir().join("taskbar_hidden.flag"));
 }
 
-/// Command-line flag that makes a Kiri process act as the taskbar watchdog:
-/// `kiri.exe --taskbar-watchdog <parent pid> <marker path>`. The app's
-/// `main` must check for it first and call [`run_watchdog_from_args`].
-pub const WATCHDOG_FLAG: &str = "--taskbar-watchdog";
-
-/// Runs the watchdog if this process was started as one; returns true then
-/// (the caller must exit right away).
-pub fn run_watchdog_from_args() -> bool {
-    let mut args = std::env::args_os();
-    if args.nth(1).as_deref() != Some(std::ffi::OsStr::new(WATCHDOG_FLAG)) {
-        return false;
-    }
-    if let (Some(pid), Some(marker)) = (args.next(), args.next()) {
-        if let Ok(pid) = pid.to_string_lossy().parse::<u32>() {
-            run_taskbar_watchdog(pid, marker.into());
-        }
-    }
-    true
-}
-
-/// A separate Kiri process restores Explorer's taskbar when this process is
-/// terminated without running Tauri's exit handlers.
+/// Starts this Kiri's taskbar watchdog ([`crate::watchdog`]) once.
 pub fn start_taskbar_watchdog() -> std::io::Result<()> {
-    let mut started = TASKBAR_WATCHDOG_STARTED
-        .lock()
-        .map_err(|_| std::io::Error::other("taskbar watchdog lock poisoned"))?;
-    if *started {
-        return Ok(());
-    }
     let marker = TASKBAR_MARKER.get().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "taskbar marker path unavailable",
         )
     })?;
-    if let Some(dir) = marker.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::process::Command::new(std::env::current_exe()?)
-        .arg(WATCHDOG_FLAG)
-        .arg(std::process::id().to_string())
-        .arg(marker)
-        .spawn()?;
-    *started = true;
-    Ok(())
+    crate::watchdog::start(marker)
 }
 
-pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
-    use windows::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0,
-    };
-    use windows::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
-    };
-    // Only treat a missing PID as an already-exited parent. Access denied or
-    // another wait failure must not restore the taskbar over a live Kiri.
-    unsafe {
-        match OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid) {
-            Ok(parent) => {
-                let result = WaitForSingleObject(parent, INFINITE);
-                let _ = CloseHandle(parent);
-                if result != WAIT_OBJECT_0 {
-                    return;
-                }
-            }
-            Err(_) if GetLastError() == ERROR_INVALID_PARAMETER => {}
-            Err(_) => {
-                return;
-            }
-        }
-    }
-    let _ = TASKBAR_MARKER.set(marker.clone());
+/// The pid recorded in the crash marker at `marker`, if it can be read.
+pub fn marker_owner(marker: &std::path::Path) -> Option<u32> {
+    std::fs::read_to_string(marker)
+        .ok()
+        .and_then(|contents| parse_marker_pid(&contents))
+}
+
+/// Watchdog side of a dirty exit: restores the taskbar recorded in `marker`
+/// while that marker still belongs to the dead Kiri `parent_pid`.
+pub fn restore_owned_by(parent_pid: u32, marker: &std::path::Path) {
+    let _ = TASKBAR_MARKER.set(marker.to_path_buf());
     // Explorer can be restarting at the same time. Retry briefly, but never
     // act on a marker owned by a replacement Kiri process.
     for _ in 0..120 {
-        if std::fs::read_to_string(&marker)
-            .ok()
-            .and_then(|contents| parse_marker_pid(&contents))
-            != Some(parent_pid)
-        {
+        if !crate::watchdog::keep_restoring(marker_owner(marker), parent_pid) {
             return;
         }
         restore_taskbar_after_crash();

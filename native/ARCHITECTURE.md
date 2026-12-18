@@ -52,6 +52,18 @@ call `shutdown`; `kiri-language` changes update the tray language; `Event::OpenS
 the settings port (`state::on_event`). `cleanup` also runs from `on_app_quit` and after the GPUI
 loop returns.
 
+Crash recovery (`platform::watchdog`): `lifecycle::init` restores a taskbar left hidden by a
+previous session (crash marker `taskbar_hidden.flag`, which records the user's auto-hide state,
+the taskbar rectangles and the owning pid) and starts one watchdog per Kiri: `kiri.exe
+--taskbar-watchdog <pid> <marker>`, launched through a `--taskbar-watchdog-launch` process
+that exits at once, so it is outside Kiri's process tree (Task Manager "End task"/"End process
+tree" leave it alone) and outside Kiri's job when the job allows breakaway. It only waits on
+Kiri and the event `Local\KiriTaskbarWatchdogStop-<pid>`. A clean exit (`shell::prepare_exit`)
+sets the event once the marker is gone and the watchdog exits; if Kiri dies without it, the
+watchdog shows every taskbar, puts back the saved auto-hide state and placement and the volume
+flyout, while the marker still names that Kiri (never over a restarted one). Its decisions are
+pure functions with tests (`watchdog::plan_after_wake`).
+
 Development: `KIRI_INSTANCE=<x>` = shell-only instance: own mutex `KiriSingleInstance-<x>`,
 `settings::init` only (no `lifecycle::init`, services, tray, AppBars or taskbar changes). Setting the
 named event `KiriQuit-<x>` emits `QuitRequested` (used by smoke tests).
