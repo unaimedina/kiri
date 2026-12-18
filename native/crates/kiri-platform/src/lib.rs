@@ -61,6 +61,7 @@ pub mod windows_list;
 pub mod appbar;
 pub mod display;
 pub mod hooks;
+pub mod run_dialog;
 pub mod shell;
 pub mod start_menu;
 pub mod win_key;

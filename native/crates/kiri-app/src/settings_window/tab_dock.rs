@@ -223,6 +223,12 @@ impl SettingsWindow {
                     "settings.dock.customStartMenuDesc",
                 ),
                 (
+                    "kiri-run-dialog-enabled",
+                    IconName::SquareTerminal,
+                    "settings.dock.runDialog",
+                    "settings.dock.runDialogDesc",
+                ),
+                (
                     "kiri-dock-win-number-enabled",
                     IconName::Keyboard,
                     "settings.dock.winNumber",

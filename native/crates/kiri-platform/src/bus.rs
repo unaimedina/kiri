@@ -62,6 +62,8 @@ pub enum Event {
     DockWinNumber(u8),
     /// The Win key asked to toggle Kiri's Start menu.
     StartMenuToggle,
+    /// Win+R asked for Kiri's Run window.
+    RunDialogOpen,
     /// Kiri's Start menu became visible or hidden (`start-menu-visible`).
     StartMenuVisible(bool),
     /// `#rrggbb`.

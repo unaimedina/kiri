@@ -129,6 +129,8 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.dock.showHiddenIconsDesc",
             "settings.dock.customStartMenu",
             "settings.dock.customStartMenuDesc",
+            "settings.dock.runDialog",
+            "settings.dock.runDialogDesc",
             "settings.dock.startIcon",
             "settings.dock.startIconDesc",
             "ui.dock.taskView",

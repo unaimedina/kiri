@@ -543,7 +543,7 @@ impl StartMenu {
         let selected = index == self.selected;
         let icon: gpui::AnyElement = match self.icons.get(&app.path) {
             Some(Some(image)) => img(ImageSource::Render(image.clone()))
-                .size(px(34.))
+                .size(px(32.))
                 .into_any_element(),
             _ => div()
                 .text_size(px(18.))
@@ -568,10 +568,9 @@ impl StartMenu {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(7.))
-            .pt(px(10.))
+            .gap(px(8.))
+            .py(px(8.))
             .px(px(4.))
-            .pb(px(8.))
             .rounded(px(ui::kiri::R_INSET))
             .cursor_pointer()
             .when(selected, |d| {
@@ -615,7 +614,7 @@ impl StartMenu {
                     .w_full()
                     .text_center()
                     .text_size(px(ui::kiri::TEXT_CAPTION))
-                    .line_height(px(14.5))
+                    .line_height(px(16.))
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
@@ -634,7 +633,7 @@ impl StartMenu {
             .iter()
             .map(|app| model::index_letter(&app.name))
             .collect();
-        let hover_bg = glass::text_mix(p, 0.09);
+        let hover_bg = glass::text_mix(p, ui::kiri::FILL_HOVER);
         div()
             .flex()
             .flex_none()
@@ -712,7 +711,7 @@ impl StartMenu {
                 .py(px(48.))
                 .px(px(16.))
                 .text_center()
-                .text_size(px(13.))
+                .text_size(px(ui::kiri::TEXT_BODY))
                 .text_color(p.text_muted.hsla())
                 .child(text)
                 .into_any_element();
@@ -844,14 +843,14 @@ impl Render for StartMenu {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(9.))
+                    .gap(px(8.))
                     .h(px(40.))
                     .px(px(12.))
                     .rounded(px(ui::kiri::R_CONTROL))
                     .when(focused, |d| d.border_color(p.accent.hsla()))
                     .child(
                         Icon::new(IconName::Search)
-                            .size(15.)
+                            .size(16.)
                             .color(p.text_muted.hsla()),
                     )
                     .child(self.input.clone()),
@@ -902,10 +901,8 @@ impl Render for StartMenu {
             .opacity(t)
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .pt(px(16.))
-            .px(px(14.))
-            .pb(px(12.))
+            .gap(px(12.))
+            .p(px(16.))
             .overflow_hidden()
             .on_mouse_down(
                 MouseButton::Left,

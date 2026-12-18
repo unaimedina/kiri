@@ -12,11 +12,14 @@
 //!   all: the held-back Win press is injected, then that key, so Explorer sees the combo.
 //! * Win+L → the workstation is locked directly (an injected Win+L does not lock).
 //! * Win+1-9 → the dock's Win+Number (when enabled), never forwarded.
+//! * Win+R → Kiri's Run window (when enabled), never forwarded.
 //!
 //! When the press is not held back (Kiri's Start disabled, or an elevated app in the
 //! foreground that would drop Kiri's injected keys) Win flows to the shell and only
-//! Win+1-9 is claimed; a mask key tap keeps Explorer from treating that Win release as a
-//! lone press.
+//! Win+1-9 and Win+R are claimed; a mask key tap keeps Explorer from treating that Win
+//! release as a lone press. Win+R stays native while an elevated app is in front: Kiri
+//! could not bring its window in front of it reliably, and that app may be what the
+//! user wants to run something from.
 //!
 //! Keyups can be missed (Win+L moves to the secure desktop, a hook timeout, a keyboard
 //! unplugged), so a Win event more than [`REPEAT_GAP_MS`] after the previous one is a new
@@ -28,6 +31,7 @@ pub const VK_LWIN: u16 = 0x5B;
 /// `VK_RWIN`.
 pub const VK_RWIN: u16 = 0x5C;
 const VK_L: u16 = b'L' as u16;
+const VK_R: u16 = b'R' as u16;
 /// Auto-repeat of a held key arrives well within this (the longest keyboard delay
 /// Windows offers is one second); a longer silence means the key was released.
 pub const REPEAT_GAP_MS: u32 = 1500;
@@ -59,6 +63,8 @@ pub enum Action {
     ToggleStart,
     /// Activate the dock's zero-based slot.
     DockWinNumber(u8),
+    /// Open Kiri's Run window.
+    OpenRun,
     /// Tap the unassigned mask key so Explorer treats Win as a modifier.
     SendMask,
     /// Lock the workstation.
@@ -99,6 +105,8 @@ pub trait Env {
     fn start_enabled(&self) -> bool;
     /// `kiri-dock-win-number-enabled`.
     fn win_number_enabled(&self) -> bool;
+    /// `kiri-run-dialog-enabled`, and no policy turns Run off.
+    fn run_enabled(&self) -> bool;
     /// An elevated foreground app would drop Kiri's injected keys.
     fn foreground_blocks_injection(&self) -> bool;
     /// Win is down according to the OS (only meaningful for presses that were passed on:
@@ -113,6 +121,11 @@ pub struct WinKeyState {
     key_down: bool,
     /// Slot + 1 of the held Win+Number, 0 when none.
     number_held: u8,
+    /// Win+R opened the Run window and R is still down (its repeats and keyup are
+    /// swallowed).
+    run_held: bool,
+    /// Win+R was claimed during this press (pressing R again opens it again).
+    run_used: bool,
     /// Another key went down during this press.
     combo_used: bool,
     /// Virtual key of the press held back from the shell, 0 when none.
@@ -140,6 +153,8 @@ impl WinKeyState {
         Self {
             key_down: false,
             number_held: 0,
+            run_held: false,
+            run_used: false,
             combo_used: false,
             held_back: 0,
             forwarded: false,
@@ -212,6 +227,8 @@ impl WinKeyState {
             return Outcome::pass();
         }
         self.combo_used = false;
+        self.run_held = false;
+        self.run_used = false;
         if env.taskbar_hidden() && env.start_enabled() && !env.foreground_blocks_injection() {
             self.held_back = ev.vk;
             self.forwarded = false;
@@ -247,6 +264,7 @@ impl WinKeyState {
             return Outcome::pass();
         }
         let held_back = self.held_back != 0 && !self.forwarded;
+        let first_key = !self.combo_used;
         if ev.down {
             self.combo_used = true;
         }
@@ -276,6 +294,11 @@ impl WinKeyState {
                 return out;
             }
         }
+        if ev.vk == VK_R {
+            if let Some(out) = self.run_key(ev, held_back, first_key, env) {
+                return out;
+            }
+        }
         if held_back && ev.down {
             if ev.vk == VK_L {
                 // Win+L must lock even though Win itself was held back.
@@ -301,6 +324,51 @@ impl WinKeyState {
         }
         Outcome::pass()
     }
+
+    /// Win+R: Kiri's Run window when it may take over, else `None` (handled as any key).
+    /// Only a plain Win+R counts: R must be the first key of the combo (Win+Shift+R and
+    /// Win+Ctrl+R stay shortcuts), or Win+R again within the same press.
+    fn run_key(
+        &mut self,
+        ev: KeyEvent,
+        held_back: bool,
+        first_key: bool,
+        env: &impl Env,
+    ) -> Option<Outcome> {
+        if !ev.down {
+            // The keyup of a claimed R never reaches the app in front.
+            return std::mem::take(&mut self.run_held).then(Outcome::swallow);
+        }
+        if self.run_held {
+            // Auto-repeat: the window is already opening.
+            return Some(Outcome::swallow());
+        }
+        if !(first_key || self.run_used)
+            || (self.forwarded && !held_back)
+            || !env.taskbar_hidden()
+            || !env.run_enabled()
+        {
+            return None;
+        }
+        if !held_back {
+            if env.foreground_blocks_injection() {
+                return None;
+            }
+            if !env.win_physically_down() {
+                // A passed-on Win whose keyup was missed: a plain R.
+                self.clear_press();
+                return Some(Outcome::pass());
+            }
+        }
+        self.run_held = true;
+        self.run_used = true;
+        let mut out = Outcome::swallow();
+        // A held-back Win never reached Explorer: no mask needed.
+        if !held_back {
+            out = out.with(Action::SendMask);
+        }
+        Some(out.with(Action::OpenRun))
+    }
 }
 
 #[cfg(test)]
@@ -312,6 +380,7 @@ mod tests {
         taskbar_hidden: bool,
         start_enabled: bool,
         win_number_enabled: bool,
+        run_enabled: bool,
         elevated_foreground: bool,
         physically_down: Cell<bool>,
     }
@@ -322,6 +391,7 @@ mod tests {
                 taskbar_hidden: true,
                 start_enabled: true,
                 win_number_enabled: true,
+                run_enabled: true,
                 elevated_foreground: false,
                 physically_down: Cell::new(false),
             }
@@ -337,6 +407,9 @@ mod tests {
         }
         fn win_number_enabled(&self) -> bool {
             self.win_number_enabled
+        }
+        fn run_enabled(&self) -> bool {
+            self.run_enabled
         }
         fn foreground_blocks_injection(&self) -> bool {
             self.elevated_foreground
@@ -574,6 +647,121 @@ mod tests {
         s.on_key(key(VK_LWIN, true, u32::MAX - 10), &env);
         assert_eq!(s.on_key(key(VK_LWIN, true, 20), &env), swallowed());
         assert_eq!(s.on_key(key(VK_LWIN, false, 60), &env), toggled());
+    }
+
+    const R: u16 = b'R' as u16;
+
+    #[test]
+    fn win_r_opens_kiri_run_once_and_hides_the_r_from_everyone() {
+        let env = TestEnv::default();
+        let mut s = WinKeyState::default();
+        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), swallowed());
+        assert_eq!(
+            s.on_key(key(R, true, 40), &env),
+            Outcome::swallow().with(Action::OpenRun)
+        );
+        // Auto-repeat of R doesn't open it again; its keyup is swallowed too.
+        assert_eq!(s.on_key(key(R, true, 540), &env), swallowed());
+        assert_eq!(s.on_key(key(R, false, 560), &env), swallowed());
+        // R again while Win is still down: Win+R again.
+        assert_eq!(
+            s.on_key(key(R, true, 580), &env),
+            Outcome::swallow().with(Action::OpenRun)
+        );
+        assert_eq!(s.on_key(key(R, false, 590), &env), swallowed());
+        // Released after a combo: no Start toggle, nothing reaches the shell.
+        assert_eq!(s.on_key(key(VK_LWIN, false, 600), &env), swallowed());
+        assert!(s.is_idle());
+        // R released after Win: still swallowed.
+        s.on_key(key(VK_LWIN, true, 5000), &env);
+        assert_eq!(
+            s.on_key(key(R, true, 5040), &env),
+            Outcome::swallow().with(Action::OpenRun)
+        );
+        assert_eq!(s.on_key(key(VK_LWIN, false, 5080), &env), swallowed());
+        assert_eq!(s.on_key(key(R, false, 5100), &env), Outcome::pass());
+    }
+
+    #[test]
+    fn win_r_with_win_passed_on_masks_the_release() {
+        let env = TestEnv {
+            start_enabled: false,
+            ..TestEnv::default()
+        };
+        let mut s = WinKeyState::default();
+        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), Outcome::pass());
+        env.physically_down.set(true);
+        assert_eq!(
+            s.on_key(key(R, true, 30), &env),
+            Outcome::swallow()
+                .with(Action::SendMask)
+                .with(Action::OpenRun)
+        );
+        assert_eq!(s.on_key(key(R, false, 60), &env), swallowed());
+        assert_eq!(s.on_key(key(VK_LWIN, false, 90), &env), Outcome::pass());
+    }
+
+    #[test]
+    fn win_r_stays_native_when_kiri_cannot_take_it() {
+        // Run turned off (setting or policy), taskbar not replaced, or an elevated app in
+        // front: Win+R reaches Explorer, which opens its own Run dialog.
+        for env in [
+            TestEnv {
+                run_enabled: false,
+                ..TestEnv::default()
+            },
+            TestEnv {
+                taskbar_hidden: false,
+                ..TestEnv::default()
+            },
+            TestEnv {
+                elevated_foreground: true,
+                ..TestEnv::default()
+            },
+        ] {
+            let mut s = WinKeyState::default();
+            let first = s.on_key(key(VK_LWIN, true, 0), &env);
+            env.physically_down.set(true);
+            let r = s.on_key(key(R, true, 40), &env);
+            if first.swallow {
+                // Held back (only with Run off): forwarded as a shortcut.
+                assert_eq!(r, injected(R));
+            } else {
+                assert_eq!(r, Outcome::pass());
+            }
+            assert_eq!(s.on_key(key(R, false, 80), &env), Outcome::pass());
+        }
+    }
+
+    #[test]
+    fn win_shift_r_is_an_ordinary_shortcut() {
+        let env = TestEnv::default();
+        let mut s = WinKeyState::default();
+        s.on_key(key(VK_LWIN, true, 0), &env);
+        assert_eq!(s.on_key(key(SHIFT, true, 30), &env), injected(SHIFT));
+        assert_eq!(s.on_key(key(R, true, 60), &env), Outcome::pass());
+        assert_eq!(s.on_key(key(R, false, 90), &env), Outcome::pass());
+        // With Win passed on (Kiri's Start off), Shift reaches the shell first.
+        let env = TestEnv {
+            start_enabled: false,
+            ..TestEnv::default()
+        };
+        let mut s = WinKeyState::default();
+        s.on_key(key(VK_LWIN, true, 0), &env);
+        env.physically_down.set(true);
+        assert_eq!(s.on_key(key(SHIFT, true, 30), &env), Outcome::pass());
+        assert_eq!(s.on_key(key(R, true, 60), &env), Outcome::pass());
+    }
+
+    #[test]
+    fn r_without_win_is_typing() {
+        let env = TestEnv::default();
+        let mut s = WinKeyState::default();
+        assert_eq!(s.on_key(key(R, true, 0), &env), Outcome::pass());
+        assert_eq!(s.on_key(key(R, false, 30), &env), Outcome::pass());
+        // A lost Win keyup long ago doesn't turn R into Win+R.
+        s.on_key(key(VK_LWIN, true, 1000), &env);
+        assert_eq!(s.on_key(key(R, true, 9000), &env), Outcome::pass());
     }
 
     #[test]

@@ -123,6 +123,8 @@
 			"winNumberDesc": "Open pinned apps with Win+1 through Win+9",
 			"customStartMenu": "Kiri Start menu",
 			"customStartMenuDesc": "Open Kiri's Start menu from the Start button and the Win key",
+			"runDialog": "Kiri Run box",
+			"runDialogDesc": "Open Kiri's Run box with Win+R instead of the Windows one",
 			"adaptive": "Adaptive width",
 			"adaptiveDesc": "Stretch to full width when a window is maximized",
 			"startIcon": "Start button icon",
@@ -285,6 +287,19 @@
 			"desktop": "Desktop",
 			"store": "Store"
 		}
+	},
+	"runDialog": {
+		"title": "Run",
+		"placeholder": "Program, folder, file or address",
+		"run": "Run",
+		"runAsAdmin": "Run as administrator",
+		"keyCtrl": "Ctrl",
+		"keyShift": "Shift",
+		"keyEnter": "Enter",
+		"browse": "Browse…",
+		"notFound": "Windows can't find “{{name}}”. Make sure you typed the name correctly, and then try again.",
+		"filterPrograms": "Programs",
+		"filterAll": "All files"
 	},
 	"notch": {
 		"status": {
