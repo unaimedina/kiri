@@ -4,6 +4,8 @@
 pub mod anim;
 pub mod app;
 pub mod i18n;
+pub mod onboarding;
+pub mod overlay;
 pub mod settings_window;
 pub mod shell;
 pub mod start;
