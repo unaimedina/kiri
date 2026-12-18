@@ -212,7 +212,7 @@ impl BackgroundPanel {
                 .into_any_element(),
             _ => div()
                 .text_size(rems(13.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(p.text_muted.hsla())
                 .child(SharedString::from(
                     entry
@@ -236,7 +236,7 @@ impl BackgroundPanel {
             .pt(rems(6.))
             .pb(rems(5.))
             .px(rems(2.))
-            .rounded(rems(10.))
+            .rounded(rems(crate::ui::kiri::R_INSET))
             .cursor_pointer()
             .when(self.busy, |d| d.opacity(0.6))
             .hover(move |s| s.bg(hover_bg))
@@ -259,7 +259,7 @@ impl BackgroundPanel {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .rounded(rems(10.))
+                    .rounded(rems(crate::ui::kiri::R_INSET))
                     .bg(p.group_bg.hsla())
                     .child(icon),
             )

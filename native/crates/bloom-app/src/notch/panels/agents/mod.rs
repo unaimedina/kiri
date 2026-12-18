@@ -697,7 +697,7 @@ impl Render for AgentLive {
         let elapsed = format_agent_elapsed(snap.active.started, ended.unwrap_or(now));
 
         // Fit width: control + status + elapsed (`agentActivityWidth`).
-        let status_w = text_width(window, &label, FontWeight::SEMIBOLD, 12.);
+        let status_w = text_width(window, &label, FontWeight::MEDIUM, 12.);
         let elapsed_w = text_width(window, &elapsed, FontWeight::MEDIUM, 12.).max(34.);
         let fit = agent_activity_width(28., status_w as f64, elapsed_w as f64) as f32;
         let weak = self.agents.clone();
@@ -720,7 +720,7 @@ impl Render for AgentLive {
             .items_center()
             .ml(rems(-4.))
             .px(rems(4.))
-            .rounded(rems(7.))
+            .rounded(rems(crate::ui::kiri::R_CONTROL))
             .cursor_pointer()
             .hover(|s| s.bg(ui::glass::rgba(128, 128, 128, 0.12)))
             .tooltip(ui::tooltip(toggle_label))
@@ -752,7 +752,7 @@ impl Render for AgentLive {
                         .border_color(p.text.with_alpha(0.32).hsla())
                         .text_color(text)
                         .text_size(rems(8.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(count.to_string()),
                 )
             })
@@ -781,7 +781,7 @@ impl Render for AgentLive {
                         div()
                             .min_w_0()
                             .text_size(rems(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(status_color)
                             .whitespace_nowrap()
                             .overflow_hidden()
@@ -907,7 +907,7 @@ impl AgentLive {
             .items_center()
             .gap(rems(8.))
             .px(rems(9.))
-            .rounded(rems(9.))
+            .rounded(rems(crate::ui::kiri::R_INSET))
             .cursor_pointer()
             .when_some(unread_bg, |d, bg| d.bg(bg))
             .hover(|st| st.bg(ui::glass::rgba(128, 128, 128, 0.12)))
@@ -915,7 +915,7 @@ impl AgentLive {
                 div()
                     .size(rems(22.))
                     .flex_none()
-                    .rounded(rems(6.))
+                    .rounded(rems(crate::ui::kiri::R_CONTROL))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -934,7 +934,7 @@ impl AgentLive {
                             .min_w_0()
                             .truncate()
                             .text_size(rems(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(s.alert.project.clone()),
                     )
                     .child(
@@ -955,7 +955,7 @@ impl AgentLive {
                     .gap(rems(5.))
                     .whitespace_nowrap()
                     .text_size(rems(10.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(color)
                     .child(div().size(rems(5.)).flex_none().rounded_full().bg(color))
                     .child(label_el),
@@ -1003,7 +1003,7 @@ impl Render for AgentBubble {
             .items_center()
             .gap(rems(5.))
             .text_size(rems(11.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::MEDIUM)
             .text_color(color)
             .tooltip(ui::tooltip(label))
             .child(logo(top.alert.agent, p.is_light, 17., device, 0))

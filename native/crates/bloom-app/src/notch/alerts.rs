@@ -306,7 +306,7 @@ pub fn battery_ring(level: u8, charging: bool, p: &Palette) -> gpui::Div {
         .child(
             div()
                 .text_size(rems(9.5))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.text.hsla())
                 .child(level.to_string()),
         )
@@ -342,7 +342,7 @@ fn buds_battery(buds: &BudsBattery, p: &Palette) -> gpui::Div {
                         .items_center()
                         .gap(rems(1.))
                         .text_size(rems(9.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(muted)
                         .child(label)
                         .when(part.charging, |d| {
@@ -392,7 +392,7 @@ pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette) -> gpui::Div 
                 .child(
                     div()
                         .text_size(rems(13.5))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .truncate()
                         .child(alert.name.clone()),
                 )

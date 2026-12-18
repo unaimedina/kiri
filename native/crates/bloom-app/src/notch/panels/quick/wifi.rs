@@ -433,7 +433,8 @@ impl WifiPanel {
                     cx.listener(move |this, _, _, cx| this.connect(n.clone(), password, cx))
                 };
                 let primary: gpui::AnyElement = if busy {
-                    style::spinner("wifi-busy", 13., p.bg_expanded.hsla()).into_any_element()
+                    style::spinner("wifi-busy", 13., crate::ui::kiri::on_accent(&p))
+                        .into_any_element()
                 } else {
                     t!("ui.bluetoothPanel.connect").into_any_element()
                 };

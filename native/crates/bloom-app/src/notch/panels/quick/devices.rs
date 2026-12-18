@@ -410,7 +410,7 @@ impl DevicesPanel {
             .gap(rems(9.))
             .py(rems(4.))
             .px(rems(8.))
-            .rounded(rems(10.))
+            .rounded(rems(crate::ui::kiri::R_INSET))
             .when(!open, |d| d.hover(move |s| s.bg(hover)))
             .child(
                 div()
@@ -442,7 +442,7 @@ impl DevicesPanel {
         div()
             .flex()
             .flex_col()
-            .rounded(rems(10.))
+            .rounded(rems(crate::ui::kiri::R_INSET))
             .when(open, |d| d.bg(p.group_bg.hsla()))
             .child(row)
             .when(open, |d| d.child(self.render_looks(entry, cx)))
@@ -503,7 +503,7 @@ fn meter(
                 .items_center()
                 .gap(rems(2.))
                 .text_size(rems(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(value_color)
                 .children(label.map(|l| {
                     div()
@@ -592,9 +592,9 @@ impl Render for DevicesPanel {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(rems(crate::ui::kiri::R_CONTROL))
                     .bg(p.group_bg.hsla())
-                    .child(style::icon(IconName::MonitorSmartphone, 13., p.text.hsla())),
+                    .child(style::icon(IconName::MonitorSmartphone, 14., p.text.hsla())),
             )
             .child(style::title(t!(
                 "ui.connectedDevicesPanel.connectedDevices"
