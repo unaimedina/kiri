@@ -541,6 +541,12 @@
 			"saved": "Saved",
 			"secured": "Secured"
 		},
+		"trayPanel": {
+			"refresh": "Refresh tray icons",
+			"empty": "No apps are in the system tray",
+			"iconHint": "{{name}} — Click to open, right-click for its menu",
+			"actionFailed": "Windows couldn't open this tray icon. Try again."
+		},
 		"connectedDevices": {
 			"needsCharging": "Needs charging",
 			"thisPc": "This PC",

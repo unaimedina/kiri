@@ -537,3 +537,100 @@
 	font-size: 9.5px;
 	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.5));
 }
+
+/* System tray view: the live notification icons as a grid of glass tiles. */
+.qp-list.tp-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(62px, 1fr));
+	align-content: start;
+	gap: 6px;
+	padding: 2px 2px 2px 0;
+}
+
+.tp-grid li {
+	min-width: 0;
+}
+
+.tp-tile {
+	width: 100%;
+	padding: 8px 4px 6px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 5px;
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 8%, transparent);
+	border-radius: 14px;
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--bloom-text, white) 10%, transparent),
+		color-mix(in srgb, var(--bloom-text, white) 3%, transparent)
+	);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.12),
+		inset 0 -1px 0 rgb(0 0 0 / 0.14);
+	color: var(--bloom-text, white);
+	font: inherit;
+	cursor: pointer;
+	transition:
+		background 0.15s ease,
+		transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tp-tile:hover:not(:disabled) {
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--bloom-text, white) 17%, transparent),
+		color-mix(in srgb, var(--bloom-text, white) 7%, transparent)
+	);
+	transform: translateY(-1px);
+}
+
+.tp-tile:active:not(:disabled) {
+	transform: scale(0.96);
+}
+
+.tp-tile:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.tp-icon {
+	width: 24px;
+	height: 24px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.tp-icon img {
+	width: 24px;
+	height: 24px;
+	object-fit: contain;
+	pointer-events: none;
+}
+
+.tp-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+.tp-initial {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.7));
+}
+
+.tp-name {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 10px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.7));
+}
+
+.qp-error.tp-error {
+	flex: none;
+	padding: 0 4px;
+	text-align: center;
+}

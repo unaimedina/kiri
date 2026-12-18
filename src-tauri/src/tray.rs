@@ -811,10 +811,22 @@ fn dock_bar_top() -> Option<i32> {
     Some(position.y + (bar.y as f64 * scale) as i32)
 }
 
+/// Top edge for a moved tray menu. A pointer in the upper half of the monitor
+/// is on the notch's tray view, so the menu opens below it; otherwise it is on
+/// the dock and the menu sits above the pointer and the dock bar.
+fn menu_top(anchor_y: i32, height: i32, (top, bottom): (i32, i32), dock_top: Option<i32>) -> i32 {
+    let max = (bottom - height).max(top);
+    if anchor_y < top + (bottom - top) / 2 {
+        return anchor_y.clamp(top, max);
+    }
+    let above = dock_top.map_or(anchor_y, |dock| dock.min(anchor_y));
+    (above - height).clamp(top, max)
+}
+
 /// Apps open their tray menu at their notification icon, which stays in the
 /// hidden taskbar's corner while Bloom replaces the taskbar. Waits briefly for
-/// the menu the app opens and moves it to `anchor` (the dock icon that was
-/// clicked), above the pointer and kept on that monitor. The menu is found by
+/// the menu the app opens and moves it to `anchor` (the dock or notch icon
+/// that was clicked), next to the pointer and kept on that monitor. The menu is found by
 /// its process's executable: many icons are identified by GUID and carry no
 /// window to take the process from.
 unsafe fn move_new_menu_to(app_path: &str, before: &[HWND], anchor: POINT) -> Option<(HWND, i32)> {
@@ -859,8 +871,7 @@ unsafe fn move_new_menu_to(app_path: &str, before: &[HWND], anchor: POINT) -> Op
         let x = anchor
             .x
             .clamp(area.left, (area.right - width).max(area.left));
-        let bottom = dock_bar_top().map_or(anchor.y, |top| top.min(anchor.y));
-        let y = (bottom - height).clamp(area.top, (area.bottom - height).max(area.top));
+        let y = menu_top(anchor.y, height, (area.top, area.bottom), dock_bar_top());
         let _ = SetWindowPos(
             menu,
             None,
@@ -1022,6 +1033,20 @@ mod tests {
             assert!(resolve_path("{not-a-guid}\\app.exe").is_none());
         }
     }
+    #[test]
+    fn tray_menus_open_below_a_notch_click_and_above_a_dock_click() {
+        let monitor = (0, 1080);
+        // Notch: below the pointer.
+        assert_eq!(menu_top(120, 300, monitor, Some(1000)), 120);
+        // Notch near the bottom of a short monitor still stays on screen.
+        assert_eq!(menu_top(500, 700, monitor, None), 380);
+        // Dock: above the pointer and the bar, whichever is higher.
+        assert_eq!(menu_top(1040, 300, monitor, Some(1000)), 700);
+        assert_eq!(menu_top(1040, 300, monitor, None), 740);
+        // Taller than the monitor: pinned to its top.
+        assert_eq!(menu_top(1040, 2000, monitor, Some(1000)), 0);
+    }
+
     #[test]
     fn chevron_is_identified_without_its_localized_name() {
         assert!(is_overflow_chevron(

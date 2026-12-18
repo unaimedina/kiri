@@ -38,6 +38,7 @@ import { EdgeSurface } from "./components/EdgeSurface";
 import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
 import { BluetoothPanel } from "./components/BluetoothPanel";
+import { TrayPanel } from "./components/TrayPanel";
 import { DeviceArt, DeviceArtDefs } from "./devices/DeviceArt";
 import { deviceArtFor } from "./devices/deviceArtFor";
 import { deviceLookFor } from "./devices/deviceLooks";
@@ -486,6 +487,7 @@ type BloomMode =
 	| "shelf"
 	| "wifi"
 	| "bluetooth"
+	| "tray"
 	| "devices"
 	| "system"
 	| "device";
@@ -1778,6 +1780,7 @@ function App() {
 			prev === "shelf" ||
 			prev === "wifi" ||
 			prev === "bluetooth" ||
+			prev === "tray" ||
 			prev === "devices" ||
 			prev === "system"
 				? restingModeRef.current
@@ -3010,14 +3013,11 @@ function App() {
 		handleBrightnessChange(currentBrightness > 0 ? 0 : previousBrightness.current);
 	};
 
-	// Open system tray (unhide taskbar and invoke Win+B)
-	const openSystemTray = useCallback(async (e: React.MouseEvent) => {
+	// Opens Bloom's own tray view. The native overflow lives on the taskbar
+	// Bloom hides, so a keyboard macro to reach it was unreliable.
+	const openSystemTray = useCallback((e: React.MouseEvent) => {
 		e.stopPropagation();
-		try {
-			await invoke("open_system_tray");
-		} catch (e) {
-			console.error("Failed to open system tray:", e);
-		}
+		setBloomMode("tray");
 	}, []);
 
 	const openSettingsWindow = useCallback(async () => {
@@ -3286,7 +3286,8 @@ function App() {
 		if (isCalendarMode) return 480;
 		if (bloomMode === "shelf") return 380;
 		if (bloomMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "wifi" || bloomMode === "bluetooth") return COMMAND_CENTER_WIDTH;
+		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "tray")
+			return COMMAND_CENTER_WIDTH;
 		if (bloomMode === "system") return SYSTEM_PANEL_WIDTH;
 		if (bloomMode === "devices") return 350;
 		if (showMusicOnStatusHover) {
@@ -3337,7 +3338,7 @@ function App() {
 		if (bloomMode === "devices") {
 			return devicesPanelHeight;
 		}
-		if (bloomMode === "wifi" || bloomMode === "bluetooth") return 300;
+		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "tray") return 300;
 		if (bloomMode === "status") return 36;
 		if (isMusicMode && isOpen) {
 			const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
@@ -3835,6 +3836,24 @@ function App() {
 											<BluetoothPanel
 												enabled={bluetoothEnabled}
 												onToggle={toggleBluetooth}
+												onBack={() => setBloomMode("command-center")}
+												onPinChange={setNotchPinned}
+											/>
+										</motion.div>
+									)}
+								</AnimatePresence>
+
+								{/* System tray icons, opened from the controls panel's tray button */}
+								<AnimatePresence>
+									{bloomMode === "tray" && (
+										<motion.div
+											key="tray-view"
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={{ type: "spring", stiffness: 400, damping: 30 }}
+										>
+											<TrayPanel
 												onBack={() => setBloomMode("command-center")}
 												onPinChange={setNotchPinned}
 											/>
