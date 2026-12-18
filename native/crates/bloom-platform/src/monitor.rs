@@ -180,11 +180,19 @@ pub fn switch_to(origin: (i32, i32)) {
     });
 }
 
-fn cursor_monitor_origin() -> Option<(i32, i32)> {
+/// The real cursor position (physical screen px, `GetCursorPos`); `None` when Windows will not
+/// say (secure desktop, …).
+pub fn cursor_position() -> Option<(i32, i32)> {
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
     let mut point = POINT::default();
     unsafe { GetCursorPos(&mut point) }.ok()?;
-    unsafe { monitor_info(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST)) }.map(|m| m.origin())
+    Some((point.x, point.y))
+}
+
+fn cursor_monitor_origin() -> Option<(i32, i32)> {
+    let (x, y) = cursor_position()?;
+    unsafe { monitor_info(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)) }
+        .map(|m| m.origin())
 }
 
 fn mouse_button_down() -> bool {

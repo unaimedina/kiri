@@ -28,7 +28,7 @@ features = ["font-kit", "windows-manifest"]` (from `spikes/gpui-spike`).
 `main.rs` has `use bloom_platform as platform;`; always go through `crate::platform::…`. Reuse it
 instead of duplicating Win32 code: `windows::{register, handle, set_click_through,
 set_window_region (physical IntRects), clear_window_region, set_backdrop, set_rounded_corners,
-window_rect, scale_factor}`, `monitor::{active_monitor, available_monitors, monitor_from_point}`,
+window_rect, scale_factor}`, `monitor::{active_monitor, available_monitors, monitor_from_point, cursor_position}`,
 `appbar::{place_notch_window, place_dock_bottom, …}`, `shell::{init_dock, update_dock_rect,
 update_notch_rect, set_notch_hovered, set_menu_open, …}`, `settings`, `bus`, `app_tray`,
 `accent`. Match on `bus::Event` with a `_ => {}` arm.
