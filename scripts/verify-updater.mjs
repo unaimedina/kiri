@@ -8,14 +8,14 @@
  * time out for users like the release machine (the 3.8.7 bug).
  *
  * Usage:
- *   bun scripts/verify-updater.mjs          # checks the live 'latest' release
- *   bun scripts/verify-updater.mjs v3.9.0   # checks a specific tag and version
+ *   bun scripts/verify-updater.mjs              # checks the live 'latest' release
+ *   bun scripts/verify-updater.mjs kiri-v0.1.0  # checks a specific tag and version
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const repo = "SehajveerSingh2005/bloom";
+const repo = "unaimedina/kiri";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const tag = process.argv[2];
 
@@ -26,15 +26,15 @@ if (!Number.isFinite(budgetSecs) || budgetSecs <= 0) {
 	process.exit(1);
 }
 
-if (tag && !/^v\d+\.\d+\.\d+$/.test(tag)) {
-	console.error("Tag must look like v3.9.0");
+if (tag && !/^kiri-v\d+\.\d+\.\d+$/.test(tag)) {
+	console.error("Tag must look like kiri-v0.1.0");
 	process.exit(1);
 }
 
 const manifestUrl = tag
 	? `https://github.com/${repo}/releases/download/${tag}/latest.json`
 	: `https://github.com/${repo}/releases/latest/download/latest.json`;
-const expectedVersion = tag?.replace(/^v/, "");
+const expectedVersion = tag?.replace(/^kiri-v/, "");
 
 let failures = 0;
 const pass = (msg, detail = "") => console.log(`  ok    ${msg}${detail ? `  (${detail})` : ""}`);

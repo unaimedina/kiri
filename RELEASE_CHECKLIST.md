@@ -1,11 +1,18 @@
 # Release checklist
 
-Bloom ships auto-updates to every install, so a bad release reaches users
+Kiri versions follow SemVer from `0.1.0`; the root `VERSION` file is the source
+of truth and releases are tagged `kiri-v<version>` (the old Bloom `v3.x` tags
+are not Kiri releases). Updates are served from the GitHub releases of
+`unaimedina/kiri`.
+
+Kiri ships auto-updates to every install, so a bad release reaches users
 silently. Run this checklist for every release, every time.
 
 ## 1. Before tagging (on `main`)
 
 - [ ] CI green on `main` (Build, CodeQL) and `bun run build` passes locally.
+- [ ] `bun run version --check` passes and `bun run changelog` lists what you
+      expect to ship.
 - [ ] In `src-tauri`: `cargo check --locked`, `cargo clippy --locked --all-targets`, `cargo test --locked`.
 - [ ] Run `bun run tauri dev` and exercise what the release touches. Always cover:
   - [ ] notch modes (fixed / smart / peek) and hover expansion
@@ -13,7 +20,7 @@ silently. Run this checklist for every release, every time.
   - [ ] volume/brightness overlays and per-app mixer
   - [ ] Settings → About: "Check for Updates" reaches the network without erroring
   - [ ] tray → Quit restores the native taskbar (and no crash flag is left behind)
-- [ ] Updater channel health: `bun scripts/verify-updater.mjs v<current>` passes.
+- [ ] Updater channel health: `bun scripts/verify-updater.mjs kiri-v<current>` passes.
       This fetches `latest.json` and every installer the way the app does, within
       the app's own `CHECK_TIMEOUT_SECS` budget (`src-tauri/src/updater.rs`). If it
       fails on the release machine, users on similar networks cannot update —
@@ -24,7 +31,12 @@ silently. Run this checklist for every release, every time.
 
 ## 2. Tag and build the draft
 
-- [ ] `bun run release x.y.z` (must be on `main`).
+- [ ] `bun run release <patch|minor|major|x.y.z>` (on `main`, clean tree). It
+      syncs every version file, adds the `CHANGELOG.md` section, commits
+      `chore(release): vX.Y.Z` and tags `kiri-vX.Y.Z` locally. Review and, if
+      needed, edit the changelog (`git commit --amend`, then `git tag -f`), then
+      `git push origin main kiri-vX.Y.Z`. Passing `--push` to the
+      release command pushes straight away instead.
 - [ ] Watch the Release workflow to completion; do not walk away from a red run.
 - [ ] Open the draft release and confirm every asset is present for both
       architectures: `x64` and `arm64` setup `.exe`, `.msi`, and their `.sig`
@@ -36,7 +48,7 @@ silently. Run this checklist for every release, every time.
 
 ## 3. After publishing
 
-- [ ] `bun scripts/verify-updater.mjs vX.Y.Z` passes.
+- [ ] `bun scripts/verify-updater.mjs kiri-vX.Y.Z` passes.
 - [ ] **N‑1 install smoke test**: on a machine still running the previous
       version, click Settings → About → Check for Updates. It must find the new
       version. Auto-install waits ~24 h by design (`MIN_AUTO_INSTALL_AGE_SECS`),

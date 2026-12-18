@@ -31,6 +31,10 @@ const MIN_AUTO_INSTALL_AGE_SECS: i64 = 24 * 60 * 60;
 /// on every startup, because the process exits from inside the install path.
 const AUTO_INSTALL_RETRY_SECS: i64 = 24 * 60 * 60;
 const STATE_FILE: &str = "update-state.json";
+/// Kiri's update feed: the `latest.json` of the newest published GitHub release.
+#[allow(dead_code)] // Used once the transport is ported.
+pub const MANIFEST_URL: &str =
+    "https://github.com/unaimedina/kiri/releases/latest/download/latest.json";
 
 /// Serializes manifest requests so concurrent callers share a single network hit.
 static CHECK_LOCK: Mutex<()> = Mutex::new(());
@@ -130,7 +134,7 @@ fn install_attempted_recently(state: &PersistedUpdateState, version: &str, now: 
 /// Queries the update feed.
 ///
 /// TODO(gpui): port tauri-plugin-updater's transport (fetch the signed
-/// `latest.json` from the fork's feed, verify the minisign signature, pick the
+/// `latest.json` from [`MANIFEST_URL`], verify the minisign signature, pick the
 /// windows-x86_64 NSIS entry). Until then every check fails.
 fn fetch_update() -> Result<Option<UpdateCheckResult>, String> {
     Err("update transport not ported yet".into())
