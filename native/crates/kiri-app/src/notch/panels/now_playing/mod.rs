@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     canvas, div, img, prelude::*, px, relative, rems, AnyElement, App, Context, Entity, FontWeight,
-    Hsla, Image, ImageFormat, ObjectFit, Task, Window,
+    Hsla, Image, ImageFormat, ObjectFit, SharedString, Task, Window,
 };
 
 use super::controls::levels::{levels, Levels};
@@ -32,6 +32,9 @@ use crate::ui::glyphs::{Glyph, GlyphName};
 const SKIP: Duration = Duration::from_millis(180);
 const SKIP_EASE: Easing = Easing::KIRI;
 const KIRI_CONTROL: f32 = crate::ui::kiri::R_CONTROL;
+/// The row of apps to choose from when more than one has media, and its gap to the body.
+const SOURCES_H: f32 = 24.;
+const SOURCES_GAP: f32 = 8.;
 /// `MARQUEE_SPEED` px/s and `MARQUEE_MIN_DURATION` s.
 const MARQUEE_SPEED: f32 = 30.;
 const MARQUEE_MIN: f32 = 5.;
@@ -279,11 +282,14 @@ impl NowPlaying {
             (true, false) => 110.,
             (false, _) => 104.,
         };
-        let extra = if compact && self.volume_expanded {
+        let mut extra = if compact && self.volume_expanded {
             36.
         } else {
             0.
         };
+        if MediaState::global(cx).info.sources.len() > 1 {
+            extra += SOURCES_H + SOURCES_GAP;
+        }
         (COMMAND_CENTER_WIDTH, MUSIC_PANEL_CHROME + body + extra)
     }
 
@@ -612,6 +618,67 @@ impl NowPlaying {
                         },
                     )),
             )
+    }
+
+    /// One chip per app with media, when there is more than one: the shown one is
+    /// raised, a dot marks the ones playing, and a click shows and controls that app.
+    fn sources(&self, p: &Palette, media: &MediaState) -> Option<gpui::Div> {
+        let sources = &media.info.sources;
+        if sources.len() < 2 {
+            return None;
+        }
+        let fg = p.text.hsla();
+        let muted = p.text_muted.hsla();
+        let hover = glass::rgba(255, 255, 255, 0.08);
+        Some(
+            div()
+                .w_full()
+                .h(rems(SOURCES_H))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(rems(4.))
+                .overflow_hidden()
+                .children(sources.iter().enumerate().map(|(i, source)| {
+                    let shown = source.key == media.info.source;
+                    let key = source.key.clone();
+                    div()
+                        .id(("np-source", i))
+                        .h_full()
+                        .min_w_0()
+                        .max_w(rems(140.))
+                        .flex()
+                        .items_center()
+                        .gap(rems(6.))
+                        .px(rems(8.))
+                        .rounded(rems(KIRI_CONTROL))
+                        .cursor_pointer()
+                        .text_size(rems(12.))
+                        .text_color(if shown { fg } else { muted })
+                        .when(shown, |d| d.bg(glass::rgba(255, 255, 255, 0.12)))
+                        .when(!shown, |d| d.hover(move |st| st.bg(hover)))
+                        .tooltip(crate::ui::tooltip(SharedString::from(source.title.clone())))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            platform::media::select_source(Some(key.clone()));
+                        })
+                        .when(source.is_playing, |d| {
+                            d.child(
+                                div()
+                                    .size(rems(6.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(p.accent.hsla()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(SharedString::from(source.name.clone())),
+                        )
+                })),
+        )
     }
 
     fn classic(&mut self, p: &Palette, s: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -967,7 +1034,10 @@ impl Render for NowPlaying {
                     .px(rems(20.))
                     .pb(rems(18.))
                     .flex()
-                    .child(body),
+                    .flex_col()
+                    .gap(rems(SOURCES_GAP))
+                    .children(self.sources(&p, &media))
+                    .child(div().flex_1().min_h_0().w_full().flex().child(body)),
             )
     }
 }
