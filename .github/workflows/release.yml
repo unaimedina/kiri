@@ -33,7 +33,6 @@ jobs:
       release: ${{ steps.next.outputs.release }}
       version: ${{ steps.next.outputs.version }}
       tag: ${{ steps.next.outputs.tag }}
-      prerelease: ${{ steps.next.outputs.prerelease }}
     defaults:
       run:
         shell: bash
@@ -62,10 +61,8 @@ jobs:
               echo "::error::Release tags must point to a commit on main."
               exit 1
             fi
-            prerelease=false
-            if [[ $version == 0.* ]]; then prerelease=true; fi
-            printf 'release=true\nversion=%s\ntag=%s\nprevious=\nbump=tag\nprerelease=%s\n' \
-              "$version" "$GITHUB_REF_NAME" "$prerelease" > "$plan"
+            printf 'release=true\nversion=%s\ntag=%s\nprevious=\nbump=tag\n' \
+              "$version" "$GITHUB_REF_NAME" > "$plan"
           else
             node scripts/next-version.mjs > "$plan"
           fi
@@ -165,8 +162,6 @@ jobs:
 
       - name: Publish release
         if: steps.tag.outputs.publish == 'true'
-        env:
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: |
           dist="$RUNNER_TEMP/dist"
           if [ ! -f "$dist/kiri.exe" ]; then
@@ -193,10 +188,10 @@ jobs:
             gh release upload "$TAG" "${assets[@]}" --clobber
             exit 0
           fi
-          flags=()
-          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          # Published as a normal release, so GitHub shows it as Latest. The
+          # updater offers every release to 0.x installs either way.
           gh release create "$TAG" "${assets[@]}" \
-            --verify-tag --title "Kiri $VERSION" --notes-file "$out/notes.md" "${flags[@]}"
+            --verify-tag --latest --title "Kiri $VERSION" --notes-file "$out/notes.md"
           {
             echo "## Released Kiri $VERSION"
             echo
