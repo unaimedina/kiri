@@ -502,6 +502,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "raw-window-handle",
+ "resvg",
  "rfd",
  "serde",
  "serde_json",
