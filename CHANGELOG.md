@@ -6,6 +6,12 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 0.11.0 - 2026-12-19
+
+### Features
+
+- **start:** app actions in the context menu and pinned folders
+
 ## 0.10.0 - 2026-12-19
 
 ### Features
