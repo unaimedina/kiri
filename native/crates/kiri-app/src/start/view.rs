@@ -36,6 +36,8 @@ const ROW_H: f32 = TILE_H + 4.;
 const LIST_ROW_H: f32 = 36.;
 /// The app icon in the list.
 const LIST_ICON: f32 = 24.;
+/// Padding of the Start menu panel; the All apps list cancels it to reach the edges.
+const PANEL_PAD: f32 = 16.;
 /// Letters per row of the letter picker.
 const LETTER_COLUMNS: usize = 7;
 /// framer-motion `{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }`.
@@ -871,7 +873,7 @@ impl StartMenu {
             .flex()
             .items_end()
             .pb(px(4.))
-            .px(px(4.))
+            .px(px(PANEL_PAD + 4.))
             .child(
                 div()
                     .id(("start-heading", row))
@@ -915,8 +917,7 @@ impl StartMenu {
             .flex()
             .items_center()
             .gap(px(12.))
-            .px(px(8.))
-            .rounded(px(ui::kiri::R_INSET))
+            .px(px(PANEL_PAD + 8.))
             .cursor_pointer()
             .when(row == self.selected, |d| {
                 d.bg(glass::text_mix(p, ui::kiri::FILL_SELECTED))
@@ -1014,9 +1015,8 @@ impl StartMenu {
             .flex()
             .items_center()
             .gap(px(12.))
-            .px(px(8.))
-            .when(nested, |d| d.pl(px(8. + LIST_ICON + 12.)))
-            .rounded(px(ui::kiri::R_INSET))
+            .px(px(PANEL_PAD + 8.))
+            .when(nested, |d| d.pl(px(PANEL_PAD + 8. + LIST_ICON + 12.)))
             .cursor_pointer()
             .when(selected, |d| {
                 d.bg(glass::text_mix(p, ui::kiri::FILL_SELECTED))
@@ -1208,8 +1208,7 @@ impl StartMenu {
             .track_scroll(&self.scroll)
             .flex_1()
             .min_h_0()
-            .mx(px(-6.))
-            .px(px(6.))
+            .mx(px(-PANEL_PAD))
             .into_any_element();
         }
         let rows = self.results.len().div_ceil(COLUMNS);
@@ -1396,7 +1395,7 @@ impl Render for StartMenu {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .p(px(16.))
+            .p(px(PANEL_PAD))
             .overflow_hidden()
             .on_mouse_down(
                 MouseButton::Left,
