@@ -2,7 +2,7 @@
 //! what the grid shows, the context menu and the Escape chain (src/StartMenu.tsx).
 use std::cmp::Ordering;
 
-use kiri_logic::start_menu::{self as logic, Pin, Tab};
+use kiri_logic::start_menu::{self as logic, Pin, PinEntry, PinLocation, Tab};
 
 /// One app per name (case-insensitive, first wins), sorted by name.
 pub fn installed_list(apps: impl IntoIterator<Item = (String, String)>) -> Vec<Pin> {
@@ -319,85 +319,256 @@ impl Empty {
     }
 }
 
-/// A context-menu entry for a tile.
+/// A tile of the grid: an app, or a pinned folder (by its index among the pinned
+/// entries).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GridItem {
+    App(Pin),
+    Folder {
+        entry: usize,
+        name: String,
+        apps: Vec<Pin>,
+    },
+}
+
+impl GridItem {
+    pub fn app(&self) -> Option<&Pin> {
+        match self {
+            GridItem::App(app) => Some(app),
+            GridItem::Folder { .. } => None,
+        }
+    }
+}
+
+/// The grid's tiles: the pinned entries (or the apps of the open folder) in the Pinned
+/// tab, else `results` one app per tile.
+pub fn grid_items(
+    results: &[Pin],
+    entries: &[PinEntry],
+    pinned_view: bool,
+    open_folder: Option<usize>,
+) -> Vec<GridItem> {
+    if !pinned_view {
+        return results.iter().cloned().map(GridItem::App).collect();
+    }
+    if let Some(PinEntry::Folder(folder)) = open_folder.and_then(|f| entries.get(f)) {
+        return folder.apps.iter().cloned().map(GridItem::App).collect();
+    }
+    entries
+        .iter()
+        .enumerate()
+        .map(|(entry, e)| match e {
+            PinEntry::App(app) => GridItem::App(app.clone()),
+            PinEntry::Folder(folder) => GridItem::Folder {
+                entry,
+                name: folder.name.clone(),
+                apps: folder.apps.clone(),
+            },
+        })
+        .collect()
+}
+
+/// A file on disk (an executable, a shortcut…), as opposed to a shell app id or a
+/// Kiri shortcut: `C:\…` or `\\server\…`.
+pub fn is_file_target(path: &str) -> bool {
+    let b = path.as_bytes();
+    let drive = b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\';
+    drive || path.starts_with("\\\\")
+}
+
+/// Files Windows can start elevated ("Run as administrator").
+pub fn can_run_as_admin(path: &str) -> bool {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    is_file_target(path)
+        && matches!(
+            extension.as_deref(),
+            Some("exe" | "lnk" | "bat" | "cmd" | "msc" | "com")
+        )
+}
+
+/// A context-menu entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuItem {
+    RunAsAdmin,
     Pin,
     MoveLeft,
     MoveRight,
+    /// Into the pinned folder at this entry index.
+    MoveToFolder(usize),
+    RemoveFromFolder,
     Unpin,
+    PinToDock,
+    UnpinFromDock,
+    OpenFileLocation,
+    Uninstall,
+    RenameFolder,
+    UngroupFolder,
 }
 
 impl MenuItem {
+    /// The label's message key. [`MenuItem::MoveToFolder`] takes the folder's `name`.
     pub fn label_key(self) -> &'static str {
         match self {
+            MenuItem::RunAsAdmin => "startMenu.runAsAdmin",
             MenuItem::Pin => "startMenu.pin",
             MenuItem::MoveLeft => "startMenu.moveLeft",
             MenuItem::MoveRight => "startMenu.moveRight",
+            MenuItem::MoveToFolder(_) => "startMenu.moveToFolder",
+            MenuItem::RemoveFromFolder => "startMenu.removeFromFolder",
             MenuItem::Unpin => "startMenu.unpin",
+            MenuItem::PinToDock => "startMenu.pinToDock",
+            MenuItem::UnpinFromDock => "startMenu.unpinFromDock",
+            MenuItem::OpenFileLocation => "startMenu.openFileLocation",
+            MenuItem::Uninstall => "startMenu.uninstall",
+            MenuItem::RenameFolder => "startMenu.renameFolder",
+            MenuItem::UngroupFolder => "startMenu.ungroupFolder",
         }
     }
 }
 
-fn pin_index(pins: &[Pin], app: &Pin) -> Option<usize> {
-    pins.iter().position(|p| logic::same_pin(p, app))
+/// What the context menu was opened on, and where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuContext {
+    /// The Pinned tab without a search (its order and folders can be edited).
+    pub pinned_view: bool,
+    /// The pinned folder shown open, if any.
+    pub open_folder: Option<usize>,
+    /// Whether the app is pinned to the dock; `None` without a dock.
+    pub dock_pinned: Option<bool>,
+    /// A Kiri shortcut (no file, nothing to uninstall).
+    pub shortcut: bool,
 }
 
-/// Entries for `app`'s context menu. Moving only makes sense in the pinned grid.
-pub fn menu_items(pins: &[Pin], app: &Pin, searching: bool, tab: Tab) -> Vec<MenuItem> {
-    let Some(index) = pin_index(pins, app) else {
-        return vec![MenuItem::Pin];
+/// The context menu of `app`, in groups (separated in the menu): launching, Start
+/// pins, the dock, the app's file.
+pub fn menu_items(entries: &[PinEntry], app: &Pin, cx: MenuContext) -> Vec<Vec<MenuItem>> {
+    let mut launch = Vec::new();
+    if !cx.shortcut && can_run_as_admin(&app.path) {
+        launch.push(MenuItem::RunAsAdmin);
+    }
+    let mut pins = Vec::new();
+    match logic::find_pin(entries, app) {
+        None => pins.push(MenuItem::Pin),
+        Some(at) => {
+            // Order and folders are edited where the app is shown: the top level, or
+            // its open folder.
+            let (here, index, len) = match at {
+                PinLocation::Top(i) => (cx.open_folder.is_none(), i, entries.len()),
+                PinLocation::InFolder(f, j) => {
+                    let len = match &entries[f] {
+                        PinEntry::Folder(folder) => folder.apps.len(),
+                        PinEntry::App(_) => 0,
+                    };
+                    (cx.open_folder == Some(f), j, len)
+                }
+            };
+            if cx.pinned_view && here {
+                if index > 0 {
+                    pins.push(MenuItem::MoveLeft);
+                }
+                if index + 1 < len {
+                    pins.push(MenuItem::MoveRight);
+                }
+                match at {
+                    PinLocation::Top(_) => pins.extend(
+                        entries
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, e)| matches!(e, PinEntry::Folder(_)))
+                            .map(|(f, _)| MenuItem::MoveToFolder(f)),
+                    ),
+                    PinLocation::InFolder(..) => pins.push(MenuItem::RemoveFromFolder),
+                }
+            }
+            pins.push(MenuItem::Unpin);
+        }
+    }
+    let dock = match cx.dock_pinned {
+        _ if cx.shortcut => vec![],
+        Some(true) => vec![MenuItem::UnpinFromDock],
+        Some(false) => vec![MenuItem::PinToDock],
+        None => vec![],
     };
-    let mut items = Vec::new();
-    if !searching && tab == Tab::Pinned {
-        if index > 0 {
-            items.push(MenuItem::MoveLeft);
+    let mut file = Vec::new();
+    if !cx.shortcut {
+        if is_file_target(&app.path) {
+            file.push(MenuItem::OpenFileLocation);
         }
-        if index + 1 < pins.len() {
-            items.push(MenuItem::MoveRight);
-        }
+        file.push(MenuItem::Uninstall);
     }
-    items.push(MenuItem::Unpin);
-    items
+    [launch, pins, dock, file]
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .collect()
 }
 
-/// The pins after `item` on `app`, or `None` when nothing changes.
-pub fn apply(pins: &[Pin], app: &Pin, item: MenuItem) -> Option<Vec<Pin>> {
-    let index = pin_index(pins, app);
-    match (item, index) {
-        (MenuItem::Pin, None) => {
-            let mut next = pins.to_vec();
-            next.push(app.clone());
-            Some(next)
-        }
-        (MenuItem::Unpin, Some(i)) => {
-            let mut next = pins.to_vec();
-            next.remove(i);
-            Some(next)
-        }
-        (MenuItem::MoveLeft, Some(i)) => logic::move_pin(pins, i, -1),
-        (MenuItem::MoveRight, Some(i)) => logic::move_pin(pins, i, 1),
+/// The context menu of the pinned folder at entry `folder`.
+pub fn folder_menu_items(entries: &[PinEntry], folder: usize) -> Vec<Vec<MenuItem>> {
+    let mut moves = Vec::new();
+    if folder > 0 {
+        moves.push(MenuItem::MoveLeft);
+    }
+    if folder + 1 < entries.len() {
+        moves.push(MenuItem::MoveRight);
+    }
+    [moves, vec![MenuItem::RenameFolder, MenuItem::UngroupFolder]]
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
+/// The pinned entries after a pin edit (`item`) on `app`, or `None` when nothing
+/// changes or `item` is not a pin edit.
+pub fn apply(entries: &[PinEntry], app: &Pin, item: MenuItem) -> Option<Vec<PinEntry>> {
+    let at = logic::find_pin(entries, app);
+    match (item, at) {
+        (MenuItem::Pin, None) => logic::pin_entry(entries, app),
+        (MenuItem::Unpin, Some(at)) => logic::unpin_at(entries, at),
+        (MenuItem::MoveLeft, Some(at)) => logic::move_pin_at(entries, at, -1),
+        (MenuItem::MoveRight, Some(at)) => logic::move_pin_at(entries, at, 1),
+        (MenuItem::MoveToFolder(f), Some(at)) => logic::move_to_folder(entries, at, f),
+        (MenuItem::RemoveFromFolder, Some(at)) => logic::remove_from_folder(entries, at),
+        _ => None,
+    }
+}
+
+/// The pinned entries after `item` on the folder at entry `folder` (moves and
+/// ungrouping; renaming goes through [`logic::rename_folder`]).
+pub fn apply_to_folder(
+    entries: &[PinEntry],
+    folder: usize,
+    item: MenuItem,
+) -> Option<Vec<PinEntry>> {
+    match item {
+        MenuItem::MoveLeft => logic::move_entry(entries, folder, -1),
+        MenuItem::MoveRight => logic::move_entry(entries, folder, 1),
+        MenuItem::UngroupFolder => logic::ungroup_folder(entries, folder),
         _ => None,
     }
 }
 
 /// What Escape does next: close the context menu, then the power menu, then clear the
-/// query, then close the Start menu.
+/// query, then close the open pinned folder, then close the Start menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EscapeStep {
     CloseContextMenu,
     ClosePowerMenu,
     ClearQuery,
+    CloseFolder,
     Close,
 }
 
-pub fn escape_step(context_menu: bool, power_menu: bool, query: &str) -> EscapeStep {
+pub fn escape_step(context_menu: bool, power_menu: bool, query: &str, folder: bool) -> EscapeStep {
     if context_menu {
         EscapeStep::CloseContextMenu
     } else if power_menu {
         EscapeStep::ClosePowerMenu
     } else if !query.is_empty() {
         EscapeStep::ClearQuery
+    } else if folder {
+        EscapeStep::CloseFolder
     } else {
         EscapeStep::Close
     }
@@ -613,67 +784,183 @@ mod tests {
         assert_eq!(Empty::of(false, Tab::All, false), Empty::NoApps);
     }
 
+    fn app(name: &str) -> PinEntry {
+        PinEntry::App(pin(name, name))
+    }
+
+    fn folder(name: &str, apps: &[&str]) -> PinEntry {
+        PinEntry::Folder(logic::PinFolder {
+            name: name.into(),
+            apps: apps.iter().map(|a| pin(a, a)).collect(),
+        })
+    }
+
+    const TOP: MenuContext = MenuContext {
+        pinned_view: true,
+        open_folder: None,
+        dock_pinned: None,
+        shortcut: false,
+    };
+
     #[test]
-    fn context_menu_offers_pin_unpin_and_moves() {
-        let pins = vec![pin("A", "a"), pin("B", "b"), pin("C", "c")];
-        let other = pin("D", "d");
+    fn context_menu_offers_pin_unpin_moves_and_folders() {
+        use MenuItem::*;
+        let entries = vec![app("A"), folder("F", &["B", "C"]), app("D")];
         assert_eq!(
-            menu_items(&pins, &other, false, Tab::All),
-            vec![MenuItem::Pin]
+            menu_items(&entries, &pin("E", "e"), TOP),
+            vec![vec![Pin], vec![Uninstall]]
         );
         assert_eq!(
-            menu_items(&pins, &pins[0], false, Tab::Pinned),
-            vec![MenuItem::MoveRight, MenuItem::Unpin]
+            menu_items(&entries, &pin("A", "a"), TOP),
+            vec![vec![MoveRight, MoveToFolder(1), Unpin], vec![Uninstall]]
         );
         assert_eq!(
-            menu_items(&pins, &pins[1], false, Tab::Pinned),
-            vec![MenuItem::MoveLeft, MenuItem::MoveRight, MenuItem::Unpin]
+            menu_items(&entries, &pin("D", "d"), TOP)[0],
+            vec![MoveLeft, MoveToFolder(1), Unpin]
+        );
+        // Inside its open folder: moves within it and taking it out.
+        let in_folder = MenuContext {
+            open_folder: Some(1),
+            ..TOP
+        };
+        assert_eq!(
+            menu_items(&entries, &pin("B", "b"), in_folder)[0],
+            vec![MoveRight, RemoveFromFolder, Unpin]
+        );
+        // Elsewhere (search, All apps, another level) only unpinning.
+        assert_eq!(menu_items(&entries, &pin("B", "b"), TOP)[0], vec![Unpin]);
+        let all = MenuContext {
+            pinned_view: false,
+            ..TOP
+        };
+        assert_eq!(menu_items(&entries, &pin("A", "a"), all)[0], vec![Unpin]);
+    }
+
+    #[test]
+    fn context_menu_adds_launch_dock_and_file_actions() {
+        use MenuItem::*;
+        let exe = pin("Paint", "C:\\Windows\\paint.exe");
+        let cx = MenuContext {
+            pinned_view: false,
+            dock_pinned: Some(false),
+            ..TOP
+        };
+        assert_eq!(
+            menu_items(&[], &exe, cx),
+            vec![
+                vec![RunAsAdmin],
+                vec![Pin],
+                vec![PinToDock],
+                vec![OpenFileLocation, Uninstall]
+            ]
+        );
+        let store = pin("Calc", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App");
+        let docked = MenuContext {
+            dock_pinned: Some(true),
+            ..cx
+        };
+        assert_eq!(
+            menu_items(&[], &store, docked),
+            vec![vec![Pin], vec![UnpinFromDock], vec![Uninstall]]
+        );
+        let shortcut = MenuContext {
+            shortcut: true,
+            ..docked
+        };
+        assert_eq!(menu_items(&[], &exe, shortcut), vec![vec![Pin]]);
+    }
+
+    #[test]
+    fn folder_menus_and_their_edits() {
+        use MenuItem::*;
+        let entries = vec![app("A"), folder("F", &["B", "C"])];
+        assert_eq!(
+            folder_menu_items(&entries, 1),
+            vec![vec![MoveLeft], vec![RenameFolder, UngroupFolder]]
         );
         assert_eq!(
-            menu_items(&pins, &pins[2], false, Tab::Pinned),
-            vec![MenuItem::MoveLeft, MenuItem::Unpin]
+            apply_to_folder(&entries, 1, MoveLeft),
+            Some(vec![folder("F", &["B", "C"]), app("A")])
         );
         assert_eq!(
-            menu_items(&pins, &pins[1], true, Tab::Pinned),
-            vec![MenuItem::Unpin]
+            apply_to_folder(&entries, 1, UngroupFolder),
+            Some(vec![app("A"), app("B"), app("C")])
         );
-        assert_eq!(
-            menu_items(&pins, &pins[1], false, Tab::All),
-            vec![MenuItem::Unpin]
-        );
-        // Pinned matches paths case-insensitively.
-        assert_eq!(
-            menu_items(&pins, &pin("A", "A"), false, Tab::All),
-            vec![MenuItem::Unpin]
-        );
+        assert_eq!(apply_to_folder(&entries, 1, Unpin), None);
     }
 
     #[test]
     fn applying_menu_items() {
-        let pins = vec![pin("A", "a"), pin("B", "b")];
+        let entries = vec![app("A"), folder("F", &["B", "C"])];
         assert_eq!(
-            apply(&pins, &pin("C", "c"), MenuItem::Pin),
-            Some(vec![pin("A", "a"), pin("B", "b"), pin("C", "c")])
+            apply(&entries, &pin("D", "D"), MenuItem::Pin)
+                .unwrap()
+                .last(),
+            Some(&app("D"))
         );
-        assert_eq!(apply(&pins, &pins[0], MenuItem::Pin), None);
+        assert_eq!(apply(&entries, &pin("A", "a"), MenuItem::Pin), None);
         assert_eq!(
-            apply(&pins, &pins[0], MenuItem::Unpin),
-            Some(vec![pin("B", "b")])
+            apply(&entries, &pin("B", "b"), MenuItem::Unpin),
+            Some(vec![app("A"), app("C")])
         );
         assert_eq!(
-            apply(&pins, &pins[0], MenuItem::MoveRight),
-            Some(vec![pin("B", "b"), pin("A", "a")])
+            apply(&entries, &pin("A", "a"), MenuItem::MoveToFolder(1)),
+            Some(vec![folder("F", &["B", "C", "A"])])
         );
-        assert_eq!(apply(&pins, &pins[0], MenuItem::MoveLeft), None);
-        assert_eq!(apply(&pins, &pin("C", "c"), MenuItem::Unpin), None);
+        assert_eq!(
+            apply(&entries, &pin("C", "c"), MenuItem::RemoveFromFolder),
+            Some(vec![app("A"), app("B"), app("C")])
+        );
+        assert_eq!(apply(&entries, &pin("A", "a"), MenuItem::RunAsAdmin), None);
     }
 
     #[test]
-    fn escape_unwinds_menus_then_query_then_closes() {
-        assert_eq!(escape_step(true, true, "x"), EscapeStep::CloseContextMenu);
-        assert_eq!(escape_step(false, true, "x"), EscapeStep::ClosePowerMenu);
-        assert_eq!(escape_step(false, false, "x"), EscapeStep::ClearQuery);
-        assert_eq!(escape_step(false, false, ""), EscapeStep::Close);
+    fn grid_shows_pinned_entries_or_the_open_folder() {
+        let entries = vec![app("A"), folder("F", &["B", "C"])];
+        let items = grid_items(&[], &entries, true, None);
+        assert_eq!(items[0], GridItem::App(pin("A", "A")));
+        assert!(
+            matches!(&items[1], GridItem::Folder { entry: 1, name, apps } if name == "F" && apps.len() == 2)
+        );
+        assert_eq!(
+            grid_items(&[], &entries, true, Some(1)),
+            vec![GridItem::App(pin("B", "B")), GridItem::App(pin("C", "C"))]
+        );
+        let results = vec![pin("Z", "z")];
+        assert_eq!(
+            grid_items(&results, &entries, false, Some(1)),
+            vec![GridItem::App(pin("Z", "z"))]
+        );
+    }
+
+    #[test]
+    fn classifies_targets() {
+        assert!(is_file_target("C:\\Windows\\notepad.exe"));
+        assert!(is_file_target("\\\\server\\share\\app.exe"));
+        assert!(!is_file_target("Chrome"));
+        assert!(!is_file_target("shell:AppsFolder\\X!App"));
+        assert!(!is_file_target("kiri-shortcut:1"));
+        assert!(can_run_as_admin("C:\\Tools\\App.LNK"));
+        assert!(can_run_as_admin("C:\\Tools\\build.cmd"));
+        assert!(!can_run_as_admin("C:\\Docs\\notes.txt"));
+        assert!(!can_run_as_admin(
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ));
+    }
+
+    #[test]
+    fn escape_unwinds_menus_then_query_then_folder_then_closes() {
+        assert_eq!(
+            escape_step(true, true, "x", true),
+            EscapeStep::CloseContextMenu
+        );
+        assert_eq!(
+            escape_step(false, true, "x", true),
+            EscapeStep::ClosePowerMenu
+        );
+        assert_eq!(escape_step(false, false, "x", true), EscapeStep::ClearQuery);
+        assert_eq!(escape_step(false, false, "", true), EscapeStep::CloseFolder);
+        assert_eq!(escape_step(false, false, "", false), EscapeStep::Close);
     }
 
     #[test]

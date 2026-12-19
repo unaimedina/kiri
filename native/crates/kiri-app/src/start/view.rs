@@ -10,11 +10,11 @@ use gpui::{
     SharedString, UniformListScrollHandle, WeakEntity, Window,
 };
 use kiri_logic::start_menu::{
-    self as logic, BlurGuard, Pin, PowerAction, Tab, COLUMNS, PINNED_KEY,
+    self as logic, BlurGuard, Pin, PinEntry, PowerAction, Tab, COLUMNS, PINNED_KEY,
 };
 
 use super::icons::IconCache;
-use super::model::{self, Empty, EscapeStep, Filter, ListRow, MenuItem};
+use super::model::{self, Empty, EscapeStep, Filter, GridItem, ListRow, MenuContext, MenuItem};
 use crate::anim::{FrameClock, SpringConfig, SpringValue};
 use crate::platform;
 use crate::state::theme::ColorExt;
@@ -80,9 +80,41 @@ enum Phase {
     Hiding,
 }
 
+/// What a context menu is for.
+#[derive(Clone)]
+enum MenuTarget {
+    App(Pin),
+    /// A pinned folder, by its entry index.
+    Folder(usize),
+}
+
 struct ContextMenu {
-    app: Pin,
+    target: MenuTarget,
     position: Point<Pixels>,
+}
+
+/// A pinned tile being dragged (onto another tile to make or fill a folder).
+#[derive(Clone)]
+struct DraggedPin {
+    app: Pin,
+    name: SharedString,
+}
+
+/// What follows the pointer while a tile is dragged.
+struct DragTile {
+    name: SharedString,
+}
+
+impl Render for DragTile {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Theme::global(cx).palette;
+        glass::panel(&p, ui::kiri::R_CONTROL)
+            .px(px(12.))
+            .py(px(6.))
+            .text_size(px(ui::kiri::TEXT_CAPTION))
+            .text_color(p.text.hsla())
+            .child(self.name.clone())
+    }
 }
 
 pub struct StartMenu {
@@ -93,7 +125,8 @@ pub struct StartMenu {
     /// The installed apps as scanned, before shortcuts join `apps` and `listed`.
     installed: (Vec<Pin>, Vec<Pin>),
     loading: bool,
-    pins: Vec<Pin>,
+    /// The Pinned tab: apps and folders of apps.
+    pins: Vec<PinEntry>,
     /// The `kiri-start-pinned` value `pins` came from (None: seeded from the dock).
     pins_raw: Option<String>,
     tab: Tab,
@@ -101,6 +134,13 @@ pub struct StartMenu {
     filter: Filter,
     query: String,
     results: Vec<Pin>,
+    /// The grid's tiles when the results show as a grid (see [`Self::list_mode`]).
+    grid: Vec<GridItem>,
+    /// The pinned folder shown open in the Pinned tab (its entry index).
+    open_folder: Option<usize>,
+    /// The open folder's name field, while it is being renamed.
+    folder_input: Entity<TextInput>,
+    renaming: bool,
     /// The list's rows when the results show as a list (see [`Self::list_mode`]).
     rows: Vec<ListRow>,
     /// The Start menu folders `rows` refers to.
@@ -137,6 +177,19 @@ pub struct StartMenu {
 impl StartMenu {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextInput::new(t!("startMenu.searchPlaceholder"), cx));
+        let folder_input = cx.new(|cx| TextInput::new(t!("startMenu.folderName"), cx));
+        cx.subscribe_in(
+            &folder_input,
+            window,
+            |this, _, event: &TextInputEvent, window, cx| match event {
+                TextInputEvent::Submit(text) => {
+                    this.finish_rename(Some(text.to_string()), window, cx)
+                }
+                TextInputEvent::Cancel => this.finish_rename(None, window, cx),
+                TextInputEvent::Changed(_) => {}
+            },
+        )
+        .detach();
         cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
             TextInputEvent::Changed(text) => this.set_query(text.to_string(), cx),
             TextInputEvent::Submit(_) => this.launch_selected(cx),
@@ -202,6 +255,10 @@ impl StartMenu {
             filter: Filter::All,
             query: String::new(),
             results: Vec::new(),
+            grid: Vec::new(),
+            open_folder: None,
+            folder_input,
+            renaming: false,
             rows: Vec::new(),
             folders: Vec::new(),
             open_folders: Default::default(),
@@ -274,7 +331,7 @@ impl StartMenu {
     /// Pins from `kiri-start-pinned`; without a saved list, the dock's pins.
     fn sync_pins(&mut self, cx: &mut Context<Self>) {
         let raw = Settings::global(cx).raw(PINNED_KEY).map(str::to_owned);
-        let saved = raw.as_deref().and_then(logic::parse_pins);
+        let saved = raw.as_deref().and_then(logic::parse_pin_entries);
         if saved.is_some() && raw == self.pins_raw {
             return;
         }
@@ -291,7 +348,11 @@ impl StartMenu {
                     .spawn(async { platform::apps::load_pinned_apps() });
                 cx.spawn(async move |this: WeakEntity<Self>, cx| {
                     let dock = task.await;
-                    let pins = model::seed_from_dock(dock.into_iter().map(|a| (a.name, a.path)));
+                    let pins: Vec<PinEntry> =
+                        model::seed_from_dock(dock.into_iter().map(|a| (a.name, a.path)))
+                            .into_iter()
+                            .map(PinEntry::App)
+                            .collect();
                     let _ = this.update(cx, |view, cx| {
                         if view.pins_raw.is_none() {
                             view.pins = pins;
@@ -306,8 +367,8 @@ impl StartMenu {
         }
     }
 
-    fn save_pins(&mut self, pins: Vec<Pin>, cx: &mut Context<Self>) {
-        let value = logic::serialize_pins(&pins);
+    fn save_pins(&mut self, pins: Vec<PinEntry>, cx: &mut Context<Self>) {
+        let value = logic::serialize_pin_entries(&pins);
         self.pins = pins;
         self.pins_raw = Some(value.clone());
         self.refresh_results(false);
@@ -331,6 +392,16 @@ impl StartMenu {
     /// as a grid. In a list `selected` is a row of `rows`, in a grid a result index.
     fn list_mode(&self) -> bool {
         self.searching() || (self.tab == Tab::All && self.all_as_list)
+    }
+
+    /// The Pinned tab without a search: its order and folders can be edited.
+    fn pinned_view(&self) -> bool {
+        self.tab == Tab::Pinned && !self.searching()
+    }
+
+    /// The open pinned folder while the Pinned tab shows it.
+    fn shown_folder(&self) -> Option<usize> {
+        self.open_folder.filter(|_| self.pinned_view())
     }
 
     /// The scroll item (list row or grid row) of the selection.
@@ -382,14 +453,31 @@ impl StartMenu {
     }
 
     fn refresh_results(&mut self, reset_selection: bool) {
+        if self
+            .open_folder
+            .is_some_and(|f| !matches!(self.pins.get(f), Some(PinEntry::Folder(_))))
+        {
+            self.open_folder = None;
+            self.renaming = false;
+        }
         self.results = model::results(
             &self.apps,
             &self.listed,
-            &self.pins,
+            &logic::flatten_pins(&self.pins),
             self.tab,
             &self.query,
             self.filter,
         );
+        self.grid = if self.list_mode() {
+            Vec::new()
+        } else {
+            model::grid_items(
+                &self.results,
+                &self.pins,
+                self.pinned_view(),
+                self.open_folder,
+            )
+        };
         (self.rows, self.folders) = if self.list_mode() {
             let all = !self.searching();
             let folders = &self.start_folders;
@@ -413,7 +501,7 @@ impl StartMenu {
         } else if list {
             self.selected = model::selectable_near(&self.rows, self.selected);
         } else {
-            self.selected = self.selected.min(self.results.len().saturating_sub(1));
+            self.selected = self.selected.min(self.grid.len().saturating_sub(1));
         }
     }
 
@@ -431,6 +519,8 @@ impl StartMenu {
         if tab != self.tab {
             self.tab = tab;
             self.letters_open = false;
+            self.open_folder = None;
+            self.renaming = false;
             self.refresh_results(true);
         }
         cx.notify();
@@ -463,7 +553,7 @@ impl StartMenu {
         let next = if self.list_mode() {
             model::step_selectable(&self.rows, self.selected, delta)
         } else {
-            logic::move_selection(self.selected, delta, self.results.len())
+            logic::move_selection(self.selected, delta, self.grid.len())
         };
         if next != self.selected {
             self.selected = next;
@@ -493,6 +583,71 @@ impl StartMenu {
         cx.notify();
     }
 
+    /// Opens the pinned folder at entry `folder` in place of the pinned grid.
+    fn open_pinned_folder(&mut self, folder: usize, cx: &mut Context<Self>) {
+        self.open_folder = Some(folder);
+        self.renaming = false;
+        self.menu = None;
+        self.refresh_results(true);
+        cx.notify();
+    }
+
+    /// Back to the pinned grid, the folder selected.
+    fn close_pinned_folder(&mut self, cx: &mut Context<Self>) {
+        let folder = self.open_folder.take();
+        self.renaming = false;
+        self.refresh_results(true);
+        if let Some(folder) = folder {
+            self.selected = folder.min(self.grid.len().saturating_sub(1));
+        }
+        cx.notify();
+    }
+
+    /// Starts renaming the pinned folder at entry `folder` (opening it).
+    fn start_rename(&mut self, folder: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(PinEntry::Folder(info)) = self.pins.get(folder) else {
+            return;
+        };
+        let name = info.name.clone();
+        if self.open_folder != Some(folder) {
+            self.open_pinned_folder(folder, cx);
+        }
+        self.renaming = true;
+        self.folder_input
+            .update(cx, |input, cx| input.set_text_selected(name, cx));
+        let handle = self.folder_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Ends renaming: saves `name` (Enter) or keeps the old one (Escape), and gives the
+    /// search field the keyboard back.
+    fn finish_rename(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.renaming {
+            return;
+        }
+        self.renaming = false;
+        if let (Some(name), Some(folder)) = (name, self.open_folder) {
+            if let Some(next) = logic::rename_folder(&self.pins, folder, &name) {
+                self.save_pins(next, cx);
+            }
+        }
+        self.focus_input(window, cx);
+        cx.notify();
+    }
+
+    /// A pinned tile dropped on the top-level tile at `target`.
+    fn drop_pin(&mut self, dragged: &Pin, target: usize, cx: &mut Context<Self>) {
+        let Some(at) = logic::find_pin(&self.pins, dragged) else {
+            return;
+        };
+        if let Some(next) =
+            logic::drop_pin_on(&self.pins, at, target, &t!("startMenu.defaultFolderName"))
+        {
+            self.save_pins(next, cx);
+        }
+    }
+
     // ---- open / close -----------------------------------------------------------------
 
     /// Resets the menu for a new open (called while the window is still hidden).
@@ -513,6 +668,8 @@ impl StartMenu {
         self.menu = None;
         self.letters_open = false;
         self.tab = Tab::Pinned;
+        self.open_folder = None;
+        self.renaming = false;
         self.query.clear();
         self.input.update(cx, |input, cx| input.set_text("", cx));
         self.refresh_results(true);
@@ -576,6 +733,7 @@ impl StartMenu {
         self.phase = Phase::Hiding;
         self.power_open = false;
         self.menu = None;
+        self.renaming = false;
         platform::start_menu::on_hidden(reason == Close::Blur);
         cx.notify();
         let generation = self.generation;
@@ -616,12 +774,18 @@ impl StartMenu {
             cx.notify();
             return;
         }
-        match model::escape_step(self.menu.is_some(), self.power_open, &self.query) {
+        match model::escape_step(
+            self.menu.is_some(),
+            self.power_open,
+            &self.query,
+            self.open_folder.is_some(),
+        ) {
             EscapeStep::CloseContextMenu => self.menu = None,
             EscapeStep::ClosePowerMenu => self.power_open = false,
             EscapeStep::ClearQuery => {
                 self.input.update(cx, |input, cx| input.set_text("", cx));
             }
+            EscapeStep::CloseFolder => self.close_pinned_folder(cx),
             EscapeStep::Close => self.close(Close::Escape, cx),
         }
         cx.notify();
@@ -651,8 +815,10 @@ impl StartMenu {
             }
             return;
         }
-        if let Some(app) = self.results.get(self.selected).cloned() {
-            self.launch(app, cx);
+        match self.grid.get(self.selected).cloned() {
+            Some(GridItem::App(app)) => self.launch(app, cx),
+            Some(GridItem::Folder { entry, .. }) => self.open_pinned_folder(entry, cx),
+            None => {}
         }
     }
 
@@ -666,11 +832,53 @@ impl StartMenu {
         });
     }
 
-    fn apply_menu_item(&mut self, item: MenuItem, cx: &mut Context<Self>) {
-        if let Some(menu) = self.menu.take() {
-            if let Some(next) = model::apply(&self.pins, &menu.app, item) {
-                self.save_pins(next, cx);
+    fn apply_menu_item(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.take() else {
+            return;
+        };
+        match menu.target {
+            MenuTarget::Folder(folder) => {
+                if item == MenuItem::RenameFolder {
+                    self.start_rename(folder, window, cx);
+                } else if let Some(next) = model::apply_to_folder(&self.pins, folder, item) {
+                    self.save_pins(next, cx);
+                }
             }
+            MenuTarget::App(app) => match item {
+                MenuItem::RunAsAdmin => {
+                    let path = app.path.clone();
+                    std::thread::spawn(move || {
+                        // Cancelling the UAC prompt is not an error.
+                        if let Err(platform::run_dialog::RunError::Other(e)) =
+                            platform::run_dialog::shell_execute(&path, "", true)
+                        {
+                            eprintln!("kiri: run as administrator failed: {e}");
+                        }
+                    });
+                    self.close(Close::Launch, cx);
+                }
+                MenuItem::OpenFileLocation => {
+                    let path = app.path.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = platform::apps::reveal_in_explorer(&path) {
+                            eprintln!("kiri: open file location failed: {e}");
+                        }
+                    });
+                    self.close(Close::Launch, cx);
+                }
+                MenuItem::Uninstall => {
+                    std::thread::spawn(platform::apps::open_uninstall_settings);
+                    self.close(Close::Launch, cx);
+                }
+                MenuItem::PinToDock | MenuItem::UnpinFromDock => {
+                    crate::dock::toggle_dock_pin(cx, &app.name, &app.path);
+                }
+                _ => {
+                    if let Some(next) = model::apply(&self.pins, &app, item) {
+                        self.save_pins(next, cx);
+                    }
+                }
+            },
         }
         cx.notify();
     }
@@ -706,20 +914,30 @@ impl StartMenu {
     // ---- rendering --------------------------------------------------------------------
 
     fn render_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let rows = self.results.len().div_ceil(COLUMNS);
+        let rows = self.grid.len().div_ceil(COLUMNS);
         // Icons for the visible rows plus two more (IntersectionObserver rootMargin).
         let first = range.start * COLUMNS;
-        let last = ((range.end + 2).min(rows) * COLUMNS).min(self.results.len());
-        for app in &self.results[first.min(last)..last] {
-            if crate::shortcuts::start_id(&app.path).is_none() {
-                self.icons.request(&app.path);
-            }
+        let last = ((range.end + 2).min(rows) * COLUMNS).min(self.grid.len());
+        let mut wanted: Vec<String> = Vec::new();
+        for item in &self.grid[first.min(last)..last] {
+            let apps = match item {
+                GridItem::App(app) => std::slice::from_ref(app),
+                GridItem::Folder { apps, .. } => &apps[..apps.len().min(4)],
+            };
+            wanted.extend(
+                apps.iter()
+                    .filter(|app| crate::shortcuts::start_id(&app.path).is_none())
+                    .map(|app| app.path.clone()),
+            );
+        }
+        for path in wanted {
+            self.icons.request(&path);
         }
         let p = Theme::global(cx).palette;
         range
             .map(|row| {
                 let start = row * COLUMNS;
-                let end = (start + COLUMNS).min(self.results.len());
+                let end = (start + COLUMNS).min(self.grid.len());
                 div()
                     .w_full()
                     .h(px(ROW_H))
@@ -738,25 +956,20 @@ impl StartMenu {
             .collect()
     }
 
-    fn render_tile(
-        &self,
-        index: usize,
-        p: &crate::state::Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let app = &self.results[index];
-        let selected = index == self.selected;
-        let shortcut = crate::shortcuts::start_id(&app.path).is_some();
-        let icon: gpui::AnyElement = match self.icons.get(&app.path) {
-            _ if shortcut => Icon::new(IconName::Zap)
-                .size(24.)
+    /// An app's icon at `size` px (a letter while it loads, a bolt for a Kiri shortcut).
+    fn app_icon(&self, app: &Pin, size: f32, p: &crate::state::Palette) -> gpui::AnyElement {
+        if crate::shortcuts::start_id(&app.path).is_some() {
+            return Icon::new(IconName::Zap)
+                .size(size * 0.75)
                 .color(p.text_muted.hsla())
-                .into_any_element(),
+                .into_any_element();
+        }
+        match self.icons.get(&app.path) {
             Some(Some(image)) => img(ImageSource::Render(image.clone()))
-                .size(px(32.))
+                .size(px(size))
                 .into_any_element(),
             _ => div()
-                .text_size(px(18.))
+                .text_size(px((size * 0.56).max(9.)))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.text_muted.hsla())
                 .child(SharedString::from(
@@ -767,11 +980,63 @@ impl StartMenu {
                         .unwrap_or_default(),
                 ))
                 .into_any_element(),
-        };
+        }
+    }
+
+    fn render_tile(
+        &self,
+        index: usize,
+        p: &crate::state::Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let item = &self.grid[index];
+        let selected = index == self.selected;
         // Flat icon plates one step above the panel (no gloss, no shadow).
         let icon_bg = glass::text_mix(p, ui::kiri::FILL_REST);
-        let launch_app = app.clone();
-        let menu_app = app.clone();
+        let (plate, name): (gpui::AnyElement, String) = match item {
+            GridItem::App(app) => (self.app_icon(app, 32., p), app.name.clone()),
+            GridItem::Folder { name, apps, .. } => {
+                // Up to four of its apps' icons, two by two.
+                let mini = |range: Range<usize>| {
+                    div().flex().gap(px(3.)).children(
+                        apps.get(range.start.min(apps.len())..range.end.min(apps.len()))
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|app| {
+                                div()
+                                    .size(px(18.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(self.app_icon(app, 18., p))
+                            }),
+                    )
+                };
+                (
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(mini(0..2))
+                        .child(mini(2..4))
+                        .into_any_element(),
+                    name.clone(),
+                )
+            }
+        };
+        // Pinned tiles of the top level can be dragged onto each other (folders).
+        let top_level = self.pinned_view() && self.open_folder.is_none();
+        let drag = match item {
+            GridItem::App(app) if top_level => Some(DraggedPin {
+                app: app.clone(),
+                name: app.name.clone().into(),
+            }),
+            _ => None,
+        };
+        let target = top_level.then_some(index);
+        let item_click = item.clone();
+        let item_menu = item.clone();
+        let accent = p.accent.hsla();
         div()
             .id(("start-tile", index))
             .size_full()
@@ -782,6 +1047,8 @@ impl StartMenu {
             .py(px(8.))
             .px(px(4.))
             .rounded(px(ui::kiri::R_INSET))
+            .border_2()
+            .border_color(gpui::transparent_black())
             .cursor_pointer()
             .when(selected, |d| {
                 d.bg(glass::text_mix(p, ui::kiri::FILL_SELECTED))
@@ -793,21 +1060,38 @@ impl StartMenu {
                     cx.notify();
                 }
             }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.launch(launch_app.clone(), cx);
+            .on_click(cx.listener(move |this, _, _, cx| match &item_click {
+                GridItem::App(app) => this.launch(app.clone(), cx),
+                GridItem::Folder { entry, .. } => this.open_pinned_folder(*entry, cx),
             }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     this.power_open = false;
                     this.menu = Some(ContextMenu {
-                        app: menu_app.clone(),
+                        target: match &item_menu {
+                            GridItem::App(app) => MenuTarget::App(app.clone()),
+                            GridItem::Folder { entry, .. } => MenuTarget::Folder(*entry),
+                        },
                         position: e.position,
                     });
                     cx.stop_propagation();
                     cx.notify();
                 }),
             )
+            .when_some(drag, |d, drag| {
+                d.on_drag(drag, |drag, _, _, cx| {
+                    cx.new(|_| DragTile {
+                        name: drag.name.clone(),
+                    })
+                })
+            })
+            .when_some(target, |d, target| {
+                d.drag_over::<DraggedPin>(move |s, _, _, _| s.border_color(accent))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedPin, _, cx| {
+                        this.drop_pin(&dragged.app, target, cx);
+                    }))
+            })
             .child(
                 div()
                     .size(px(48.))
@@ -817,7 +1101,7 @@ impl StartMenu {
                     .items_center()
                     .justify_center()
                     .bg(icon_bg)
-                    .child(icon),
+                    .child(plate),
             )
             .child(
                 div()
@@ -828,7 +1112,7 @@ impl StartMenu {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(SharedString::from(app.name.clone())),
+                    .child(SharedString::from(name)),
             )
     }
 
@@ -1039,7 +1323,7 @@ impl StartMenu {
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     this.power_open = false;
                     this.menu = Some(ContextMenu {
-                        app: menu_app.clone(),
+                        target: MenuTarget::App(menu_app.clone()),
                         position: e.position,
                     });
                     cx.stop_propagation();
@@ -1163,24 +1447,146 @@ impl StartMenu {
 
     fn render_context_menu(&self, menu: &ContextMenu, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
-        let entries = model::menu_items(&self.pins, &menu.app, self.searching(), self.tab)
-            .into_iter()
-            .map(|item| {
+        let groups = match &menu.target {
+            MenuTarget::App(app) => {
+                let shortcut = crate::shortcuts::start_id(&app.path).is_some();
+                model::menu_items(
+                    &self.pins,
+                    app,
+                    MenuContext {
+                        pinned_view: self.pinned_view(),
+                        open_folder: self.shown_folder(),
+                        dock_pinned: crate::dock::dock_pinned(cx, &app.name, &app.path),
+                        shortcut,
+                    },
+                )
+            }
+            MenuTarget::Folder(folder) => model::folder_menu_items(&self.pins, *folder),
+        };
+        let mut entries = Vec::new();
+        for (i, group) in groups.into_iter().enumerate() {
+            if i > 0 {
+                entries.push(MenuEntry::Separator);
+            }
+            for item in group {
                 let this = this.clone();
-                MenuEntry::item(t!(item.label_key()), move |_, _, cx| {
-                    let _ = this.update(cx, |view, cx| view.apply_menu_item(item, cx));
-                })
-            })
-            .collect();
+                let label = match item {
+                    MenuItem::MoveToFolder(f) => match self.pins.get(f) {
+                        Some(PinEntry::Folder(folder)) => {
+                            t!(item.label_key(), name = folder.name.as_str())
+                        }
+                        _ => continue,
+                    },
+                    _ => t!(item.label_key()),
+                };
+                let entry = MenuEntry::item(label, move |_, window, cx| {
+                    let _ = this.update(cx, |view, cx| view.apply_menu_item(item, window, cx));
+                });
+                entries.push(match menu_icon(item) {
+                    Some(icon) => entry.icon(icon),
+                    None => entry,
+                });
+            }
+        }
         ui::popover(
             menu.position,
-            swallow_clicks(Menu::new("start-context-menu", entries).min_width(180.)),
+            swallow_clicks(Menu::new("start-context-menu", entries).min_width(200.)),
+        )
+    }
+
+    /// The open pinned folder's header: back to the pinned grid, its name (a field while
+    /// renaming) and a rename button.
+    fn render_folder_header(
+        &self,
+        folder: usize,
+        p: &crate::state::Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let Some(PinEntry::Folder(info)) = self.pins.get(folder) else {
+            return None;
+        };
+        let hover_bg = glass::text_mix(p, ui::kiri::FILL_HOVER);
+        let button = |id: &'static str, icon: IconName, tip: String| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(ui::kiri::R_CONTROL))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .tooltip(ui::tooltip(tip))
+                .child(Icon::new(icon).size(16.).color(p.text_muted.hsla()))
+        };
+        let name: gpui::AnyElement = if self.renaming {
+            glass::well(p)
+                .flex_1()
+                .min_w_0()
+                .h(px(28.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .rounded(px(ui::kiri::R_CONTROL))
+                .border_color(p.accent.hsla())
+                .child(self.folder_input.clone())
+                .into_any_element()
+        } else {
+            div()
+                .id("start-folder-name")
+                .flex_1()
+                .min_w_0()
+                .text_size(px(ui::kiri::TEXT_BODY))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .cursor_pointer()
+                .child(SharedString::from(info.name.clone()))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.start_rename(folder, window, cx)),
+                )
+                .into_any_element()
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    button(
+                        "start-folder-back",
+                        IconName::ChevronLeft,
+                        t!("startMenu.backToPinned"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.close_pinned_folder(cx))),
+                )
+                .child(name)
+                .when(!self.renaming, |d| {
+                    d.child(
+                        button(
+                            "start-folder-rename",
+                            IconName::Type,
+                            t!("startMenu.renameFolder"),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| this.start_rename(folder, window, cx),
+                        )),
+                    )
+                })
+                .into_any_element(),
         )
     }
 
     fn render_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Theme::global(cx).palette;
-        if self.results.is_empty() {
+        let empty = if self.list_mode() {
+            self.results.is_empty()
+        } else {
+            self.grid.is_empty()
+        };
+        if empty {
             let text = match Empty::of(self.searching(), self.tab, self.loading) {
                 Empty::NoResults => t!("startMenu.noResults", query = self.query.trim()),
                 Empty::PinnedEmpty => t!("startMenu.pinnedEmpty"),
@@ -1214,7 +1620,7 @@ impl StartMenu {
             .mx(px(-PANEL_PAD))
             .into_any_element();
         }
-        let rows = self.results.len().div_ceil(COLUMNS);
+        let rows = self.grid.len().div_ceil(COLUMNS);
         gpui::uniform_list(
             "start-grid",
             rows,
@@ -1234,6 +1640,22 @@ impl StartMenu {
 /// close the menu, so it can be driven with posted messages while another window is active.
 fn dev_keep_open() -> bool {
     crate::app::dev_instance().is_some() && std::env::var_os("KIRI_START_KEEP_OPEN").is_some()
+}
+
+fn menu_icon(item: MenuItem) -> Option<IconName> {
+    Some(match item {
+        MenuItem::RunAsAdmin => IconName::Shield,
+        MenuItem::Pin | MenuItem::PinToDock => IconName::MapPin,
+        MenuItem::MoveLeft => IconName::ArrowLeft,
+        MenuItem::MoveRight => IconName::ArrowRight,
+        MenuItem::MoveToFolder(_) => IconName::FolderPlus,
+        MenuItem::RemoveFromFolder => IconName::FolderOpen,
+        MenuItem::OpenFileLocation => IconName::Folder,
+        MenuItem::Uninstall => IconName::Trash,
+        MenuItem::RenameFolder => IconName::Type,
+        MenuItem::UngroupFolder => IconName::LayoutGrid,
+        MenuItem::Unpin | MenuItem::UnpinFromDock => return None,
+    })
 }
 
 fn power_icon(action: PowerAction) -> IconName {
@@ -1387,6 +1809,9 @@ impl Render for StartMenu {
                     }),
             );
 
+        let folder_header = self
+            .shown_folder()
+            .and_then(|folder| self.render_folder_header(folder, &p, cx));
         let grid = self.render_grid(window, cx);
         let panel = glass::panel(&p, RADIUS)
             .absolute()
@@ -1413,6 +1838,7 @@ impl Render for StartMenu {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(header)
             .children(tabs)
+            .children(folder_header)
             .child(grid);
 
         div()

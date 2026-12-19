@@ -422,6 +422,18 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `startMenu.unpin` | Unpin from Start |
 | `startMenu.moveLeft` | Move left |
 | `startMenu.moveRight` | Move right |
+| `startMenu.moveToFolder` | Move to “{{name}}” |
+| `startMenu.removeFromFolder` | Remove from folder |
+| `startMenu.runAsAdmin` | Run as administrator |
+| `startMenu.pinToDock` | Pin to dock |
+| `startMenu.unpinFromDock` | Unpin from dock |
+| `startMenu.openFileLocation` | Open file location |
+| `startMenu.uninstall` | Uninstall |
+| `startMenu.renameFolder` | Rename folder |
+| `startMenu.ungroupFolder` | Ungroup folder |
+| `startMenu.folderName` | Folder name |
+| `startMenu.defaultFolderName` | Folder |
+| `startMenu.backToPinned` | Back to Pinned |
 | `startMenu.shortcut` | Shortcut |
 | `startMenu.power` | Power |
 | `startMenu.lock` | Lock |

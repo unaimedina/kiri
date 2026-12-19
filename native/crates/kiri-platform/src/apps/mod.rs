@@ -135,6 +135,37 @@ fn is_pwa_shortcut_for(app: &AppInfo, name: &str, host_exe: &str) -> bool {
             .is_some_and(|exe| exe.eq_ignore_ascii_case(host_exe))
 }
 
+/// Opens File Explorer at the folder holding `path` with the file selected ("Open file
+/// location"). Blocking.
+pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{ILFree, SHOpenFolderAndSelectItems, SHParseDisplayName};
+    if !std::path::Path::new(path).exists() {
+        return Err(format!("{path} does not exist"));
+    }
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let mut pidl = std::ptr::null_mut();
+        let result = SHParseDisplayName(&HSTRING::from(path), None, &mut pidl, 0, None)
+            .and_then(|_| SHOpenFolderAndSelectItems(pidl, None, 0));
+        if !pidl.is_null() {
+            ILFree(Some(pidl));
+        }
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        result.map_err(|e| e.message())
+    }
+}
+
+/// Opens Windows' installed-apps settings, where apps are uninstalled. Blocking.
+pub fn open_uninstall_settings() {
+    launch_path("ms-settings:appsfeatures");
+}
+
 /// Opens a file path, shortcut, or shell application id through the shell.
 pub fn launch_path(path: &str) {
     unsafe {

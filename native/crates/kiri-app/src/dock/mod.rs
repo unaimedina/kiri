@@ -167,6 +167,7 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
         win::SurfaceOptions::overlay(Role::Dock, window_rect(&m)),
         |window, cx| {
             let dock = cx.new(|cx| Dock::new(window, cx));
+            cx.set_global(OpenDock(dock.downgrade()));
             let weak = dock.downgrade();
             state::on_event(cx, move |ev, cx| {
                 let _ = weak.update(cx, |dock, cx| dock.on_bus(ev, cx));
@@ -185,6 +186,48 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
         }
         Ok(handle)
     })
+}
+
+/// GPUI global: the dock, once it is open.
+struct OpenDock(gpui::WeakEntity<Dock>);
+
+impl gpui::Global for OpenDock {}
+
+/// The dock's pin matching the app `name` at `path` (however it was pinned).
+fn dock_pin_of(dock: &Dock, name: &str, path: &str) -> Option<AppInfo> {
+    let app = AppInfo {
+        name: name.to_owned(),
+        path: path.to_owned(),
+        ..AppInfo::default()
+    };
+    dock.pins
+        .iter()
+        .find(|pin| items::is_same_app(pin, &app))
+        .cloned()
+}
+
+/// Whether the app `name` at `path` is pinned to the dock; `None` without a dock.
+pub fn dock_pinned(cx: &App, name: &str, path: &str) -> Option<bool> {
+    let dock = cx.try_global::<OpenDock>()?.0.upgrade()?;
+    Some(dock_pin_of(dock.read(cx), name, path).is_some())
+}
+
+/// Pins the app `name` at `path` to the dock, or unpins it when it is pinned (the
+/// Start menu's "Pin to dock" / "Unpin from dock").
+pub fn toggle_dock_pin(cx: &mut App, name: &str, path: &str) {
+    let Some(dock) = cx.try_global::<OpenDock>().and_then(|d| d.0.upgrade()) else {
+        return;
+    };
+    let (name, path) = (name.to_owned(), path.to_owned());
+    dock.update(cx, |dock, cx| {
+        let app = dock_pin_of(dock, &name, &path).unwrap_or(AppInfo {
+            name,
+            path,
+            is_pinned: Some(false),
+            ..AppInfo::default()
+        });
+        dock.toggle_pin(&app, cx);
+    });
 }
 
 fn normalized_mode(raw: &str) -> &'static str {
