@@ -69,6 +69,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.tabs.appearance` | Appearance |
 | `settings.tabs.notch` | Notch |
 | `settings.tabs.dock` | Dock |
+| `settings.tabs.startMenu` | Start menu |
 | `settings.tabs.overlays` | Overlays |
 | `settings.tabs.integrations` | Integrations |
 | `settings.tabs.shortcuts` | Shortcuts |
@@ -83,6 +84,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.groups.theme` | Theme |
 | `settings.groups.display` | Display |
 | `settings.groups.dock` | Dock |
+| `settings.groups.startMenu` | Start menu |
 | `settings.groups.notch` | Notch |
 | `settings.groups.weather` | Weather |
 | `settings.groups.widgets` | Widgets |
@@ -90,6 +92,19 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.groups.updates` | Software updates |
 | `settings.groups.data` | Data |
 | `settings.groups.hardware` | Hardware |
+
+## Settings → Start Menu
+
+| Reference key | English text |
+| --- | --- |
+| `settings.startMenu.allView` | All apps view |
+| `settings.startMenu.allViewDesc` | A list with letter headings, or a grid of icons |
+| `settings.startMenu.viewList` | List |
+| `settings.startMenu.viewGrid` | Grid |
+| `settings.startMenu.folders` | Group in folders |
+| `settings.startMenu.foldersDesc` | Keep apps in the folders Windows files them in, like AutoHotkey or EA |
+| `settings.startMenu.shortcuts` | Show shortcuts |
+| `settings.startMenu.shortcutsDesc` | List your shortcuts among the apps |
 
 ## Settings → General
 
@@ -407,6 +422,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `startMenu.unpin` | Unpin from Start |
 | `startMenu.moveLeft` | Move left |
 | `startMenu.moveRight` | Move right |
+| `startMenu.shortcut` | Shortcut |
 | `startMenu.power` | Power |
 | `startMenu.lock` | Lock |
 | `startMenu.sleep` | Sleep |

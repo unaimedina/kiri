@@ -1,5 +1,6 @@
-//! Dock tab (src/settings/DockTab.tsx), including the Start menu toggle, dock
-//! extras (drives, special and custom folders) and the Start button icon picker.
+//! Dock tab (src/settings/DockTab.tsx), including the dock extras (drives, special and
+//! custom folders). The Start button icon picker lives here too and shows in the Start
+//! menu tab.
 use std::sync::Arc;
 
 use gpui::{
@@ -217,12 +218,6 @@ impl SettingsWindow {
                     "ui.dockTab.showTheTaskViewButtonBesideStart",
                 ),
                 (
-                    "kiri-start-menu-enabled",
-                    IconName::LayoutGrid,
-                    "settings.dock.customStartMenu",
-                    "settings.dock.customStartMenuDesc",
-                ),
-                (
                     "kiri-run-dialog-enabled",
                     IconName::SquareTerminal,
                     "settings.dock.runDialog",
@@ -288,7 +283,6 @@ impl SettingsWindow {
                     body,
                 ));
             }
-            items.push(self.start_icon_row(cx));
         }
         vec![
             group_label(&p, t!("settings.groups.dock")),
@@ -449,7 +443,7 @@ impl SettingsWindow {
         body
     }
 
-    fn start_icon_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn start_icon_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Theme::global(cx).palette;
         let current = Settings::global(cx).string("kiri-start-icon");
         let current = start_preset_key(&current).to_string();

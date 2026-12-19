@@ -9,6 +9,7 @@ pub enum Tab {
     Appearance,
     Notch,
     Dock,
+    StartMenu,
     Overlays,
     Integrations,
     Shortcuts,
@@ -16,11 +17,12 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 9] = [
         Tab::General,
         Tab::Appearance,
         Tab::Notch,
         Tab::Dock,
+        Tab::StartMenu,
         Tab::Overlays,
         Tab::Integrations,
         Tab::Shortcuts,
@@ -33,6 +35,7 @@ impl Tab {
             Tab::Appearance => "appearance",
             Tab::Notch => "notch",
             Tab::Dock => "dock",
+            Tab::StartMenu => "startMenu",
             Tab::Overlays => "overlays",
             Tab::Integrations => "integrations",
             Tab::Shortcuts => "shortcuts",
@@ -46,6 +49,7 @@ impl Tab {
             Tab::Appearance => IconName::Palette,
             Tab::Notch => IconName::PanelTop,
             Tab::Dock => IconName::Monitor,
+            Tab::StartMenu => IconName::LayoutGrid,
             Tab::Overlays => IconName::Layers,
             Tab::Integrations => IconName::Plug,
             Tab::Shortcuts => IconName::Zap,
@@ -62,7 +66,7 @@ impl Tab {
     pub fn group(self) -> NavGroup {
         match self {
             Tab::General | Tab::Appearance => NavGroup::App,
-            Tab::Notch | Tab::Dock | Tab::Overlays => NavGroup::Desktop,
+            Tab::Notch | Tab::Dock | Tab::StartMenu | Tab::Overlays => NavGroup::Desktop,
             Tab::Integrations | Tab::Shortcuts | Tab::About => NavGroup::More,
         }
     }

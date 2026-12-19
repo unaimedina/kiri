@@ -22,6 +22,7 @@ mod tab_integrations;
 mod tab_notch;
 mod tab_overlays;
 mod tab_shortcuts;
+mod tab_start;
 pub mod widgets;
 
 use std::collections::{HashMap, HashSet};
@@ -749,6 +750,7 @@ impl SettingsWindow {
             Tab::Appearance => self.appearance_tab(window, cx),
             Tab::Notch => self.notch_tab(window, cx),
             Tab::Dock => self.dock_tab(window, cx),
+            Tab::StartMenu => self.start_tab(window, cx),
             Tab::Overlays => self.overlays_tab(window, cx),
             Tab::Integrations => self.integrations_tab(window, cx),
             Tab::Shortcuts => self.shortcuts_tab(window, cx),

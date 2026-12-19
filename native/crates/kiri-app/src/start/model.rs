@@ -77,7 +77,17 @@ pub fn index_letter(name: &str) -> char {
     let Some(c) = name.trim_start().chars().next() else {
         return '#';
     };
-    let base = match c.to_lowercase().next().unwrap_or(c) {
+    let base = fold_char(c);
+    if base.is_ascii_alphabetic() {
+        base.to_ascii_uppercase()
+    } else {
+        '#'
+    }
+}
+
+/// A character lowercased and without its accent (`Á` → `a`).
+fn fold_char(c: char) -> char {
+    match c.to_lowercase().next().unwrap_or(c) {
         'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => 'a',
         'ç' | 'č' | 'ć' => 'c',
         'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ě' => 'e',
@@ -89,12 +99,12 @@ pub fn index_letter(name: &str) -> char {
         'ý' | 'ÿ' => 'y',
         'ž' | 'ź' | 'ż' => 'z',
         other => other,
-    };
-    if base.is_ascii_alphabetic() {
-        base.to_ascii_uppercase()
-    } else {
-        '#'
     }
+}
+
+/// A name lowercased and without accents, for sorting ("Ábaco" before "Argus").
+fn folded(name: &str) -> String {
+    name.chars().map(fold_char).collect()
 }
 
 /// The letters of the index bar, `#` first.
@@ -107,6 +117,158 @@ pub const LETTERS: [char; 27] = [
 pub fn first_with_letter(list: &[Pin], letter: char) -> Option<usize> {
     list.iter()
         .position(|app| index_letter(&app.name) == letter)
+}
+
+/// A row of the app list ("All apps" and search results).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListRow {
+    /// A letter heading: opens the letter picker.
+    Letter(char),
+    /// A Start menu folder (an index of the folders `list_rows` returns).
+    Folder(usize),
+    /// The app at this index of the results.
+    App(usize),
+    /// The app at this index of the results, inside an open folder.
+    Nested(usize),
+}
+
+impl ListRow {
+    /// Rows the keyboard and the pointer can select (not the headings).
+    pub fn selectable(self) -> bool {
+        !matches!(self, ListRow::Letter(_))
+    }
+
+    /// The result index of an app row.
+    pub fn app(self) -> Option<usize> {
+        match self {
+            ListRow::App(index) | ListRow::Nested(index) => Some(index),
+            _ => None,
+        }
+    }
+}
+
+/// A Start menu folder in the list: its name and its apps (result indexes, in order).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folder {
+    pub name: String,
+    pub apps: Vec<usize>,
+}
+
+/// The list's rows. With `headings` (the "All apps" list) entries are sorted by letter
+/// and name, and a letter heading goes before each run filed under a new letter;
+/// without, they keep the order of `results` (search ranking). `folder_of` gives an app's Start menu
+/// folder: a folder with two apps or more becomes one entry, sorted by its name among
+/// the apps, its apps listed under it when its name is in `open`. A folder of one app
+/// shows that app at the top level, as do all apps when `folder_of` gives nothing.
+pub fn list_rows(
+    results: &[Pin],
+    headings: bool,
+    folder_of: &dyn Fn(&Pin) -> Option<String>,
+    open: &std::collections::HashSet<String>,
+) -> (Vec<ListRow>, Vec<Folder>) {
+    let mut folders: Vec<Folder> = Vec::new();
+    let mut placed: Vec<Option<usize>> = vec![None; results.len()];
+    for (index, app) in results.iter().enumerate() {
+        if let Some(name) = folder_of(app) {
+            let folder = match folders.iter().position(|f| f.name == name) {
+                Some(f) => f,
+                None => {
+                    folders.push(Folder {
+                        name,
+                        apps: Vec::new(),
+                    });
+                    folders.len() - 1
+                }
+            };
+            folders[folder].apps.push(index);
+            placed[index] = Some(folder);
+        }
+    }
+    // Entries at the top level, by name: folders of two or more, and every other app.
+    enum Entry {
+        Folder(usize),
+        App(usize),
+    }
+    let grouped = |folder: Option<usize>| folder.filter(|f| folders[*f].apps.len() > 1);
+    let mut entries: Vec<(&str, Entry)> = folders
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.apps.len() > 1)
+        .map(|(i, f)| (f.name.as_str(), Entry::Folder(i)))
+        .collect();
+    entries.extend(
+        results
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| grouped(placed[*i]).is_none())
+            .map(|(i, app)| (app.name.as_str(), Entry::App(i))),
+    );
+    // By index letter first, so an accented name sits with its letter ("Ábaco" in A).
+    // Search results keep their ranking.
+    if headings {
+        entries.sort_by(|a, b| {
+            index_letter(a.0)
+                .cmp(&index_letter(b.0))
+                .then_with(|| folded(a.0).cmp(&folded(b.0)))
+                .then_with(|| compare_names(a.0, b.0))
+        });
+    }
+
+    let mut rows = Vec::with_capacity(results.len() + if headings { LETTERS.len() } else { 0 });
+    let mut last = None;
+    for (name, entry) in entries {
+        if headings {
+            let letter = index_letter(name);
+            if last != Some(letter) {
+                rows.push(ListRow::Letter(letter));
+                last = Some(letter);
+            }
+        }
+        match entry {
+            Entry::App(index) => rows.push(ListRow::App(index)),
+            Entry::Folder(f) => {
+                rows.push(ListRow::Folder(f));
+                if open.contains(&folders[f].name) {
+                    rows.extend(folders[f].apps.iter().map(|i| ListRow::Nested(*i)));
+                }
+            }
+        }
+    }
+    (rows, folders)
+}
+
+/// The row that shows the app at `index` of the results.
+pub fn row_of(rows: &[ListRow], index: usize) -> Option<usize> {
+    rows.iter().position(|row| row.app() == Some(index))
+}
+
+/// The selectable row nearest to `row` (itself, else the next one, else the one
+/// before), or 0 for a list without any.
+pub fn selectable_near(rows: &[ListRow], row: usize) -> usize {
+    let row = row.min(rows.len().saturating_sub(1));
+    (row..rows.len())
+        .chain((0..row).rev())
+        .find(|r| rows[*r].selectable())
+        .unwrap_or(0)
+}
+
+/// The selectable row `delta` selectable rows away from `row`, stopping at either end.
+pub fn step_selectable(rows: &[ListRow], row: usize, delta: isize) -> usize {
+    let mut current = row;
+    let mut left = delta.unsigned_abs();
+    while left > 0 {
+        let next = if delta < 0 {
+            (0..current).rev().find(|r| rows[*r].selectable())
+        } else {
+            (current + 1..rows.len()).find(|r| rows[*r].selectable())
+        };
+        match next {
+            Some(r) => current = r,
+            None => break,
+        }
+        left -= 1;
+    }
+    current
 }
 
 /// The grid: search results over every app while searching, else the tab's list
@@ -255,6 +417,92 @@ pub fn platform_power(action: logic::PowerAction) -> crate::platform::start_menu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn list_rows_head_each_letter_once() {
+        let pin = |name: &str| Pin {
+            name: name.into(),
+            path: name.into(),
+        };
+        let apps = [pin("7-Zip"), pin("Ábaco"), pin("Argus"), pin("Calc")];
+        let closed = std::collections::HashSet::new();
+        let (rows, folders) = super::list_rows(&apps, true, &|_| None, &closed);
+        use super::ListRow::*;
+        assert_eq!(
+            rows,
+            vec![
+                Letter('#'),
+                App(0),
+                Letter('A'),
+                App(1),
+                App(2),
+                Letter('C'),
+                App(3)
+            ]
+        );
+        assert!(folders.is_empty());
+        assert_eq!(super::row_of(&rows, 2), Some(4));
+        assert_eq!(
+            super::list_rows(&apps, false, &|_| None, &closed).0,
+            vec![App(0), App(1), App(2), App(3)]
+        );
+    }
+
+    #[test]
+    fn list_rows_group_folders_of_two_or_more() {
+        let pin = |name: &str| Pin {
+            name: name.into(),
+            path: name.into(),
+        };
+        let apps = [
+            pin("AutoHotkey Dash"),
+            pin("AutoHotkey Window Spy"),
+            pin("Blitz"),
+            pin("EA"),
+            pin("Zed"),
+        ];
+        let folder_of = |app: &Pin| match app.name.as_str() {
+            "AutoHotkey Dash" | "AutoHotkey Window Spy" => Some("AutoHotkey".to_string()),
+            "EA" => Some("Electronic Arts".to_string()),
+            _ => None,
+        };
+        use super::ListRow::*;
+        let mut open = std::collections::HashSet::new();
+        let (rows, folders) = super::list_rows(&apps, true, &folder_of, &open);
+        assert_eq!(
+            rows,
+            vec![
+                Letter('A'),
+                Folder(0),
+                Letter('B'),
+                App(2),
+                Letter('E'),
+                App(3),
+                Letter('Z'),
+                App(4)
+            ]
+        );
+        assert_eq!(folders[0].apps, vec![0, 1]);
+        open.insert("AutoHotkey".to_string());
+        let (rows, _) = super::list_rows(&apps, false, &folder_of, &open);
+        assert_eq!(
+            rows,
+            vec![Folder(0), Nested(0), Nested(1), App(2), App(3), App(4)]
+        );
+        assert_eq!(super::row_of(&rows, 1), Some(2));
+    }
+
+    #[test]
+    fn selection_skips_headings() {
+        use super::ListRow::*;
+        let rows = [Letter('A'), App(0), Folder(0), Letter('B'), App(1)];
+        assert_eq!(super::selectable_near(&rows, 0), 1);
+        assert_eq!(super::selectable_near(&rows, 3), 4);
+        assert_eq!(super::step_selectable(&rows, 2, 1), 4);
+        assert_eq!(super::step_selectable(&rows, 4, -2), 1);
+        assert_eq!(super::step_selectable(&rows, 1, -1), 1);
+        assert_eq!(super::selectable_near(&[], 3), 0);
+    }
+
     use super::*;
 
     fn pin(name: &str, path: &str) -> Pin {
