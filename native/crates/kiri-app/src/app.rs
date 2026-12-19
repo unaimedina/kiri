@@ -21,7 +21,7 @@ use windows::Win32::System::Threading::{
 };
 
 use crate::platform::{self, bus::Event};
-use crate::{overlay, run_dialog, settings_window, shell, start, state, ui};
+use crate::{overlay, run_dialog, settings_window, shell, shortcuts, start, state, ui};
 
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 static DEV_SUFFIX: OnceLock<Option<String>> = OnceLock::new();
@@ -165,6 +165,7 @@ pub fn run() {
             shell::open(cx, dev.is_none());
             crate::notch::panels::quick::init(cx);
             overlay::open(cx);
+            shortcuts::init(cx);
             start::init(cx);
             run_dialog::init(cx);
             // Development: `KIRI_OPEN_SETTINGS=1` opens Settings at startup (no tray in dev).

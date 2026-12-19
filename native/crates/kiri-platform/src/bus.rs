@@ -64,6 +64,10 @@ pub enum Event {
     StartMenuToggle,
     /// Win+R asked for Kiri's Run window.
     RunDialogOpen,
+    /// A shortcut's hotkey was pressed (the shortcut's id).
+    ShortcutHotkey(String),
+    /// Something in the config folder was written (Kiri's files are re-read on demand).
+    ConfigDirChanged,
     /// Kiri's Start menu became visible or hidden (`start-menu-visible`).
     StartMenuVisible(bool),
     /// `#rrggbb`.

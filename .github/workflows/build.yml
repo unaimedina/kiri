@@ -21,6 +21,8 @@ on:
       - "public/**"
       - "src/i18n/**"
       - "src-tauri/icons/**"
+      # A native test reads its example (docs/SHORTCUTS.md).
+      - "docs/SHORTCUTS.md"
       - "VERSION"
       - "LICENSE"
       - "package.json"
@@ -36,6 +38,8 @@ on:
       - "public/**"
       - "src/i18n/**"
       - "src-tauri/icons/**"
+      # A native test reads its example (docs/SHORTCUTS.md).
+      - "docs/SHORTCUTS.md"
       - "VERSION"
       - "LICENSE"
       - "package.json"

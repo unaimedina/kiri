@@ -11,6 +11,7 @@ pub mod overlay;
 pub mod run_dialog;
 pub mod settings_window;
 pub mod shell;
+pub mod shortcuts;
 pub mod start;
 pub mod state;
 pub mod ui;

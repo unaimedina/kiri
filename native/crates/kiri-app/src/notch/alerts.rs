@@ -42,10 +42,26 @@ pub struct DeviceAlert {
     pub buds: Option<BudsBattery>,
     /// Wired (USB/jack): no device list to open on click.
     pub usb: bool,
+    /// Not a device: a shortcut's note (`name` is its title). Drawn with a shortcut tile
+    /// instead of device art, and nothing to open on click.
+    pub note: Option<AlertNote>,
+}
+
+/// The text and timing of a shortcut's note shown as an alert.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AlertNote {
+    /// The line under the title (may be empty).
+    pub body: String,
+    /// A failure: the title in the danger colour.
+    pub error: bool,
+    pub duration: Duration,
 }
 
 impl DeviceAlert {
     pub fn duration(&self) -> Duration {
+        if let Some(note) = &self.note {
+            return note.duration;
+        }
         Duration::from_millis(if self.connected {
             CONNECTED_MS
         } else {
@@ -93,6 +109,7 @@ impl DeviceAlert {
             battery: ev.battery,
             buds: None,
             usb: false,
+            note: None,
         }
     }
 
@@ -111,6 +128,7 @@ impl DeviceAlert {
             battery: None,
             buds: None,
             usb: true,
+            note: None,
         }
     }
 
@@ -356,13 +374,44 @@ fn buds_battery(buds: &BudsBattery, p: &Palette) -> gpui::Div {
         }))
 }
 
-/// `.device-alert`: drawing (60px), name + status, battery. `entrance`: 0..1.
-pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette) -> gpui::Div {
-    let art = device_art_image(alert.art, false);
+/// `.device-alert`: drawing (60px), name + status, battery. `entrance`: 0..1. A shortcut's
+/// note takes the same shape: a tile with the shortcut mark, its title and its line.
+/// `ui_scale`: the notch's scale setting (for the icon, which sizes in px).
+pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette, ui_scale: f32) -> gpui::Div {
     let (scale, opacity) = if alert.connected {
         (0.85 + 0.15 * entrance, entrance)
     } else {
         (1. - 0.1 * entrance, 1. - 0.35 * entrance)
+    };
+    let art: gpui::AnyElement = match &alert.note {
+        Some(_) => div()
+            .size(rems(44. * scale))
+            .rounded(rems(crate::ui::kiri::R_INSET))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(glass::rgba(255, 255, 255, 0.08))
+            .border_1()
+            .border_color(glass::rgba(255, 255, 255, 0.08))
+            .opacity(opacity)
+            .child(
+                Icon::new(IconName::Zap)
+                    .size(22. * ui_scale)
+                    .color(p.text.hsla()),
+            )
+            .into_any_element(),
+        None => img(device_art_image(alert.art, false))
+            .size(rems(60. * scale))
+            .opacity(opacity)
+            .into_any_element(),
+    };
+    let status: SharedString = match &alert.note {
+        Some(note) => note.body.clone().into(),
+        None => t!(alert.status_key()).into(),
+    };
+    let title_color = match &alert.note {
+        Some(note) if note.error => glass::danger(p),
+        _ => p.text.hsla(),
     };
     div()
         .absolute()
@@ -380,7 +429,7 @@ pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette) -> gpui::Div 
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(img(art).size(rems(60. * scale)).opacity(opacity)),
+                .child(art),
         )
         .child(
             div()
@@ -393,15 +442,19 @@ pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette) -> gpui::Div 
                     div()
                         .text_size(rems(13.5))
                         .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(title_color)
                         .truncate()
                         .child(alert.name.clone()),
                 )
-                .child(
-                    div()
-                        .text_size(rems(12.))
-                        .text_color(p.text_muted.hsla())
-                        .child(t!(alert.status_key())),
-                ),
+                .when(!status.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(rems(12.))
+                            .text_color(p.text_muted.hsla())
+                            .truncate()
+                            .child(status),
+                    )
+                }),
         )
         .when(alert.connected, |d| match (&alert.buds, alert.battery) {
             (Some(buds), _) if buds.is_split() => d.child(buds_battery(buds, p)),
@@ -423,6 +476,7 @@ mod tests {
             battery: None,
             buds: None,
             usb: false,
+            note: None,
         }
     }
 

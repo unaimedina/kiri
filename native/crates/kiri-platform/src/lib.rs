@@ -51,6 +51,7 @@ pub mod legacy;
 pub mod onboarding;
 pub mod shelf;
 pub mod shelf_preview;
+pub mod shortcuts;
 pub mod system;
 pub mod updater;
 // G3: apps & windows

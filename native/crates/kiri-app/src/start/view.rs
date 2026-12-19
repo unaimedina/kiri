@@ -81,6 +81,8 @@ pub struct StartMenu {
     apps: Vec<Pin>,
     /// `apps` without Windows' own tools: the "All apps" list.
     listed: Vec<Pin>,
+    /// The installed apps as scanned, before shortcuts join `apps` and `listed`.
+    installed: (Vec<Pin>, Vec<Pin>),
     loading: bool,
     pins: Vec<Pin>,
     /// The `kiri-start-pinned` value `pins` came from (None: seeded from the dock).
@@ -138,6 +140,12 @@ impl StartMenu {
         .detach();
         cx.observe_global::<Settings>(|this, cx| this.sync_pins(cx))
             .detach();
+        cx.observe_global::<crate::shortcuts::ShortcutsState>(|this, cx| {
+            this.merge_shortcuts(cx);
+            this.refresh_results(false);
+            cx.notify();
+        })
+        .detach();
 
         let icons = IconCache::default();
         let results = icons.results();
@@ -158,6 +166,7 @@ impl StartMenu {
             input,
             apps: Vec::new(),
             listed: Vec::new(),
+            installed: (Vec::new(), Vec::new()),
             loading: true,
             pins: Vec::new(),
             pins_raw: None,
@@ -207,8 +216,8 @@ impl StartMenu {
                 .cloned()
                 .collect();
             let _ = this.update(cx, |view, cx| {
-                view.apps = list;
-                view.listed = listed;
+                view.installed = (list, listed);
+                view.merge_shortcuts(cx);
                 view.loading = false;
                 view.refresh_results(false);
                 cx.notify();
@@ -271,6 +280,20 @@ impl StartMenu {
 
     fn searching(&self) -> bool {
         !self.query.trim().is_empty()
+    }
+
+    /// `apps` and `listed`: the installed apps plus the shortcuts shown in Start, in name
+    /// order.
+    fn merge_shortcuts(&mut self, cx: &App) {
+        let extra = crate::shortcuts::start_entries(cx);
+        let merge = |base: &[Pin]| {
+            let mut list = base.to_vec();
+            list.extend(extra.iter().cloned());
+            list.sort_by(|a, b| model::compare_names(&a.name, &b.name));
+            list
+        };
+        self.apps = merge(&self.installed.0);
+        self.listed = merge(&self.installed.1);
     }
 
     fn refresh_results(&mut self, reset_selection: bool) {
@@ -466,7 +489,11 @@ impl StartMenu {
     // ---- actions ----------------------------------------------------------------------
 
     fn launch(&mut self, app: Pin, cx: &mut Context<Self>) {
-        std::thread::spawn(move || platform::apps::open_app(&app.path));
+        if let Some(id) = crate::shortcuts::start_id(&app.path) {
+            crate::shortcuts::run(cx, id);
+        } else {
+            std::thread::spawn(move || platform::apps::open_app(&app.path));
+        }
         self.close(Close::Launch, cx);
     }
 
@@ -524,7 +551,9 @@ impl StartMenu {
         let first = range.start * COLUMNS;
         let last = ((range.end + 2).min(rows) * COLUMNS).min(self.results.len());
         for app in &self.results[first.min(last)..last] {
-            self.icons.request(&app.path);
+            if crate::shortcuts::start_id(&app.path).is_none() {
+                self.icons.request(&app.path);
+            }
         }
         let p = Theme::global(cx).palette;
         range
@@ -557,7 +586,12 @@ impl StartMenu {
     ) -> impl IntoElement {
         let app = &self.results[index];
         let selected = index == self.selected;
+        let shortcut = crate::shortcuts::start_id(&app.path).is_some();
         let icon: gpui::AnyElement = match self.icons.get(&app.path) {
+            _ if shortcut => Icon::new(IconName::Zap)
+                .size(24.)
+                .color(p.text_muted.hsla())
+                .into_any_element(),
             Some(Some(image)) => img(ImageSource::Render(image.clone()))
                 .size(px(32.))
                 .into_any_element(),
