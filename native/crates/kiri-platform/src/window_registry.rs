@@ -276,6 +276,40 @@ pub enum Backdrop {
     MicaAlt,
 }
 
+/// Windows' build number (`19045` on Windows 10 22H2, `22621` on Windows 11
+/// 22H2), read once. `0` if it can't be read.
+pub fn windows_build() -> u32 {
+    static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(|| unsafe { read_windows_build() }.unwrap_or(0))
+}
+
+unsafe fn read_windows_build() -> Option<u32> {
+    use ::windows::core::w;
+    use ::windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let mut buffer = [0u16; 32];
+    let mut size = std::mem::size_of_val(&buffer) as u32;
+    RegGetValueW(
+        HKEY_LOCAL_MACHINE,
+        w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+        w!("CurrentBuildNumber"),
+        RRF_RT_REG_SZ,
+        None,
+        Some(buffer.as_mut_ptr() as *mut _),
+        Some(&mut size),
+    )
+    .ok()
+    .ok()?;
+    let text = String::from_utf16_lossy(&buffer);
+    text.trim_end_matches('\0').trim().parse().ok()
+}
+
+/// Whether DWM draws system backdrops (Mica, Mica Alt, Acrylic) through
+/// `DWMWA_SYSTEMBACKDROP_TYPE`: Windows 11 22H2 (build 22621) and later. Below
+/// it, windows that would show Mica need an opaque surface of their own.
+pub fn system_backdrop_supported() -> bool {
+    windows_build() >= 22621
+}
+
 /// Applies a DWM system backdrop and dark/light mode to a window (Windows 11
 /// 22H2+; older systems ignore it). Returns whether DWM accepted it.
 pub fn set_backdrop(hwnd: HWND, backdrop: Backdrop, dark: bool) -> bool {
@@ -342,6 +376,12 @@ pub fn identify_running_window(app: &mut crate::types::AppInfo, settings_hwnd: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_windows_build() {
+        // CI and development run on Windows 10 or later.
+        assert!(windows_build() >= 10240, "build {}", windows_build());
+    }
 
     #[test]
     fn registry_round_trips() {

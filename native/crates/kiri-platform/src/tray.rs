@@ -1,5 +1,8 @@
 //! Read-only discovery of live notification icons. Registry entries are only
 //! candidates: Shell_NotifyIconGetRect must confirm each icon before it is used.
+//! The classic taskbar of Windows 10 has no such registry; [`classic`] reads it.
+mod classic;
+
 use serde::Serialize;
 use std::collections::HashMap;
 use windows::core::{w, Interface, BOOL, GUID, PCWSTR};
@@ -255,28 +258,38 @@ unsafe fn live_icons(windows: &[(isize, String)], include_own: bool) -> Vec<Icon
 pub fn enumerate() -> Vec<TrayApp> {
     unsafe {
         let windows = process_windows();
+        // (tray id, executable, tooltip) of every live icon.
+        let icons: Vec<(String, String, String)> = if classic::is_available() {
+            classic::icons(false)
+                .into_iter()
+                .map(|icon| (icon.key, icon.path, icon.tooltip))
+                .collect()
+        } else {
+            live_icons(&windows, false)
+                .into_iter()
+                .map(|icon| (icon.key, icon.path, icon.name.unwrap_or_default()))
+                .collect()
+        };
         let mut apps: HashMap<String, TrayApp> = HashMap::new();
         // Explorer-hosted system icons still occupy overflow positions, so
         // live_icons keeps them for interact(); they just aren't app trays.
-        for icon in live_icons(&windows, false)
+        for (key, path, tooltip) in icons
             .into_iter()
-            .filter(|icon| !is_explorer_hosted_icon(&icon.path))
+            .filter(|(_, path, _)| !is_explorer_hosted_icon(path))
         {
-            let app = apps
-                .entry(icon.path.to_lowercase())
-                .or_insert_with(|| TrayApp {
-                    name: crate::app_names::app_display_name(&icon.path, None),
-                    window_handles: windows
-                        .iter()
-                        .filter(|(_, p)| p.eq_ignore_ascii_case(&icon.path))
-                        .map(|(h, _)| *h)
-                        .collect(),
-                    path: icon.path,
-                    tray_ids: vec![],
-                    tray_names: vec![],
-                });
-            app.tray_ids.push(icon.key);
-            app.tray_names.push(icon.name.unwrap_or_default());
+            let app = apps.entry(path.to_lowercase()).or_insert_with(|| TrayApp {
+                name: crate::app_names::app_display_name(&path, None),
+                window_handles: windows
+                    .iter()
+                    .filter(|(_, p)| p.eq_ignore_ascii_case(&path))
+                    .map(|(h, _)| *h)
+                    .collect(),
+                path,
+                tray_ids: vec![],
+                tray_names: vec![],
+            });
+            app.tray_ids.push(key);
+            app.tray_names.push(tooltip);
         }
         let mut apps: Vec<_> = apps.into_values().collect();
         apps.sort_by(|a, b| a.path.cmp(&b.path));
@@ -979,6 +992,9 @@ unsafe fn wait_for_menu_close(menu: HWND, bottom: i32) {
 }
 
 pub fn interact(key: &str, context_menu: bool) -> Result<(), String> {
+    if classic::is_classic_key(key) {
+        return classic::interact(key, context_menu);
+    }
     unsafe {
         let _com = ComApartment::new()?;
         let windows = process_windows();
