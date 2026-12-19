@@ -36,6 +36,7 @@
 			"appearance": "Appearance",
 			"notch": "Notch",
 			"dock": "Dock",
+			"startMenu": "Start menu",
 			"overlays": "Overlays",
 			"integrations": "Integrations",
 			"shortcuts": "Shortcuts",
@@ -47,6 +48,7 @@
 			"theme": "Theme",
 			"display": "Display",
 			"dock": "Dock",
+			"startMenu": "Start menu",
 			"notch": "Notch",
 			"weather": "Weather",
 			"widgets": "Widgets",
@@ -54,6 +56,16 @@
 			"updates": "Software updates",
 			"data": "Data",
 			"hardware": "Hardware"
+		},
+		"startMenu": {
+			"allView": "All apps view",
+			"allViewDesc": "A list with letter headings, or a grid of icons",
+			"viewList": "List",
+			"viewGrid": "Grid",
+			"folders": "Group in folders",
+			"foldersDesc": "Keep apps in the folders Windows files them in, like AutoHotkey or EA",
+			"shortcuts": "Show shortcuts",
+			"shortcutsDesc": "List your shortcuts among the apps"
 		},
 		"general": {
 			"language": "Language",
@@ -315,6 +327,7 @@
 		"unpin": "Unpin from Start",
 		"moveLeft": "Move left",
 		"moveRight": "Move right",
+		"shortcut": "Shortcut",
 		"power": "Power",
 		"lock": "Lock",
 		"sleep": "Sleep",

@@ -186,8 +186,16 @@ pub fn trigger_app_scan() {
             }
         }
         let tools = WindowsTools::collect(&start_menu_dirs);
+        let folders = FolderIndex::collect(&start_menu_dirs);
         unsafe {
             CoUninitialize();
+        }
+        let in_folders: std::collections::HashMap<String, String> = apps
+            .iter()
+            .filter_map(|app| Some((app.path.to_lowercase(), folders.folder_of(app)?)))
+            .collect();
+        if let Ok(mut lock) = START_FOLDERS.lock() {
+            *lock = in_folders;
         }
         let hidden: std::collections::HashSet<String> = apps
             .iter()
@@ -224,6 +232,121 @@ pub fn is_windows_tool(path: &str) -> bool {
     WINDOWS_TOOL_PATHS
         .lock()
         .is_ok_and(|paths| paths.contains(&path.to_lowercase()))
+}
+
+/// The Start menu folder of each installed app that sits in one (lowercase path →
+/// the folder's name as Windows shows it). From the latest scan.
+static START_FOLDERS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The Start menu folder (a subfolder of `Programs`, such as "AutoHotkey") the
+/// installed app at `path` is filed in, by the name Windows shows for it. From the
+/// latest scan; `None` for apps at the top level.
+pub fn start_folder(path: &str) -> Option<String> {
+    START_FOLDERS
+        .lock()
+        .ok()?
+        .get(&path.to_lowercase())
+        .cloned()
+}
+
+/// Which `Programs` subfolder holds each shortcut, keyed the ways a scanned app can
+/// match it: the shortcut file, its target and (for packaged apps, which have no
+/// path of their own) its name.
+#[derive(Default)]
+struct FolderIndex {
+    by_path: std::collections::HashMap<String, String>,
+    by_target: std::collections::HashMap<String, String>,
+    by_name: std::collections::HashMap<String, String>,
+}
+
+impl FolderIndex {
+    /// Reads the top-level folders under each Start menu `Programs` root, leaving out
+    /// Startup and the folders Windows files under "Windows Tools". Needs COM.
+    fn collect(roots: &[String]) -> Self {
+        let mut index = Self::default();
+        let windir = format!(
+            "{}\\",
+            std::env::var("SystemRoot")
+                .map(|w| w.to_lowercase())
+                .unwrap_or_else(|_| r"c:\windows".into())
+        );
+        for root in roots {
+            let Ok(entries) = std::fs::read_dir(root) else {
+                continue;
+            };
+            for dir in entries.flatten().map(|e| e.path()) {
+                if !dir.is_dir()
+                    || is_named_folder(&dir, SKIPPED_FOLDERS)
+                    || is_named_folder(&dir, WINDOWS_TOOLS_FOLDERS)
+                {
+                    continue;
+                }
+                let dir_str = dir.to_string_lossy().to_string();
+                let Some(folder) = display_name(&dir_str)
+                    .or_else(|| dir.file_name().map(|n| n.to_string_lossy().to_string()))
+                else {
+                    continue;
+                };
+                for path in shortcut_files(&dir, 0) {
+                    let is_link = path.extension().is_some_and(|e| {
+                        e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url")
+                    });
+                    if !is_link {
+                        continue;
+                    }
+                    let path_str = path.to_string_lossy().to_string();
+                    index
+                        .by_path
+                        .insert(path_str.to_lowercase(), folder.clone());
+                    for name in path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .into_iter()
+                        .chain(display_name(&path_str))
+                    {
+                        index
+                            .by_name
+                            .entry(name.to_lowercase())
+                            .or_insert_with(|| folder.clone());
+                    }
+                    if let Some((target, _)) = crate::util::resolve_shortcut(&path_str) {
+                        let lower = target.to_lowercase();
+                        // Windows' own programs (cmd, PowerShell, explorer) are what
+                        // many folders' shortcuts start ("Node.js command prompt"):
+                        // they stand for those entries, not for the program itself.
+                        if !lower.is_empty() && !lower.starts_with(&windir) {
+                            index
+                                .by_target
+                                .entry(lower)
+                                .or_insert_with(|| folder.clone());
+                        }
+                    }
+                }
+            }
+        }
+        index
+    }
+
+    fn folder_of(&self, app: &AppInfo) -> Option<String> {
+        let path = app.path.to_lowercase();
+        if let Some(folder) = self
+            .by_path
+            .get(&path)
+            .or_else(|| self.by_target.get(&path))
+        {
+            return Some(folder.clone());
+        }
+        // A packaged app (an AppUserModelID, no path) and one of Windows' own programs
+        // (not matched by target, see `collect`) are matched by their name.
+        let windir = std::env::var("SystemRoot")
+            .map(|w| format!("{}\\", w.to_lowercase()))
+            .unwrap_or_else(|_| r"c:\windows\".into());
+        (!path.contains('\\') || path.starts_with(&windir))
+            .then(|| self.by_name.get(&app.name.to_lowercase()).cloned())
+            .flatten()
+    }
 }
 
 /// Start menu `Programs` subfolders whose shortcuts Windows 11 shows inside

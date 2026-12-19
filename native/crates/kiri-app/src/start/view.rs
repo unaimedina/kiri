@@ -1,5 +1,6 @@
 //! The Start menu view (src/StartMenu.tsx + src/StartMenu.css): a Liquid Glass panel with
-//! the search field, the power menu, the Pinned | All apps tabs and a 6-column app grid.
+//! the search field, the power menu, the Pinned | All apps tabs, a 6-column grid for the
+//! pins and a list (with letter headings in "All apps") for every app and for search.
 use std::ops::Range;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use kiri_logic::start_menu::{
 };
 
 use super::icons::IconCache;
-use super::model::{self, Empty, EscapeStep, Filter, MenuItem};
+use super::model::{self, Empty, EscapeStep, Filter, ListRow, MenuItem};
 use crate::anim::{FrameClock, SpringConfig, SpringValue};
 use crate::platform;
 use crate::state::theme::ColorExt;
@@ -31,6 +32,12 @@ const RADIUS: f32 = ui::kiri::R_SCREEN;
 /// A grid row: the tile (10 + 48 + 7 + 14.5 + 8) plus the 4 px gap.
 const TILE_H: f32 = 88.;
 const ROW_H: f32 = TILE_H + 4.;
+/// A row of the app list (an app or a letter heading).
+const LIST_ROW_H: f32 = 36.;
+/// The app icon in the list.
+const LIST_ICON: f32 = 24.;
+/// Letters per row of the letter picker.
+const LETTER_COLUMNS: usize = 7;
 /// framer-motion `{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }`.
 const ENTRANCE: SpringConfig = SpringConfig::new(520., 39., 0.7).unit();
 /// How long the blank frame stays up before the window hides (see [`StartMenu::close`]).
@@ -92,6 +99,22 @@ pub struct StartMenu {
     filter: Filter,
     query: String,
     results: Vec<Pin>,
+    /// The list's rows when the results show as a list (see [`Self::list_mode`]).
+    rows: Vec<ListRow>,
+    /// The Start menu folders `rows` refers to.
+    folders: Vec<model::Folder>,
+    /// Folders shown open (by name), kept while the menu runs.
+    open_folders: std::collections::HashSet<String>,
+    /// The Start menu folder of each installed app in one (lowercase path → name).
+    start_folders: std::collections::HashMap<String, String>,
+    /// The letter picker of "All apps" is up (a heading was clicked).
+    letters_open: bool,
+    /// `kiri-start-all-view` is `list` (else `grid`).
+    all_as_list: bool,
+    /// `kiri-start-folders`: "All apps" groups apps in their Start menu folders.
+    group_folders: bool,
+    /// `kiri-start-show-shortcuts`: shortcuts are listed among the apps.
+    show_shortcuts: bool,
     selected: usize,
     power_open: bool,
     menu: Option<ContextMenu>,
@@ -138,8 +161,11 @@ impl StartMenu {
             cx.notify();
         })
         .detach();
-        cx.observe_global::<Settings>(|this, cx| this.sync_pins(cx))
-            .detach();
+        cx.observe_global::<Settings>(|this, cx| {
+            this.sync_pins(cx);
+            this.sync_prefs(cx);
+        })
+        .detach();
         cx.observe_global::<crate::shortcuts::ShortcutsState>(|this, cx| {
             this.merge_shortcuts(cx);
             this.refresh_results(false);
@@ -174,6 +200,14 @@ impl StartMenu {
             filter: Filter::All,
             query: String::new(),
             results: Vec::new(),
+            rows: Vec::new(),
+            folders: Vec::new(),
+            open_folders: Default::default(),
+            start_folders: Default::default(),
+            letters_open: false,
+            all_as_list: true,
+            group_folders: true,
+            show_shortcuts: true,
             selected: 0,
             power_open: false,
             menu: None,
@@ -189,6 +223,7 @@ impl StartMenu {
             hidden_frames: 0,
         };
         view.sync_pins(cx);
+        view.sync_prefs(cx);
         view.reload_apps(cx);
         view
     }
@@ -210,6 +245,13 @@ impl StartMenu {
                 eprintln!("kiri: start menu got {} installed apps", apps.len());
             }
             let list = model::installed_list(apps.into_iter().map(|a| (a.name, a.path)));
+            let start_folders = list
+                .iter()
+                .filter_map(|app| {
+                    let folder = platform::apps::start_folder(&app.path)?;
+                    Some((app.path.to_lowercase(), folder))
+                })
+                .collect();
             let listed = list
                 .iter()
                 .filter(|app| !platform::apps::is_windows_tool(&app.path))
@@ -217,6 +259,7 @@ impl StartMenu {
                 .collect();
             let _ = this.update(cx, |view, cx| {
                 view.installed = (list, listed);
+                view.start_folders = start_folders;
                 view.merge_shortcuts(cx);
                 view.loading = false;
                 view.refresh_results(false);
@@ -282,10 +325,50 @@ impl StartMenu {
         !self.query.trim().is_empty()
     }
 
+    /// Search results and "All apps" (unless set to a grid) show as a list; the pins
+    /// as a grid. In a list `selected` is a row of `rows`, in a grid a result index.
+    fn list_mode(&self) -> bool {
+        self.searching() || (self.tab == Tab::All && self.all_as_list)
+    }
+
+    /// The scroll item (list row or grid row) of the selection.
+    fn scroll_item(&self) -> usize {
+        if self.list_mode() {
+            self.selected
+        } else {
+            self.selected / COLUMNS
+        }
+    }
+
+    /// The Start menu settings: the "All apps" view, folders and shortcuts.
+    fn sync_prefs(&mut self, cx: &mut Context<Self>) {
+        let settings = Settings::global(cx);
+        let all_as_list = settings.string("kiri-start-all-view") != "grid";
+        let group_folders = settings.bool("kiri-start-folders");
+        let show_shortcuts = settings.bool("kiri-start-show-shortcuts");
+        if (all_as_list, group_folders, show_shortcuts)
+            == (self.all_as_list, self.group_folders, self.show_shortcuts)
+        {
+            return;
+        }
+        let list_before = self.list_mode();
+        self.all_as_list = all_as_list;
+        self.group_folders = group_folders;
+        self.show_shortcuts = show_shortcuts;
+        self.letters_open = false;
+        self.merge_shortcuts(cx);
+        self.refresh_results(list_before != self.list_mode());
+        cx.notify();
+    }
+
     /// `apps` and `listed`: the installed apps plus the shortcuts shown in Start, in name
     /// order.
     fn merge_shortcuts(&mut self, cx: &App) {
-        let extra = crate::shortcuts::start_entries(cx);
+        let extra = if self.show_shortcuts {
+            crate::shortcuts::start_entries(cx)
+        } else {
+            Vec::new()
+        };
         let merge = |base: &[Pin]| {
             let mut list = base.to_vec();
             list.extend(extra.iter().cloned());
@@ -305,9 +388,28 @@ impl StartMenu {
             &self.query,
             self.filter,
         );
+        (self.rows, self.folders) = if self.list_mode() {
+            let all = !self.searching();
+            let folders = &self.start_folders;
+            let folder_of = |app: &Pin| {
+                (all && self.group_folders)
+                    .then(|| folders.get(&app.path.to_lowercase()).cloned())
+                    .flatten()
+            };
+            model::list_rows(&self.results, all, &folder_of, &self.open_folders)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let list = self.list_mode();
         if reset_selection {
-            self.selected = 0;
+            self.selected = if list {
+                model::selectable_near(&self.rows, 0)
+            } else {
+                0
+            };
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        } else if list {
+            self.selected = model::selectable_near(&self.rows, self.selected);
         } else {
             self.selected = self.selected.min(self.results.len().saturating_sub(1));
         }
@@ -318,6 +420,7 @@ impl StartMenu {
             return;
         }
         self.query = query;
+        self.letters_open = false;
         self.refresh_results(true);
         cx.notify();
     }
@@ -325,6 +428,7 @@ impl StartMenu {
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if tab != self.tab {
             self.tab = tab;
+            self.letters_open = false;
             self.refresh_results(true);
         }
         cx.notify();
@@ -338,24 +442,53 @@ impl StartMenu {
         cx.notify();
     }
 
-    /// Selects the first app filed under `letter` and scrolls its row to the top.
+    /// Closes the letter picker, selects the first app filed under `letter` and scrolls
+    /// its heading to the top.
     fn jump_to_letter(&mut self, letter: char, cx: &mut Context<Self>) {
-        if let Some(index) = model::first_with_letter(&self.results, letter) {
-            self.selected = index;
+        self.letters_open = false;
+        if let Some(heading) = self
+            .rows
+            .iter()
+            .position(|row| *row == ListRow::Letter(letter))
+        {
+            self.selected = model::selectable_near(&self.rows, heading + 1);
+            self.scroll.scroll_to_item(heading, ScrollStrategy::Top);
+        }
+        cx.notify();
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let next = if self.list_mode() {
+            model::step_selectable(&self.rows, self.selected, delta)
+        } else {
+            logic::move_selection(self.selected, delta, self.results.len())
+        };
+        if next != self.selected {
+            self.selected = next;
             self.scroll
-                .scroll_to_item(index / COLUMNS, ScrollStrategy::Top);
+                .scroll_to_item(self.scroll_item(), ScrollStrategy::Nearest);
             cx.notify();
         }
     }
 
-    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let next = logic::move_selection(self.selected, delta, self.results.len());
-        if next != self.selected {
-            self.selected = next;
-            self.scroll
-                .scroll_to_item(next / COLUMNS, ScrollStrategy::Nearest);
-            cx.notify();
+    /// Opens or closes a folder of the list (by its index in `folders`), keeping it
+    /// selected.
+    fn toggle_folder(&mut self, folder: usize, cx: &mut Context<Self>) {
+        let Some(name) = self.folders.get(folder).map(|f| f.name.clone()) else {
+            return;
+        };
+        if !self.open_folders.remove(&name) {
+            self.open_folders.insert(name);
         }
+        self.refresh_results(false);
+        if let Some(row) = self
+            .rows
+            .iter()
+            .position(|row| *row == ListRow::Folder(folder))
+        {
+            self.selected = row;
+        }
+        cx.notify();
     }
 
     // ---- open / close -----------------------------------------------------------------
@@ -376,6 +509,7 @@ impl StartMenu {
         self.previous_foreground = previous_foreground;
         self.power_open = false;
         self.menu = None;
+        self.letters_open = false;
         self.tab = Tab::Pinned;
         self.query.clear();
         self.input.update(cx, |input, cx| input.set_text("", cx));
@@ -475,6 +609,11 @@ impl StartMenu {
     }
 
     fn escape(&mut self, cx: &mut Context<Self>) {
+        if self.letters_open && self.menu.is_none() && !self.power_open {
+            self.letters_open = false;
+            cx.notify();
+            return;
+        }
         match model::escape_step(self.menu.is_some(), self.power_open, &self.query) {
             EscapeStep::CloseContextMenu => self.menu = None,
             EscapeStep::ClosePowerMenu => self.power_open = false,
@@ -498,6 +637,18 @@ impl StartMenu {
     }
 
     fn launch_selected(&mut self, cx: &mut Context<Self>) {
+        if self.list_mode() {
+            match self.rows.get(self.selected).copied() {
+                Some(ListRow::Folder(folder)) => self.toggle_folder(folder, cx),
+                Some(row) => {
+                    if let Some(app) = row.app().and_then(|i| self.results.get(i)).cloned() {
+                        self.launch(app, cx);
+                    }
+                }
+                None => {}
+            }
+            return;
+        }
         if let Some(app) = self.results.get(self.selected).cloned() {
             self.launch(app, cx);
         }
@@ -528,8 +679,15 @@ impl StartMenu {
             return;
         }
         match keystroke.key.as_str() {
-            "up" => self.move_selection(-(COLUMNS as isize), cx),
-            "down" => self.move_selection(COLUMNS as isize, cx),
+            "up" | "down" => {
+                let step = if self.list_mode() {
+                    1
+                } else {
+                    COLUMNS as isize
+                };
+                let step = if keystroke.key == "up" { -step } else { step };
+                self.move_selection(step, cx);
+            }
             "tab" if !self.searching() => {
                 let tab = self.tab.toggled();
                 self.set_tab(tab, cx);
@@ -672,46 +830,317 @@ impl StartMenu {
             )
     }
 
-    /// The A–Z index bar of "All apps": letters with apps jump to them, the rest are dim.
-    fn render_letters(
+    /// The list's rows in `range` (apps and letter headings).
+    fn render_list_rows(
+        &mut self,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        // Icons for the visible rows plus a few more below.
+        let ahead = (range.end + 8).min(self.rows.len());
+        for row in &self.rows[range.start.min(ahead)..ahead] {
+            if let Some(index) = row.app() {
+                let path = &self.results[index].path;
+                if crate::shortcuts::start_id(path).is_none() {
+                    self.icons.request(path);
+                }
+            }
+        }
+        let p = Theme::global(cx).palette;
+        range
+            .map(|row| match self.rows[row] {
+                ListRow::Letter(letter) => self.render_heading(row, letter, &p, cx),
+                ListRow::Folder(folder) => self.render_folder(row, folder, &p, cx),
+                ListRow::App(index) => self.render_list_app(row, index, false, &p, cx),
+                ListRow::Nested(index) => self.render_list_app(row, index, true, &p, cx),
+            })
+            .collect()
+    }
+
+    /// A letter heading of "All apps": a small key that opens the letter picker.
+    fn render_heading(
         &self,
+        row: usize,
+        letter: char,
         p: &crate::state::Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let present: std::collections::HashSet<char> = self
-            .results
-            .iter()
-            .map(|app| model::index_letter(&app.name))
-            .collect();
+    ) -> gpui::AnyElement {
         let hover_bg = glass::text_mix(p, ui::kiri::FILL_HOVER);
         div()
+            .h(px(LIST_ROW_H))
             .flex()
-            .flex_none()
-            .mx(px(-2.))
-            .children(model::LETTERS.into_iter().enumerate().map(|(i, letter)| {
-                let cell = div()
-                    .id(("start-letter", i))
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(20.))
+            .items_end()
+            .pb(px(4.))
+            .px(px(4.))
+            .child(
+                div()
+                    .id(("start-heading", row))
+                    .h(px(24.))
+                    .min_w(px(32.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(ui::kiri::R_CONTROL))
+                    .text_size(px(ui::kiri::TEXT_CAPTION))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(p.text_muted.hsla())
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .child(SharedString::from(letter.to_string()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.letters_open = true;
+                        this.menu = None;
+                        this.power_open = false;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// A Start menu folder of the list: opens or closes in place.
+    fn render_folder(
+        &self,
+        row: usize,
+        folder: usize,
+        p: &crate::state::Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(info) = self.folders.get(folder) else {
+            return div().h(px(LIST_ROW_H)).into_any_element();
+        };
+        let open = self.open_folders.contains(&info.name);
+        div()
+            .id(("start-folder", row))
+            .h(px(LIST_ROW_H))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(8.))
+            .rounded(px(ui::kiri::R_INSET))
+            .cursor_pointer()
+            .when(row == self.selected, |d| {
+                d.bg(glass::text_mix(p, ui::kiri::FILL_SELECTED))
+            })
+            .active(|s| s.opacity(0.85))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.selected != row {
+                    this.selected = row;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(folder, cx)))
+            .child(
+                div()
+                    .size(px(LIST_ICON))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(ui::kiri::R_TAB))
-                    .text_size(px(11.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(SharedString::from(letter.to_string()));
-                if present.contains(&letter) {
-                    cell.text_color(p.text_muted.hsla())
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.jump_to_letter(letter, cx);
-                        }))
+                    .child(
+                        Icon::new(IconName::Folder)
+                            .size(18.)
+                            .color(p.text_muted.hsla()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(ui::kiri::TEXT_BODY))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(SharedString::from(info.name.clone())),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(ui::kiri::TEXT_CAPTION))
+                    .text_color(p.text_muted.hsla())
+                    .child(SharedString::from(info.apps.len().to_string())),
+            )
+            .child(
+                Icon::new(if open {
+                    IconName::ChevronDown
                 } else {
-                    cell.text_color(p.text_muted.with_alpha(0.3).hsla())
+                    IconName::ChevronRight
+                })
+                .size(14.)
+                .color(p.text_muted.hsla()),
+            )
+            .into_any_element()
+    }
+
+    /// An app row of the list: its icon and its whole name (indented inside a folder).
+    fn render_list_app(
+        &self,
+        row: usize,
+        index: usize,
+        nested: bool,
+        p: &crate::state::Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let app = &self.results[index];
+        let selected = row == self.selected;
+        let shortcut = crate::shortcuts::start_id(&app.path).is_some();
+        let icon: gpui::AnyElement = match self.icons.get(&app.path) {
+            _ if shortcut => Icon::new(IconName::Zap)
+                .size(16.)
+                .color(p.text_muted.hsla())
+                .into_any_element(),
+            Some(Some(image)) => img(ImageSource::Render(image.clone()))
+                .size(px(LIST_ICON))
+                .into_any_element(),
+            _ => div()
+                .size(px(LIST_ICON))
+                .rounded(px(ui::kiri::R_TAB))
+                .bg(glass::text_mix(p, ui::kiri::FILL_REST))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(ui::kiri::TEXT_CAPTION))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.text_muted.hsla())
+                .child(SharedString::from(
+                    model::index_letter(&app.name).to_string(),
+                ))
+                .into_any_element(),
+        };
+        let launch_app = app.clone();
+        let menu_app = app.clone();
+        div()
+            .id(("start-row", row))
+            .h(px(LIST_ROW_H))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(8.))
+            .when(nested, |d| d.pl(px(8. + LIST_ICON + 12.)))
+            .rounded(px(ui::kiri::R_INSET))
+            .cursor_pointer()
+            .when(selected, |d| {
+                d.bg(glass::text_mix(p, ui::kiri::FILL_SELECTED))
+            })
+            .active(|s| s.opacity(0.85))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.selected != row {
+                    this.selected = row;
+                    cx.notify();
                 }
             }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.launch(launch_app.clone(), cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.power_open = false;
+                    this.menu = Some(ContextMenu {
+                        app: menu_app.clone(),
+                        position: e.position,
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .size(px(LIST_ICON))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(ui::kiri::TEXT_BODY))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(SharedString::from(app.name.clone())),
+            )
+            .when(shortcut, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(ui::kiri::TEXT_CAPTION))
+                        .text_color(p.text_muted.hsla())
+                        .child(t!("startMenu.shortcut")),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The letter picker of "All apps" (in place of the list): letters with apps jump to
+    /// them, the rest are dim. A click beside the letters goes back to the list.
+    fn render_letter_picker(
+        &self,
+        p: &crate::state::Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let present: std::collections::HashSet<char> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Letter(letter) => Some(*letter),
+                _ => None,
+            })
+            .collect();
+        let hover_bg = glass::text_mix(p, ui::kiri::FILL_HOVER);
+        let cell = |i: usize, letter: char, cx: &mut Context<Self>| {
+            let cell = div()
+                .id(("start-letter", i))
+                .size(px(48.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(ui::kiri::R_INSET))
+                .text_size(px(ui::kiri::TEXT_TITLE))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(SharedString::from(letter.to_string()));
+            if present.contains(&letter) {
+                cell.text_color(p.text.hsla())
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.jump_to_letter(letter, cx);
+                        cx.stop_propagation();
+                    }))
+            } else {
+                cell.text_color(p.text_muted.with_alpha(0.3).hsla())
+            }
+        };
+        let cells: Vec<_> = model::LETTERS
+            .into_iter()
+            .enumerate()
+            .map(|(i, letter)| cell(i, letter, cx))
+            .collect();
+        let mut grid = div().flex().flex_col().gap(px(4.));
+        let mut cells = cells.into_iter().peekable();
+        while cells.peek().is_some() {
+            grid = grid.child(
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .children(cells.by_ref().take(LETTER_COLUMNS)),
+            );
+        }
+        div()
+            .id("start-letters")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.letters_open = false;
+                cx.notify();
+            }))
+            .child(grid)
+            .into_any_element()
     }
 
     fn render_power_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -767,6 +1196,22 @@ impl StartMenu {
                 .into_any_element();
         }
         let _ = window;
+        if self.list_mode() {
+            if self.letters_open && !self.searching() {
+                return self.render_letter_picker(&p, cx);
+            }
+            return gpui::uniform_list(
+                "start-list",
+                self.rows.len(),
+                cx.processor(|this, range: Range<usize>, _, cx| this.render_list_rows(range, cx)),
+            )
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .min_h_0()
+            .mx(px(-6.))
+            .px(px(6.))
+            .into_any_element();
+        }
         let rows = self.results.len().div_ceil(COLUMNS);
         gpui::uniform_list(
             "start-grid",
@@ -881,7 +1326,6 @@ impl Render for StartMenu {
                 )
                 .children(filters)
         });
-        let letters = all_apps.then(|| self.render_letters(&p, cx));
 
         let header = div()
             .flex()
@@ -967,7 +1411,6 @@ impl Render for StartMenu {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(header)
             .children(tabs)
-            .children(letters)
             .child(grid);
 
         div()

@@ -27,8 +27,9 @@
 //! `KIRI_START_KEEP_OPEN=1` keeps it open when it loses the focus (to drive it with
 //! posted messages while another window is active).
 //!
-//! "All apps" can be narrowed to desktop or Store apps (`model::Filter`) and has an A–Z
-//! index bar that jumps to the first app of a letter.
+//! "All apps" is a list with a heading per letter (`model::list_rows`); a heading opens
+//! a letter picker that jumps to the first app of a letter. It can be narrowed to
+//! desktop or Store apps (`model::Filter`). Search results are a plain list.
 pub mod icons;
 pub mod model;
 mod view;
