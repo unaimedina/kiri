@@ -538,7 +538,8 @@ mod tests {
 
     #[test]
     fn the_documented_example_is_valid() {
-        let doc = include_str!("../../../../../docs/SHORTCUTS.md");
+        // The checkout may give the file CRLF line ends (Git's autocrlf on Windows).
+        let doc = include_str!("../../../../../docs/SHORTCUTS.md").replace("\r\n", "\n");
         let start = doc.find("```json\n").expect("example") + "```json\n".len();
         let end = start + doc[start..].find("```").expect("end of example");
         let file = logic::parse(&doc[start..end]).expect("parses");
