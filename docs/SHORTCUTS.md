@@ -89,11 +89,9 @@ Opens an app, file, folder or URL. For an app, `target` can be a path or a `shel
 
 Output: none.
 
-An `open` step with `args`, or one that opens a script (`.bat`, `.cmd`, `.ps1`, `.vbs`, `.vbe`, `.js`, `.jse`, `.wsf`, `.wsh`, `.msi`, `.com`, `.scr`, `.hta`), runs code, so it asks for [confirmation](#safety) like `runCommand`. Web addresses don't.
-
 ### runCommand
 
-Runs a command line from your user folder. Steps that run a command ask for [confirmation](#safety) before their first run. A failing command (non-zero exit code) stops the shortcut and shows its error in the notch.
+Runs a command line from your user folder. A failing command (non-zero exit code) stops the shortcut and shows its error in the notch.
 
 | Field        | Type    | Default        | Description                                                                                             |
 | ------------ | ------- | -------------- | ------------------------------------------------------------------------------------------------------- |
@@ -147,7 +145,7 @@ Output: none.
 
 ### runAgent
 
-Starts a coding agent with a prompt. Steps that run an agent ask for [confirmation](#safety) before their first run.
+Starts a coding agent with a prompt.
 
 | Field    | Type    | Default       | Description                                                                                          |
 | -------- | ------- | ------------- | ---------------------------------------------------------------------------------------------------- |
@@ -178,11 +176,9 @@ Any other name becomes an empty string. A `{{` without a closing `}}` is left as
 
 ## Safety
 
-A shortcut asks for confirmation before its first run when it has a `runCommand` or `runAgent` step, or an `open` step that runs code (see [open](#open)). The box lists what will run. Kiri remembers the approval for exactly those steps: if you edit one of them, it asks again. Changes to other steps, such as `notify`, don't.
+Shortcuts run without asking: `shortcuts.json` is yours, so only put commands in it that you wrote or have read.
 
-A `runCommand` whose command uses `{{clipboard}}`, `{{previous}}` or `{{input}}` asks every time it runs, and shows the command filled in. Approving the shortcut once doesn't approve whatever text ends up in the command.
-
-Only approve shortcuts whose commands you wrote or have read.
+In a `runCommand`, `{{clipboard}}`, `{{previous}}` and `{{input}}` are never pasted into the command text, where a stray quote or `&` could change what runs. They become an environment variable holding the value: `${env:KIRI_CLIPBOARD}` in PowerShell, `!KIRI_CLIPBOARD!` in cmd (Kiri turns on delayed expansion for it). Use them where PowerShell expands variables: bare or inside double quotes, not inside single quotes. `{{date}}` is pasted in as text.
 
 ## Example file
 
@@ -235,4 +231,4 @@ What the examples do:
 
 - **open-docs** opens a web page and then shows a notification with today's date.
 - **disk-report** runs a PowerShell command that prints the free space on C: in GB and shows it in a notification. `{{previous}}` is the trimmed output of the command.
-- **summarize-clipboard** sends the clipboard text to Claude without a window, waits for the answer, and shows it. Both `runCommand` and `runAgent` steps ask for confirmation on the first run.
+- **summarize-clipboard** sends the clipboard text to Claude without a window, waits for the answer, and shows it.
