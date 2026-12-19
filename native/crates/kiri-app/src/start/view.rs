@@ -869,6 +869,7 @@ impl StartMenu {
     ) -> gpui::AnyElement {
         let hover_bg = glass::text_mix(p, ui::kiri::FILL_HOVER);
         div()
+            .w_full()
             .h(px(LIST_ROW_H))
             .flex()
             .items_end()
@@ -913,6 +914,7 @@ impl StartMenu {
         let open = self.open_folders.contains(&info.name);
         div()
             .id(("start-folder", row))
+            .w_full()
             .h(px(LIST_ROW_H))
             .flex()
             .items_center()
@@ -1011,6 +1013,7 @@ impl StartMenu {
         let menu_app = app.clone();
         div()
             .id(("start-row", row))
+            .w_full()
             .h(px(LIST_ROW_H))
             .flex()
             .items_center()
