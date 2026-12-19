@@ -37,9 +37,9 @@ pub const OPENCODE_PLUGIN_PATH: &str = "plugins/bloom-notifications.js";
 pub const OPENCODE_BRIDGE_PLACEHOLDER: &str = "\"__BLOOM_BRIDGE_FILE__\"";
 /// Every OpenCode plugin older builds could have written, byte for byte.
 pub const OPENCODE_PLUGINS: [&str; 3] = [
-    include_str!("../../../../integrations/legacy/opencode-bloom.js"),
-    include_str!("../../../../integrations/legacy/opencode-bloom-v1.js"),
-    include_str!("../../../../integrations/legacy/opencode-bloom-v2.js"),
+    include_str!("../../../../integrations/legacy/opencode-plugin-v0.js"),
+    include_str!("../../../../integrations/legacy/opencode-plugin-v1.js"),
+    include_str!("../../../../integrations/legacy/opencode-plugin-v2.js"),
 ];
 
 /// Renames every `bloom-` key to its `kiri-` name. When both exist, the
