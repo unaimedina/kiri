@@ -42,9 +42,21 @@ native tray and restores the taskbar on completion or error, without changing
 AppBar state or icon promotion preferences. Windows' connection/transaction
 timeouts bound UIA provider calls.
 
-The registry layout and Explorer's UIA tree are Windows implementation details.
-Windows versions or alternative shells that do not expose them keep the existing
-window-based dock behavior. Windows 10 tray discovery is not implemented here.
+On the classic taskbar of Windows 10, which has neither that registry key nor
+the XAML notification area, `tray/classic.rs` reads the icons from Explorer's
+two notification toolbars (`SysPager › ToolbarWindow32` and
+`NotifyIconOverflowWindow › ToolbarWindow32`). Each button's data points at
+Explorer's record of the icon; its owner window and uID are read from
+Explorer's memory through a buffer the toolbar fills (`TB_GETBUTTON`,
+`ReadProcessMemory`), and icons whose owner window is gone are skipped. A click
+or right-click is posted to the toolbar at the button's rectangle, so Explorer
+forwards it to the app in the notification version the app registered with.
+The classic path is chosen when the `SysPager` toolbar exists, which Windows 11
+no longer has.
+
+The registry layout, Explorer's UIA tree and its toolbar records are Windows
+implementation details. Windows versions or alternative shells that do not
+expose them keep the existing window-based dock behavior.
 Background processes without notification icons are not included.
 
 API references:

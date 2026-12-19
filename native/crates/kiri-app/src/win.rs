@@ -166,6 +166,12 @@ impl SurfaceOptions {
             low_power_frame_interval: None,
             window_background: match (self.transparent, self.backdrop) {
                 (true, _) => WindowBackgroundAppearance::Transparent,
+                // No system backdrops before Windows 11 22H2: an opaque window, not a see-through one.
+                (false, Backdrop::Mica | Backdrop::MicaAlt)
+                    if !registry::system_backdrop_supported() =>
+                {
+                    WindowBackgroundAppearance::Opaque
+                }
                 (false, Backdrop::Mica) => WindowBackgroundAppearance::MicaBackdrop,
                 (false, Backdrop::MicaAlt) => WindowBackgroundAppearance::MicaAltBackdrop,
                 (false, Backdrop::Acrylic) => WindowBackgroundAppearance::Blurred,

@@ -132,7 +132,13 @@ pub fn open(cx: &mut App) {
         is_movable: true,
         is_resizable: true,
         is_minimizable: true,
-        window_background: WindowBackgroundAppearance::MicaBackdrop,
+        // Without system backdrops (Windows 10, Windows 11 21H2) the window paints its own
+        // opaque surface instead of see-through Mica.
+        window_background: if platform::windows::system_backdrop_supported() {
+            WindowBackgroundAppearance::MicaBackdrop
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
         window_min_size: Some(size(px(600.), px(420.))),
         app_id: Some("Kiri".into()),
         ..Default::default()
@@ -1068,6 +1074,18 @@ impl SettingsWindow {
     }
 }
 
+/// Opacity of the window's own surface: a tint over Mica, or fully opaque where Windows has
+/// no system backdrop to show through it.
+fn settings_surface_alpha(p: &state::Palette) -> f32 {
+    if !platform::windows::system_backdrop_supported() {
+        1.0
+    } else if p.is_light {
+        0.35
+    } else {
+        0.4
+    }
+}
+
 /// The sidebar's tone: the content's neutral one step darker in either theme.
 fn sidebar_fill(p: &state::Palette) -> gpui::Hsla {
     glass::rgba(0, 0, 0, if p.is_light { 0.04 } else { 0.12 })
@@ -1085,7 +1103,7 @@ impl Render for SettingsWindow {
             .flex()
             .font_family(crate::ui::FONT)
             .text_color(p.text.hsla())
-            .bg(p.bg.with_alpha(if p.is_light { 0.35 } else { 0.4 }).hsla())
+            .bg(p.bg.with_alpha(settings_surface_alpha(&p)).hsla())
             // Tab walks the search field and the sidebar rows; Escape clears the search.
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 match e.keystroke.key.as_str() {

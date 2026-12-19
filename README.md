@@ -100,7 +100,7 @@ Like the dock, the notch can be fixed, smart or peek.
 
 ## Requirements
 
-- Windows 11. Kiri is developed and checked on Windows 11. Some parts depend on it: notification-area discovery is not implemented for Windows 10, and the Mica backdrop needs Windows 11.
+- Windows 10 or Windows 11 (64-bit). Kiri is developed and checked on Windows 11. On Windows 10 and Windows 11 21H2 the Settings window has a solid background instead of Mica, which needs Windows 11 22H2 or later.
 
 ## Install
 
