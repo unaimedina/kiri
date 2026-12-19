@@ -1,5 +1,5 @@
 //! Win32 side of Shortcuts (issue #13): system-wide hotkeys, running commands and coding
-//! agents, the clipboard and the trust prompt. The app combines these with
+//! agents and the clipboard. The app combines these with
 //! `kiri_logic::shortcuts`.
 //!
 //! Hotkeys use `RegisterHotKey` on a thread of their own, started only once some shortcut
@@ -11,7 +11,6 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Mutex;
 
-use windows::core::HSTRING;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
     MOD_SHIFT, MOD_WIN,
@@ -171,10 +170,12 @@ pub enum Shell {
 
 /// Runs `command` in `shell` from `folder`. With `wait`, returns its standard output
 /// (trimmed), or its error output (or exit code) when it fails; else starts it and
-/// returns an empty string. `show_window` gives it a console window. Blocking.
+/// returns an empty string. `show_window` gives it a console window. `env` is set in
+/// its environment; cmd gets delayed expansion (`!NAME!`) when there is any. Blocking.
 pub fn run_command(
     command: &str,
     shell: Shell,
+    env: &[(String, String)],
     folder: &Path,
     wait: bool,
     show_window: bool,
@@ -188,10 +189,14 @@ pub fn run_command(
         Shell::Cmd => {
             let mut c = Command::new("cmd.exe");
             // cmd parses its own command line: pass it through untouched.
+            if !env.is_empty() {
+                c.raw_arg("/V:ON");
+            }
             c.raw_arg("/C").raw_arg(command);
             c
         }
     };
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
     cmd.current_dir(folder).creation_flags(if show_window {
         CREATE_NEW_CONSOLE
     } else {
@@ -301,26 +306,6 @@ pub fn clipboard_text() -> Option<String> {
     }
 }
 
-// ---- trust prompt ---------------------------------------------------------------------------
-
-/// Asks before a shortcut runs commands or agents for the first time: a warning box with
-/// OK / Cancel, on top of everything. True on OK. Blocking.
-pub fn confirm(title: &str, text: &str) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDOK, MB_ICONWARNING, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST,
-    };
-    let title = HSTRING::from(title);
-    let text = HSTRING::from(text);
-    unsafe {
-        MessageBoxW(
-            None,
-            &text,
-            &title,
-            MB_OKCANCEL | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
-        ) == IDOK
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,9 +336,15 @@ mod tests {
     fn commands_pass_their_output_on() {
         let dir = std::env::temp_dir();
         assert_eq!(
-            run_command("echo hello", Shell::Cmd, &dir, true, false).as_deref(),
+            run_command("echo hello", Shell::Cmd, &[], &dir, true, false).as_deref(),
             Ok("hello")
         );
-        assert!(run_command("exit 3", Shell::Cmd, &dir, true, false).is_err());
+        assert!(run_command("exit 3", Shell::Cmd, &[], &dir, true, false).is_err());
+        // A value with cmd's special characters stays data.
+        let env = [("KIRI_CLIPBOARD".to_string(), "a & echo b".to_string())];
+        assert_eq!(
+            run_command("echo !KIRI_CLIPBOARD!", Shell::Cmd, &env, &dir, true, false).as_deref(),
+            Ok("a & echo b")
+        );
     }
 }

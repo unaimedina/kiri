@@ -1,6 +1,6 @@
 //! Shortcuts (issue #13): `shortcuts.json` in the config folder, its hotkeys, and the
 //! runner that plays a shortcut's steps. The file format is `kiri_logic::shortcuts`;
-//! the Win32 pieces (hotkeys, commands, the trust prompt) are `platform::shortcuts`.
+//! the Win32 pieces (hotkeys, commands, the clipboard) are `platform::shortcuts`.
 //!
 //! Nothing runs while idle: the file is read at startup and when the config folder
 //! reports a write, hotkeys are matched by Windows, and each run gets its own thread.
@@ -16,13 +16,10 @@ use kiri_logic::shortcuts::{self as logic, Hotkey, Problem, Shortcut, ShortcutFi
 use crate::platform;
 use crate::platform::bus::Event;
 use crate::platform::shortcuts::{self as win, HotkeySpec};
-use crate::state::{self, Settings};
+use crate::state;
 use crate::t;
 
 pub mod toast;
-
-/// Setting with the trusted shortcuts: `id:trust_key` entries, comma separated.
-pub const TRUSTED_KEY: &str = "kiri-shortcuts-trusted";
 
 /// The loaded file, for Settings and the Start menu. Changes when the file does
 /// (`cx.observe_global::<ShortcutsState>`).
@@ -247,8 +244,7 @@ pub fn open_file(cx: &mut App) {
     .detach();
 }
 
-/// Runs the shortcut with this id in the background (asks first if it has steps that
-/// need trust and hasn't been trusted in this form).
+/// Runs the shortcut with this id in the background.
 pub fn run(cx: &mut App, id: &str) {
     let state = ShortcutsState::global(cx);
     let Some(shortcut) = state.find(id).cloned() else {
@@ -257,68 +253,39 @@ pub fn run(cx: &mut App, id: &str) {
     if !shortcut.enabled || state.running.contains(&shortcut.id) {
         return;
     }
-    let trusted = !shortcut.needs_trust()
-        || trusted_keys(Settings::global(cx).get(TRUSTED_KEY)).contains(&trust_entry(&shortcut));
     set_running(cx, &shortcut.id, true);
-    let (done_tx, done_rx) = async_channel::bounded::<Outcome>(1);
+    let (done_tx, done_rx) = async_channel::bounded::<Result<(), String>>(1);
     let worker = shortcut.clone();
     std::thread::spawn(move || {
         // A panic in a step still ends the run (and frees the shortcut to run again).
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            if trusted || ask_trust(&worker) {
-                Outcome::Ran {
-                    trusted_now: !trusted,
-                    result: play(&worker, &|note| {
-                        let _ = toast::send(note);
-                    }),
-                }
-            } else {
-                Outcome::Declined
-            }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            play(&worker, &|note| {
+                let _ = toast::send(note);
+            })
         }))
-        .unwrap_or_else(|_| Outcome::Ran {
-            trusted_now: false,
-            result: Err(t!("shortcuts.crashed")),
-        });
-        let _ = done_tx.send_blocking(outcome);
+        .unwrap_or_else(|_| Err(t!("shortcuts.crashed")));
+        let _ = done_tx.send_blocking(result);
     });
     cx.spawn(async move |cx| {
-        // No outcome at all (the thread never ran): still not running any more.
-        let outcome = done_rx.recv().await.unwrap_or(Outcome::Declined);
+        // No result at all (the thread never ran): still not running any more.
+        let result = done_rx.recv().await.unwrap_or(Ok(()));
         cx.update(|cx| {
             set_running(cx, &shortcut.id, false);
-            if let Outcome::Ran {
-                trusted_now,
-                result,
-            } = outcome
-            {
-                if trusted_now {
-                    trust(cx, &shortcut);
-                }
-                // An empty error is a quiet stop (a declined prompt or UAC).
-                if let Some(error) = result.err().filter(|e| !e.is_empty()) {
-                    eprintln!("kiri: shortcut {}: {error}", shortcut.id);
-                    toast::show(
-                        cx,
-                        toast::Note {
-                            title: t!("shortcuts.failed", name = shortcut.name),
-                            body: error,
-                            error: true,
-                        },
-                    );
-                }
+            // An empty error is a quiet stop (UAC cancelled).
+            if let Some(error) = result.err().filter(|e| !e.is_empty()) {
+                eprintln!("kiri: shortcut {}: {error}", shortcut.id);
+                toast::show(
+                    cx,
+                    toast::Note {
+                        title: t!("shortcuts.failed", name = shortcut.name),
+                        body: error,
+                        error: true,
+                    },
+                );
             }
         });
     })
     .detach();
-}
-
-enum Outcome {
-    Declined,
-    Ran {
-        trusted_now: bool,
-        result: Result<(), String>,
-    },
 }
 
 fn set_running(cx: &mut App, id: &str, running: bool) {
@@ -329,84 +296,6 @@ fn set_running(cx: &mut App, id: &str, running: bool) {
         }
     });
     cx.refresh_windows();
-}
-
-// ---- trust ----------------------------------------------------------------------------------
-
-fn trust_entry(shortcut: &Shortcut) -> String {
-    format!("{}:{}", shortcut.id, shortcut.trust_key())
-}
-
-fn trusted_keys(value: Option<&str>) -> Vec<String> {
-    value
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-        .map(String::from)
-        .collect()
-}
-
-/// Remembers that this shortcut may run its commands and agents as they are now (an
-/// older entry for the same id is replaced).
-fn trust(cx: &mut App, shortcut: &Shortcut) {
-    let prefix = format!("{}:", shortcut.id);
-    let mut keys: Vec<String> = trusted_keys(Settings::global(cx).get(TRUSTED_KEY))
-        .into_iter()
-        .filter(|e| !e.starts_with(&prefix))
-        .collect();
-    keys.push(trust_entry(shortcut));
-    if crate::notch::may_write_settings() {
-        if let Err(e) = Settings::set(TRUSTED_KEY, Some(&keys.join(","))) {
-            eprintln!("kiri: saving {TRUSTED_KEY} failed: {e}");
-        }
-    }
-}
-
-/// The warning box before a shortcut first runs commands or agents: what will run. Blocking.
-fn ask_trust(shortcut: &Shortcut) -> bool {
-    let mut lines = Vec::new();
-    for step in &shortcut.steps {
-        match step {
-            Step::RunCommand { command, .. } => {
-                lines.push(t!("shortcuts.trust.command", command = command))
-            }
-            Step::RunAgent { agent, prompt, .. } => lines.push(t!(
-                "shortcuts.trust.agent",
-                agent = agent_name(*agent),
-                prompt = prompt
-            )),
-            Step::Open { target, args } if step.needs_trust() => lines.push(t!(
-                "shortcuts.trust.open",
-                target = format!("{target} {args}").trim()
-            )),
-            _ => {}
-        }
-    }
-    let text = format!(
-        "{}\n\n{}",
-        t!("shortcuts.trust.body", name = shortcut.name),
-        lines.join("\n")
-    );
-    win::confirm(&t!("shortcuts.trust.title"), &text)
-}
-
-/// Before a command filled in with outside data runs: the command as it will run. Blocking.
-fn confirm_filled(shortcut: &Shortcut, command: &str) -> bool {
-    let text = format!(
-        "{}\n\n{}",
-        t!("shortcuts.trust.filled", name = shortcut.name),
-        t!("shortcuts.trust.command", command = command)
-    );
-    win::confirm(&t!("shortcuts.trust.title"), &text)
-}
-
-fn agent_name(agent: logic::AgentCli) -> &'static str {
-    match agent {
-        logic::AgentCli::Claude => "Claude Code",
-        logic::AgentCli::Codex => "Codex",
-        logic::AgentCli::Opencode => "OpenCode",
-    }
 }
 
 // ---- running --------------------------------------------------------------------------------
@@ -444,21 +333,18 @@ fn play(shortcut: &Shortcut, notify: &dyn Fn(toast::Note)) -> Result<(), String>
             }
             Step::RunCommand {
                 command,
-                shell,
+                shell: shell_kind,
                 wait,
                 show_window,
             } => {
-                let shell = match shell {
+                let shell = match shell_kind {
                     logic::CommandShell::Powershell => win::Shell::PowerShell,
                     logic::CommandShell::Cmd => win::Shell::Cmd,
                 };
-                let command = fill(command);
-                // Approving the template doesn't approve what the clipboard or a previous
-                // step puts into it: this one is shown filled in, every time.
-                if step.reads_outside_data() && !confirm_filled(shortcut, &command) {
-                    return Err(String::new());
-                }
-                win::run_command(&command, shell, &home, *wait, *show_window)?
+                // The clipboard and earlier output go in as environment variables, never
+                // as command text, so they can't change what runs.
+                let (command, env) = logic::fill_command(command, *shell_kind, &vars);
+                win::run_command(&command, shell, &env, &home, *wait, *show_window)?
             }
             Step::Media { control } => {
                 match control {
@@ -545,15 +431,6 @@ mod tests {
         let file = logic::parse(&doc[start..end]).expect("parses");
         assert_eq!(file.shortcuts.len(), 3);
         assert_eq!(logic::validate(&file), Vec::new());
-    }
-
-    #[test]
-    fn trusted_entries_parse_from_the_setting() {
-        assert!(trusted_keys(None).is_empty());
-        assert_eq!(
-            trusted_keys(Some("a:1, b:2,,")),
-            vec!["a:1".to_string(), "b:2".to_string()]
-        );
     }
 
     #[test]

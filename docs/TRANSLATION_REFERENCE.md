@@ -445,17 +445,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `shortcuts.failed` | {{name}} didn't finish |
 | `shortcuts.crashed` | Something went wrong while it ran |
 
-## Shortcuts → Trust
-
-| Reference key | English text |
-| --- | --- |
-| `shortcuts.trust.title` | Run this shortcut? |
-| `shortcuts.trust.body` | “{{name}}” runs these commands or agents on this computer. Run it only if you trust them. Kiri asks again if they change. |
-| `shortcuts.trust.command` | Command: {{command}} |
-| `shortcuts.trust.agent` | {{agent}}: {{prompt}} |
-| `shortcuts.trust.open` | Open: {{target}} |
-| `shortcuts.trust.filled` | “{{name}}” is about to run this command, filled in with the clipboard or an earlier step. Run it only if it looks right. |
-
 ## Notch → Status
 
 | Reference key | English text |

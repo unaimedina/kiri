@@ -124,84 +124,6 @@ pub enum AgentCli {
     Opencode,
 }
 
-/// File extensions that make `Step::Open` run code instead of just opening
-/// something: scripts, installers and script hosts. Opening one needs trust.
-pub const SCRIPT_EXTENSIONS: &[&str] = &[
-    "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi", "com", "scr", "hta",
-];
-
-/// The lowercase file extension of an `open` target: the text after the last `.`
-/// that comes after the last `\` or `/`, with the surrounding double quotes and
-/// spaces removed. `None` when there is none or the target is a URL (anything with
-/// `://`, which the browser opens; its path may end in `.js` and mean nothing).
-fn open_extension(target: &str) -> Option<String> {
-    if target.contains("://") {
-        return None;
-    }
-    let mut path = target.trim();
-    if let Some(quoted) = path.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
-        path = quoted.trim();
-    }
-    let last_sep = path.rfind('\\').max(path.rfind('/'));
-    let dot = path.rfind('.')?;
-    if last_sep.is_some_and(|sep| dot < sep) {
-        return None;
-    }
-    Some(path[dot + 1..].to_ascii_lowercase())
-}
-
-impl Step {
-    /// Runs something on the machine or sends data out (a command or an agent, or
-    /// an `open` that runs code): a shortcut with such a step asks once before its
-    /// first run. An `open` runs code when it carries arguments (they can feed a
-    /// command line to the target) or its target has one of [`SCRIPT_EXTENSIONS`].
-    pub fn needs_trust(&self) -> bool {
-        match self {
-            Step::RunCommand { .. } | Step::RunAgent { .. } => true,
-            Step::Open { target, args } => {
-                !args.trim().is_empty()
-                    || open_extension(target)
-                        .is_some_and(|ext| SCRIPT_EXTENSIONS.contains(&ext.as_str()))
-            }
-            _ => false,
-        }
-    }
-
-    /// Its `RunCommand` template uses a variable in [`OUTSIDE_VARS`]: such a
-    /// command is confirmed on every run, showing the filled-in command, because
-    /// approving the template doesn't approve what the clipboard or a previous
-    /// step will put into it.
-    pub fn reads_outside_data(&self) -> bool {
-        let Step::RunCommand { command, .. } = self else {
-            return false;
-        };
-        template_vars(command)
-            .iter()
-            .any(|name| OUTSIDE_VARS.contains(&name.as_str()))
-    }
-}
-
-impl Shortcut {
-    pub fn needs_trust(&self) -> bool {
-        self.steps.iter().any(Step::needs_trust)
-    }
-
-    /// A fingerprint of the steps that need trust: trusting a shortcut covers exactly
-    /// these steps, so editing a command asks again. Stable across runs and builds
-    /// (FNV-1a over the steps' JSON), as hex.
-    pub fn trust_key(&self) -> String {
-        let trusted: Vec<&Step> = self.steps.iter().filter(|s| s.needs_trust()).collect();
-        // Serializing plain data to JSON cannot fail; an empty string would still be stable.
-        let json = serde_json::to_string(&trusted).unwrap_or_default();
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in json.bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        format!("{hash:016x}")
-    }
-}
-
 /// A parsed hotkey: modifiers plus one virtual key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hotkey {
@@ -477,6 +399,39 @@ pub fn template_vars(template: &str) -> Vec<String> {
 
 /// Variables whose value comes from outside the shortcut's text.
 pub const OUTSIDE_VARS: &[&str] = &["clipboard", "previous", "input"];
+
+/// Fills a `runCommand` template. Variables in [`OUTSIDE_VARS`] (the clipboard, a
+/// previous step's output) are not pasted into the command text, where they could
+/// change what runs: they become a reference to an environment variable
+/// (`${env:KIRI_CLIPBOARD}` in PowerShell, `!KIRI_CLIPBOARD!` in cmd, which needs
+/// delayed expansion), returned with its value. The others are filled in as text.
+pub fn fill_command(
+    template: &str,
+    shell: CommandShell,
+    vars: &HashMap<String, String>,
+) -> (String, Vec<(String, String)>) {
+    let mut out = String::with_capacity(template.len());
+    let mut env: Vec<(String, String)> = Vec::new();
+    let mut rest = template;
+    while let Some((range, name)) = next_placeholder(rest) {
+        out.push_str(&rest[..range.start]);
+        if OUTSIDE_VARS.contains(&name) {
+            let key = format!("KIRI_{}", name.to_ascii_uppercase());
+            match shell {
+                CommandShell::Powershell => out.push_str(&format!("${{env:{key}}}")),
+                CommandShell::Cmd => out.push_str(&format!("!{key}!")),
+            }
+            if !env.iter().any(|(k, _)| *k == key) {
+                env.push((key, vars.get(name).cloned().unwrap_or_default()));
+            }
+        } else if let Some(value) = vars.get(name) {
+            out.push_str(value);
+        }
+        rest = &rest[range.end..];
+    }
+    out.push_str(rest);
+    (out, env)
+}
 
 /// Something wrong with a shortcut file, for Settings and the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1408,208 +1363,39 @@ mod tests {
         }
     }
 
-    // ---- trust ----
+    // ---- fill_command ----
 
     #[test]
-    fn needs_trust_for_commands_and_agents_but_not_plain_steps() {
-        assert!(command("dir").needs_trust());
-        assert!(Step::RunAgent {
-            agent: AgentCli::Codex,
-            prompt: "p".into(),
-            folder: None,
-            wait: false,
-        }
-        .needs_trust());
-        for step in [
-            Step::Open {
-                target: "x".into(),
-                args: String::new(),
-            },
-            Step::Media {
-                control: MediaControl::Next,
-            },
-            Step::Volume { level: 5 },
-            Step::Notify {
-                title: "t".into(),
-                body: String::new(),
-            },
-            Step::Delay { ms: 1 },
-        ] {
-            assert!(!step.needs_trust(), "{step:?}");
-        }
-    }
-
-    #[test]
-    fn needs_trust_for_open_that_runs_code() {
-        let open = |target: &str, args: &str| Step::Open {
-            target: target.into(),
-            args: args.into(),
-        };
-        // A plain app or folder to open needs no trust.
-        assert!(!open("notepad.exe", "").needs_trust());
-        assert!(!open(
-            "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
-            ""
-        )
-        .needs_trust());
-        // A script extension does (case-insensitive, quoted paths too).
-        assert!(open("C:\\x\\run.BAT", "").needs_trust());
-        assert!(open("\"C:\\a b\\s.ps1\"", "").needs_trust());
-        // URLs are never scripts, even when the path ends in a script extension.
-        assert!(!open("https://e.com/a.js", "").needs_trust());
-        assert!(!open("https://e.com", "").needs_trust());
-        // Arguments can carry a command line, so they need trust even without a script.
-        assert!(open("https://e.com", "x").needs_trust());
-        assert!(open("explorer.exe", "C:\\").needs_trust());
-    }
-
-    #[test]
-    fn shortcut_needs_trust_if_any_step_does() {
-        let mut s = shortcut("a", "A", None);
-        assert!(!s.needs_trust());
-        s.steps.push(command("dir"));
-        assert!(s.needs_trust());
-        s.steps.clear();
-        assert!(!s.needs_trust());
-    }
-
-    #[test]
-    fn trust_key_is_sixteen_lowercase_hex_digits() {
-        let mut s = shortcut("a", "A", None);
-        s.steps = vec![command("dir")];
-        let key = s.trust_key();
-        assert_eq!(key.len(), 16);
-        assert!(key
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
-        // Equal steps hash alike across calls (the pinned value is in the test below).
-        assert_eq!(key, s.clone().trust_key());
-    }
-
-    #[test]
-    fn trust_key_of_nothing_trusted_is_the_hash_of_an_empty_list() {
-        // FNV-1a 64 of "[]".
-        let expected = format!(
-            "{:016x}",
-            "[]".bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-                (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
-            })
+    fn fill_command_passes_outside_data_by_reference() {
+        let mut vars = HashMap::new();
+        vars.insert("date".to_string(), "2026-12-19".to_string());
+        vars.insert("clipboard".to_string(), "\"; rm -rf".to_string());
+        let (ps, env) = fill_command(
+            "echo \"{{clipboard}}GB\" {{date}} {{ previous }}",
+            CommandShell::Powershell,
+            &vars,
         );
-        let s = shortcut("a", "A", None);
-        assert_eq!(s.trust_key(), expected);
-        assert_eq!(s.trust_key(), "09612b07b5ecb5a5");
+        assert_eq!(
+            ps,
+            "echo \"${env:KIRI_CLIPBOARD}GB\" 2026-12-19 ${env:KIRI_PREVIOUS}"
+        );
+        assert_eq!(
+            env,
+            vec![
+                ("KIRI_CLIPBOARD".to_string(), "\"; rm -rf".to_string()),
+                ("KIRI_PREVIOUS".to_string(), String::new()),
+            ]
+        );
+        let (cmd, env) = fill_command("echo {{input}} {{input}}", CommandShell::Cmd, &vars);
+        assert_eq!(cmd, "echo !KIRI_INPUT! !KIRI_INPUT!");
+        assert_eq!(env, vec![("KIRI_INPUT".to_string(), String::new())]);
     }
 
     #[test]
-    fn trust_key_is_stable_for_equal_steps() {
-        let mut a = shortcut("a", "First", Some("Ctrl+K"));
-        a.steps = vec![command("dir")];
-        let mut b = shortcut("b", "Second", None);
-        b.enabled = false;
-        b.show_in_start = false;
-        b.steps = vec![command("dir")];
-        assert_eq!(a.trust_key(), b.trust_key());
-        assert_eq!(a.trust_key(), a.trust_key());
-    }
-
-    #[test]
-    fn trust_key_changes_when_a_trusted_step_changes() {
-        let mut a = shortcut("a", "A", None);
-        a.steps = vec![command("dir")];
-        let mut b = a.clone();
-        b.steps = vec![command("dir /s")];
-        assert_ne!(a.trust_key(), b.trust_key());
-
-        let mut c = a.clone();
-        c.steps = vec![Step::RunCommand {
-            command: "dir".into(),
-            shell: CommandShell::Powershell,
-            wait: true,
-            show_window: false,
-        }];
-        assert_ne!(a.trust_key(), c.trust_key());
-
-        let mut d = a.clone();
-        d.steps.push(command("calc"));
-        assert_ne!(a.trust_key(), d.trust_key());
-
-        let agent = |prompt: &str| Step::RunAgent {
-            agent: AgentCli::Claude,
-            prompt: prompt.into(),
-            folder: None,
-            wait: false,
-        };
-        let mut e = a.clone();
-        e.steps = vec![agent("one")];
-        let mut f = a.clone();
-        f.steps = vec![agent("two")];
-        assert_ne!(e.trust_key(), f.trust_key());
-    }
-
-    #[test]
-    fn trust_key_ignores_steps_that_need_no_trust() {
-        let mut a = shortcut("a", "A", None);
-        a.steps = vec![
-            Step::Notify {
-                title: "one".into(),
-                body: "x".into(),
-            },
-            command("dir"),
-        ];
-        let mut b = a.clone();
-        b.steps = vec![
-            Step::Open {
-                target: "https://example.com".into(),
-                args: String::new(),
-            },
-            Step::Notify {
-                title: "two".into(),
-                body: "{{previous}}".into(),
-            },
-            Step::Delay { ms: 5 },
-            command("dir"),
-            Step::Volume { level: 3 },
-        ];
-        assert_eq!(a.trust_key(), b.trust_key());
-    }
-
-    // ---- reads_outside_data ----
-
-    #[test]
-    fn reads_outside_data_only_for_commands_using_outside_vars() {
-        // A runCommand using an outside variable.
-        assert!(command("echo {{ clipboard }}").reads_outside_data());
-        assert!(command("x={{previous}} y={{input}}").reads_outside_data());
-        // All outside variables, case matters (`{{date}}` is filled locally).
-        for name in OUTSIDE_VARS {
-            assert!(
-                command(&format!("echo {{{{ {name} }}}}")).reads_outside_data(),
-                "{name}"
-            );
-        }
-        // A command without an outside variable.
-        assert!(!command("echo {{date}}").reads_outside_data());
-        assert!(!command("dir").reads_outside_data());
-        // Unclosed braces are not a placeholder.
-        assert!(!command("echo {{ clipboard").reads_outside_data());
-        // Other steps are never flagged, even when they use an outside variable.
-        assert!(!Step::Notify {
-            title: "{{clipboard}}".into(),
-            body: "x".into(),
-        }
-        .reads_outside_data());
-        assert!(!Step::RunAgent {
-            agent: AgentCli::Claude,
-            prompt: "{{clipboard}}".into(),
-            folder: None,
-            wait: false,
-        }
-        .reads_outside_data());
-        assert!(!Step::Open {
-            target: "{{previous}}".into(),
-            args: String::new(),
-        }
-        .reads_outside_data());
+    fn fill_command_without_outside_data_is_plain_interpolation() {
+        let (text, env) = fill_command("dir {{x}", CommandShell::Cmd, &HashMap::new());
+        assert_eq!(text, "dir {{x}");
+        assert!(env.is_empty());
     }
 
     #[test]

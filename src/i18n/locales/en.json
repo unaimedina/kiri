@@ -342,15 +342,7 @@
 	},
 	"shortcuts": {
 		"failed": "{{name}} didn't finish",
-		"crashed": "Something went wrong while it ran",
-		"trust": {
-			"title": "Run this shortcut?",
-			"body": "“{{name}}” runs these commands or agents on this computer. Run it only if you trust them. Kiri asks again if they change.",
-			"command": "Command: {{command}}",
-			"agent": "{{agent}}: {{prompt}}",
-			"open": "Open: {{target}}",
-			"filled": "“{{name}}” is about to run this command, filled in with the clipboard or an earlier step. Run it only if it looks right."
-		}
+		"crashed": "Something went wrong while it ran"
 	},
 	"notch": {
 		"status": {
