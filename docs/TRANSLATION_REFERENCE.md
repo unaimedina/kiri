@@ -71,6 +71,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.tabs.dock` | Dock |
 | `settings.tabs.overlays` | Overlays |
 | `settings.tabs.integrations` | Integrations |
+| `settings.tabs.shortcuts` | Shortcuts |
 | `settings.tabs.about` | About |
 
 ## Settings → Groups
@@ -231,6 +232,53 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.overlays.brightnessEdge` | Show on edge hover |
 | `settings.overlays.brightnessEdgeDesc` | Hover the right edge to adjust brightness |
 
+## Settings → Shortcuts
+
+| Reference key | English text |
+| --- | --- |
+| `settings.shortcuts.title` | Shortcuts |
+| `settings.shortcuts.description` | Named lists of actions that start from a hotkey or the Start menu |
+| `settings.shortcuts.open` | Open shortcuts file |
+| `settings.shortcuts.reload` | Reload |
+| `settings.shortcuts.run` | Run |
+| `settings.shortcuts.list` | Your shortcuts |
+| `settings.shortcuts.untitled` | Untitled shortcut |
+| `settings.shortcuts.steps_one` | {{count}} step |
+| `settings.shortcuts.steps_other` | {{count}} steps |
+| `settings.shortcuts.stepsOff_one` | {{count}} step · Off |
+| `settings.shortcuts.stepsOff_other` | {{count}} steps · Off |
+| `settings.shortcuts.fileError` | The shortcuts file has an error |
+| `settings.shortcuts.hotkeyTaken` | This hotkey is taken by another app |
+| `settings.shortcuts.emptyTitle` | No shortcuts yet |
+| `settings.shortcuts.emptyDesc` | Shortcuts live in a JSON file that you edit in any text editor. Create an example to see how they work. |
+| `settings.shortcuts.createExample` | Create an example |
+
+## Settings → Shortcuts → Problems
+
+| Reference key | English text |
+| --- | --- |
+| `settings.shortcuts.problems.newerVersion` | This file uses format version {{version}}, which is newer than this version of Kiri supports |
+| `settings.shortcuts.problems.emptyId` | This shortcut has no id |
+| `settings.shortcuts.problems.badId` | The id can only use letters, digits, hyphens and underscores |
+| `settings.shortcuts.problems.duplicateId` | Another shortcut already uses this id |
+| `settings.shortcuts.problems.emptyName` | This shortcut has no name |
+| `settings.shortcuts.problems.duplicateHotkey` | Another shortcut already uses this hotkey |
+| `settings.shortcuts.problems.noSteps` | This shortcut has no steps |
+| `settings.shortcuts.problems.volumeOutOfRange` | A volume step needs a level between 0 and 100 |
+| `settings.shortcuts.problems.delayTooLong` | A delay is longer than 10 minutes and is cut to 10 minutes |
+
+## Settings → Shortcuts → Problems → Hotkey
+
+| Reference key | English text |
+| --- | --- |
+| `settings.shortcuts.problems.hotkey.empty` | The hotkey is empty |
+| `settings.shortcuts.problems.hotkey.emptyPart` | The hotkey has nothing between two + signs |
+| `settings.shortcuts.problems.hotkey.modifierAfterKey` | In the hotkey, {{modifier}} has to come before the key |
+| `settings.shortcuts.problems.hotkey.twoKeys` | The hotkey has more than one key; use modifiers plus one key |
+| `settings.shortcuts.problems.hotkey.unknownKey` | The hotkey uses a key Kiri doesn't know: {{key}} |
+| `settings.shortcuts.problems.hotkey.noKey` | The hotkey has modifiers but no key |
+| `settings.shortcuts.problems.hotkey.noModifier` | The hotkey needs Ctrl, Alt or Win |
+
 ## Settings → About
 
 | Reference key | English text |
@@ -389,6 +437,24 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `runDialog.notFound` | Windows can't find “{{name}}”. Make sure you typed the name correctly, and then try again. |
 | `runDialog.filterPrograms` | Programs |
 | `runDialog.filterAll` | All files |
+
+## Shortcuts
+
+| Reference key | English text |
+| --- | --- |
+| `shortcuts.failed` | {{name}} didn't finish |
+| `shortcuts.crashed` | Something went wrong while it ran |
+
+## Shortcuts → Trust
+
+| Reference key | English text |
+| --- | --- |
+| `shortcuts.trust.title` | Run this shortcut? |
+| `shortcuts.trust.body` | “{{name}}” runs these commands or agents on this computer. Run it only if you trust them. Kiri asks again if they change. |
+| `shortcuts.trust.command` | Command: {{command}} |
+| `shortcuts.trust.agent` | {{agent}}: {{prompt}} |
+| `shortcuts.trust.open` | Open: {{target}} |
+| `shortcuts.trust.filled` | “{{name}}” is about to run this command, filled in with the clipboard or an earlier step. Run it only if it looks right. |
 
 ## Notch → Status
 

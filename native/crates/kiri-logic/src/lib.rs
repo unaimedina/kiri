@@ -16,6 +16,7 @@ pub mod onboarding_state;
 pub mod pending_saves;
 pub mod release_notes;
 pub mod run_dialog;
+pub mod shortcuts;
 pub mod start_menu;
 pub mod theme;
 pub mod window_region;

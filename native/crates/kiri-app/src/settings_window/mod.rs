@@ -21,6 +21,7 @@ mod tab_general;
 mod tab_integrations;
 mod tab_notch;
 mod tab_overlays;
+mod tab_shortcuts;
 pub mod widgets;
 
 use std::collections::{HashMap, HashSet};
@@ -283,6 +284,7 @@ impl SettingsWindow {
             cx.notify();
         }));
         subs.push(cx.observe_global::<SaveError>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<crate::shortcuts::ShortcutsState>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<state::Locale>(|this, cx| {
             let placeholder = t!("settings.notch.cityPlaceholder");
             this.city_input
@@ -749,6 +751,7 @@ impl SettingsWindow {
             Tab::Dock => self.dock_tab(window, cx),
             Tab::Overlays => self.overlays_tab(window, cx),
             Tab::Integrations => self.integrations_tab(window, cx),
+            Tab::Shortcuts => self.shortcuts_tab(window, cx),
             Tab::About => self.about_tab(window, cx),
         }
     }

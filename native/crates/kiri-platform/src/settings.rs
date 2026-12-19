@@ -426,6 +426,7 @@ unsafe fn watch(config_dir: PathBuf, settings_path: PathBuf) {
         }
         // Let the writer finish before reading.
         std::thread::sleep(std::time::Duration::from_millis(200));
+        emit(Event::ConfigDirChanged);
 
         // The file read and cache comparison share the writers' transaction,
         // or a delayed read could roll the cache back after a save.

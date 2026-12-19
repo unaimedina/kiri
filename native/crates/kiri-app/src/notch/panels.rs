@@ -164,6 +164,12 @@ pub fn refresh(cx: &mut App) {
     with_notch(cx, |_, cx| cx.notify());
 }
 
+/// Shows `alert` the way the notch shows a device connecting: in the alert queue, with
+/// the peek and the entrance animation (shortcut notes use this).
+pub fn alert(cx: &mut App, alert: super::alerts::DeviceAlert) {
+    with_notch(cx, |n, cx| n.offer_alert(alert, cx));
+}
+
 /// Opens the notch on `panel` (like clicking it open).
 pub fn open(cx: &mut App, panel: PanelId) {
     with_notch(cx, |n, cx| n.open_view(panel.mode(), cx));

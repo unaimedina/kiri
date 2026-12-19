@@ -1632,8 +1632,9 @@ impl Render for Notch {
         let content_opacity = self.content.value();
         let body: Option<AnyElement> = match self.mode {
             KiriMode::Device => self.alerts.current.as_ref().map(|a| {
-                let usb = a.usb;
-                alerts::alert_view(a, entrance, &p)
+                // Wired devices and shortcut notes have no device list to open.
+                let usb = a.usb || a.note.is_some();
+                alerts::alert_view(a, entrance, &p, scale)
                     .id("device-alert")
                     .cursor_pointer()
                     .on_click(cx.listener(move |n, _, _, cx| {
