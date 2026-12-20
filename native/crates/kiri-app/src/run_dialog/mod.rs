@@ -153,7 +153,7 @@ fn show(
     }
     // Outside any GPUI update: these re-enter the window procedure (WM_ACTIVATE).
     if let Some(rect) = rect {
-        win::place(hwnd, rect, true);
+        win::place_exact(hwnd, rect, true);
     }
     win::show(hwnd, true, false);
     focus(handle, hwnd, cx);

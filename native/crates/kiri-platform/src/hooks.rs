@@ -405,7 +405,7 @@ fn run_key_action(action: crate::win_key::Action) {
     use crate::win_key::Action;
     match action {
         Action::ToggleStart => {
-            std::thread::spawn(crate::start_menu::request_toggle);
+            std::thread::spawn(crate::start_menu::request_toggle_from_key);
         }
         Action::DockWinNumber(index) => {
             std::thread::spawn(move || emit(Event::DockWinNumber(index)));

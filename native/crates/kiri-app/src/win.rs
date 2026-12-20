@@ -341,6 +341,26 @@ pub fn place(h: HWND, r: IntRect, topmost: bool) {
     }
 }
 
+/// [`place`], then once more when the window did not end up at `r`. Moving a window onto
+/// a monitor with another DPI sends it `WM_DPICHANGED` in the middle of `SetWindowPos`, and
+/// GPUI answers with Windows' suggested rect (`r` rescaled from the old DPI); the second
+/// call, now on the right monitor, lands exactly. For popups that open on whichever monitor
+/// they are asked for (the Start menu, the Run window).
+pub fn place_exact(h: HWND, r: IntRect, topmost: bool) {
+    place(h, r, topmost);
+    let mut actual = RECT::default();
+    if unsafe { GetWindowRect(h, &mut actual) }.is_ok()
+        && IntRect::new(
+            actual.left,
+            actual.top,
+            actual.right - actual.left,
+            actual.bottom - actual.top,
+        ) != r
+    {
+        place(h, r, topmost);
+    }
+}
+
 /// Shows or hides; `activate = false` never steals focus.
 pub fn show(h: HWND, visible: bool, activate: bool) {
     let cmd = match (visible, activate) {

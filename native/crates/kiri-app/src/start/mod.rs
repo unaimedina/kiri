@@ -1,11 +1,14 @@
 //! Kiri's own Start menu (port of src/StartMenu.tsx; backend in `platform::start_menu`).
 //!
 //! A focusable, topmost popup with no taskbar entry ([`Role::Start`]) placed by
-//! `platform::start_menu::placement()` just above the dock on the dock's monitor. It
-//! opens and closes on `Event::StartMenuToggle` (a lone Win press, the dock's Start
-//! button), closes on Escape, on losing focus, on a click outside the panel and after
-//! launching something, and reports its visibility with `start_menu::set_visible` /
-//! `on_hidden` so the dock stays up underneath.
+//! `platform::start_menu::placement(anchor)` at the bottom of the anchor's monitor, just
+//! above the dock when the dock is there. It opens and closes on
+//! `Event::StartMenuToggle(anchor)`: a lone Win press opens it on the primary monitor
+//! (`Anchor::Primary`; the dock may have followed the pointer to another monitor), the
+//! dock's Start button on the dock's monitor (`Anchor::Dock`). It closes on Escape, on
+//! losing focus, on a click outside the panel and after launching something, and reports
+//! its visibility with `start_menu::set_visible` / `on_hidden` so the dock stays up
+//! underneath.
 //!
 //! The window is created hidden shortly after startup ([`PRECREATE_AFTER`]; or on the
 //! first open, if that comes sooner) and then only hidden between opens, so a Win press
@@ -48,7 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub use view::{Close, StartMenu};
 
-use crate::platform::{self, bus::Event, types::IntRect, windows::Role};
+use crate::platform::{self, bus::Event, start_menu::Anchor, types::IntRect, windows::Role};
 use crate::{app, state, win};
 
 /// Delay before the hidden window is created at startup (off the startup path).
@@ -60,8 +63,8 @@ const FOCUS_RETRY_AFTER: Duration = Duration::from_millis(30);
 struct StartWindow {
     handle: Option<WindowHandle<StartMenu>>,
     creating: bool,
-    /// Open the window as soon as it is created.
-    open_when_created: bool,
+    /// Open the window on this anchor's monitor as soon as it is created.
+    open_when_created: Option<Anchor>,
 }
 
 impl Global for StartWindow {}
@@ -70,7 +73,7 @@ impl Global for StartWindow {}
 pub fn init(cx: &mut App) {
     cx.set_global(StartWindow::default());
     state::on_event(cx, |event, cx| match event {
-        Event::StartMenuToggle => toggle(cx),
+        Event::StartMenuToggle(anchor) => toggle(cx, *anchor),
         Event::InstalledAppsUpdated => {
             if let Some(handle) = cx.global::<StartWindow>().handle {
                 let _ = handle.update(cx, |view, _, cx| view.reload_apps(cx));
@@ -86,23 +89,23 @@ pub fn init(cx: &mut App) {
         cx.update(|cx| {
             let global = cx.global::<StartWindow>();
             if global.handle.is_none() && !global.creating {
-                create(cx, false);
+                create(cx, None);
             }
         });
     })
     .detach();
 }
 
-/// Opens the menu, or closes it when it is open.
-pub fn toggle(cx: &mut App) {
+/// Opens the menu on `anchor`'s monitor, or closes it when it is open.
+pub fn toggle(cx: &mut App, anchor: Anchor) {
     let global = cx.global::<StartWindow>();
     if global.creating {
         // A press while the window is being created (at startup) opens it when ready.
-        cx.global_mut::<StartWindow>().open_when_created = true;
+        cx.global_mut::<StartWindow>().open_when_created = Some(anchor);
         return;
     }
     let Some(handle) = global.handle else {
-        create(cx, true);
+        create(cx, Some(anchor));
         return;
     };
     let is_open = handle
@@ -115,7 +118,7 @@ pub fn toggle(cx: &mut App) {
             .update(cx, |_, window, _| win::hwnd_of(window))
             .unwrap_or_default();
         let previous = previous_foreground(hwnd);
-        let rect = platform::start_menu::placement();
+        let rect = platform::start_menu::placement(anchor);
         show(handle, hwnd, previous, rect, cx);
     }
 }
@@ -127,10 +130,10 @@ pub fn close(cx: &mut App, reason: Close) {
     }
 }
 
-/// Creates the window; it opens right away when `open` (or a press came meanwhile),
-/// else it is hidden until the first open.
-fn create(cx: &mut App, open: bool) {
-    let Some(rect) = platform::start_menu::placement() else {
+/// Creates the window; it opens right away on `open`'s monitor (or that of a press that
+/// came meanwhile), else it is hidden until the first open.
+fn create(cx: &mut App, open: Option<Anchor>) {
+    let Some(rect) = platform::start_menu::placement(open.unwrap_or(Anchor::Primary)) else {
         eprintln!("kiri: no monitor for the Start menu");
         return;
     };
@@ -154,13 +157,16 @@ fn create(cx: &mut App, open: bool) {
                 Ok(handle) => {
                     let global = cx.global_mut::<StartWindow>();
                     global.handle = Some(handle);
-                    let open = std::mem::take(&mut global.open_when_created);
+                    let open = global.open_when_created.take();
                     let hwnd = handle
                         .update(cx, |_, window, _| win::hwnd_of(window))
                         .unwrap_or_default();
-                    if open {
+                    if let Some(anchor) = open {
                         let previous = previous_foreground(hwnd);
-                        show(handle, hwnd, previous, None, cx);
+                        // Placed again: the press may name another monitor than the
+                        // one the window was created on.
+                        let rect = platform::start_menu::placement(anchor);
+                        show(handle, hwnd, previous, rect, cx);
                     } else {
                         win::show(hwnd, false, false);
                     }
@@ -188,7 +194,7 @@ fn show(
     }
     // Outside any GPUI update: these re-enter the window procedure (WM_ACTIVATE).
     if let Some(rect) = rect {
-        win::place(hwnd, rect, true);
+        win::place_exact(hwnd, rect, true);
     }
     platform::start_menu::set_visible(true);
     // Shown without activation: a background activation (the press left another app in
@@ -285,7 +291,8 @@ pub(crate) fn restore_foreground(hwnd: isize) {
     }
 }
 
-/// `KiriStart-<suffix>` (auto-reset) → `start_menu::request_toggle`, like the Win key.
+/// `KiriStart-<suffix>` (auto-reset) → `start_menu::request_toggle_from_key`, like the
+/// Win key.
 fn start_dev_trigger(suffix: &str) {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
@@ -305,6 +312,6 @@ fn start_dev_trigger(suffix: &str) {
             if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
                 break;
             }
-            platform::start_menu::request_toggle();
+            platform::start_menu::request_toggle_from_key();
         });
 }

@@ -52,9 +52,10 @@ pub fn request_open() {
     emit(Event::RunDialogOpen);
 }
 
-/// Physical rectangle for the window: centred above the dock, like the Start menu.
+/// Physical rectangle for the window: on the primary monitor (it opens from Win+R,
+/// like the Start menu from the Win key), centred above the dock when it is there.
 pub fn placement() -> Option<IntRect> {
-    crate::start_menu::placement_sized(WIDTH, HEIGHT)
+    crate::start_menu::placement_sized(crate::start_menu::Anchor::Primary, WIDTH, HEIGHT)
 }
 
 // ---- history ------------------------------------------------------------------------------
