@@ -5,10 +5,11 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, img, prelude::*, px, Anchor, App, Context, Entity, Focusable,
-    ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, ScrollStrategy,
-    SharedString, UniformListScrollHandle, WeakEntity, Window,
+    anchored, deferred, div, img, prelude::*, px, Anchor, App, Context, DragMoveEvent, Entity,
+    Focusable, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollStrategy, SharedString, UniformListScrollHandle, WeakEntity, Window,
 };
+use kiri_logic::reorder::{self, DropZone};
 use kiri_logic::start_menu::{
     self as logic, BlurGuard, Pin, PinEntry, PowerAction, Tab, COLUMNS, PINNED_KEY,
 };
@@ -93,11 +94,24 @@ struct ContextMenu {
     position: Point<Pixels>,
 }
 
-/// A pinned tile being dragged (onto another tile to make or fill a folder).
+/// A pinned tile being dragged: between tiles to reorder it, or (an app at the top
+/// level) onto another tile to make or fill a folder.
 #[derive(Clone)]
 struct DraggedPin {
-    app: Pin,
+    /// Its grid index when the drag started.
+    from: usize,
+    /// The tile, to tell a stale drag (the pins changed meanwhile) from a current one.
+    item: GridItem,
+    /// The pinned folder open when the drag started.
+    folder: Option<usize>,
     name: SharedString,
+}
+
+/// Where a dragged pinned tile would land: the tile under the pointer and the zone of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DropTarget {
+    index: usize,
+    zone: DropZone,
 }
 
 /// What follows the pointer while a tile is dragged.
@@ -160,6 +174,8 @@ pub struct StartMenu {
     selected: usize,
     power_open: bool,
     menu: Option<ContextMenu>,
+    /// Where the pinned tile being dragged would land (drawn while a drag is active).
+    drop_target: Option<DropTarget>,
     scroll: UniformListScrollHandle,
     icons: IconCache,
     phase: Phase,
@@ -270,6 +286,7 @@ impl StartMenu {
             selected: 0,
             power_open: false,
             menu: None,
+            drop_target: None,
             scroll: UniformListScrollHandle::new(),
             icons,
             phase: Phase::Hidden,
@@ -636,15 +653,66 @@ impl StartMenu {
         cx.notify();
     }
 
-    /// A pinned tile dropped on the top-level tile at `target`.
-    fn drop_pin(&mut self, dragged: &Pin, target: usize, cx: &mut Context<Self>) {
-        let Some(at) = logic::find_pin(&self.pins, dragged) else {
+    /// Whether `dragged` can be dropped on (not beside) the tile at `index`: an app of
+    /// the top level onto another tile, to make or fill a folder.
+    fn can_group(&self, dragged: &DraggedPin, index: usize) -> bool {
+        dragged.folder.is_none() && dragged.from != index && dragged.item.app().is_some()
+    }
+
+    /// The pointer moved over the tile at `index` (`x` px from its left edge, the tile
+    /// `width` wide) while `dragged` is dragged.
+    fn drag_over_tile(&mut self, dragged: &DraggedPin, index: usize, x: f32, width: f32) -> bool {
+        let zone = reorder::drop_zone(x, width, self.can_group(dragged, index));
+        // Beside itself nothing would move: no indicator.
+        let target = match reorder::drop_slot(index, zone) {
+            Some(slot) => reorder::slot_target(dragged.from, slot).map(|_| zone),
+            None => Some(zone),
+        }
+        .map(|zone| DropTarget { index, zone });
+        let changed = self.drop_target != target;
+        self.drop_target = target;
+        changed
+    }
+
+    /// A pinned tile dropped on the tile at `index`: beside it (reorder) or onto it
+    /// (folder), as [`Self::drop_target`] says.
+    fn drop_pin(&mut self, dragged: &DraggedPin, index: usize, cx: &mut Context<Self>) {
+        let target = self.drop_target.take();
+        cx.notify();
+        // Stale: the pins or the open folder changed during the drag.
+        if self.shown_folder() != dragged.folder
+            || self.grid.get(dragged.from) != Some(&dragged.item)
+        {
+            return;
+        }
+        let zone = match target {
+            Some(t) if t.index == index => t.zone,
+            _ => return,
+        };
+        let next = match (reorder::drop_slot(index, zone), dragged.folder) {
+            (Some(slot), None) => logic::move_entry_to_slot(&self.pins, dragged.from, slot),
+            (Some(slot), Some(folder)) => {
+                logic::move_in_folder_to_slot(&self.pins, folder, dragged.from, slot)
+            }
+            (None, _) => {
+                let Some(at) = dragged
+                    .item
+                    .app()
+                    .and_then(|app| logic::find_pin(&self.pins, app))
+                else {
+                    return;
+                };
+                logic::drop_pin_on(&self.pins, at, index, &t!("startMenu.defaultFolderName"))
+            }
+        };
+        let Some(next) = next else {
             return;
         };
-        if let Some(next) =
-            logic::drop_pin_on(&self.pins, at, target, &t!("startMenu.defaultFolderName"))
-        {
-            self.save_pins(next, cx);
+        let moved_to = reorder::drop_slot(index, zone)
+            .and_then(|slot| reorder::slot_target(dragged.from, slot));
+        self.save_pins(next, cx);
+        if let Some(to) = moved_to {
+            self.selected = to.min(self.grid.len().saturating_sub(1));
         }
     }
 
@@ -1024,16 +1092,18 @@ impl StartMenu {
                 )
             }
         };
-        // Pinned tiles of the top level can be dragged onto each other (folders).
-        let top_level = self.pinned_view() && self.open_folder.is_none();
-        let drag = match item {
-            GridItem::App(app) if top_level => Some(DraggedPin {
-                app: app.clone(),
-                name: app.name.clone().into(),
-            }),
-            _ => None,
-        };
-        let target = top_level.then_some(index);
+        // Pinned tiles (or the open folder's apps) are dragged beside each other to
+        // reorder them; an app of the top level onto another tile to group them.
+        let drag = self.pinned_view().then(|| DraggedPin {
+            from: index,
+            item: item.clone(),
+            folder: self.shown_folder(),
+            name: name.clone().into(),
+        });
+        let indicator = self
+            .drop_target
+            .filter(|t| t.index == index && cx.has_active_drag())
+            .map(|t| t.zone);
         let item_click = item.clone();
         let item_menu = item.clone();
         let accent = p.accent.hsla();
@@ -1046,9 +1116,14 @@ impl StartMenu {
             .gap(px(8.))
             .py(px(8.))
             .px(px(4.))
+            .relative()
             .rounded(px(ui::kiri::R_INSET))
             .border_2()
-            .border_color(gpui::transparent_black())
+            .border_color(if indicator == Some(DropZone::On) {
+                accent
+            } else {
+                gpui::transparent_black()
+            })
             .cursor_pointer()
             .when(selected, |d| {
                 d.bg(glass::text_mix(p, ui::kiri::FILL_SELECTED))
@@ -1085,12 +1160,46 @@ impl StartMenu {
                         name: drag.name.clone(),
                     })
                 })
+                .on_drag_move(
+                    cx.listener(move |this, e: &DragMoveEvent<DraggedPin>, _, cx| {
+                        let (bounds, at) = (e.bounds, e.event.position);
+                        let changed = if bounds.contains(&at) {
+                            let dragged = e.drag(cx).clone();
+                            this.drag_over_tile(
+                                &dragged,
+                                index,
+                                f32::from(at.x - bounds.origin.x),
+                                f32::from(bounds.size.width),
+                            )
+                        } else if this.drop_target.is_some_and(|t| t.index == index) {
+                            this.drop_target = None;
+                            true
+                        } else {
+                            false
+                        };
+                        if changed {
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_drop(cx.listener(move |this, dragged: &DraggedPin, _, cx| {
+                    this.drop_pin(dragged, index, cx);
+                }))
             })
-            .when_some(target, |d, target| {
-                d.drag_over::<DraggedPin>(move |s, _, _, _| s.border_color(accent))
-                    .on_drop(cx.listener(move |this, dragged: &DraggedPin, _, cx| {
-                        this.drop_pin(&dragged.app, target, cx);
-                    }))
+            .when_some(indicator.filter(|zone| *zone != DropZone::On), |d, zone| {
+                // A bar in the gap the tile would land in.
+                let bar = div()
+                    .absolute()
+                    .top(px(6.))
+                    .bottom(px(6.))
+                    .w(px(3.))
+                    .rounded_full()
+                    .bg(accent);
+                d.child(if zone == DropZone::Before {
+                    bar.left(px(0.))
+                } else {
+                    bar.right(px(0.))
+                })
             })
             .child(
                 div()

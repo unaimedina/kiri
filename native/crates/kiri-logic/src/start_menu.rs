@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::reorder;
+
 /// Tiles per row in the grid; Up/Down move by this many.
 pub const COLUMNS: usize = 6;
 pub const PINNED_KEY: &str = "kiri-start-pinned";
@@ -280,6 +282,36 @@ pub fn move_entry(entries: &[PinEntry], index: usize, delta: isize) -> Option<Ve
     let mut next = entries.to_vec();
     next.swap(index, target);
     Some(next)
+}
+
+/// Moves the top-level entry (app or folder) at `from` into `slot`, the gap before the
+/// entry at that index (`entries.len()`: last); `None` when it stays where it is.
+pub fn move_entry_to_slot(entries: &[PinEntry], from: usize, slot: usize) -> Option<Vec<PinEntry>> {
+    if slot > entries.len() {
+        return None;
+    }
+    let to = reorder::slot_target(from, slot)?;
+    let mut next = entries.to_vec();
+    reorder::move_item(&mut next, from, to).then_some(next)
+}
+
+/// Moves the app at index `from` of the folder at entry `folder` into `slot` of that
+/// folder; `None` when it stays where it is.
+pub fn move_in_folder_to_slot(
+    entries: &[PinEntry],
+    folder: usize,
+    from: usize,
+    slot: usize,
+) -> Option<Vec<PinEntry>> {
+    let PinEntry::Folder(current) = entries.get(folder)? else {
+        return None;
+    };
+    if slot > current.apps.len() {
+        return None;
+    }
+    let to = reorder::slot_target(from, slot)?;
+    let mut next = entries.to_vec();
+    reorder::move_item(&mut folder_mut(&mut next, folder)?.apps, from, to).then_some(next)
 }
 
 /// Drops the app at `dragged` on the top-level entry `target`: onto an app they make
@@ -608,6 +640,46 @@ mod tests {
             pin_at(&entries, PinLocation::InFolder(1, 0)),
             Some(&pin("b", "b"))
         );
+    }
+
+    #[test]
+    fn entries_move_to_a_slot_between_tiles() {
+        let entries = vec![app("a"), folder("F", &["b", "c"]), app("d")];
+        // An app to the end, a folder to the front.
+        assert_eq!(
+            move_entry_to_slot(&entries, 0, 3),
+            Some(vec![folder("F", &["b", "c"]), app("d"), app("a")])
+        );
+        assert_eq!(
+            move_entry_to_slot(&entries, 1, 0),
+            Some(vec![folder("F", &["b", "c"]), app("a"), app("d")])
+        );
+        assert_eq!(
+            move_entry_to_slot(&entries, 2, 1),
+            Some(vec![app("a"), app("d"), folder("F", &["b", "c"])])
+        );
+        // Beside itself or out of range: nothing changes.
+        assert_eq!(move_entry_to_slot(&entries, 1, 1), None);
+        assert_eq!(move_entry_to_slot(&entries, 1, 2), None);
+        assert_eq!(move_entry_to_slot(&entries, 0, 4), None);
+        assert_eq!(move_entry_to_slot(&entries, 5, 0), None);
+    }
+
+    #[test]
+    fn apps_move_to_a_slot_inside_their_folder() {
+        let entries = vec![app("a"), folder("F", &["b", "c", "d"])];
+        assert_eq!(
+            move_in_folder_to_slot(&entries, 1, 0, 3),
+            Some(vec![app("a"), folder("F", &["c", "d", "b"])])
+        );
+        assert_eq!(
+            move_in_folder_to_slot(&entries, 1, 2, 1),
+            Some(vec![app("a"), folder("F", &["b", "d", "c"])])
+        );
+        assert_eq!(move_in_folder_to_slot(&entries, 1, 0, 1), None);
+        assert_eq!(move_in_folder_to_slot(&entries, 1, 0, 4), None);
+        // Not a folder.
+        assert_eq!(move_in_folder_to_slot(&entries, 0, 0, 1), None);
     }
 
     #[test]

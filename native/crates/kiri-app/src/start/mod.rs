@@ -30,6 +30,10 @@
 //! "All apps" is a list with a heading per letter (`model::list_rows`); a heading opens
 //! a letter picker that jumps to the first app of a letter. It can be narrowed to
 //! desktop or Store apps (`model::Filter`). Search results are a plain list.
+//!
+//! The Pinned tab is edited by dragging tiles: beside another tile reorders (the drop
+//! zones and slots are `kiri_logic::reorder`, shared with the dock), onto the middle of
+//! another tile groups a top-level app into a folder.
 pub mod icons;
 pub mod model;
 mod view;
