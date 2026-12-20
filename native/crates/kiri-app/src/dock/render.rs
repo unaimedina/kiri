@@ -8,6 +8,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, SharedString, StyledImage, Window,
 };
 use kiri_logic::dock_apps::AppInfo;
+use kiri_logic::reorder;
 use kiri_logic::window_region::RegionRect;
 
 use super::layout::{self, Slot};
@@ -833,15 +834,10 @@ impl Dock {
         let center = (drag.left + tile * s / 2. - f.vw / 2.) / s + content_w / 2.;
         let n = drag.order.len();
         if n > 1 {
-            let step = tile + layout::GAP;
-            let idx = ((center - tile / 2. - pins_start) / step)
-                .round()
-                .clamp(0., (n - 1) as f32) as usize;
+            let idx =
+                reorder::nearest_index(center - tile / 2. - pins_start, tile + layout::GAP, n);
             if let Some(cur) = drag.order.iter().position(|k| *k == drag.key) {
-                if cur != idx {
-                    let k = drag.order.remove(cur);
-                    drag.order.insert(idx, k);
-                }
+                reorder::move_item(&mut drag.order, cur, idx);
             }
         }
         cx.notify();
