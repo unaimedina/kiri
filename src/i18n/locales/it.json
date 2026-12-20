@@ -21,13 +21,25 @@
 	"settings": {
 		"title": "Impostazioni",
 		"closeTitle": "Chiudi impostazioni",
+		"nav": {
+			"search": "Cerca impostazioni",
+			"clearSearch": "Cancella ricerca",
+			"noResults": "Nessun risultato",
+			"groups": {
+				"app": "Applicazione",
+				"desktop": "Desktop",
+				"more": "Altro"
+			}
+		},
 		"tabs": {
 			"general": "Generali",
 			"appearance": "Aspetto",
 			"notch": "Notch",
 			"dock": "Dock",
+			"startMenu": "Menu Start",
 			"overlays": "Overlay",
 			"integrations": "Integrazioni",
+			"shortcuts": "Scorciatoie",
 			"about": "Informazioni"
 		},
 		"groups": {
@@ -36,6 +48,7 @@
 			"theme": "Tema",
 			"display": "Schermo",
 			"dock": "Dock",
+			"startMenu": "Menu Start",
 			"notch": "Notch",
 			"weather": "Meteo",
 			"widgets": "Widget",
@@ -44,18 +57,37 @@
 			"data": "Dati",
 			"hardware": "Hardware"
 		},
+		"startMenu": {
+			"allView": "Vista Tutte le app",
+			"allViewDesc": "Un elenco con intestazioni per lettera, oppure una griglia di icone",
+			"viewList": "Elenco",
+			"viewGrid": "Griglia",
+			"folders": "Raggruppa in cartelle",
+			"foldersDesc": "Mantieni le app nelle cartelle create da Windows, come AutoHotkey o EA",
+			"shortcuts": "Mostra scorciatoie",
+			"shortcutsDesc": "Elenca le tue scorciatoie tra le app"
+		},
 		"general": {
 			"language": "Lingua",
+			"languageDesc": "Lingua di visualizzazione di Kiri",
 			"languageSystem": "Predefinita di sistema",
 			"launchAtLogin": "Avvia all'accesso",
+			"launchAtLoginDesc": "Apri Kiri quando accedi a Windows",
 			"updateIndicator": "Indicatore aggiornamenti",
+			"updateIndicatorDesc": "Mostra un punto nel notch quando è disponibile un aggiornamento",
 			"time24h": "Formato 24 ore",
+			"time24hDesc": "Usa il formato 24 ore",
 			"lowBattery": "Avviso batteria scarica",
+			"lowBatteryDesc": "Avvisa al {{percent}}%",
 			"reset": "Ripristina impostazioni predefinite",
+			"resetDesc": "Ripristina tutte le impostazioni e riavvia Kiri",
 			"restart": "Riavvia Kiri",
+			"restartDesc": "Ricarica notch, dock e overlay",
 			"quit": "Esci da Kiri",
+			"quitDesc": "Chiudi Kiri e ripristina la barra delle applicazioni di Windows",
 			"languageFallbackDesc": "I testi non tradotti restano in inglese. Le traduzioni della community potrebbero essere incomplete.",
 			"batteryModule": "Batteria",
+			"batteryModuleDesc": "Widget batteria, avvisi di carica e batteria scarica, pulsante Risparmio energetico",
 			"brightnessModule": "Luminosità",
 			"brightnessModuleDesc": "Cursore luminosità, HUD e passaggio sul bordo destro",
 			"moduleAutoDetected": "Auto (rilevato)",
@@ -66,35 +98,78 @@
 			"followCursorMonitorDesc": "Il notch e la dock si spostano sullo schermo in cui si trova il puntatore"
 		},
 		"appearance": {
+			"themeMode": "Tema",
+			"themeModeDesc": "Colori di notch, dock e overlay",
 			"themeDark": "Scuro (Traslucido)",
 			"themeLight": "Chiaro (Traslucido)",
 			"themeCustom": "Colore personalizzato",
+			"themeAdaptive": "Colore accento di Windows",
+			"customColor": "Colore del tema",
+			"customColorDesc": "Colora lo sfondo di ogni superficie",
 			"opacity": "Opacità sfondo",
+			"opacityDesc": "Trasparenza delle superfici ({{percent}}%)",
 			"saturation": "Saturazione colori",
+			"saturationDesc": "Intensità del colore ({{percent}}%)",
 			"brightness": "Luminosità sfondo",
+			"brightnessDesc": "Chiarezza dello sfondo ({{percent}}%)",
 			"corners": "Angoli dello schermo",
+			"cornersDesc": "Arrotonda gli angoli superiori dello schermo",
+			"scale": "Scala interfaccia",
+			"scaleDesc": "Dimensione di notch, dock e relativi testi ({{percent}}%)",
 			"decreaseScale": "Riduci scala",
 			"increaseScale": "Aumenta scala"
 		},
 		"dock": {
 			"enabled": "Dock di Kiri",
+			"enabledDesc": "Sostituisci la barra delle applicazioni di Windows",
 			"behavior": "Comportamento",
+			"behaviorDesc": "Quando la dock resta sullo schermo",
+			"previews": "Anteprime app",
 			"previewsDesc": "Mostra le miniature delle finestre al passaggio del mouse",
+			"showHiddenIcons": "Icone nascoste dell’area di notifica",
 			"showHiddenIconsDesc": "Aggiunge un pulsante alla dock; le app in background non fissate vengono spostate lì",
+			"iconOnly": "Solo icone",
+			"iconOnlyDesc": "Nessun riquadro dietro le icone delle app",
+			"iconSize": "Dimensione icone",
+			"iconSizeDesc": "Le icone delle app sono da {{size}} px; la dock si adatta a loro",
 			"winNumber": "Scorciatoie Win+Numero",
 			"winNumberDesc": "Apri le app fissate con i tasti da Win+1 a Win+9",
 			"customStartMenu": "Menu Start di Kiri",
+			"customStartMenuDesc": "Apri il Menu Start di Kiri dal pulsante Start e dal tasto Win",
+			"runDialog": "Finestra Esegui di Kiri",
+			"runDialogDesc": "Apri la finestra Esegui di Kiri con Win+R invece di quella di Windows",
+			"adaptive": "Larghezza adattiva",
 			"adaptiveDesc": "Estendi a tutta larghezza quando una finestra è ingrandita",
+			"startIcon": "Icona del pulsante Start",
+			"startIconDesc": "L’icona sul pulsante Start della dock",
 			"startIconCustom": "Icona personalizzata",
 			"startIconReset": "Ripristina predefinita",
+			"iconDefault": "Predefinita",
 			"iconWindows": "Windows"
 		},
 		"notch": {
 			"behavior": "Comportamento Notch",
+			"behaviorDesc": "Quando il notch resta sullo schermo",
 			"peekDelay": "Ritardo comparsa",
+			"peekInstant": "Mostra immediatamente al contatto con il bordo superiore",
 			"peekDelayed": "Attendi {{ms}}ms sul bordo superiore per mostrare",
+			"calendar": "Calendario e timer",
+			"calendarDesc": "Una vista mensile con un timer accanto",
 			"timerSound": "Suono timer",
 			"timerSoundDesc": "Riproduci un avviso acustico allo scadere del timer",
+			"music": "Musica",
+			"musicDesc": "Controlli di riproduzione quando un lettore è attivo",
+			"compact": "Lettore compatto",
+			"compactDesc": "Mostra copertina e visualizzatore quando è ridotto",
+			"mediaLayout": "Layout del lettore",
+			"mediaLayoutDesc": "Stile del lettore espanso",
+			"ambience": "Colore ambientale",
+			"ambienceDesc": "Colore della copertina dietro il lettore espanso",
+			"compactGlow": "Bagliore copertina",
+			"compactGlowDesc": "Luce soffusa attorno alla copertina ridotta",
+			"weather": "Meteo",
+			"weatherAuto": "Posizione rilevata automaticamente",
+			"cityPlaceholder": "Città",
 			"cityClear": "Cancella città"
 		},
 		"widgets": {
@@ -106,8 +181,54 @@
 			"net": "Rete"
 		},
 		"overlays": {
+			"volume": "Indicatore volume",
+			"volumeDesc": "Mostra i cambi di volume sul bordo sinistro",
 			"volumeEdge": "Mostra al passaggio sul bordo",
-			"brightnessEdge": "Mostra al passaggio sul bordo"
+			"volumeEdgeDesc": "Passa il mouse sul bordo sinistro per regolare il volume",
+			"brightness": "Indicatore luminosità",
+			"brightnessDesc": "Mostra i cambi di luminosità sul bordo destro",
+			"brightnessEdge": "Mostra al passaggio sul bordo",
+			"brightnessEdgeDesc": "Passa il mouse sul bordo destro per regolare la luminosità"
+		},
+		"shortcuts": {
+			"title": "Scorciatoie",
+			"description": "Elenchi nominati di azioni che si avviano da una combinazione di tasti o dal Menu Start",
+			"open": "Apri il file delle scorciatoie",
+			"reload": "Ricarica",
+			"run": "Esegui",
+			"list": "Le tue scorciatoie",
+			"untitled": "Scorciatoia senza nome",
+			"steps_one": "{{count}} passaggio",
+			"steps_many": "{{count}} passaggi",
+			"steps_other": "{{count}} passaggi",
+			"stepsOff_one": "{{count}} passaggio · Disattivo",
+			"stepsOff_many": "{{count}} passaggi · Disattivo",
+			"stepsOff_other": "{{count}} passaggi · Disattivo",
+			"fileError": "Il file delle scorciatoie contiene un errore",
+			"hotkeyTaken": "Questa combinazione di tasti è usata da un’altra app",
+			"emptyTitle": "Ancora nessuna scorciatoia",
+			"emptyDesc": "Le scorciatoie sono salvate in un file JSON che puoi modificare con qualsiasi editor di testo. Crea un esempio per vedere come funzionano.",
+			"createExample": "Crea un esempio",
+			"problems": {
+				"newerVersion": "Questo file usa la versione di formato {{version}}, più recente di quelle supportate da questa versione di Kiri",
+				"emptyId": "Questa scorciatoia non ha un id",
+				"badId": "L’id può contenere solo lettere, cifre, trattini e underscore",
+				"duplicateId": "Un’altra scorciatoia usa già questo id",
+				"emptyName": "Questa scorciatoia non ha un nome",
+				"duplicateHotkey": "Un’altra scorciatoia usa già questa combinazione di tasti",
+				"noSteps": "Questa scorciatoia non ha passaggi",
+				"volumeOutOfRange": "Un passaggio sul volume richiede un livello tra 0 e 100",
+				"delayTooLong": "Un ritardo supera 10 minuti ed è ridotto a 10 minuti",
+				"hotkey": {
+					"empty": "La combinazione di tasti è vuota",
+					"emptyPart": "La combinazione di tasti ha un vuoto tra due segni +",
+					"modifierAfterKey": "Nella combinazione di tasti, {{modifier}} deve precedere il tasto",
+					"twoKeys": "La combinazione di tasti ha più di un tasto; usa modificatori e un solo tasto",
+					"unknownKey": "La combinazione di tasti usa un tasto sconosciuto a Kiri: {{key}}",
+					"noKey": "La combinazione di tasti ha modificatori ma nessun tasto",
+					"noModifier": "La combinazione di tasti richiede Ctrl, Alt o Win"
+				}
+			}
 		},
 		"about": {
 			"version": "Versione {{version}}",
@@ -121,6 +242,11 @@
 			"installing": "Installazione…",
 			"noUpdates": "Nessun aggiornamento trovato",
 			"check": "Verifica aggiornamenti",
+			"installDesc": "Installa e riavvia",
+			"currentVersion": "In esecuzione v{{version}}",
+			"autoUpdate": "Aggiornamenti automatici",
+			"autoUpdateDesc": "Installa gli aggiornamenti all’avvio di Kiri",
+			"releaseNotes": "Note di rilascio",
 			"export": "Esporta impostazioni",
 			"exporting": "Esportazione…",
 			"exported": "Esportate",
@@ -128,7 +254,10 @@
 			"import": "Importa impostazioni",
 			"importing": "Importazione…",
 			"imported": "Importate",
-			"importDesc": "Carica le impostazioni da file"
+			"importDesc": "Carica le impostazioni da file",
+			"madeBy": "Creato da",
+			"license": "Licenza GPL-3.0",
+			"licenseTitle": "Leggi la licenza su GitHub"
 		},
 		"dialogs": {
 			"resetTitle": "Ripristina Kiri ai valori predefiniti",
@@ -167,6 +296,7 @@
 			"quit": "Esci da Kiri"
 		},
 		"addApp": {
+			"searchPlaceholder": "Cerca app",
 			"noResults": "Nessun risultato",
 			"emptyHint": "Le app aperte appaiono qui — cerca per fissarne altre",
 			"running": "In esecuzione",
@@ -199,6 +329,19 @@
 		"unpin": "Rimuovi da Start",
 		"moveLeft": "Sposta a sinistra",
 		"moveRight": "Sposta a destra",
+		"moveToFolder": "Sposta in «{{name}}»",
+		"removeFromFolder": "Rimuovi dalla cartella",
+		"runAsAdmin": "Esegui come amministratore",
+		"pinToDock": "Fissa nella dock",
+		"unpinFromDock": "Rimuovi dalla dock",
+		"openFileLocation": "Apri percorso file",
+		"uninstall": "Disinstalla",
+		"renameFolder": "Rinomina cartella",
+		"ungroupFolder": "Separa cartella",
+		"folderName": "Nome cartella",
+		"defaultFolderName": "Cartella",
+		"backToPinned": "Torna a Fissate",
+		"shortcut": "Scorciatoia",
 		"power": "Alimentazione",
 		"lock": "Blocca",
 		"sleep": "Sospendi",
@@ -210,6 +353,23 @@
 			"desktop": "Desktop",
 			"store": "Store"
 		}
+	},
+	"runDialog": {
+		"title": "Esegui",
+		"placeholder": "Programma, cartella, file o indirizzo",
+		"run": "Esegui",
+		"runAsAdmin": "Esegui come amministratore",
+		"keyCtrl": "Ctrl",
+		"keyShift": "Shift",
+		"keyEnter": "Invio",
+		"browse": "Sfoglia…",
+		"notFound": "Windows non trova «{{name}}». Assicurati di aver scritto correttamente il nome e riprova.",
+		"filterPrograms": "Programmi",
+		"filterAll": "Tutti i file"
+	},
+	"shortcuts": {
+		"failed": "{{name}} non è stata completata",
+		"crashed": "Qualcosa è andato storto durante l’esecuzione"
 	},
 	"notch": {
 		"status": {
@@ -241,9 +401,10 @@
 			"pausedEndsAt": "In pausa · termina alle {{time}}",
 			"clickToSetDuration": "Clicca per impostare una durata",
 			"timerDurationAria": "Imposta durata timer",
-			"presetMinutes": "{{count}}m"
+			"presetMinutes": "{{count}} min"
 		},
 		"commandCenter": {
+			"toggleHint": "Clicca per attivare/disattivare, clic destro per le impostazioni",
 			"wifi": "Wi-Fi",
 			"on": "Attivo",
 			"off": "Disattivo",
@@ -288,6 +449,21 @@
 			"title": "App in background",
 			"empty": "Nessuna app in background",
 			"loading": "Caricamento…"
+		},
+		"updateCard": {
+			"available": "Kiri {{version}} è disponibile",
+			"whatsNew": "Novità di Kiri {{version}}",
+			"installing": "Installazione di Kiri {{version}}…",
+			"failed": "Impossibile installare Kiri {{version}}",
+			"install": "Installa e riavvia",
+			"retry": "Riprova",
+			"later": "Più tardi",
+			"gotIt": "OK",
+			"viewOnGitHub": "Visualizza su GitHub",
+			"preparing": "Preparazione del download…",
+			"downloading": "Download… {{percent}}%",
+			"restarting": "Riavvio…",
+			"noNotes": "Questa versione non ha note."
 		}
 	},
 	"weather": {
@@ -330,7 +506,9 @@
 			"previousPanel": "Pannello precedente",
 			"nextPanel": "Pannello successivo",
 			"openMusic": "Apri musica",
+			"leftClickToToggleRightClickForNetworks": "Clicca per attivare/disattivare, clic destro per le reti",
 			"wiFiNetworks": "Reti Wi-Fi",
+			"leftClickToToggleRightClickForDevices": "Clicca per attivare/disattivare, clic destro per i dispositivi",
 			"connectedCount_one": "{{count}} connesso",
 			"connectedCount_many": "{{count}} connessi",
 			"connectedCount_other": "{{count}} connessi",
@@ -428,6 +606,7 @@
 			"theDock": "La Dock",
 			"default": "Predefinito: ",
 			"welcomeTitle": "Benvenuto in Kiri",
+			"welcomeSummary": "Una dock, un notch e controlli rapidi per il tuo desktop Windows.",
 			"meetTheIsland": "Scopri l'Isola",
 			"musicWidgetsAndQuickControlsTogetherAtTheTopOf": "Musica, widget e controlli rapidi, tutti insieme nella parte superiore dello schermo.",
 			"keepItInReach": "Tienila a portata di mano",
@@ -437,12 +616,16 @@
 			"giveYourAppsSomeSpace": "Dai spazio alle tue app",
 			"chooseWhenYourDockStaysOnScreen": "Scegli quando la Dock deve restare sullo schermo.",
 			"aLittleLessInterruption": "Meno interruzioni",
+			"volumeAndBrightnessOnScreenSides": "Kiri mette i controlli di volume e luminosità sui lati dello schermo.",
 			"makeYourselfAtHome": "Mettiti comodo",
 			"aFewSmallChoicesYourWay": "Qualche piccola scelta, a modo tuo.",
+			"alreadySetUp": "Già configurato",
+			"alreadyRunningTryIt": "Kiri è in esecuzione. Prova il notch e la dock.",
 			"closeSetup": "Chiudi configurazione",
 			"dark": "Scuro",
 			"light": "Chiaro",
 			"customCurrent": "Personalizzato (attuale)",
+			"adaptiveColor": "Colore accento di Windows",
 			"startWithWindows": "Avvia con Windows",
 			"automaticUpdates": "Aggiornamenti automatici",
 			"gettingThingsReady": "Preparazione in corso…",
@@ -451,6 +634,7 @@
 			"skip": "Salta",
 			"saving": "Salvataggio…",
 			"showMeAround": "Mostrami come funziona",
+			"getStarted": "Per iniziare",
 			"continue": "Continua",
 			"hoverToRevealWidgets": "Passa il mouse per mostrare i widget.",
 			"whileHoveringClickSwipeOrScrollToOpenAndSwitch": "Al passaggio del mouse, clicca, scorri o usa la rotellina per aprire e cambiare modalità.",
@@ -549,6 +733,7 @@
 		},
 		"aboutTab": {
 			"appLogo": "Logo di Kiri",
+			"author": "Unai Medina",
 			"exportFailedTryAgain": "Esportazione non riuscita. Riprova.",
 			"importFailedCheckTheFileAndTryAgain": "Importazione non riuscita. Controlla il file e riprova."
 		},
@@ -557,7 +742,9 @@
 			"softReflectionsAroundTheDockAndNotchTurnOffIf": "Leggeri riflessi attorno a dock e notch. Disattiva se le animazioni sembrano meno fluide."
 		},
 		"dockTab": {
+			"revealInstantlyOnBottomEdgeContact": "Mostra immediatamente al contatto con il bordo inferiore",
 			"restOnTheBottomEdgeForDockedgedelayMsToReveal": "Attendi {{dockEdgeDelay}}ms sul bordo inferiore per mostrare",
+			"showBackgroundApps": "App in background",
 			"keepAppsInTheDockWhenTheyCloseToThe": "Mantieni le app nella dock quando vengono ridotte nell'area di notifica",
 			"appSeparator": "Separatore app",
 			"showADividerBeforeUnpinnedApps": "Mostra una linea divisoria prima delle app non fissate",
@@ -583,11 +770,16 @@
 			"timeFormatAndUpdateStatusAsTheyAppearInThe": "Formato dell'ora e stato degli aggiornamenti così come appaiono nel notch.",
 			"batteryAlert": "Avviso batteria",
 			"theAlertThresholdControlsWhenTheLowBatteryPulseAppears": "La soglia di avviso determina quando compare l'indicatore di batteria scarica.",
+			"yourThemeOnTheNotchAndDock": "Il tuo tema su notch e dock.",
 			"resting": "A riposo",
 			"theSameCompactNotchShownOnYourDesktop": "Lo stesso notch compatto mostrato sul tuo desktop.",
 			"deviceAlert": "Avviso dispositivo",
+			"usbAlertWakesTheNotch": "Un avviso USB risveglia il notch, anche quando è nascosto.",
 			"musicControlsAppearWhenAPlayerIsActive": "I controlli musicali appaiono quando un lettore è attivo.",
-			"1mb": "1MB",
+			"theDockRisesFromTheBottomEdge": "La dock risale dal bordo inferiore.",
+			"volumeHudSlidesInFromTheLeftEdge": "L’indicatore volume scorre dentro dal bordo sinistro.",
+			"theBrightnessHudAppearsOnTheRightEdge": "L’indicatore luminosità appare sul bordo destro.",
+			"1mb": "1 MB",
 			"musicModeIsOff": "Modalità musica disattivata",
 			"flashDrive": "Chiavetta USB",
 			"pluggedIn": "Collegata",
@@ -611,6 +803,7 @@
 			"tabPreviews": "Anteprime {{tab}}"
 		},
 		"generalTab": {
+			"setupGuide": "Guida di configurazione",
 			"replaySetupAndTheQuickGuide": "Rivedi la configurazione iniziale e la guida rapida",
 			"openSetup": "Apri configurazione",
 			"saveBeforeSetup": "Salva correttamente le impostazioni prima di aprire la configurazione."
@@ -619,6 +812,7 @@
 			"atLeastOnePanel": "Il notch richiede almeno un pannello",
 			"restOnTheTopEdgeForNotchedgedelayMsToReveal": "Attendi {{notchEdgeDelay}}ms sul bordo superiore per mostrare",
 			"panels": "Pannelli",
+			"mondayFirstCalendar": "La settimana inizia di lunedì",
 			"startEachWeekOnMondayInsteadOfSunday": "Inizia ogni settimana di lunedì anziché di domenica",
 			"commandCenter": "Centro di controllo",
 			"quickTogglesWiFiAndBluetooth": "Interruttori rapidi, Wi-Fi e Bluetooth",
@@ -635,6 +829,7 @@
 			"shelf": "Scaffale",
 			"keepItems": "Mantieni elementi",
 			"keepShelfItemsAfterAppCloses": "Conserva gli elementi nello scaffale dopo la chiusura di Kiri",
+			"chooseStatusWidgets": "Widget di stato",
 			"arrangeWhatAppearsBesideTheClock": "Organizza ciò che appare accanto all'orologio"
 		},
 		"previewDock": {
@@ -668,6 +863,13 @@
 			"addAFolderToTheDock": "Aggiungi una cartella alla dock"
 		},
 		"settings": {
+			"startupLanguageAndHardware": "Avvio, lingua e hardware",
+			"makeEverySurfaceFeelAtHomeOnYourDesktop": "Tema, trasparenza e scala",
+			"chooseWhatAppearsAtTheTopOfYourScreen": "Ciò che il notch mostra in alto sullo schermo",
+			"shapeTheTaskbarReplacementAroundYourWorkflow": "La dock che sostituisce la barra delle applicazioni di Windows",
+			"keepQuickControlsVisibleOnlyWhenYouNeedThem": "Volume e luminosità sui bordi dello schermo",
+			"connectedAgentsAndCalendars": "Agenti e calendari collegati a Kiri",
+			"versionUpdatesAndYourSettingsData": "Versione, aggiornamenti e dati delle impostazioni",
 			"makeItYours": "Falli tuoi",
 			"changesCouldNotBeSavedYourSavedSettingsHaveBeen": "Impossibile salvare le modifiche. Sono state ripristinate le impostazioni precedenti.",
 			"dismissSaveError": "Chiudi errore di salvataggio"
@@ -744,6 +946,7 @@
 		"setup": "Configura",
 		"connect": "Collega",
 		"loading": "Caricamento integrazioni…",
+		"verifyDescription": "Kiri contrassegna questa connessione come verificata quando riceve un evento.",
 		"allowHooks": "Consenti gli hook di Kiri",
 		"reviewHooks": "Controlla gli hook di Kiri nelle impostazioni di Codex o usa /hooks nella CLI.",
 		"restartOpenCode": "Riavvia OpenCode. Se usi il servizio condiviso di OpenCode 2, arrestalo con opencode service stop, poi riapri OpenCode.",
