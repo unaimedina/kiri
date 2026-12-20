@@ -5,7 +5,8 @@
 //! lone Win key press while `kiri-start-menu-enabled` is on. The app owns the
 //! window ([`Role::Start`]); this module decides when it should toggle
 //! ([`request_toggle`] emits [`Event::StartMenuToggle`]), where it goes
-//! ([`placement`]) and runs its power actions.
+//! ([`placement`], on the monitor its [`Anchor`] names) and runs its power
+//! actions.
 
 use crate::bus::{emit, Event};
 use crate::state::{DOCK_OVERLAP_RECT, START_OPEN_AT_PRESS};
@@ -28,6 +29,20 @@ static LAST_BLUR_HIDE_MS: AtomicI64 = AtomicI64::new(0);
 /// Whether the app reported Kiri's Start menu as shown.
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 
+/// The monitor Kiri's Start menu (and the Run window) opens on.
+///
+/// With `kiri-follow-cursor-monitor` on, the dock follows the pointer to other
+/// monitors, so "the dock's monitor" is wherever the pointer last rested. The
+/// Win key must not depend on that: it always opens on the primary monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    /// The primary monitor, whatever monitor holds the pointer or the focused
+    /// window (the Win key, Win+R).
+    Primary,
+    /// The monitor the dock is on (the dock's Start button).
+    Dock,
+}
+
 /// Whether Kiri's Start menu replaces the native one.
 pub fn enabled() -> bool {
     crate::settings::get("kiri-start-menu-enabled")
@@ -41,20 +56,26 @@ pub fn is_visible() -> bool {
     VISIBLE.load(Ordering::Relaxed) || crate::windows::is_visible(Role::Start)
 }
 
-/// Asks the app to open or close Kiri's Start menu: emits
-/// [`Event::StartMenuToggle`], unless the menu just hid itself on blur (the
-/// click that blurred it is this toggle, so it stays closed).
-pub fn request_toggle() {
+/// Asks the app to open (on `anchor`'s monitor) or close Kiri's Start menu:
+/// emits [`Event::StartMenuToggle`], unless the menu just hid itself on blur
+/// (the click that blurred it is this toggle, so it stays closed).
+pub fn request_toggle(anchor: Anchor) {
     let open = is_visible();
     if open || now_ms() - LAST_BLUR_HIDE_MS.load(Ordering::Relaxed) > 300 {
-        emit(Event::StartMenuToggle);
+        emit(Event::StartMenuToggle(anchor));
     }
 }
 
-/// The dock's Start button: Kiri's menu when enabled, else the native one.
+/// The Win key: toggles Kiri's Start menu on the primary monitor.
+pub fn request_toggle_from_key() {
+    request_toggle(Anchor::Primary);
+}
+
+/// The dock's Start button: Kiri's menu (on the dock's monitor) when enabled,
+/// else the native one.
 pub fn open_start() {
     if enabled() {
-        request_toggle();
+        request_toggle(Anchor::Dock);
     } else {
         toggle_native_start();
     }
@@ -75,21 +96,24 @@ pub fn on_hidden(blurred: bool) {
     set_visible(false);
 }
 
-/// Physical rectangle for the window: centred over the dock on the monitor
-/// the dock is on, just above it.
-pub fn placement() -> Option<IntRect> {
-    placement_sized(WIDTH, HEIGHT)
+/// Physical rectangle for the window on `anchor`'s monitor: centred over the
+/// dock when the dock is on that monitor, just above it.
+pub fn placement(anchor: Anchor) -> Option<IntRect> {
+    placement_sized(anchor, WIDTH, HEIGHT)
 }
 
 /// Physical rectangle for a `width` × `height` (96-DPI px) popup placed like the Start
-/// menu: centred over the dock on its monitor, just above it (the Run window too).
-pub fn placement_sized(width: f64, height: f64) -> Option<IntRect> {
+/// menu on `anchor`'s monitor: centred over the dock when it is there, just above it
+/// (the Run window too).
+pub fn placement_sized(anchor: Anchor, width: f64, height: f64) -> Option<IntRect> {
     use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-    let monitor = crate::windows::handle(Role::Dock)
-        .and_then(|h| {
+    let monitor = match anchor {
+        Anchor::Primary => None,
+        Anchor::Dock => crate::windows::handle(Role::Dock).and_then(|h| {
             crate::monitor::monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
-        })
-        .or_else(crate::monitor::primary_monitor)?;
+        }),
+    }
+    .or_else(crate::monitor::primary_monitor)?;
     let scale = monitor.scale_factor;
     let area = (
         monitor.rect.x,
@@ -97,39 +121,47 @@ pub fn placement_sized(width: f64, height: f64) -> Option<IntRect> {
         monitor.rect.width,
         monitor.rect.height,
     );
-    let dock_rect = DOCK_OVERLAP_RECT.lock().ok().and_then(|r| *r);
-    let (anchor_x, dock_top) = match dock_rect {
-        Some(rect) if rect.width > 0 => (
-            Some(rect.x + (rect.width as f64 / 2.0).round() as i32),
-            Some(rect.y),
-        ),
-        _ => (None, None),
-    };
-    let (x, y, w, h) = place(area, scale, (width, height), anchor_x, dock_top);
+    let dock = DOCK_OVERLAP_RECT
+        .lock()
+        .ok()
+        .and_then(|r| *r)
+        .map(|r| (r.x, r.y, r.width, r.height));
+    let (x, y, w, h) = place(area, scale, (width, height), dock);
     Some(IntRect::new(x, y, w as i32, h as i32))
 }
 
-/// Pure placement math, see [`placement`]. `area` is (x, y, width, height).
+/// The dock's horizontal centre and top edge when the dock (`(x, y, width,
+/// height)`) is on the monitor `area`; `None` when it is on another monitor
+/// (it followed the pointer there), has no width or slid off screen.
+fn dock_anchor(
+    area: (i32, i32, i32, i32),
+    scale: f64,
+    dock: Option<(i32, i32, i32, i32)>,
+) -> Option<(i32, i32)> {
+    let (ax, ay, aw, ah) = area;
+    let (x, y, width, _) = dock.filter(|d| d.2 > 0)?;
+    let center = x + (width as f64 / 2.0).round() as i32;
+    // A dock slid off screen (peek mode) reports a top at the very bottom.
+    let hidden_from = ay + ah - (16.0 * scale).round() as i32;
+    (center >= ax && center < ax + aw && y > ay && y < hidden_from).then_some((center, y))
+}
+
+/// Pure placement math, see [`placement_sized`]. `area` and `dock` are (x, y, width,
+/// height).
 fn place(
     area: (i32, i32, i32, i32),
     scale: f64,
     (width, height): (f64, f64),
-    anchor_x: Option<i32>,
-    dock_top: Option<i32>,
+    dock: Option<(i32, i32, i32, i32)>,
 ) -> (i32, i32, u32, u32) {
     let (ax, ay, aw, ah) = area;
     let width = ((width * scale).round() as i32).min(aw);
     let height = ((height * scale).round() as i32).min(ah);
-    let bottom_limit = ay + ah - (DOCK_FALLBACK * scale).round() as i32;
-    // A dock slid off screen (peek mode) reports a top at the very bottom.
-    let hidden_from = ay + ah - (16.0 * scale).round() as i32;
-    let dock_top = dock_top
-        .filter(|top| *top > ay && *top < hidden_from)
-        .unwrap_or(bottom_limit);
+    let (center, dock_top) = dock_anchor(area, scale, dock).unwrap_or((
+        ax + aw / 2,
+        ay + ah - (DOCK_FALLBACK * scale).round() as i32,
+    ));
     let bottom = dock_top - (GAP * scale).round() as i32;
-    let center = anchor_x
-        .filter(|x| *x >= ax && *x < ax + aw)
-        .unwrap_or(ax + aw / 2);
     let x = (center - width / 2).clamp(ax, ax + aw - width);
     let y = (bottom - height).max(ay);
     (x, y, width as u32, height as u32)
@@ -361,10 +393,17 @@ mod tests {
     use super::*;
 
     const AREA: (i32, i32, i32, i32) = (0, 0, 1920, 1080);
+    /// A 1920 × 1080 primary monitor and a second one to its right.
+    const SECOND: (i32, i32, i32, i32) = (1920, 0, 2560, 1440);
+
+    /// A 600 px wide dock centred at `center`, its top at `top`.
+    fn dock(center: i32, top: i32) -> Option<(i32, i32, i32, i32)> {
+        Some((center - 300, top, 600, 70))
+    }
 
     #[test]
     fn sits_centred_on_the_dock_just_above_it() {
-        let (x, y, w, h) = place(AREA, 1.0, (WIDTH, HEIGHT), Some(960), Some(1010));
+        let (x, y, w, h) = place(AREA, 1.0, (WIDTH, HEIGHT), dock(960, 1010));
         assert_eq!((w, h), (600, 660));
         assert_eq!(x, 660);
         assert_eq!(y + h as i32, 1004);
@@ -372,24 +411,47 @@ mod tests {
 
     #[test]
     fn scales_and_stays_on_the_dock_monitor() {
-        let area = (1920, 0, 2560, 1440);
-        let (x, _, w, _) = place(area, 1.5, (WIDTH, HEIGHT), Some(1920 + 50), None);
+        let (x, y, w, h) = place(SECOND, 1.5, (WIDTH, HEIGHT), dock(1920 + 50, 1340));
         assert_eq!(w, 900);
         assert_eq!(x, 1920);
-        let (x, _, _, _) = place(area, 1.5, (WIDTH, HEIGHT), Some(1920 + 2550), None);
+        assert_eq!(y + h as i32, 1340 - 9);
+        let (x, _, _, _) = place(SECOND, 1.5, (WIDTH, HEIGHT), dock(1920 + 2550, 1340));
         assert_eq!(x, 1920 + 2560 - 900);
     }
 
     #[test]
-    fn ignores_a_dock_that_slid_off_screen_or_an_anchor_elsewhere() {
-        let (x, y, _, h) = place(AREA, 1.0, (WIDTH, HEIGHT), Some(5000), Some(1075));
+    fn ignores_a_dock_that_slid_off_screen() {
+        let (x, y, _, h) = place(AREA, 1.0, (WIDTH, HEIGHT), dock(500, 1075));
         assert_eq!(x, 660);
         assert_eq!(y + h as i32, 1080 - 72 - 6);
     }
 
     #[test]
+    fn opens_on_the_primary_monitor_while_the_dock_is_on_another() {
+        // The dock followed the pointer to the monitor on the right (its top is
+        // within the primary's height, which must not count): the Win key still
+        // opens the menu centred at the bottom of the primary monitor.
+        let (x, y, w, h) = place(AREA, 1.0, (WIDTH, HEIGHT), dock(1920 + 1280, 1000));
+        assert_eq!((x, w), (660, 600));
+        assert_eq!(y + h as i32, 1080 - 72 - 6);
+        // Monitors stacked vertically: a dock below the primary is not on it either.
+        let (x, y, _, h) = place(AREA, 1.0, (WIDTH, HEIGHT), dock(960, 1080 + 1000));
+        assert_eq!(x, 660);
+        assert_eq!(y + h as i32, 1080 - 72 - 6);
+    }
+
+    #[test]
+    fn dock_anchor_requires_the_dock_on_the_monitor() {
+        assert_eq!(dock_anchor(AREA, 1.0, dock(960, 1010)), Some((960, 1010)));
+        assert_eq!(dock_anchor(SECOND, 1.0, dock(960, 1010)), None);
+        assert_eq!(dock_anchor(AREA, 1.0, dock(1920 + 960, 1010)), None);
+        assert_eq!(dock_anchor(AREA, 1.0, Some((660, 1010, 0, 70))), None);
+        assert_eq!(dock_anchor(AREA, 1.0, None), None);
+    }
+
+    #[test]
     fn never_leaves_the_top_of_a_short_monitor() {
-        let (_, y, _, h) = place((0, 0, 800, 600), 1.0, (WIDTH, HEIGHT), None, None);
+        let (_, y, _, h) = place((0, 0, 800, 600), 1.0, (WIDTH, HEIGHT), None);
         assert_eq!(y, 0);
         assert_eq!(h, 600);
     }
