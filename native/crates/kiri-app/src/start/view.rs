@@ -29,8 +29,8 @@ const PAD_TOP: f32 = 20.;
 const PAD_X: f32 = 20.;
 const PAD_BOTTOM: f32 = 18.;
 const RADIUS: f32 = ui::kiri::R_SCREEN;
-/// A grid row: the tile (10 + 48 + 7 + 14.5 + 8) plus the 4 px gap.
-const TILE_H: f32 = 88.;
+/// A grid row: the tile (8 + 48 + 8 + 2 * 16 + 8, two label lines) plus the 4 px gap.
+const TILE_H: f32 = 104.;
 const ROW_H: f32 = TILE_H + 4.;
 /// A row of the app list (an app or a letter heading).
 const LIST_ROW_H: f32 = 36.;
@@ -1109,8 +1109,9 @@ impl StartMenu {
                     .text_center()
                     .text_size(px(ui::kiri::TEXT_CAPTION))
                     .line_height(px(16.))
-                    .whitespace_nowrap()
+                    .whitespace_normal()
                     .overflow_hidden()
+                    .line_clamp(2)
                     .text_ellipsis()
                     .child(SharedString::from(name)),
             )
