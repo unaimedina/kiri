@@ -580,13 +580,16 @@ fn overlap_loop() {
             }
 
             // Enforce native taskbar hiding. Also covers a session whose first
-            // hide failed (Explorer or a watchdog restoring it at that moment).
+            // hide failed (Explorer or a watchdog restoring it at that moment), or was
+            // reported as failed although the taskbar went away later: the Win key stays
+            // native until the flag is set.
             let should_hide = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
                 || (crate::settings::dock_enabled()
                     && !TASKBAR_SHOWN_FOR_TRAY.load(Ordering::Relaxed)
                     && dock_visible);
             if should_hide
                 && (crate::taskbar::refresh_taskbar_owner()
+                    || !NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
                     || crate::taskbar::any_native_taskbar_visible())
                 && crate::taskbar::set_taskbar_visibility(false, false)
             {

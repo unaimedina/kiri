@@ -28,6 +28,8 @@ const DOCK_FALLBACK: f64 = 72.0;
 static LAST_BLUR_HIDE_MS: AtomicI64 = AtomicI64::new(0);
 /// Whether the app reported Kiri's Start menu as shown.
 static VISIBLE: AtomicBool = AtomicBool::new(false);
+/// A takeover of the native Start menu is in progress.
+static TAKING_OVER: AtomicBool = AtomicBool::new(false);
 
 /// The monitor Kiri's Start menu (and the Run window) opens on.
 ///
@@ -356,6 +358,93 @@ pub fn is_native_start_open() -> bool {
     }
 }
 
+/// Whether the native Start menu is showing (not Windows' search, which the same process
+/// may host). Needs COM on the calling thread.
+fn native_launcher_visible() -> bool {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::UI::Shell::{AppVisibility, IAppVisibility};
+    unsafe {
+        CoCreateInstance::<_, IAppVisibility>(&AppVisibility, None, CLSCTX_ALL)
+            .and_then(|visibility| visibility.IsLauncherVisible())
+            .is_ok_and(|visible| visible.as_bool())
+    }
+}
+
+/// Whether Kiri's menu should replace a native Start menu that opened: only while Kiri
+/// replaces the taskbar, and never while Kiri itself exposes Explorer's tray.
+fn should_take_over(enabled: bool, taskbar_hidden: bool, tray_in_use: bool) -> bool {
+    enabled && taskbar_hidden && !tray_in_use
+}
+
+/// The foreground window changed (called from the WinEvent hook, so it must be quick).
+///
+/// Kiri's keyboard hook does not see every Win press: Windows hides the keys of an elevated
+/// foreground app (Task Manager) from it, skips it when it answers too late, and Ctrl+Esc
+/// never goes through it. The native Start menu opens then; Kiri's takes its place.
+pub(crate) fn foreground_changed(hwnd: windows::Win32::Foundation::HWND) {
+    use crate::state::{
+        NATIVE_TASKBAR_HIDDEN, SHUTTING_DOWN, TASKBAR_SHOWN_FOR_TRAY, TRAY_INTERACTION_ACTIVE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameA;
+    let mut class = [0u8; 64];
+    let length = unsafe { GetClassNameA(hwnd, &mut class) } as usize;
+    if &class[..length] != b"Windows.UI.Core.CoreWindow" {
+        return;
+    }
+    let wanted = should_take_over(
+        enabled(),
+        NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed),
+        TASKBAR_SHOWN_FOR_TRAY.load(Ordering::Relaxed)
+            || TRAY_INTERACTION_ACTIVE.load(Ordering::Relaxed),
+    );
+    if !wanted || SHUTTING_DOWN.load(Ordering::Relaxed) || TAKING_OVER.swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    let started = std::thread::Builder::new()
+        .name("kiri-start-takeover".into())
+        .spawn(|| {
+            take_over_native_start();
+            TAKING_OVER.store(false, Ordering::Release);
+        });
+    if started.is_err() {
+        TAKING_OVER.store(false, Ordering::Release);
+    }
+}
+
+/// Closes the native Start menu once it is confirmed to be showing (it reports itself visible
+/// some 30 ms after it takes the foreground) and opens Kiri's. Closing comes first: an open
+/// native Start takes the foreground back. It is never elevated, so Escape always reaches it,
+/// and the app behind it is in front again when Kiri's menu opens. Search is left alone.
+fn take_over_native_start() {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    for _ in 0..30 {
+        if !is_native_start_open() {
+            break;
+        }
+        if native_launcher_visible() {
+            send_key_tap(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0);
+            let mut closed = false;
+            for _ in 0..50 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                closed = !native_launcher_visible();
+                if closed {
+                    break;
+                }
+            }
+            if closed && !is_visible() {
+                emit(Event::StartMenuToggle(Anchor::Primary));
+            }
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if initialized {
+        unsafe { CoUninitialize() };
+    }
+}
+
 /// Opens the native Start through Explorer, independently of the foreground
 /// app's integrity level; an open menu is dismissed with Escape.
 ///
@@ -395,6 +484,14 @@ mod tests {
     const AREA: (i32, i32, i32, i32) = (0, 0, 1920, 1080);
     /// A 1920 × 1080 primary monitor and a second one to its right.
     const SECOND: (i32, i32, i32, i32) = (1920, 0, 2560, 1440);
+
+    #[test]
+    fn the_native_start_is_replaced_only_while_kiri_replaces_the_taskbar() {
+        assert!(should_take_over(true, true, false));
+        assert!(!should_take_over(false, true, false));
+        assert!(!should_take_over(true, false, false));
+        assert!(!should_take_over(true, true, true));
+    }
 
     /// A 600 px wide dock centred at `center`, its top at `top`.
     fn dock(center: i32, top: i32) -> Option<(i32, i32, i32, i32)> {
