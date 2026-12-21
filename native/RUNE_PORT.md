@@ -181,3 +181,30 @@ Windows are addressed by a string key (`notch::KEY` = `"notch"`, `dock::KEY`, `s
 | `settings_window::open` (real window, title only), `set`, `report_save_error`, `open_url` (real), `dialogs::*` (real, callback-based) | settings |
 | `onboarding::open(s, tx, on_close)` (runs `on_close` at once), `onboarding::is_open(s)` | onboarding |
 | `shortcuts::*` is fully ported (load, hotkeys, run, `start_entries(s)`, `start_id`, `open_file`, `toast::send/show`) | shortcuts |
+
+## Status (paused 2026-12-21)
+
+Merged into `feat/rune-port`: foundation (`01910da`), notch core (`5251594`), Start menu (`52bbf26`).
+
+Unfinished, pushed as `wip/rune-<area>` (one `chore(wip)` commit on top of `01910da` each; may not compile):
+
+| Branch | Area | State when stopped |
+| --- | --- | --- |
+| `wip/rune-panels-1` | `notch/panels.rs` + now_playing, controls, calendar/timer, agents | Views written, was rendering checks |
+| `wip/rune-panels-2` | `notch/panels/quick/*`, shelf | quick panels written; shelf not started |
+| `wip/rune-dock` | dock redesign + kiri-platform/kiri-logic dock code, SETTINGS.md | Bar, popup, actions written; was testing auto-hide reveal |
+| `wip/rune-overlay` | volume/brightness HUDs, splash, run dialog | Views written; was testing the volume drag |
+| `wip/rune-settings` | settings window tabs + onboarding | Tabs written; onboarding in progress |
+
+Resume: for each area, check out its WIP branch in a worktree, rebase it onto `feat/rune-port`, finish it
+(briefs: `scratchpad/plan/common-brief.md`, `panels-contract.md`, `dock.md` — copies of the brief text are in this
+file's sections above), make the gates pass, squash, merge. panels-1 must match the notch core's `panels.rs`
+stub (`live_activity_size`, `has_clock_override`, `bubble_slots`; types `Bubble`, `LiveActivity`, `NotchRequest`).
+
+Then: merge `origin/main` (v1.0.0: Start reorder/label wrap — already ported —, Win key on the primary monitor in
+kiri-platform, i18n catalog fixes; GPUI-side changes land in `legacy-gpui` and can be dropped), port `status.rs`'s
+direct Win32 clock calls into kiri-platform, delete `legacy-gpui` and `main.rs`'s `allow(dead_code)`, update
+`ARCHITECTURE.md`/`AGENTS.md`/`SETTINGS.md`, run the gates and a full dev-instance smoke test.
+
+Known Rune issues: debug builds need the 16 MiB stack; a debug-only panic while dragging ("shader-backed layer
+prepared without LAYER_SHADER_EFFECTS_HOOK registered") is avoided in Start by a 0.98 scale on its open animation.
