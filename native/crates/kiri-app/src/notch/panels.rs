@@ -21,7 +21,7 @@
 //! panels with fake data, and a debug build started with `KIRI_PANELS_PREVIEW=1` shows every
 //! panel in a plain window instead of the shell ([`preview`]), which Rune's `--snap` can
 //! render headlessly.
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rune::{Cx, El, Tx};
 
@@ -215,11 +215,6 @@ pub fn bubble_slots(s: &Shell) -> Vec<(BubbleSide, f32)> {
     out.extend(shelf::bubble_width(s).map(|w| (BubbleSide::Left, w)));
     out.extend(agents::bubble_width(s).map(|w| (BubbleSide::Left, w)));
     out
-}
-
-/// Seconds since `t`, saturating.
-pub(crate) fn since(t: Option<Instant>) -> Option<Duration> {
-    t.map(|t| t.elapsed())
 }
 
 /// Milliseconds since the Unix epoch.

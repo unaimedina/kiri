@@ -56,8 +56,6 @@ pub(super) enum Kind {
     Preview {
         anchor: Item,
         windows: Vec<(i64, String)>,
-        /// Opened by a click (several windows, one in front): stays until the pointer leaves.
-        pinned: bool,
     },
     Menu {
         anchor: Option<Item>,
@@ -302,7 +300,6 @@ pub(super) fn hover_popup(s: &mut Shell, tx: &mut Tx, item: &Item) {
                 Kind::Preview {
                     anchor: item.clone(),
                     windows,
-                    pinned: false,
                 },
                 x,
             );
@@ -346,7 +343,6 @@ pub(super) fn open_preview_pinned(s: &mut Shell, tx: &mut Tx, item: &Item, app: 
         Kind::Preview {
             anchor: item.clone(),
             windows: bar::window_list(app),
-            pinned: true,
         },
         x,
     );
