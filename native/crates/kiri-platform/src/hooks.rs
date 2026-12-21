@@ -120,15 +120,19 @@ unsafe extern "system" fn taskbar_event_proc(
 
 unsafe extern "system" fn capture_event_proc(
     _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     hwnd: HWND,
     id_object: i32,
     id_child: i32,
     _thread: u32,
     _time: u32,
 ) {
+    use windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_FOREGROUND;
     if !hwnd.0.is_null() && id_object == 0 && id_child == 0 {
         request_capture_recheck();
+        if event == EVENT_SYSTEM_FOREGROUND {
+            crate::start_menu::foreground_changed(hwnd);
+        }
     }
 }
 
@@ -167,10 +171,16 @@ fn start_keyboard_hook_manager() {
     std::thread::Builder::new()
         .name("kiri-keyboard-hook".into())
         .spawn(|| unsafe {
-            use windows::Win32::System::Threading::GetCurrentThreadId;
+            use windows::Win32::System::Threading::{
+                GetCurrentThread, GetCurrentThreadId, SetThreadPriority,
+                THREAD_PRIORITY_TIME_CRITICAL,
+            };
             use windows::Win32::UI::WindowsAndMessaging::{
                 DispatchMessageW, GetMessageW, PeekMessageW, TranslateMessage, MSG, PM_NOREMOVE,
             };
+            // The thread sleeps between keys; with every core busy it must still answer
+            // before `LowLevelHooksTimeout`.
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
             let mut msg = MSG::default();
             // Create the message queue before publishing the thread id.
             let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
