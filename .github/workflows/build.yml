@@ -65,8 +65,13 @@ on:
         description: Version the exe was built with.
         value: ${{ jobs.native.outputs.version }}
 
+# A newer push to a branch or PR cancels its older build. Builds of main are
+# called by release.yml and never cancel each other: a called workflow shares
+# the caller's ref, so the older release run could cancel the newer one's build
+# and then decline to publish because main had moved, releasing nothing.
+# release.yml's publish job already lets only the run of main's head release.
 concurrency:
-  group: build-${{ github.ref }}
+  group: ${{ github.ref == 'refs/heads/main' && format('build-main-{0}', github.run_id) || format('build-{0}', github.ref) }}
   cancel-in-progress: true
 
 permissions:
