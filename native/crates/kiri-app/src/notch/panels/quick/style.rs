@@ -2,6 +2,7 @@
 //! its header with icon buttons and the radio switch, list rows, buttons, chips, notes,
 //! errors, the empty state and the footer link. Sizes are CSS px (the notch applies
 //! `kiri-scale`).
+use crate::notch::NotchPress;
 use rune::{col, el, row, text, Align, Color, El, LoopSpec, TextStyle, Tx};
 
 use crate::state::theme::{ColorExt, Palette};
@@ -94,7 +95,7 @@ pub fn icon_button(
     } else {
         e.cursor(rune::Cursor::Pointer)
             .hover_fill(p.group_bg.color())
-            .on_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx))
+            .notch_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx))
     }
 }
 
@@ -131,7 +132,7 @@ pub fn switch(
                 .fill(knob)
                 .absolute(if on { 15. } else { 2. }, 2.),
         )
-        .on_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx))
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx))
 }
 
 /// `.qp-list`: the scrolling column of rows.
@@ -273,7 +274,7 @@ pub fn button(
     } else {
         e.cursor(rune::Cursor::Pointer)
             .hover_fill(hover)
-            .on_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx))
+            .notch_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx))
     }
 }
 
@@ -313,7 +314,7 @@ pub fn chip(
         .hover_group()
         .cursor(rune::Cursor::Pointer)
         .child(label)
-        .on_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx))
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx))
 }
 
 /// `.qp-note`: muted small text, wrapping.
@@ -369,7 +370,7 @@ pub fn footer(
                     .color(p.text_muted.color())
                     .group_color(p.text.color()),
             )
-            .on_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx)),
+            .notch_press(move |s: &mut Shell, tx: &mut Tx| on_press(s, tx)),
     )
 }
 

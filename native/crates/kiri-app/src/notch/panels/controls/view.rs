@@ -11,11 +11,13 @@
 //!
 //! Material follows `ui::glass` (flat fills of the text colour, hairlines, the accent when
 //! on); modules round at [`R_MODULE`], toggles and entries are circles and capsules.
+use crate::notch::NotchPress;
 use rune::{col, el, row, text, Align, Color, Cx, Drag, El, PointerPress, Tx};
 
 use super::{
-    bluetooth_status_text, brightness_icon, cycle, dock_mode, hardware, live, mode_label,
-    notch_mode, open_uri, show, toggle_bluetooth, toggle_wifi, volume_icon, wifi_status_text,
+    bluetooth_status_text, brightness_icon, cycle, dock_mode, hardware, has_media, launch,
+    mode_label, notch_mode, open_uri, show, toggle_bluetooth, toggle_wifi, volume_icon,
+    wifi_status_text,
 };
 use crate::notch::mode::{COMMAND_CENTER_WIDTH, ROW_HEIGHT};
 use crate::notch::panels::{now_playing, shelf, PanelId};
@@ -61,10 +63,6 @@ pub fn preferred_size(s: &Shell) -> (f32, f32) {
         COMMAND_CENTER_WIDTH,
         ROW_HEIGHT + PAD_TOP + TOP_H + GAP + media + entries_h + GAP + ROUND + PAD_BOTTOM,
     )
-}
-
-fn has_media(s: &Shell) -> bool {
-    s.notch.media.info.has_media
 }
 
 // ---- material --------------------------------------------------------------------------------
@@ -131,7 +129,7 @@ fn conn_cell(
     let fg = circle_fg(p, active);
     let toggle = circle(el().key(key), p, CONN_TOGGLE, active)
         .help(help.clone())
-        .on_press(on_press)
+        .notch_press(on_press)
         .child(icon(
             glyph,
             18.,
@@ -165,9 +163,9 @@ fn conn_cell(
             label
                 .hover_fill(glass::text_mix(p, 0.08))
                 .help(label_help)
-                .on_press(move |s: &mut Shell, tx: &mut Tx| show(s, tx, panel))
+                .notch_press(move |s: &mut Shell, tx: &mut Tx| show(s, tx, panel))
         }
-        Caption::Same => label.help(help).on_press(on_press),
+        Caption::Same => label.help(help).notch_press(on_press),
     };
     let label = label.child(title_row).child(
         text(status)
@@ -383,7 +381,7 @@ fn vslider(
             glass::text_mix(p, 0.10)
         })
         .help(toggle_title)
-        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| {
             let l = &mut s.notch.panels.levels;
             match level {
                 Level::Volume => l.toggle_volume(tx),
@@ -516,7 +514,7 @@ fn media(s: &Shell, p: &Palette) -> El {
             el().key("cc/media-art")
                 .cursor(rune::Cursor::Pointer)
                 .help(open.clone())
-                .on_press(|s: &mut Shell, tx: &mut Tx| show(s, tx, PanelId::Music))
+                .notch_press(|s: &mut Shell, tx: &mut Tx| show(s, tx, PanelId::Music))
                 .child(art(s, p)),
         )
         .child(
@@ -528,7 +526,7 @@ fn media(s: &Shell, p: &Palette) -> El {
                 .gap(1.)
                 .cursor(rune::Cursor::Pointer)
                 .help(open)
-                .on_press(|s: &mut Shell, tx: &mut Tx| show(s, tx, PanelId::Music))
+                .notch_press(|s: &mut Shell, tx: &mut Tx| show(s, tx, PanelId::Music))
                 .child(
                     text(info.title.clone())
                         .font(kiri::font(13., kiri::W_MEDIUM).lh(17.))
@@ -548,7 +546,7 @@ fn media(s: &Shell, p: &Palette) -> El {
                 .gap(2.)
                 .child(
                     media_button("cc/media-prev", p, GlyphName::Previous, 34., false)
-                        .on_press(|s: &mut Shell, tx: &mut Tx| now_playing::skip(s, false, tx)),
+                        .notch_press(|s: &mut Shell, tx: &mut Tx| now_playing::skip(s, false, tx)),
                 )
                 .child(
                     media_button(
@@ -562,11 +560,11 @@ fn media(s: &Shell, p: &Palette) -> El {
                         38.,
                         true,
                     )
-                    .on_press(|s: &mut Shell| now_playing::toggle_play(s)),
+                    .notch_press(|s: &mut Shell| now_playing::toggle_play(s)),
                 )
                 .child(
                     media_button("cc/media-next", p, GlyphName::Next, 34., false)
-                        .on_press(|s: &mut Shell, tx: &mut Tx| now_playing::skip(s, true, tx)),
+                        .notch_press(|s: &mut Shell, tx: &mut Tx| now_playing::skip(s, true, tx)),
                 ),
         )
 }
@@ -633,7 +631,7 @@ fn entry(p: &Palette, e: Entry, width: f32) -> El {
         .items_center()
         .cursor(rune::Cursor::Pointer)
         .help(e.label.clone())
-        .on_press(move |s: &mut Shell, tx: &mut Tx| show(s, tx, panel))
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| show(s, tx, panel))
         .child(
             el().size(28., 28.)
                 .radius(14.)
@@ -696,7 +694,7 @@ fn round(
     };
     e.cursor(rune::Cursor::Pointer)
         .help(title)
-        .on_press(on_press)
+        .notch_press(on_press)
         .child(icon(glyph, 17., circle_fg(p, active)))
 }
 
@@ -728,7 +726,7 @@ fn actions(s: &Shell, p: &Palette, battery: bool) -> El {
             saver,
             t!("notch.commandCenter.energySaver", state = state),
             |_, _| {
-                if live() {
+                if launch("energy-saver") {
                     std::thread::spawn(|| {
                         let _ = platform::devices::battery::open_saver_settings();
                     });
@@ -743,7 +741,7 @@ fn actions(s: &Shell, p: &Palette, battery: bool) -> El {
         false,
         t!("notch.commandCenter.notificationCenter"),
         |_, _| {
-            if live() {
+            if launch("notification-center") {
                 std::thread::spawn(platform::system::open_notification_center);
             }
         },

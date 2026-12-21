@@ -39,7 +39,7 @@ pub fn dock_bar_height_px(dpi_scale: f64) -> i32 {
         .round() as i32
 }
 /// Height of the notch window at scale 1 (it spans the monitor's width).
-pub const NOTCH_WINDOW_HEIGHT: f64 = 420.0;
+pub const NOTCH_WINDOW_HEIGHT: f64 = 480.0;
 /// Height of the notch's reserved top strip at scale 1.
 pub const NOTCH_RESERVED_HEIGHT: f64 = 40.0;
 

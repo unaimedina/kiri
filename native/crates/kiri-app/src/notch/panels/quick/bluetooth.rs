@@ -2,6 +2,7 @@
 //! Bluetooth tile: the radio switch, paired devices (connect/disconnect, battery, remove,
 //! "Looks like" for audio devices), and an add view that discovers nearby devices and pairs
 //! them, answering PIN prompts.
+use crate::notch::NotchPress;
 use std::time::{Duration, Instant};
 
 use kiri_logic::devices::{
@@ -431,28 +432,34 @@ fn nearby_view(s: &Shell) -> El {
                 t!("ui.bluetoothPanel.lookingForDevicesMakeSureYoursIsInPairingMode"),
             ));
     }
-    let rows = b.nearby.iter().enumerate().map(|(i, d)| {
+    let rows = b.nearby.iter().map(|d| {
         let is_pairing = b.pairing.as_deref() == Some(&d.id);
         let free = b.pairing.is_none();
-        let mut main = style::row_main(&format!("bt-near-main-{i}"), p, is_pairing, free)
-            .child(style::row_icon(p, kind_icon(d.kind), false))
-            .child(style::row_text(
-                p,
-                d.name.clone(),
-                if is_pairing {
-                    t!("ui.bluetoothPanel.pairing")
-                } else {
-                    t!("ui.bluetoothPanel.clickToPair")
-                },
-            ));
+        let mut main = style::row_main(
+            &crate::notch::stable_key("bt-near-main", &d.id),
+            p,
+            is_pairing,
+            free,
+        )
+        .child(style::row_icon(p, kind_icon(d.kind), false))
+        .child(style::row_text(
+            p,
+            d.name.clone(),
+            if is_pairing {
+                t!("ui.bluetoothPanel.pairing")
+            } else {
+                t!("ui.bluetoothPanel.clickToPair")
+            },
+        ));
         if free {
             let id = d.id.clone();
-            main = main.on_press(move |s: &mut Shell, tx: &mut Tx| pair(s, id.clone(), tx));
+            main = main.notch_press(move |s: &mut Shell, tx: &mut Tx| pair(s, id.clone(), tx));
         }
         if is_pairing {
             main = main.child(style::spinner(11., muted));
         }
-        let mut r = style::row_box(&format!("bt-near-{i}"), p, is_pairing).child(main);
+        let mut r =
+            style::row_box(&crate::notch::stable_key("bt-near", &d.id), p, is_pairing).child(main);
         if let Some(prompt) = b.prompt.as_ref().filter(|pr| is_pairing && pr.id == d.id) {
             r = r.child(prompt_view(s, prompt));
         }
@@ -512,15 +519,21 @@ fn devices_view(s: &Shell) -> El {
                 |s, _| set_adding(s, true),
             ));
     }
-    let rows = devices.iter().enumerate().map(|(i, d)| {
+    let rows = devices.iter().map(|d| {
         let expanded = b.selected.as_deref() == Some(&d.id);
         let busy = b.busy.as_deref() == Some(&d.id);
         let id = d.id.clone();
-        let main = style::row_main(&format!("bt-main-{i}"), p, expanded, true)
-            .on_press(move |s: &mut Shell| toggle_row(s, &id))
-            .child(style::row_icon(p, kind_icon(d.kind), d.connected))
-            .child(style::row_text(p, d.name.clone(), status_text(b, d)));
-        let mut r = style::row_box(&format!("bt-row-{i}"), p, expanded).child(main);
+        let main = style::row_main(
+            &crate::notch::stable_key("bt-main", &d.id),
+            p,
+            expanded,
+            true,
+        )
+        .notch_press(move |s: &mut Shell| toggle_row(s, &id))
+        .child(style::row_icon(p, kind_icon(d.kind), d.connected))
+        .child(style::row_text(p, d.name.clone(), status_text(b, d)));
+        let mut r =
+            style::row_box(&crate::notch::stable_key("bt-row", &d.id), p, expanded).child(main);
         if expanded {
             let mut actions = style::row_actions();
             if d.kind == "audio" {
@@ -686,7 +699,7 @@ mod tests {
             "the pick is saved"
         );
         // Another row collapses the buds.
-        rt.click("bt-main-1");
+        rt.click(&crate::notch::stable_key("bt-main", "b"));
         settle(&mut rt);
         assert_eq!(
             rt.state.notch.panels.quick.bluetooth.selected.as_deref(),
@@ -713,7 +726,9 @@ mod tests {
         });
         let mut rt = runtime(s, panel_view, (300., 264.));
         assert!(rt.find(PIN_KEY).is_some());
-        assert!(rt.find("bt-near-main-0").is_some());
+        assert!(rt
+            .find(&crate::notch::stable_key("bt-near-main", "x"))
+            .is_some());
         // Back leaves the add view.
         rt.click("bt-back");
         settle(&mut rt);

@@ -115,6 +115,12 @@ pub fn preferred_size(s: &Shell, panel: PanelId) -> (f32, f32) {
     }
 }
 
+/// A press began on one of the notch's controls: panels whose layout follows live data keep
+/// what they show until it ends (`NotchState::pressing`).
+pub fn hold_layout(s: &mut Shell) {
+    controls::hold_layout(s);
+}
+
 /// `panel` became visible (the notch opened on it or switched to it).
 pub fn on_open(s: &mut Shell, panel: PanelId, tx: &mut Tx) {
     s.notch.panels.shown = Some(panel);

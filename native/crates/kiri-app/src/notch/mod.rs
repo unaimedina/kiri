@@ -258,6 +258,24 @@ pub struct NotchState {
     /// in Settings may still show as a sub-view (the Command Center's entries to Devices and
     /// System), so the rule that leaves switched-off tabs spares it.
     requested_panel: Option<PanelId>,
+    /// The tab a request switched away from ([`requested_panel`] shown as its sub-view): the
+    /// panel remembered for the next open instead of the sub-view.
+    request_origin: Option<PanelId>,
+    /// A press is held on one of the notch's controls (`El::on_pressing_change`, see
+    /// [`NotchPress`]): the open panel keeps its size and layout until it is released, so the
+    /// release lands on what was pressed.
+    pub(crate) pressing: bool,
+    /// The panel size the pill kept while [`pressing`].
+    held_panel: Option<(PanelId, (f32, f32))>,
+    /// The open notch switched panels (a sub-view, the arrows, the wheel): what it covered
+    /// before (logical px, the drawn pill). A panel that comes in smaller leaves the pointer
+    /// where the old one was, and that is not the pointer leaving: the hover holds while the
+    /// cursor stays inside this rect, until it goes back over the pill or leaves it.
+    switch_hold: Option<[f32; 4]>,
+    /// [`switch_hold`] on screen (physical px).
+    hold_bounds: Option<ScreenRect>,
+    /// What the notch showed after the last poll (`mode`, `open`).
+    seen: (KiriMode, bool),
     // live data
     music_paused_at: Option<Instant>,
     last_track: String,
@@ -336,6 +354,12 @@ impl Default for NotchState {
             last_wheel: None,
             shown_panel: None,
             requested_panel: None,
+            request_origin: None,
+            pressing: false,
+            held_panel: None,
+            switch_hold: None,
+            hold_bounds: None,
+            seen: (KiriMode::Status, false),
             music_paused_at: None,
             last_track: String::new(),
             was_playing: false,
@@ -388,7 +412,39 @@ impl Default for NotchState {
 /// Whether the notch may persist settings and caches. A development instance
 /// (`KIRI_INSTANCE`) shares the user's real config directory, so it never writes to it.
 pub fn may_write_settings() -> bool {
-    crate::app::dev_instance().is_none()
+    // Tests share the user's real config directory too.
+    crate::app::dev_instance().is_none() && !cfg!(test)
+}
+
+/// Presses on the notch's controls: the action runs on release over the pressed element (as
+/// `on_press`), and while the press is held the open panel keeps its size and layout
+/// ([`NotchState::pressing`]), so nothing moves between press and release.
+pub(crate) trait NotchPress {
+    fn notch_press<M>(self, handler: impl rune::IntoPressHandler<M>) -> El;
+}
+
+impl NotchPress for El {
+    fn notch_press<M>(self, handler: impl rune::IntoPressHandler<M>) -> El {
+        self.on_press(handler).on_pressing_change(note_pressing)
+    }
+}
+
+/// A press began (`true`) or ended on one of the notch's controls.
+pub(crate) fn note_pressing(s: &mut Shell, pressing: bool, tx: &mut Tx) {
+    if pressing && !s.notch.pressing {
+        panels::hold_layout(s);
+    }
+    s.notch.pressing = pressing;
+    tx.wake_after(Duration::ZERO);
+}
+
+/// A key for an element of a list built from data, stable while the list reorders and safe
+/// for any id (Rune selectors split keys at `/`): `prefix-<hash of id>`.
+pub(crate) fn stable_key(prefix: &str, id: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    format!("{prefix}-{:016x}", h.finish())
 }
 
 /// The notch window's rect on a monitor (physical px).
@@ -603,6 +659,8 @@ pub(crate) fn open_view(s: &mut Shell, mode: KiriMode) {
     n.open = true;
     n.mode = mode;
     n.tooltip = None;
+    n.requested_panel = None;
+    n.request_origin = None;
     interaction_changed(n, Instant::now());
 }
 
@@ -614,6 +672,15 @@ pub(crate) fn close(s: &mut Shell) {
     }
     s.notch.open = false;
     s.notch.mode = collapsed_mode(s, Instant::now());
+    forget_requests(&mut s.notch);
+}
+
+/// The notch closed: a sub-view shown on request and the switch hold end with it.
+fn forget_requests(n: &mut NotchState) {
+    n.requested_panel = None;
+    n.request_origin = None;
+    n.switch_hold = None;
+    n.hold_bounds = None;
 }
 
 fn set_pinned(s: &mut Shell, pinned: bool) {
@@ -624,16 +691,25 @@ fn set_pinned(s: &mut Shell, pinned: bool) {
     }
 }
 
+/// The tab the open notch would remember now. A panel shown on request as a sub-view (the
+/// Command Center's entries to Devices and System) is not remembered: the tab it was opened
+/// from is. A switched-off tab never is.
+fn remembered_tab(s: &Shell) -> Option<PanelId> {
+    let n = &s.notch;
+    let shown = n.mode.panel();
+    if shown.is_some() && shown == n.requested_panel {
+        n.request_origin
+    } else {
+        n.mode.tab_panel()
+    }
+    .filter(|p| switches(&s.settings).available(*p))
+}
+
 fn remember_panel(s: &mut Shell) {
     if !s.notch.open || !s.settings.notch_remember_panel() || !may_write_settings() {
         return;
     }
-    // A switched-off tab shown as a sub-view (see `requested_panel`) is not remembered.
-    let tab = s
-        .notch
-        .mode
-        .tab_panel()
-        .filter(|p| switches(&s.settings).available(*p));
+    let tab = remembered_tab(s);
     if let Some(value) = tab.and_then(PanelId::setting_value) {
         if s.settings.raw("kiri-notch-last-panel") != Some(value) {
             if let Err(e) = Settings::set("kiri-notch-last-panel", Some(value)) {
@@ -669,6 +745,7 @@ pub(crate) fn release_hover(s: &mut Shell) {
         s.notch.open = false;
         crate::app::trim_when_idle();
     }
+    forget_requests(&mut s.notch);
     if s.notch.mode.released_by_hover_end() {
         s.notch.mode = collapsed_mode(s, now);
     }
@@ -688,11 +765,46 @@ fn report_hovered(hovered: bool) {
 
 /// Whether the real cursor is over what the notch shows (`kiri_logic::notch_hover`).
 fn pointer_over_notch(n: &NotchState) -> bool {
-    notch_hover::leave_decision(
-        platform::monitor::cursor_position(),
-        n.hover_bounds,
-        n.hover_tolerance,
-    ) == LeaveDecision::Hold
+    let cursor = cursor_position();
+    let over = |bounds| {
+        notch_hover::leave_decision(cursor, bounds, n.hover_tolerance) == LeaveDecision::Hold
+    };
+    over(n.hover_bounds) || (n.open && over(n.hold_bounds))
+}
+
+/// The real cursor (physical screen px); tests place it with [`test_cursor`].
+fn cursor_position() -> Option<(i32, i32)> {
+    #[cfg(test)]
+    if let Some(at) = TEST_CURSOR.get() {
+        return at;
+    }
+    platform::monitor::cursor_position()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Where [`cursor_position`] says the cursor is (`Some(None)`: off every screen).
+    static TEST_CURSOR: std::cell::Cell<Option<Option<(i32, i32)>>> =
+        const { std::cell::Cell::new(None) };
+    /// The notch window as [`window_metrics`] reports it: (CSS width, physical rect, DPI).
+    static TEST_WINDOW: std::cell::Cell<Option<(f32, IntRect, f32)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Tests: moves the cursor [`cursor_position`] reports.
+#[cfg(test)]
+pub(crate) fn test_cursor(at: Option<(i32, i32)>) {
+    TEST_CURSOR.set(Some(at));
+}
+
+/// Tests: a notch window at the screen's origin, `size` CSS px at 100 %.
+#[cfg(test)]
+pub(crate) fn test_window(size: (f32, f32)) {
+    TEST_WINDOW.set(Some((
+        size.0,
+        IntRect::new(0, 0, size.0 as i32, size.1 as i32),
+        1.,
+    )));
 }
 
 pub(crate) fn on_pill_hover(s: &mut Shell, hovered: bool) {
@@ -702,6 +814,9 @@ pub(crate) fn on_pill_hover(s: &mut Shell, hovered: bool) {
         n.leave_held = false;
         n.release_deferred = false;
         n.pill_hovered = true;
+        // Back over the pill: a later leave is a real one again.
+        n.switch_hold = None;
+        n.hold_bounds = None;
         if !live {
             n.hovered = true;
         }
@@ -742,7 +857,15 @@ pub(crate) fn cycle_panel(s: &mut Shell, dir: i32) {
     if tabs.len() < 2 {
         return;
     }
-    if let Some(next) = s.notch.mode.panel().and_then(|p| cycle(&tabs, p, dir)) {
+    let current = s.notch.mode.panel();
+    // A switched-off tab shown as a sub-view is not among the tabs: its arrows lead back to
+    // the tab it was opened from.
+    let next = current
+        .and_then(|p| cycle(&tabs, p, dir))
+        .or_else(|| s.notch.request_origin.filter(|_| current.is_some()));
+    if let Some(next) = next {
+        s.notch.requested_panel = None;
+        s.notch.request_origin = None;
         set_mode(s, next.mode());
     }
 }
@@ -1098,7 +1221,12 @@ fn drain_requests(s: &mut Shell) -> bool {
         match r {
             NotchRequest::Open(p) => open_view(s, p.mode()),
             NotchRequest::Show(p) => {
-                s.notch.requested_panel = Some(p);
+                let n = &mut s.notch;
+                // Remember the tab a sub-view came from (a sub-view of a sub-view keeps it).
+                if let Some(tab) = n.mode.tab_panel().filter(|_| n.open) {
+                    n.request_origin = Some(tab);
+                }
+                n.requested_panel = Some(p);
                 set_mode(s, p.mode());
             }
             NotchRequest::Close => close(s),
@@ -1170,6 +1298,27 @@ fn sync(s: &mut Shell, now: Instant) {
     }
 }
 
+/// The open notch switched panels since the last poll (a request, the arrows, the wheel):
+/// keeps what the old panel covered as [`NotchState::switch_hold`]. Closed: no hold.
+fn sync_switch(s: &mut Shell) {
+    let n = &mut s.notch;
+    let (mode, open) = (n.mode, n.open);
+    if !open {
+        n.switch_hold = None;
+        n.hold_bounds = None;
+    } else if n.seen.1 && n.seen.0 != mode {
+        let [x, y, w, h] = n.frame.pill;
+        n.switch_hold = Some(match n.switch_hold {
+            Some([hx, hy, hw, hh]) => {
+                let (x0, y0) = (x.min(hx), y.min(hy));
+                [x0, y0, (x + w).max(hx + hw) - x0, (y + h).max(hy + hh) - y0]
+            }
+            None => [x, y, w, h],
+        });
+    }
+    n.seen = (mode, open);
+}
+
 /// Tells the panels which one became visible or hidden.
 fn sync_shown_panel(s: &mut Shell, tx: &mut Tx) {
     let shown = s.notch.mode.panel().filter(|_| s.notch.open);
@@ -1198,6 +1347,10 @@ fn sync_clock(s: &mut Shell) {
 
 /// The window's notch: its CSS width and the physical origin and DPI scale.
 fn window_metrics(scale: f32) -> Option<(f32, IntRect, f32)> {
+    #[cfg(test)]
+    if let Some(w) = TEST_WINDOW.get() {
+        return Some(w);
+    }
     let r = platform::windows::window_rect(Role::Notch)?;
     let dpi = win::scale(KEY);
     Some((r.width as f32 / dpi / scale.max(0.1), r, dpi))
@@ -1221,6 +1374,7 @@ pub fn poll(s: &mut Shell, now_secs: f64, tx: &mut Tx) -> bool {
         release_hover(s);
     }
     sync(s, now);
+    sync_switch(s);
     sync_clock(s);
     sync_shown_panel(s, tx);
     changed |= panels::poll(s, now_secs, tx);
@@ -1331,7 +1485,13 @@ fn step(s: &mut Shell, now: Instant) -> bool {
         }
     }
 
-    let panel = n.mode.panel().map(|id| (id, panels::preferred_size(s, id)));
+    let panel = n.mode.panel().map(|id| {
+        let held = n
+            .held_panel
+            .filter(|(held, _)| n.pressing && *held == id)
+            .map(|(_, size)| size);
+        (id, held.unwrap_or_else(|| panels::preferred_size(s, id)))
+    });
     let update_notes = update_notes_height(n);
     let input = SizeInput {
         mode: n.mode,
@@ -1370,6 +1530,7 @@ fn step(s: &mut Shell, now: Instant) -> bool {
     let clock_override = panels::has_clock_override(s);
     let n = &mut s.notch;
     n.status_fit = status_fit;
+    n.held_panel = panel;
 
     // Animate.
     let dt = n.clock.tick();
@@ -1577,6 +1738,7 @@ fn sync_region(s: &mut Shell) {
     let drawn = screen(f.pill);
     let target = screen(f.target);
     n.hover_bounds = notch_hover::visible_bounds(drawn, target, f.shown);
+    n.hold_bounds = n.switch_hold.filter(|_| f.shown).map(screen);
     n.hover_tolerance = notch_hover::tolerance_px(dpi as f64);
     let r = IntRect::new(target.x, target.y, target.width, target.height);
     if n.reported != Some((r, f.shown)) {

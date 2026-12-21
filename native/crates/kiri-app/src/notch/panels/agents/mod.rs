@@ -7,6 +7,7 @@
 //! state (focus assist, presentation, fullscreen).
 pub mod logos;
 
+use crate::notch::NotchPress;
 use std::time::{Duration, Instant};
 
 use kiri_logic::agent_alerts::{
@@ -451,7 +452,15 @@ fn device(s: &Shell, cx: &Cx<Shell>) -> f32 {
     cx.env().scale * s.settings.scale()
 }
 
-fn session_row(index: usize, q: &QueuedAlert, p: &Palette, device: f32, now: i64, t: f32) -> El {
+/// A session row's key: stable while the list reorders.
+fn session_key(q: &QueuedAlert) -> String {
+    crate::notch::stable_key(
+        "agents/session",
+        &format!("{:?}/{}", q.alert.agent, q.alert.session),
+    )
+}
+
+fn session_row(q: &QueuedAlert, p: &Palette, device: f32, now: i64, t: f32) -> El {
     let light = p.is_light;
     let fg = p.text.color();
     let muted = p.text_muted.color();
@@ -480,7 +489,7 @@ fn session_row(index: usize, q: &QueuedAlert, p: &Palette, device: f32, now: i64
     let elapsed = format_agent_elapsed(q.started, ended.unwrap_or(now));
     let entry = q.alert.clone();
     let mut r = row()
-        .key(format!("agents/session-{index}"))
+        .key(session_key(q))
         .w_full()
         .h(SESSION_ROW_HEIGHT)
         .items_center()
@@ -489,7 +498,7 @@ fn session_row(index: usize, q: &QueuedAlert, p: &Palette, device: f32, now: i64
         .radius(kiri::R_INSET)
         .cursor(rune::Cursor::Pointer)
         .hover_fill(glass::rgba(128, 128, 128, 0.12))
-        .on_press(move |s: &mut Shell, tx: &mut Tx| focus(s, entry.clone(), tx));
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| focus(s, entry.clone(), tx));
     if let Some(bg) = unread_bg {
         r = r.fill(bg);
     }
@@ -584,7 +593,7 @@ pub fn live_activity(s: &Shell, cx: &mut Cx<Shell>) -> Option<LiveActivity> {
         .cursor(rune::Cursor::Pointer)
         .hover_fill(glass::rgba(128, 128, 128, 0.12))
         .help(toggle_label)
-        .on_press(toggle_expanded)
+        .notch_press(toggle_expanded)
         .child(el().w(20.).h(22.).center().child(logos::logo(
             alert.agent,
             light,
@@ -655,10 +664,7 @@ pub fn live_activity(s: &Shell, cx: &mut Cx<Shell>) -> Option<LiveActivity> {
         );
 
     let list = expanded.then(|| {
-        let items = sessions
-            .iter()
-            .enumerate()
-            .map(|(i, q)| session_row(i, q, &p, device, now, t));
+        let items = sessions.iter().map(|q| session_row(q, &p, device, now, t));
         col()
             .key("agents/sessions")
             .grow(1.)
@@ -673,7 +679,7 @@ pub fn live_activity(s: &Shell, cx: &mut Cx<Shell>) -> Option<LiveActivity> {
                 tx.forward_wheel_to("agents/sessions-list");
                 false
             })
-            .on_press(|_: &mut Shell| {})
+            .notch_press(|_: &mut Shell| {})
             .child(
                 crate::ui::scroll_list("agents/sessions-list")
                     .max_h(SESSION_ROW_HEIGHT * SESSIONS_MAX_ROWS as f32)
@@ -774,7 +780,7 @@ pub fn bubble(s: &Shell, cx: &mut Cx<Shell>) -> Option<Bubble> {
         .gap(5.)
         .cursor(rune::Cursor::Pointer)
         .help(label)
-        .on_press(|s: &mut Shell, tx: &mut Tx| {
+        .notch_press(|s: &mut Shell, tx: &mut Tx| {
             if let Some(top) = visible_unread(&s.notch.panels.agents).first() {
                 focus(s, top.alert.clone(), tx);
             }
@@ -983,9 +989,10 @@ mod tests {
         rt.click("agents/toggle");
         rt.frame(0.2);
         assert!(rt.state.notch.panels.agents.expanded);
-        assert!(rt.find("agents/session-1").is_some());
+        let second = session_key(&agent_sessions(&rt.state.notch.panels.agents.alerts.entries)[1]);
+        assert!(rt.find(&second).is_some());
         assert!(rt.presented("agents/live").is_some());
-        rt.click("agents/session-1");
+        rt.click(&second);
         rt.frame(0.3);
         let a = &rt.state.notch.panels.agents;
         assert_eq!(

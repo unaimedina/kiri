@@ -70,6 +70,11 @@ pub fn spawn<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     done: impl FnOnce(&mut Shell, T, &mut Tx) + Send + 'static,
 ) {
+    // Tests never touch the machine (radios, tray, network), and with no app built the result
+    // would have nowhere to go.
+    if cfg!(test) {
+        return;
+    }
     let spawned = std::thread::Builder::new()
         .name(format!("kiri-{name}"))
         .spawn(move || {
