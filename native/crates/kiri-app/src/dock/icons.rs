@@ -7,8 +7,7 @@
 //! fringes); small icons are never enlarged (the dock draws them at their own size). Rune
 //! frees an image's GPU copy once nothing draws it, so replaced images need no retiring.
 //!
-//! Rune port: copied from `legacy-gpui/src/dock/icons.rs` with `RenderImage` (BGRA) replaced
-//! by `Pixels` (straight RGBA).
+//! Decoded icons are Rune `Pixels` (straight RGBA).
 use std::collections::{HashMap, HashSet};
 
 use image::{Rgba, RgbaImage};

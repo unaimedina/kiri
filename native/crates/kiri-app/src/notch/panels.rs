@@ -1,4 +1,4 @@
-//! The notch's panels and its other plug-in points (port of `legacy-gpui/src/notch/panels.rs`).
+//! The notch's panels and its other plug-in points.
 //! In Rune a panel is state + functions; the notch (`notch/mod.rs`) calls these:
 //!
 //! * **Panels** ([`view`], [`preferred_size`]) — the expanded views (`PanelId`): Now Playing,
