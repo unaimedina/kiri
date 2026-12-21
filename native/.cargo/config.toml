@@ -1,6 +1,0 @@
-[env]
-# Test threads get 2 MiB of stack by default. The whole-notch headless tests lay out every
-# panel through Rune's recursive layout and need more than that in unoptimized builds (CI
-# builds without incremental compilation and overflowed, reported as an access violation).
-# The binary itself links a 16 MiB main-thread stack (crates/kiri-app/build.rs).
-RUST_MIN_STACK = "16777216"

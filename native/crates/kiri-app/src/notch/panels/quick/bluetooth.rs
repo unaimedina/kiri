@@ -174,7 +174,7 @@ fn sync_discovery(s: &mut Shell) {
     if want {
         b.nearby.clear();
     }
-    std::thread::spawn(move || {
+    crate::app::system_thread(move || {
         if let Err(e) = bluetooth::discovery(want) {
             eprintln!("kiri: bluetooth discovery failed: {e}");
         }
@@ -297,7 +297,7 @@ fn pair(s: &mut Shell, id: String, tx: &mut Tx) {
 
 fn answer(s: &mut Shell, accept: bool) {
     let pin = accept.then(|| st(s).pin.text.clone());
-    std::thread::spawn(move || bluetooth::pairing_respond(accept, pin));
+    crate::app::system_thread(move || bluetooth::pairing_respond(accept, pin));
     st(s).prompt = None;
 }
 
@@ -641,7 +641,7 @@ pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
             p,
             t!("ui.bluetoothPanel.moreBluetoothSettings"),
             |_, _| {
-                std::thread::spawn(|| {
+                crate::app::system_thread(|| {
                     if let Err(e) = bluetooth::open_settings() {
                         eprintln!("kiri: opening Bluetooth settings failed: {e}");
                     }

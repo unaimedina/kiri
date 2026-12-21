@@ -80,7 +80,7 @@ static WAV: OnceLock<Vec<u8>> = OnceLock::new();
 
 /// Plays the chime asynchronously (the buffer lives for the process).
 pub fn play() {
-    std::thread::spawn(|| {
+    crate::app::system_thread(|| {
         crate::platform::audio::play_wav(WAV.get_or_init(|| wav(&samples())));
     });
 }

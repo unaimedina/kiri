@@ -727,7 +727,7 @@ fn actions(s: &Shell, p: &Palette, battery: bool) -> El {
             t!("notch.commandCenter.energySaver", state = state),
             |_, _| {
                 if launch("energy-saver") {
-                    std::thread::spawn(|| {
+                    crate::app::system_thread(|| {
                         let _ = platform::devices::battery::open_saver_settings();
                     });
                 }
@@ -742,7 +742,7 @@ fn actions(s: &Shell, p: &Palette, battery: bool) -> El {
         t!("notch.commandCenter.notificationCenter"),
         |_, _| {
             if launch("notification-center") {
-                std::thread::spawn(platform::system::open_notification_center);
+                crate::app::system_thread(platform::system::open_notification_center);
             }
         },
     ))

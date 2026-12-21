@@ -765,7 +765,7 @@ fn compact_layout(s: &Shell, p: &Palette) -> El {
                             np.base_ms = ms;
                             np.base_at = unix_ms();
                             if live() {
-                                std::thread::spawn(move || platform::media::seek(ms));
+                                crate::app::system_thread(move || platform::media::seek(ms));
                             }
                         } else {
                             np.seek_ms = Some(ms);

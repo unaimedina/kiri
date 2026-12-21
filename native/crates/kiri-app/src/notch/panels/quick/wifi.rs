@@ -321,7 +321,7 @@ fn forget(n: WifiNetwork) {
 }
 
 fn open_page(page: &'static str) {
-    std::thread::spawn(move || {
+    crate::app::system_thread(move || {
         if let Err(e) = wifi::open_settings_page(page.to_owned()) {
             eprintln!("kiri: opening Wi-Fi settings failed: {e}");
         }

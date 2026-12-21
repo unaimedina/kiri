@@ -338,7 +338,7 @@ fn right_side(s: &Shell, f: &Frame, p: &Palette) -> Option<El> {
                 wake(tx);
             })
             .on_secondary_press(|_: &mut Shell, _, _: &mut Tx| {
-                std::thread::spawn(platform::media::previous);
+                crate::app::system_thread(platform::media::previous);
             }),
         )
     } else if f.show_widgets {

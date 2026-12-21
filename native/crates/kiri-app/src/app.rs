@@ -63,6 +63,16 @@ pub fn update(f: impl FnOnce(&mut Shell, &mut Tx) + Send + 'static) {
     }
 }
 
+/// Runs a fire-and-forget system call (Win32, WinRT, the shell) on its own thread. Tests
+/// never run it: they must not touch the machine, and CI runners lack the hardware (a
+/// Bluetooth query crashed the test process there).
+pub fn system_thread(f: impl FnOnce() + Send + 'static) {
+    if cfg!(test) {
+        return;
+    }
+    std::thread::spawn(f);
+}
+
 /// Runs blocking `work` on its own thread, then `done(shell, result, tx)` on the UI thread.
 /// Use it for IO, Win32 calls that may block, HTTP and dialogs; keep `view` pure.
 pub fn spawn<T: Send + 'static>(

@@ -480,7 +480,7 @@ fn open_uri(uri: &'static str) {
     if !launch(uri) {
         return;
     }
-    std::thread::spawn(move || {
+    crate::app::system_thread(move || {
         let _ = platform::util::open_path(uri);
     });
 }

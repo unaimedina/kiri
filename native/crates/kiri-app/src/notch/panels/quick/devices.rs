@@ -167,7 +167,7 @@ pub(super) fn set_shown(s: &mut Shell, shown: bool, _: &mut Tx) {
     if shown {
         // Earbuds' own levels go stale; read them again (the backend skips any read in the
         // last minute and a half).
-        std::thread::spawn(|| {
+        crate::app::system_thread(|| {
             let _ = bluetooth::refresh_buds();
         });
     } else {

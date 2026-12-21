@@ -215,7 +215,7 @@ fn dev_driver(s: &mut Shell, tx: &mut Tx) {
     if let Some(key) = switch {
         s.settings.apply(key, Some("true"));
     }
-    std::thread::spawn(|| {
+    crate::app::system_thread(|| {
         crate::platform::wifi::start_notifications();
         crate::platform::bluetooth::start_notifications();
         crate::platform::devices::usb::start_notifications();

@@ -20,7 +20,7 @@ fn wake(tx: &mut Tx) {
 
 /// Opens `url` in the browser, off the UI thread.
 fn open_url(url: String) {
-    std::thread::spawn(move || {
+    crate::app::system_thread(move || {
         if let Err(e) = crate::platform::util::open_path(&url) {
             eprintln!("kiri: opening {url} failed: {e}");
         }
