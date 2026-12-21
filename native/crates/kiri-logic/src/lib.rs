@@ -15,6 +15,7 @@ pub mod notch_hover;
 pub mod onboarding_state;
 pub mod pending_saves;
 pub mod release_notes;
+pub mod reorder;
 pub mod run_dialog;
 pub mod shortcuts;
 pub mod start_menu;
