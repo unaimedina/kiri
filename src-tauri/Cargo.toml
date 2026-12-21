@@ -1,6 +1,6 @@
 [package]
 name = "kiri"
-version = "1.1.1"
+version = "1.1.2"
 description = ""
 authors = ["Unai Medina"]
 edition = "2021"
