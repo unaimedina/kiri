@@ -16,8 +16,9 @@
 //! Kiri: its own single-instance mutex (`KiriSingleInstance-<suffix>`), settings read but no
 //! platform services, no tray and no taskbar/AppBar changes; signalling the named event
 //! `KiriQuit-<suffix>` quits it through the normal `QuitRequested` path (smoke tests).
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use rune::{App, AppHandle, AppSpec, Cx, El, PanicReport, QuitResponse, Tx};
 use windows::core::PCWSTR;
@@ -141,6 +142,51 @@ pub fn shutdown(tx: &mut Tx, restart: bool) {
     tx.quit();
 }
 
+/// How long the UI must rest before [`trim_when_idle`] gives its idle memory back.
+const TRIM_AFTER: Duration = Duration::from_secs(20);
+static TRIM_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Gives the process's idle memory back to Windows (`platform::memory::trim`) once the UI has
+/// rested for [`TRIM_AFTER`]: after startup, and after a large surface (Start, Run, Settings,
+/// the onboarding tour, the open notch, a dock popup) closed. Each call restarts the wait; if
+/// a surface is open when it ends, it waits again (that surface's close calls this anyway).
+/// The pages a resting shell needs come back on their own; Start's come back from the
+/// standby list in a few milliseconds on its next open.
+pub fn trim_when_idle() {
+    let generation = TRIM_GENERATION.fetch_add(1, Relaxed) + 1;
+    let spawned = rune::task::spawn_after("kiri-trim", TRIM_AFTER, move || {
+        if TRIM_GENERATION.load(Relaxed) != generation {
+            return;
+        }
+        update(move |s, _| {
+            if TRIM_GENERATION.load(Relaxed) != generation {
+                return;
+            }
+            if !at_rest(s) {
+                trim_when_idle();
+                return;
+            }
+            let _ = std::thread::Builder::new()
+                .name("kiri-trim".into())
+                .spawn(platform::memory::trim);
+        });
+    });
+    if let Err(e) = spawned {
+        eprintln!("kiri: trim timer failed: {e}");
+    }
+}
+
+/// No large surface is open, so the pages a trim drops are not needed right away.
+fn at_rest(s: &Shell) -> bool {
+    !s.start.open
+        && !s.run.open
+        && !crate::notch::is_open(s)
+        && !crate::onboarding::is_open(s)
+        && !crate::dock::popup_open(s)
+        && !crate::win::is_open(settings_window::KEY)
+        && s.overlay.splash_done
+}
+
 /// App-level reactions to bus events (called by `state::dispatch` before the features).
 pub fn on_event(_: &mut Shell, ev: &Event, tx: &mut Tx) {
     match ev {
@@ -190,6 +236,7 @@ fn startup(s: &mut Shell, tx: &mut Tx) {
     if dev_instance().is_some() && std::env::var_os("KIRI_OPEN_SETTINGS").is_some() {
         settings_window::open(s, tx);
     }
+    trim_when_idle();
 }
 
 /// Entry point used by `main`.

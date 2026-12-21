@@ -758,6 +758,11 @@ fn pin_of(s: &Shell, name: &str, path: &str) -> Option<AppInfo> {
         .cloned()
 }
 
+/// Whether a dock popup (tooltip, previews, menu, tray, toast, Add App) is open.
+pub fn popup_open(s: &Shell) -> bool {
+    s.dock.popup.is_some()
+}
+
 /// Whether the app `name` at `path` is pinned to the dock; `None` without a dock.
 /// Used by the Start menu's context menu.
 pub fn dock_pinned(s: &Shell, name: &str, path: &str) -> Option<bool> {

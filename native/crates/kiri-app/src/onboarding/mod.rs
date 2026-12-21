@@ -228,6 +228,7 @@ fn finish(s: &mut Shell, tx: &mut Tx) {
     s.onboarding.reveal = None;
     s.onboarding.tour = Tour::default();
     win::close(KEY);
+    crate::app::trim_when_idle();
     if let Some(cb) = s.onboarding.on_close.take() {
         cb(s, tx);
     }

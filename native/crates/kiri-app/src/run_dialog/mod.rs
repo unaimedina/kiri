@@ -305,6 +305,7 @@ pub fn close(s: &mut Shell, reason: Close, _: &mut Tx) {
             crate::start::restore_foreground(previous);
         }
         win::hide(KEY);
+        crate::app::trim_when_idle();
     });
 }
 

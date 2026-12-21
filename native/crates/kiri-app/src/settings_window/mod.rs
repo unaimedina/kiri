@@ -368,6 +368,7 @@ fn on_close(s: &mut Shell, _: &mut Tx) {
     w.agents_generation += 1;
     w.agents_polling = false;
     w.session += 1;
+    crate::app::trim_when_idle();
 }
 
 /// Restores a minimized window before it is focused.

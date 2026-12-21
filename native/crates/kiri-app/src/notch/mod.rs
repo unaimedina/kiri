@@ -609,6 +609,9 @@ pub(crate) fn open_view(s: &mut Shell, mode: KiriMode) {
 /// Closes the notch back to its resting view.
 pub(crate) fn close(s: &mut Shell) {
     remember_panel(s);
+    if s.notch.open {
+        crate::app::trim_when_idle();
+    }
     s.notch.open = false;
     s.notch.mode = collapsed_mode(s, Instant::now());
 }
@@ -664,6 +667,7 @@ pub(crate) fn release_hover(s: &mut Shell) {
     if s.notch.open {
         remember_panel(s);
         s.notch.open = false;
+        crate::app::trim_when_idle();
     }
     if s.notch.mode.released_by_hover_end() {
         s.notch.mode = collapsed_mode(s, now);

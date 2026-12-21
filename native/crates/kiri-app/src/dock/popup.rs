@@ -168,6 +168,7 @@ pub(super) fn close(s: &mut Shell, _: &mut Tx) {
     s.dock.thumbs.clear();
     s.dock.away_since = None;
     win::hide(POPUP_KEY);
+    crate::app::trim_when_idle();
 }
 
 /// Closes the popup when its kind matches.

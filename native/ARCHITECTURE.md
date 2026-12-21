@@ -41,7 +41,7 @@ instead of duplicating Win32 code: `windows` (the window registry: `register`, `
 `hwnd`, `handle`, `set_click_through`, `set_window_region` (physical `IntRect`s),
 `clear_window_region`, `set_backdrop`, `set_rounded_corners`, `scale_factor`),
 `monitor::{active_monitor, available_monitors, monitor_from_point, cursor_position}`,
-`appbar`, `shell::{init_dock, toggle_dock, change_dock_mode, sync_appbar, set_dock_bar_rect,
+`appbar`, `memory::trim`, `shell::{init_dock, toggle_dock, change_dock_mode, sync_appbar, set_dock_bar_rect,
 change_notch_mode, update_notch_rect, set_notch_visible, set_notch_hovered, prepare_exit,
 relaunch, …}`, `settings`, `bus`, `app_tray`, `accent`. Match on `bus::Event` with a `_ => {}` arm.
 
@@ -55,7 +55,17 @@ pub fn dev_instance() -> Option<&'static str> // KIRI_INSTANCE
 pub fn handle() -> Option<&'static AppHandle<Shell>>
 pub fn update(f: impl FnOnce(&mut Shell, &mut Tx) + Send + 'static)   // from any thread
 pub fn spawn<T>(name, work: impl FnOnce() -> T, done: impl FnOnce(&mut Shell, T, &mut Tx))
+pub fn trim_when_idle()                       // working-set trim once the UI rests (below)
 ```
+
+Memory: at rest almost all of Kiri's private working set is pages touched once (the GPU
+driver's start-up allocations and shader compilation, freed heap, hidden windows); the resting
+shell touches ~5 MiB. `trim_when_idle` calls `platform::memory::trim`
+(`SetProcessWorkingSetSize(-1, -1)`) 20 s after startup and after Start, Run, Settings, the
+onboarding tour, the open notch or a dock popup closed, once none of them is open and the
+splash is done (each call restarts the wait). Commit is unchanged; the pages come back on use
+(Start's first open after a trim measured ~10 ms slower). Windows are cheap once the GPU device
+exists (a hidden HUD ~1.5 MiB, Start or the dock popup ~1 MiB), so they stay pre-created.
 
 Order: `lifecycle::run_special_process()` → `lifecycle::init()` (single instance with the same
 `KiriSingleInstance`/`KiriOpenSettings` names as Tauri; false = exit) → panic hook (cleanup) →
