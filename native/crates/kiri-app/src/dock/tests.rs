@@ -553,3 +553,15 @@ fn a_disabled_dock_stays_hidden_after_a_fullscreen_app() {
     visibility(&mut rt);
     assert!(!rt.state.dock.window_hidden);
 }
+
+/// The Start button never reopens a menu that was open at the press and closed itself
+/// (lost the focus) before the release.
+#[test]
+fn start_button_does_not_reopen_a_menu_that_closed_during_the_press() {
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.start.open = false;
+        super::actions::start_click(s, tx, true);
+    });
+    assert!(!rt.state.start.open);
+}

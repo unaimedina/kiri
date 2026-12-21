@@ -159,6 +159,7 @@ fn press(s: &mut Shell, x: f32, tx: &mut Tx) {
         ctrl: mods.ctrl,
         moved: false,
         tray_open,
+        start_open: s.start.open,
     });
 }
 
@@ -228,7 +229,15 @@ fn release(s: &mut Shell, d: &Drag, tx: &mut Tx) {
         return;
     }
     let new_instance = press.button == PointerButton::Middle || press.shift;
-    actions::activate(s, tx, &item, new_instance, press.ctrl, press.foreground);
+    actions::activate(
+        s,
+        tx,
+        &item,
+        new_instance,
+        press.ctrl,
+        press.foreground,
+        press.start_open,
+    );
 }
 
 fn secondary(s: &mut Shell, p: PointerPress, tx: &mut Tx) {

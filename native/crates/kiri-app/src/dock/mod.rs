@@ -116,6 +116,9 @@ struct Press {
     moved: bool,
     /// The hidden tray was open when the press started (the chevron then only closes it).
     tray_open: bool,
+    /// Kiri's Start menu was open when the press started: the Start button then only closes
+    /// it, even if it already closed itself (lost focus) before the release.
+    start_open: bool,
 }
 
 /// A pin being dragged to a new place.

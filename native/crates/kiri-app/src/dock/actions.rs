@@ -44,7 +44,8 @@ fn try_bg(name: &str, work: impl FnOnce() -> Result<(), String> + Send + 'static
 
 // ---- slots --------------------------------------------------------------------------------------
 
-/// A released click on `item`. `foreground` is the window that was in front at the press.
+/// A released click on `item`. `foreground` is the window that was in front at the press;
+/// `start_open` whether Kiri's Start menu was open then.
 pub(super) fn activate(
     s: &mut Shell,
     tx: &mut Tx,
@@ -52,6 +53,7 @@ pub(super) fn activate(
     new_instance: bool,
     ctrl: bool,
     foreground: isize,
+    start_open: bool,
 ) {
     // Tests record what a click would do instead of launching, focusing or opening it.
     #[cfg(test)]
@@ -59,9 +61,7 @@ pub(super) fn activate(
         return;
     }
     match item {
-        // Kiri's Start menu on the dock's monitor (`request_toggle(Anchor::Dock)`), or the
-        // native one when Kiri's is off.
-        Item::Start => platform::start_menu::open_start(),
+        Item::Start => start_click(s, tx, start_open),
         Item::TaskView => open_task_view(),
         Item::Extra(id) => {
             if let Some(e) = extra_of(s, id) {
@@ -505,4 +505,18 @@ fn reset_icon(_: &mut Shell, app: &AppInfo) {
             data::fetch_icon(s, &app.path, Some(&app.name), app.hwnd);
         },
     );
+}
+
+/// The Start button: Kiri's Start menu on the dock's monitor, or the native one when Kiri's
+/// is off. Decided from the state at the press, not a toggle at the release: a menu open at
+/// the press is only closed (it may already have closed itself, losing the focus while the
+/// button was held, and must not reopen), a closed one is only opened.
+pub(super) fn start_click(s: &mut Shell, tx: &mut Tx, start_open: bool) {
+    if !platform::start_menu::enabled() {
+        platform::start_menu::toggle_native_start();
+    } else if start_open {
+        crate::start::close(s, tx, crate::start::Close::Toggle);
+    } else if !s.start.open {
+        crate::start::show(s, tx, platform::start_menu::Anchor::Dock);
+    }
 }
