@@ -74,7 +74,10 @@ impl Shell {
 }
 
 /// Applies a bus event to the shared fields, then lets `app` and each feature react.
-pub fn dispatch(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+///
+/// Returns whether the views may read what changed: false for the visualizer's bands, which
+/// move `Live` values only (the windows share `Shell`, and a view change rebuilds them all).
+pub fn dispatch(s: &mut Shell, ev: &Event, tx: &mut Tx) -> bool {
     match ev {
         Event::SettingChanged { key, value, .. } => {
             if s.settings.apply(key, value.as_deref()) {
@@ -99,6 +102,7 @@ pub fn dispatch(s: &mut Shell, ev: &Event, tx: &mut Tx) {
     settings_window::on_event(s, ev, tx);
     onboarding::on_event(s, ev, tx);
     shortcuts::on_event(s, ev, tx);
+    !matches!(ev, Event::AudioVisualization(_))
 }
 
 #[cfg(test)]

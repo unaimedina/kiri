@@ -317,7 +317,6 @@ pub struct NotchState {
     content: Tween,
     content_mode: Option<KiriMode>,
     pub(crate) roll: RollText,
-    pub(crate) visualizer: media::Visualizer,
     // window
     pub(crate) frame: Frame,
     pub(crate) measured: Rc<RefCell<Measured>>,
@@ -398,7 +397,6 @@ impl Default for NotchState {
             content: tween(1., 200),
             content_mode: None,
             roll: RollText::default(),
-            visualizer: media::Visualizer::default(),
             frame: Frame::default(),
             measured: Rc::default(),
             region: None,
@@ -1523,8 +1521,6 @@ fn step(s: &mut Shell, now: Instant) -> bool {
         0.
     };
     let visualizer_on = settings.media_visualizer_enabled();
-    let playing = media.info.is_playing;
-    let bands = media.bands.clone();
     let tabs_len = tabs(s).len();
     let bubble_slots = panels::bubble_slots(s);
     let clock_override = panels::has_clock_override(s);
@@ -1547,7 +1543,6 @@ fn step(s: &mut Shell, now: Instant) -> bool {
         }
         n.content_mode = Some(n.mode);
     }
-    n.visualizer.set(playing, &bands);
     let mut moving = false;
     for v in [&mut n.y, &mut n.w, &mut n.h] {
         moving |= v.step(dt);
@@ -1561,9 +1556,6 @@ fn step(s: &mut Shell, now: Instant) -> bool {
         moving |= t.step(dt);
     }
     moving |= n.roll.step(dt);
-    if compact_icons && visualizer_on {
-        moving |= n.visualizer.step(dt);
-    }
     let entrance = n
         .alerts
         .started_at

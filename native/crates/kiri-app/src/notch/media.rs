@@ -1,13 +1,13 @@
 //! Now Playing state shared by the notch and its media panels (`s.notch.media`): the latest
 //! `MediaUpdate`, the album art as Rune [`Pixels`] (decoded once per track, off the UI
 //! thread) with its average colour (the stand-in for the CSS blur glows), and the visualizer
-//! bands. Plus the compact media pieces of the collapsed pill: the bar visualizer and the
+//! levels. Plus the compact media pieces of the collapsed pill: the bar visualizer and the
 //! album-art tile.
 use std::sync::Arc;
 
-use rune::{el, row, El, Pixels, SurfaceFit, Tx};
+use rune::live::Binding;
+use rune::{el, row, Color, El, Live, Pixels, Spring, SurfaceFit, Tx};
 
-use crate::anim::{SpringConfig, SpringValue};
 use crate::platform::types::{Artwork, MediaInfo};
 use crate::state::theme::{rgba, ColorExt, Palette, Rgba};
 use crate::state::Shell;
@@ -23,8 +23,8 @@ pub struct MediaState {
     pub art_key: u64,
     /// Average colour of the artwork (for glows; no image blur on the pill).
     pub art_color: Option<Rgba>,
-    /// Latest visualizer bands (0..1).
-    pub bands: Vec<f32>,
+    /// The visualizer bars' levels.
+    pub levels: Levels,
 }
 
 impl MediaState {
@@ -99,81 +99,97 @@ pub fn apply_update(s: &mut Shell, info: &MediaInfo, _: &mut Tx) -> bool {
     }
     m.info = info.clone();
     if !m.playing() {
-        m.bands.clear();
+        m.levels.set(false, &[]);
     }
     true
 }
 
+/// New visualizer bands: they move the bars' paint only. The bus bridge (`state::dispatch`)
+/// re-runs no view for them, so ~30 bands a second cost no window a rebuild.
 pub fn apply_bands(s: &mut Shell, bands: &[f32]) {
-    let m = &mut s.notch.media;
-    m.bands.clear();
-    m.bands.extend_from_slice(bands);
+    let m = &s.notch.media;
+    m.levels.set(m.playing(), bands);
 }
 
 // ---- visualizer ----------------------------------------------------------------------------
 
-/// Five bars (`Visualizer`): each springs to its band, 0.2 minimum while playing and 0.1 when
-/// paused. Driven from the notch's poll (the bands arrive from a platform thread).
-#[derive(Clone, Debug)]
-pub struct Visualizer {
-    bars: Vec<SpringValue>,
-    opacity: SpringValue,
+pub const BARS: usize = 5;
+/// The bars' spring (was stiffness 600, damping 35, mass 0.5: ω ≈ 34.6, ζ ≈ 1).
+const BAR_SPRING: Spring = Spring::from_omega_zeta(34.6, 1.0);
+
+/// A visualizer bar's height share: the band (0.2 minimum) while playing, 0.1 when paused.
+pub fn bar_level(playing: bool, band: Option<f32>) -> f32 {
+    if playing {
+        band.unwrap_or(0.18).max(0.2).clamp(0.05, 1.2)
+    } else {
+        0.1
+    }
 }
 
-pub const BARS: usize = 5;
-const BAR_SPRING: SpringConfig = SpringConfig::new(600., 35., 0.5).unit();
+/// The five bars' levels and their opacity as Rune [`Live`] values: the bars bind them with
+/// `live_h_frac` / `live_opacity`, so a new band springs them at paint time without
+/// re-running a view or a poll in any window (the shell's windows share their state, and a
+/// view change rebuilds every one of them).
+#[derive(Clone)]
+pub struct Levels {
+    bars: [Live<f32>; BARS],
+    opacity: Live<f32>,
+}
 
-impl Default for Visualizer {
+impl Default for Levels {
     fn default() -> Self {
         Self {
-            bars: (0..BARS)
-                .map(|_| SpringValue::new(0.1, BAR_SPRING))
-                .collect(),
-            opacity: SpringValue::new(0.5, BAR_SPRING),
+            bars: std::array::from_fn(|_| Live::new(bar_level(false, None))),
+            opacity: Live::new(0.5),
         }
     }
 }
 
-impl Visualizer {
-    pub fn set(&mut self, playing: bool, bands: &[f32]) {
-        for (i, bar) in self.bars.iter_mut().enumerate() {
-            let v = bands.get(i).copied().unwrap_or(0.18);
-            bar.set_target(if playing { v.max(0.2) } else { 0.1 });
+impl Levels {
+    /// Each bar's target: its band (0.2 minimum) while playing, 0.1 when paused.
+    pub fn set(&self, playing: bool, bands: &[f32]) {
+        for (i, bar) in self.bars.iter().enumerate() {
+            bar.set(bar_level(playing, bands.get(i).copied()));
         }
-        self.opacity.set_target(if playing { 0.95 } else { 0.5 });
+        self.opacity.set(if playing { 0.95 } else { 0.5 });
     }
 
-    pub fn step(&mut self, dt: f32) -> bool {
-        let mut moving = self.opacity.step(dt);
-        for bar in &mut self.bars {
-            moving |= bar.step(dt);
-        }
-        moving
+    fn bar(&self, i: usize) -> Binding<f32> {
+        self.bars[i].smooth(BAR_SPRING)
     }
 
-    /// `.visualizer-horizontal`: 3px bars, 2.5px gap, `height` px tall. Each bar is a tab
-    /// rising from the bottom edge (square foot, rounded top), like the dock itself.
-    pub fn element(&self, p: &Palette, height: f32) -> El {
-        let opacity = self.opacity.value().clamp(0., 1.);
-        row()
-            .key("notch/visualizer")
-            .items_end()
-            .justify_center()
-            .gap(2.5)
-            .h(height)
-            .w(BARS as f32 * 6.)
-            .opacity(opacity)
-            .opacity_motion(rune::Anim::INSTANT)
-            .children(self.bars.iter().enumerate().map(|(i, bar)| {
-                let scale = bar.value().clamp(0.05, 1.2);
-                el().key(format!("notch/visualizer/{i}"))
-                    .w(3.)
-                    .h(height * scale)
-                    .corners([1.5, 1.5, 0., 0.])
-                    .fill(p.text.color())
-                    .frame_motion(rune::Anim::INSTANT)
-            }))
+    #[cfg(test)]
+    pub fn values(&self) -> Vec<f32> {
+        self.bars.iter().map(Live::get).collect()
     }
+}
+
+/// `.visualizer-horizontal`: 3px bars, 2.5px gap, `height` px tall. Each bar is a tab rising
+/// from the bottom edge (square foot, rounded top), like the dock itself, its level a share
+/// of `height` (see [`Levels`]). `key` prefixes the bars' keys.
+pub fn bars(levels: &Levels, key: &str, color: Color, height: f32) -> El {
+    row()
+        .items_end()
+        .justify_center()
+        .gap(2.5)
+        .h(height)
+        .w(BARS as f32 * 6.)
+        .children((0..BARS).map(|i| {
+            el().key(format!("{key}{i}"))
+                .w(3.)
+                .h(height)
+                .origin(0.5, 1.)
+                .live_h_frac(levels.bar(i))
+                .corners([1.5, 1.5, 0., 0.])
+                .fill(color)
+        }))
+}
+
+/// The collapsed pill's visualizer (dims while paused).
+pub fn visualizer(media: &MediaState, p: &Palette, height: f32) -> El {
+    bars(&media.levels, "notch/visualizer/", p.text.color(), height)
+        .key("notch/visualizer")
+        .live_opacity(media.levels.opacity.smooth(BAR_SPRING))
 }
 
 // ---- album art -----------------------------------------------------------------------------
@@ -207,13 +223,15 @@ mod tests {
 
     #[test]
     fn visualizer_targets() {
-        let mut v = Visualizer::default();
+        assert_eq!(bar_level(true, Some(0.05)), 0.2);
+        assert_eq!(bar_level(true, Some(0.9)), 0.9);
+        assert_eq!(bar_level(true, None), 0.2); // missing bands fill with 0.18 → floor 0.2
+        assert_eq!(bar_level(false, Some(0.9)), 0.1);
+        let v = Levels::default();
         v.set(true, &[0.05, 0.9]);
-        assert_eq!(v.bars[0].target(), 0.2);
-        assert_eq!(v.bars[1].target(), 0.9);
-        assert_eq!(v.bars[2].target(), 0.2); // missing bands fill with 0.18 → floor 0.2
+        assert_eq!(v.values(), [0.2, 0.9, 0.2, 0.2, 0.2]);
         v.set(false, &[0.9]);
-        assert!(v.bars.iter().all(|b| b.target() == 0.1));
+        assert!(v.values().iter().all(|&l| l == 0.1));
     }
 
     #[test]

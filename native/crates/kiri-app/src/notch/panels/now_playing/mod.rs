@@ -7,7 +7,10 @@ pub mod demo;
 use crate::notch::NotchPress;
 use std::time::{Duration, Instant};
 
-use rune::{col, el, row, text, Color, Cx, Drag, El, Phase, Pixels, SurfaceFit, Transition, Tx};
+use rune::{
+    col, el, row, text, Color, Cx, Drag, Easing, El, LoopSpec, Phase, Pixels, SurfaceFit,
+    Transition, Tx,
+};
 
 use super::{unix_ms, PanelId, ROW_HEIGHT};
 use crate::notch::may_write_settings;
@@ -31,10 +34,6 @@ const MARQUEE_SPEED: f32 = 30.;
 const MARQUEE_MIN: f32 = 5.;
 /// Position ticks (`setInterval(tick, 250)`) while shown and playing.
 const TICK: Duration = Duration::from_millis(250);
-/// Marquee frames.
-const FRAME: Duration = Duration::from_millis(16);
-/// Visualizer bars.
-const BARS: usize = 5;
 
 /// Now Playing's state (`s.notch.panels.now_playing`).
 #[derive(Default)]
@@ -53,9 +52,12 @@ pub struct State {
     prev_presses: u32,
     next_presses: u32,
     pending_skip: Vec<(bool, Instant)>,
-    /// The title marquee: what scrolls, since when, and the measured widths.
+    /// When the shown position next ticks (`TICK`).
+    tick_at: Option<Instant>,
+    /// The title marquee: what scrolls, a count of the titles (keys the scrolling text, so a
+    /// new one starts its cycle over) and the measured widths.
     marquee_title: String,
-    marquee_started: Option<Instant>,
+    marquee_titles: u32,
     marquee_box: f32,
     marquee_text: f32,
     /// The ambience glow for an art key, and the key being baked.
@@ -96,6 +98,24 @@ pub fn extrapolate(base_ms: i64, base_at: u64, now: u64, playing: bool, duration
     }
 }
 
+/// [`marquee_phase`] over one cycle as Rune piecewise-linear stops (`Easing::Piecewise`), so
+/// the title scrolls at paint time, without a view or a poll per frame, and rests on the holds.
+fn marquee_curve() -> &'static [[f32; 2]] {
+    static CURVE: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
+    CURVE.get_or_init(|| {
+        const STEPS: usize = 12;
+        let mut stops = vec![[0., 0.]];
+        for (start, end) in [(0.12, 0.42), (0.55, 0.80)] {
+            for i in 0..=STEPS {
+                let f = start + (end - start) * i as f32 / STEPS as f32;
+                stops.push([f, marquee_phase(f, 1.)]);
+            }
+        }
+        stops.push([1., 0.]);
+        stops
+    })
+}
+
 /// The marquee's offset as a share of the overflow at `t` seconds into a cycle of
 /// `period` seconds (`cmp-marquee-scroll`: hold to 12 %, out by 42 %, hold to 55 %, back by
 /// 80 %, each step eased).
@@ -112,15 +132,6 @@ pub fn marquee_phase(t: f32, period: f32) -> f32 {
         1. - ease((f - 0.55) / 0.25)
     } else {
         0.
-    }
-}
-
-/// A visualizer bar's height share: the band (0.2 minimum) while playing, 0.1 when paused.
-pub fn bar_level(playing: bool, band: Option<f32>) -> f32 {
-    if playing {
-        band.unwrap_or(0.18).max(0.2).clamp(0.05, 1.2)
-    } else {
-        0.1
     }
 }
 
@@ -263,7 +274,7 @@ fn sync_media(s: &mut Shell) {
     if np.marquee_title != info.title {
         // A new title scrolls from the start of its cycle.
         np.marquee_title = info.title.clone();
-        np.marquee_started = Some(Instant::now());
+        np.marquee_titles = np.marquee_titles.wrapping_add(1);
     }
     if seen != np.seen {
         np.playing_override = None;
@@ -351,7 +362,6 @@ pub fn on_event(s: &mut Shell, ev: &Event, _: &mut Tx) {
 /// The delayed skip command, position ticks and the marquee while shown.
 pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
     let now = Instant::now();
-    let mut changed = false;
     let pending = &mut s.notch.panels.now_playing.pending_skip;
     while let Some(&(next, at)) = pending.first() {
         if now < at {
@@ -365,18 +375,27 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
             platform::media::previous
         });
     }
-    if !super::is_shown(s, PanelId::Music) {
+    let ticking =
+        super::is_shown(s, PanelId::Music) && playing(s) && s.notch.media.info.duration_ms > 0;
+    let np = &mut s.notch.panels.now_playing;
+    if !ticking {
+        np.tick_at = None;
         return false;
     }
-    let np = &s.notch.panels.now_playing;
-    if np.marquee_text > np.marquee_box + 0.5 && np.marquee_box > 0. {
-        tx.wake_after(FRAME);
-        changed = true;
-    } else if playing(s) && s.notch.media.info.duration_ms > 0 {
-        tx.wake_after(TICK);
-        changed = true;
+    // Only a due tick changes the view: this poll also runs on every frame another animation
+    // asks for, and a change rebuilds every window. The marquee is a Rune loop (`track_info`)
+    // and needs no frames from here.
+    match np.tick_at {
+        Some(at) if now < at => {
+            tx.wake_after(at - now);
+            false
+        }
+        _ => {
+            np.tick_at = Some(now + TICK);
+            tx.wake_after(TICK);
+            true
+        }
     }
-    changed
 }
 
 // ---- pieces ------------------------------------------------------------------------------------
@@ -414,13 +433,26 @@ fn track_info(s: &Shell, p: &Palette, title_size: f32) -> El {
     let np = &s.notch.panels.now_playing;
     let info = &s.notch.media.info;
     let distance = (np.marquee_text - np.marquee_box).max(0.);
-    let offset = if distance > 0.5 && np.marquee_box > 0. {
+    // Slides are in shares of the element's own width: the text's.
+    let marquee = (distance > 0.5 && np.marquee_box > 0. && np.marquee_text > 0.).then(|| {
         let period = (distance / MARQUEE_SPEED).max(MARQUEE_MIN);
-        let t = np.marquee_started.map_or(0., |s| s.elapsed().as_secs_f32());
-        -distance * marquee_phase(t, period)
-    } else {
-        0.
-    };
+        LoopSpec::slide(
+            f64::from(period),
+            [0., 0.],
+            [-distance / np.marquee_text, 0.],
+        )
+        .easing(Easing::Piecewise(marquee_curve()))
+    });
+    let mut title = text(info.title.clone())
+        .key(format!("np/title-{}", np.marquee_titles))
+        .font(kiri::font(title_size, kiri::W_MEDIUM).lh(title_size * 1.25))
+        .color(p.text.color())
+        .on_layout(|s: &mut Shell, [_, _, w, _]: [f32; 4]| {
+            s.notch.panels.now_playing.marquee_text = w;
+        });
+    if let Some(spec) = marquee {
+        title = title.looping(spec);
+    }
     col()
         .grow(1.)
         .shrink()
@@ -436,16 +468,7 @@ fn track_info(s: &Shell, p: &Palette, title_size: f32) -> El {
                 .on_layout(|s: &mut Shell, [_, _, w, _]: [f32; 4]| {
                     s.notch.panels.now_playing.marquee_box = w;
                 })
-                .child(
-                    text(info.title.clone())
-                        .key("np/title")
-                        .font(kiri::font(title_size, kiri::W_MEDIUM).lh(title_size * 1.25))
-                        .color(p.text.color())
-                        .offset(offset, 0.)
-                        .on_layout(|s: &mut Shell, [_, _, w, _]: [f32; 4]| {
-                            s.notch.panels.now_playing.marquee_text = w;
-                        }),
-                ),
+                .child(title),
         )
         .child(
             text(info.artist.clone())
@@ -550,26 +573,11 @@ fn volume_track(p: &Palette, key: &'static str, height: f32, volume: f32) -> El 
 }
 
 /// `.visualizer-horizontal`: 3 px bars, 2.5 px gap, `height` tall, each a tab rising from
-/// the bottom edge; the bars spring to their bands.
+/// the bottom edge; the bars spring to their bands at paint time (`media::Levels`).
 fn visualizer(s: &Shell, p: &Palette, height: f32) -> El {
-    let media = &s.notch.media;
-    let playing = playing(s);
-    let opacity = if playing { 0.95 } else { 0.5 };
-    row()
-        .items_end()
-        .justify_center()
-        .gap(2.5)
-        .h(height)
-        .w(BARS as f32 * 6.)
-        .motion(crate::anim::motion::SETTLE_FAST)
-        .children((0..BARS).map(|i| {
-            let level = bar_level(playing, media.bands.get(i).copied());
-            el().key(format!("np/bar-{i}"))
-                .w(3.)
-                .h(height * level)
-                .corners([1.5, 1.5, 0., 0.])
-                .fill(p.text.with_alpha(opacity).color())
-        }))
+    let opacity = if playing(s) { 0.95 } else { 0.5 };
+    let color = p.text.with_alpha(opacity).color();
+    crate::notch::media::bars(&s.notch.media.levels, "np/bar-", color, height)
 }
 
 /// One chip per app with media, when there is more than one: the shown one is raised, a
@@ -911,6 +919,20 @@ mod tests {
     }
 
     #[test]
+    fn marquee_curve_follows_the_phase() {
+        let curve = marquee_curve();
+        assert_eq!(curve.first(), Some(&[0., 0.]));
+        assert_eq!(curve.last(), Some(&[1., 0.]));
+        assert!(curve.windows(2).all(|w| w[0][0] <= w[1][0]));
+        // The holds are flat: out at 42 %, back by 80 %.
+        let at = |f: f32| curve.iter().find(|s| (s[0] - f).abs() < 1e-4).unwrap()[1];
+        assert_eq!(at(0.12), 0.);
+        assert!((at(0.42) - 1.).abs() < 1e-4);
+        assert!((at(0.55) - 1.).abs() < 1e-4);
+        assert_eq!(at(0.80), 0.);
+    }
+
+    #[test]
     fn marquee_holds_scrolls_and_returns() {
         assert_eq!(marquee_phase(0.5, 10.), 0.);
         assert_eq!(marquee_phase(5., 10.), 1.);
@@ -918,14 +940,6 @@ mod tests {
         assert!(mid > 0.3 && mid < 1.);
         assert_eq!(marquee_phase(9., 10.), 0.);
         assert_eq!(marquee_phase(10.5, 10.), 0.);
-    }
-
-    #[test]
-    fn visualizer_targets() {
-        assert_eq!(bar_level(true, Some(0.05)), 0.2);
-        assert_eq!(bar_level(true, Some(0.9)), 0.9);
-        assert_eq!(bar_level(true, None), 0.2); // missing bands fill with 0.18 → floor 0.2
-        assert_eq!(bar_level(false, Some(0.9)), 0.1);
     }
 
     fn music_shell(compact: bool) -> Shell {
