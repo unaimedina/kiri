@@ -132,10 +132,6 @@
 			"iconOnlyDesc": "No tile behind app icons",
 			"iconSize": "Icon size",
 			"iconSizeDesc": "App icons are {{size}} px; the dock grows with them",
-			"layout": "Layout",
-			"layoutDesc": "Where the apps sit on the bar",
-			"layoutFull": "Left",
-			"layoutCentered": "Centered",
 			"winNumber": "Win+number shortcuts",
 			"winNumberDesc": "Open pinned apps with Win+1 through Win+9",
 			"customStartMenu": "Kiri Start menu",
@@ -915,8 +911,7 @@
 			"light": "light",
 			"custom": "custom",
 			"adaptive": "adaptive"
-		},
-		"dockLayout": "{{mode}} · {{layout}} · Extras {{position}} · Previews {{previews}}"
+		}
 	},
 	"battery": {
 		"pluggedCharging": "{{percent}}% available (plugged in, charging)",

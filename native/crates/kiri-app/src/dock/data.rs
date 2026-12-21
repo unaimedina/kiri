@@ -6,7 +6,6 @@ use kiri_logic::dock_apps::{
     merge_tray_apps, parse_hidden_background_paths_str, select_dock_tray_apps, AppInfo, TrayApp,
 };
 use kiri_logic::dock_items::{self, ItemFilter};
-use kiri_logic::dock_layout;
 
 use super::{icons, items, read_only, Extra};
 use crate::app::spawn;
@@ -28,16 +27,21 @@ pub(super) fn set_icon_px(s: &mut Shell) {
         .monitor
         .as_ref()
         .map_or(1., |m| m.scale_factor as f32);
-    let px = (s.settings.dock_icon_size() * s.settings.scale() * dpi)
-        .round()
-        .max(1.) as u32;
+    // Icons are drawn larger in the icon-only style (and the Settings item always is).
+    let m = kiri_logic::dock_layout::Metrics::new(s.settings.dock_icon_size());
+    let to_px = |size: f32| (size * s.settings.scale() * dpi).round().max(1.) as u32;
+    let px = to_px(if s.settings.dock_icon_only() {
+        m.large_icon()
+    } else {
+        m.icon
+    });
     if px == s.dock.icon_px {
         return;
     }
     let first = s.dock.icon_px == 0;
     s.dock.icon_px = px;
     s.dock.start_icon = None;
-    s.dock.settings_icon = icons::decode(icons::SETTINGS_SLIDERS, px);
+    s.dock.settings_icon = icons::decode(icons::SETTINGS_SLIDERS, to_px(m.large_icon()));
     load_custom_icons(s);
     if !first {
         load_extras(s);
@@ -151,10 +155,9 @@ pub(super) fn refresh_windows(s: &mut Shell) {
             (
                 platform::windows_list::active_windows(),
                 platform::tray::get_tray_apps(),
-                platform::windows_list::foreground_window(),
             )
         },
-        move |s, (windows, tray, foreground), _| {
+        move |s, (windows, tray), _| {
             if seq != s.dock.poll_seq {
                 return;
             }
@@ -176,7 +179,6 @@ pub(super) fn refresh_windows(s: &mut Shell) {
             s.dock.active_order = dock_items::merge_active_order(&s.dock.active_order, &running);
             s.dock.tray = tray;
             s.dock.active = running;
-            s.dock.foreground = foreground;
             for a in s.dock.active.clone() {
                 fetch_icon(s, &a.path, Some(&a.name), a.hwnd);
             }
@@ -221,6 +223,7 @@ pub(super) fn refresh_items(s: &mut Shell, now: bool) {
         let hold = super::hold(s);
         s.dock.running.update(&live, hold);
     }
+    super::sync_rect(s);
 }
 
 /// Tray icons no dock item stands for (the chevron's popup).
@@ -265,6 +268,7 @@ pub(super) fn load_extras(s: &mut Shell) {
             // A slow load must never overwrite a newer one.
             if seq == s.dock.extras_seq {
                 s.dock.extras = extras;
+                super::sync_rect(s);
             }
         },
     );
@@ -420,16 +424,4 @@ pub(super) fn load_start_icon(s: &mut Shell) {
             }
         },
     );
-}
-
-/// Clock width in view points for the current time and date strings.
-pub(super) fn clock_width(s: &Shell) -> f32 {
-    let c = &s.dock.clock;
-    if c.time.is_empty() {
-        return 0.;
-    }
-    let w = |t: &str| rune::text::measure(t, &[], crate::ui::kiri::CAPTION, None).0;
-    (w(&c.time).max(w(&c.date)) + 2. * 10.)
-        .max(dock_layout::bar_height(s.settings.dock_icon_size()))
-        .ceil()
 }

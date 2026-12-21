@@ -40,8 +40,9 @@ fn activated() -> Vec<(Item, bool)> {
     ACTIVATED.with(|a| a.borrow_mut().drain(..).collect())
 }
 
+/// The monitor's width and the pill's height (34 px icons in 44 px tiles, 9 px padding).
 const W: f32 = 1200.;
-const H: f32 = 48.;
+const H: f32 = 62.;
 
 fn pin(name: &str) -> AppInfo {
     AppInfo {
@@ -67,15 +68,21 @@ fn shell() -> Shell {
     set_running(&mut s, &[running("Delta", 101)]);
     data::refresh_items(&mut s, true);
     let rect = IntRect::new(0, 0, W as i32, 1000);
-    s.dock.monitor = Some(Monitor {
+    let m = Monitor {
         handle: 0,
         rect,
         work_area: rect,
         scale_factor: 1.,
         is_primary: true,
-    });
-    s.dock.bar_rect = IntRect::new(0, 1000 - H as i32, W as i32, H as i32);
+    };
+    s.dock.monitor = Some(m);
+    s.dock.bar_rect = super::rect(&s, &m);
     s
+}
+
+/// The window size of the pill as the shell lays it out.
+fn size(s: &Shell) -> (f32, f32) {
+    (s.dock.bar_rect.width as f32, s.dock.bar_rect.height as f32)
 }
 
 fn set_running(s: &mut Shell, apps: &[AppInfo]) {
@@ -85,7 +92,9 @@ fn set_running(s: &mut Shell, apps: &[AppInfo]) {
 
 fn runtime() -> Runtime<Shell> {
     activated();
-    let mut rt = Runtime::new(shell(), super::view, (W, H), Env::new(true, 1.0));
+    let s = shell();
+    let size = size(&s);
+    let mut rt = Runtime::new(s, super::view, size, Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
     rt
@@ -111,13 +120,64 @@ fn frame(rt: &mut Runtime<Shell>) {
 }
 
 #[test]
-fn the_bar_lays_out_at_its_window_width() {
+fn the_window_is_the_pill_centred_on_the_bottom_edge() {
     let rt = runtime();
-    assert_eq!(rt.state.dock.view_w, W);
+    let r = rt.state.dock.bar_rect;
+    // Start, three pins, the separator, one running app: 5 tiles, a divider, 5 gaps, padding.
+    assert_eq!(r.width, 5 * 44 + 5 + 5 * 12 + 20);
+    assert_eq!((r.height, r.bottom()), (H as i32, 1000));
+    assert_eq!(r.x, (W as i32 - r.width) / 2);
+    assert_eq!(rt.state.dock.view_w, r.width as f32);
     let l = bar::layout(&rt.state);
-    // Start, three pins, one running app; every slot is the bar's full height.
     assert_eq!(l.slots.len(), 5);
-    assert_eq!(l.height, H);
+    assert_eq!(l.dividers.len(), 1);
+    assert_eq!((l.width, l.height), (r.width as f32, H));
+    assert!(rt.find("dock/divider-0").is_some());
+    // Fixed mode reserves exactly the pill's height.
+    for icon in [24., 34., 56.] {
+        assert_eq!(
+            crate::platform::appbar::dock_reserved_height(icon as f64) as f32,
+            kiri_logic::dock_layout::bar_height(icon)
+        );
+    }
+}
+
+#[test]
+fn the_pill_follows_its_content_once_the_pointer_is_away() {
+    let mut rt = runtime();
+    let before = rt.state.dock.bar_rect;
+    // A window opens while the pointer is on the pill: nothing moves.
+    let (x, y) = centre(&rt, &Item::Start);
+    rt.pointer_move(x, y);
+    frame(&mut rt);
+    set_running(
+        &mut rt.state,
+        &[running("Delta", 101), running("Echo", 102)],
+    );
+    data::refresh_items(&mut rt.state, false);
+    assert_eq!(rt.state.dock.bar_rect, before);
+    // Away: the pill widens by a tile and its gap, still centred.
+    rt.pointer_leave();
+    frame(&mut rt);
+    data::refresh_items(&mut rt.state, false);
+    let after = rt.state.dock.bar_rect;
+    assert_eq!(after.width, before.width + 44 + 12);
+    assert_eq!(after.x, (W as i32 - after.width) / 2);
+}
+
+#[test]
+fn adaptive_width_stretches_a_fixed_dock_while_a_window_is_maximized() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "fixed"), ("kiri-dock-adaptive", "true")]);
+    let natural = rt.state.dock.bar_rect;
+    rt.update(|s, tx| super::on_event(s, &Event::DockMaximized(true), tx));
+    let wide = rt.state.dock.bar_rect;
+    assert_eq!((wide.x, wide.width), (24, W as i32 - 48));
+    rt.update(|s, tx| super::on_event(s, &Event::DockMaximized(false), tx));
+    assert_eq!(rt.state.dock.bar_rect, natural);
+    // Not in smart mode.
+    let mut rt = runtime_with(&[("kiri-dock-adaptive", "true")]);
+    rt.update(|s, tx| super::on_event(s, &Event::DockMaximized(true), tx));
+    assert_eq!(rt.state.dock.bar_rect, natural);
 }
 
 #[test]
@@ -153,14 +213,10 @@ fn every_zone_acts_on_release() {
         removable: false,
         image: None,
     }];
-    s.dock.clock = crate::platform::clock::LocalClock {
-        time: "15:15".into(),
-        date: "21/12/2026".into(),
-        long_date: "Monday, 21 December 2026".into(),
-        second: 0,
-    };
+    s.dock.bar_rect = super::rect(&s, &s.dock.monitor.unwrap());
     activated();
-    let mut rt = Runtime::new(s, super::view, (W, H), Env::new(true, 1.0));
+    let size = size(&s);
+    let mut rt = Runtime::new(s, super::view, size, Env::new(true, 1.0));
     rt.frame(0.0);
     frame(&mut rt);
     let delta = Item::Running(rt.state.dock.running.shown()[0].clone());
@@ -171,7 +227,6 @@ fn every_zone_acts_on_release() {
         delta,
         Item::Extra("drive:C".into()),
         Item::Chevron,
-        Item::Clock,
     ] {
         let (x, y) = centre(&rt, &item);
         rt.pointer_move(x, y);
@@ -185,12 +240,39 @@ fn every_zone_acts_on_release() {
 #[test]
 fn the_edge_pixels_belong_to_the_slots() {
     let mut rt = runtime();
-    // The bar's first column and bottom row are Start's.
+    // The pill's first column and bottom row are Start's, its last column the last app's.
     rt.pointer_move(0., H - 1.);
     rt.pointer_down(0., H - 1.);
     rt.pointer_up(0., H - 1.);
     frame(&mut rt);
     assert_eq!(activated(), vec![(Item::Start, false)]);
+    let last = rt.state.dock.view_w - 0.5;
+    rt.pointer_move(last, 0.);
+    rt.pointer_down(last, 0.);
+    rt.pointer_up(last, 0.);
+    frame(&mut rt);
+    let delta = Item::Running(rt.state.dock.running.shown()[0].clone());
+    assert_eq!(activated(), vec![(delta, false)]);
+}
+
+#[test]
+fn the_chevron_toggles_the_hidden_tray() {
+    let mut rt = runtime_with(&[("kiri-dock-show-hidden-icons", "true")]);
+    let (x, y) = centre(&rt, &Item::Chevron);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frame(&mut rt);
+    assert_eq!(activated(), vec![(Item::Chevron, false)]);
+    rt.state.dock.popup = Some(popup::Popup::test(Kind::Tray));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frame(&mut rt);
+    assert!(
+        activated().is_empty(),
+        "a click on the open tray's chevron closes it"
+    );
+    assert!(rt.state.dock.popup.is_none());
 }
 
 #[test]
@@ -334,14 +416,16 @@ fn runtime_with(settings: &[(&str, &str)]) -> Runtime<Shell> {
     }
     activated();
     set_cursor(None);
-    let mut rt = Runtime::new(s, super::view, (W, H), Env::new(true, 1.0));
+    s.dock.bar_rect = super::rect(&s, &s.dock.monitor.unwrap());
+    let size = size(&s);
+    let mut rt = Runtime::new(s, super::view, size, Env::new(true, 1.0));
     rt.frame(0.0);
     frame(&mut rt);
     rt
 }
 
 const AWAY: (i32, i32) = (600, 500);
-/// In the strip a tucked bar leaves on the bottom edge (`bar_rect` is y 952..1000).
+/// In the strip a tucked pill leaves on the bottom edge (`bar_rect` is y 938..1000, centred).
 const IN_STRIP: (i32, i32) = (600, 999);
 const ON_BAR: (i32, i32) = (600, 970);
 
@@ -379,7 +463,8 @@ fn peek_tucks_into_the_strip_and_a_rest_there_reveals_the_whole_bar() {
 
     // The pointer arrives in the strip and rests: the dwell starts, then reveals.
     set_cursor(Some(IN_STRIP));
-    rt.pointer_move(600., H - 1.);
+    let mid = rt.state.dock.view_w / 2.;
+    rt.pointer_move(mid, H - 1.);
     frame(&mut rt);
     assert!(rt.state.dock.dwell_since.is_some());
     poll(&mut rt);
@@ -402,7 +487,8 @@ fn passing_through_the_strip_does_not_reveal() {
     let mut rt = runtime_with(&[("kiri-dock-mode", "peek")]);
     tuck(&mut rt);
     set_cursor(Some(IN_STRIP));
-    rt.pointer_move(600., H - 1.);
+    let mid = rt.state.dock.view_w / 2.;
+    rt.pointer_move(mid, H - 1.);
     frame(&mut rt);
     rt.state.dock.dwell_since = long_ago();
     // The pointer is gone by the time the delay passed.

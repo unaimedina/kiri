@@ -1,20 +1,21 @@
-//! The bar: its view and its input. One element takes every press, move and right-click and
+//! The pill: its view and its input. One element takes every press, move and right-click and
 //! hit-tests them against the pure layout (`kiri_logic::dock_layout`); the slots are drawn
 //! inert on top of it.
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use kiri_logic::dock_apps::AppInfo;
-use kiri_logic::dock_layout::{self, Layout, Slot, Spec};
+use kiri_logic::dock_layout::{self, Layout, Metrics, Spec, PAD_Y};
 use rune::{el, text, Cx, Drag, El, Icon, Phase, PointerButton, PointerEvent, PointerPress, Tx};
 
 use super::{
     actions, app_of, data, item_of, items, popup, Extra, Item, PinDrag, Press, DRAG_SLOP, KEY,
 };
+use crate::anim::motion;
 use crate::platform;
-use crate::state::settings::{DockExtrasPosition, EdgeMode};
+use crate::state::settings::DockExtrasPosition;
 use crate::state::theme::ColorExt;
-use crate::state::Shell;
+use crate::state::{self, Shell};
 use crate::ui::{self, glass, kiri, IconName};
 
 // ---- model --------------------------------------------------------------------------------------
@@ -33,7 +34,8 @@ pub(super) fn pin_keys(s: &Shell) -> Vec<String> {
     s.dock.items.pinned.iter().map(items::item_key).collect()
 }
 
-fn spec(s: &Shell) -> Spec {
+/// What the pill shows (the running apps as held).
+pub(super) fn spec(s: &Shell) -> Spec {
     Spec {
         icon: s.settings.dock_icon_size(),
         task_view: s.settings.dock_task_view(),
@@ -41,18 +43,27 @@ fn spec(s: &Shell) -> Spec {
         extras_left: s.settings.dock_extras_position() == DockExtrasPosition::Left,
         pins: s.dock.items.pinned.len(),
         running: s.dock.running.shown().len(),
+        separator: s.settings.dock_separator_enabled(),
         chevron: s.settings.dock_show_hidden_icons(),
-        clock_w: data::clock_width(s),
-        centered: super::centered(s),
     }
 }
 
-/// The bar laid out at its current width.
+/// The pill laid out in its window: centred in the window's width, which equals the pill's
+/// except for the moment the window takes to follow a change.
 pub(super) fn layout(s: &Shell) -> Layout {
-    dock_layout::layout(&spec(s), s.dock.view_w)
+    let l = match s.dock.monitor {
+        Some(m) => super::layout_on(s, &m),
+        None => dock_layout::layout(&spec(s), f32::MAX, false),
+    };
+    let dx = if s.dock.view_w > 0. {
+        ((s.dock.view_w - l.width) / 2.).round()
+    } else {
+        0.
+    };
+    l.shifted(dx)
 }
 
-/// Where an item is on the bar: its slot box `(x, w)` in view points.
+/// Where an item is on the pill: its slot box `(x, w)` in view points.
 pub(super) fn slot_box(s: &Shell, item: &Item) -> Option<(f32, f32)> {
     let l = layout(s);
     l.slots
@@ -76,11 +87,6 @@ pub(super) fn window_list(app: &AppInfo) -> Vec<(i64, String)> {
     }
 }
 
-fn is_foreground_app(s: &Shell, app: &AppInfo) -> bool {
-    let fg = s.dock.foreground as i64;
-    fg != 0 && window_list(app).iter().any(|(h, _)| *h == fg)
-}
-
 // ---- input --------------------------------------------------------------------------------------
 
 fn hit(s: &Shell, x: f32) -> Option<Item> {
@@ -93,7 +99,6 @@ fn pointer_move(s: &mut Shell, x: f32, tx: &mut Tx) {
         return;
     }
     s.dock.inside = true;
-    s.dock.last_move = Some(Instant::now());
     s.dock.outside_since = None;
     if s.dock.press.is_some() || s.dock.drag.is_some() {
         return;
@@ -137,7 +142,13 @@ fn press(s: &mut Shell, x: f32, tx: &mut Tx) {
     if popup::is_popup_window(foreground) {
         foreground = s.dock.popup_restore;
     }
-    // A press on the bar closes a menu (it took focus) and any tooltip.
+    // A press on the pill closes a menu (it took focus) and any tooltip; a press on the
+    // chevron while its tray is open only closes the tray.
+    let tray_open = s
+        .dock
+        .popup
+        .as_ref()
+        .is_some_and(|p| matches!(p.kind, popup::Kind::Tray));
     popup::close(s, tx);
     let mods = tx.mods();
     s.dock.press = Some(Press {
@@ -147,6 +158,7 @@ fn press(s: &mut Shell, x: f32, tx: &mut Tx) {
         shift: mods.shift,
         ctrl: mods.ctrl,
         moved: false,
+        tray_open,
     });
 }
 
@@ -212,6 +224,9 @@ fn release(s: &mut Shell, d: &Drag, tx: &mut Tx) {
     if hit(s, d.x).as_ref() != Some(&item) {
         return;
     }
+    if item == Item::Chevron && press.tray_open {
+        return;
+    }
     let new_instance = press.button == PointerButton::Middle || press.shift;
     actions::activate(s, tx, &item, new_instance, press.ctrl, press.foreground);
 }
@@ -223,7 +238,7 @@ fn secondary(s: &mut Shell, p: PointerPress, tx: &mut Tx) {
 
 // ---- view ---------------------------------------------------------------------------------------
 
-/// The dock window's view.
+/// The dock window's view: the pill.
 pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     cx.zoom(s.settings.scale());
     let p = s.palette();
@@ -239,30 +254,23 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             });
     }
     let l = layout(s);
+    let m = Metrics::new(s.settings.dock_icon_size());
     let h = l.height;
-    let fixed = super::mode(s) == EdgeMode::Fixed;
-    let radius = if fixed { 0. } else { kiri::R_INSET };
+    // `.dock`: the tab of the Kiri mark, rising from the bottom edge, square where it meets
+    // it, with the screen radius and the material's hairline on its free sides.
+    let shine = if s.settings.edge_shine_enabled() {
+        1.
+    } else {
+        0.
+    };
     let mut root = el()
         .key("dock/bar")
         .w_full()
         .h_full()
         .motion(rune::Spring::NONE)
         .fill(p.bg.color())
-        // `kiri-edge-shine-enabled`: the hairline along the bar's free (top) edge.
-        .border_sides(
-            [
-                if s.settings.edge_shine_enabled() {
-                    1.
-                } else {
-                    0.
-                },
-                0.,
-                0.,
-                0.,
-            ],
-            kiri::hairline(p),
-        )
-        .corners([radius, radius, 0., 0.])
+        .border_sides([shine, shine, 0., shine], kiri::hairline(p))
+        .corners(kiri::tab_radii(kiri::Edge::Bottom, kiri::R_SCREEN))
         .role("toolbar")
         .on_layout_tx(|s: &mut Shell, r: [f32; 4], _: &mut Tx| s.dock.view_w = r[2])
         .on_pointer_move_local(|s: &mut Shell, e: PointerEvent, tx: &mut Tx| {
@@ -273,13 +281,14 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .on_drag(|s: &mut Shell, d: &mut Drag, tx: &mut Tx| on_drag(s, d, tx))
         .on_secondary_press(|s: &mut Shell, at: PointerPress, tx: &mut Tx| secondary(s, at, tx));
 
-    if let Some(x) = l.separator.filter(|_| s.settings.dock_separator_enabled()) {
-        let line_h = (s.settings.dock_icon_size() - 4.).max(12.);
+    // `.dock-app-divider`: the extras' dividers and the pinned ↔ running separator.
+    for (i, x) in l.dividers.iter().enumerate() {
         root = root.child(
-            el().key("dock/sep")
-                .absolute(x - 0.5, (h - line_h) / 2.)
-                .size(1., line_h)
-                .fill(glass::text_mix(p, 0.16))
+            el().key(format!("dock/divider-{i}"))
+                .absolute(*x, (h - m.divider_h) / 2.)
+                .size(1., m.divider_h)
+                .radius(1.)
+                .fill(glass::text_mix(p, 0.24))
                 .inert(),
         );
     }
@@ -287,10 +296,13 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         let Some(item) = item_of(s, placed.slot) else {
             continue;
         };
-        root = root.child(slot_view(s, cx, placed.slot, &item, placed.x, placed.w, h));
+        root = root.child(slot_view(s, &m, &item, placed.x));
+        if let Some(dot) = indicator(s, &item, placed.center(), h) {
+            root = root.child(dot);
+        }
     }
     if let Some(drag) = &s.dock.drag {
-        // The dragged pin follows the pointer.
+        // The dragged pin follows the pointer, lifted and a little larger.
         if let Some(app) = s
             .dock
             .items
@@ -298,91 +310,164 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .iter()
             .find(|a| items::item_key(a) == drag.key)
         {
-            let w = l.find(Slot::Pin(0)).map_or(h, |p| p.w);
             root = root.child(
-                el().key("dock/dragged")
-                    .absolute(drag.x - w / 2., 0.)
-                    .size(w, h)
-                    .center()
-                    .opacity(0.85)
-                    .inert()
-                    .child(app_icon(s, cx, app)),
+                tile(s, &m, app_content(s, &m, app))
+                    .key("dock/dragged")
+                    .absolute(drag.x - m.tile / 2., PAD_Y + DRAG_LIFT)
+                    .scale(1.1)
+                    .opacity(0.8)
+                    .inert(),
             );
         }
     }
     root
 }
 
-fn slot_view(s: &Shell, cx: &mut Cx<Shell>, _: Slot, item: &Item, x: f32, w: f32, h: f32) -> El {
+/// How far a dragged pin rises (the old dock's 10 px lift does not fit in the pill's window).
+const DRAG_LIFT: f32 = -4.;
+/// How far a hovered tile rises.
+const HOVER_LIFT: f32 = -2.;
+/// A pressed tile's size.
+const PRESS_SCALE: f32 = 0.97;
+
+/// One slot: the hover plate (`.dock-icon-wrapper:hover`) holding the tile, which lifts on
+/// hover and shrinks while pressed.
+fn slot_view(s: &Shell, m: &Metrics, item: &Item, x: f32) -> El {
     let p = s.palette();
     let hovered = s.dock.hovered.as_ref() == Some(item);
-    let pressed = s
-        .dock
-        .press
-        .as_ref()
-        .is_some_and(|pr| pr.item.as_ref() == Some(item));
+    let pressed = s.dock.drag.is_none()
+        && s.dock
+            .press
+            .as_ref()
+            .is_some_and(|pr| pr.item.as_ref() == Some(item));
     let dragging = matches!((&s.dock.drag, item), (Some(d), Item::Pin(k)) if d.key == *k);
-    let menu_on = popup::anchored_on(s, item);
-    let tint = if dragging {
-        None
-    } else if pressed {
-        Some(0.12)
-    } else if hovered || menu_on {
-        Some(0.07)
-    } else {
-        None
-    };
+    let active = (hovered || popup::anchored_on(s, item)) && s.dock.drag.is_none();
     let mut cell = el()
         .key(format!("dock/slot/{}", slot_key(item)))
-        .absolute(x, 0.)
-        .size(w, h)
-        .center()
+        .absolute(x, PAD_Y)
+        .size(m.tile, m.tile)
+        .radius(kiri::R_INSET)
         .inert();
-    let mut plate = el()
-        .absolute(4., 4.)
-        .size((w - 8.).max(0.), h - 8.)
-        .radius(kiri::R_CONTROL);
-    if let Some(a) = tint {
-        plate = plate.fill(glass::text_mix(p, a));
+    if active || pressed {
+        cell = cell.fill(glass::text_mix(p, kiri::FILL_REST));
     }
-    cell = cell.child(plate);
-    let icon = s.settings.dock_icon_size();
-    let fg = p.text.color();
+    if dragging {
+        // Its place stays open while the pin is under the pointer.
+        return cell;
+    }
     let content = match item {
-        Item::Start => match s.dock.start_icon.as_ref().and_then(|(_, _, i)| i.as_ref()) {
-            Some(img) => picture(s, img, icon),
-            None => ui::mark(icon, fg),
-        },
-        Item::TaskView => rune::icon(task_view_icon(), icon - 4.).color(fg),
+        Item::Start => start_content(s, m),
+        Item::TaskView => rune::icon(task_view_icon(), m.glyph()).color(glyph_color(s)),
         Item::Extra(id) => match super::extra_of(s, id) {
             Some(e) => match &e.image {
-                Some(img) => picture(s, img, icon),
-                None => ui::icon(extra_glyph(&e.kind), icon - 6., fg),
+                Some(img) => picture(s, img, icon_size(s, m, false)),
+                None => fallback(s, m, &e.name),
             },
             None => el(),
         },
         Item::Pin(_) | Item::Running(_) => match app_of(s, item) {
-            Some(app) if !dragging => app_icon(s, cx, &app),
-            // A dragged pin is drawn under the pointer; a closed app leaves its slot empty.
-            _ => el().size(icon, icon),
+            Some(app) => app_content(s, m, &app),
+            // A closed app leaves its slot empty until the pointer is away.
+            None => el(),
         },
-        Item::Chevron => ui::icon(IconName::ChevronUp, 16., p.text_muted.color()),
-        Item::Clock => {
-            let c = &s.dock.clock;
-            rune::col()
-                .items_center()
-                .gap(0.)
-                .child(text(c.time.clone()).font(kiri::CAPTION).color(fg))
-                .child(text(c.date.clone()).font(kiri::CAPTION).color(fg))
+        Item::Chevron => {
+            let open = s
+                .dock
+                .popup
+                .as_ref()
+                .is_some_and(|p| matches!(p.kind, popup::Kind::Tray));
+            let name = if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronUp
+            };
+            ui::icon(name, m.glyph(), glyph_color(s))
         }
     };
-    cell = cell.child(content);
-    if let Some(app) = app_of(s, item).filter(|a| a.is_running) {
-        cell = cell.child(indicator(s, item, &app, w, h));
-    } else if let Some(t) = launching(s, item) {
-        cell = cell.child(pulse(s, w, h, t));
+    let (lift, zoom) = if pressed {
+        (0., PRESS_SCALE)
+    } else if active {
+        (HOVER_LIFT, 1.)
+    } else {
+        (0., 1.)
+    };
+    cell.child(
+        tile(s, m, content)
+            .absolute(0., 0.)
+            .offset(0., lift)
+            .offset_motion(motion::SETTLE_FAST)
+            .scale(zoom)
+            .scale_motion(motion::SETTLE_FAST),
+    )
+}
+
+/// `.dock-icon`: the square tile behind an icon, a flat step above the dock (none in the
+/// icon-only style).
+fn tile(s: &Shell, m: &Metrics, content: El) -> El {
+    let p = s.palette();
+    let mut t = el().size(m.tile, m.tile).radius(kiri::R_INSET).center();
+    if !s.settings.dock_icon_only() {
+        t = t.fill(if p.is_light {
+            state::theme::rgba(0, 0, 0, 0.04)
+        } else {
+            state::theme::rgba(255, 255, 255, 0.10)
+        });
     }
-    cell
+    t.child(content)
+}
+
+/// Line glyphs on a tile (Task View, the chevron).
+fn glyph_color(s: &Shell) -> rune::Color {
+    let p = s.palette();
+    if p.is_light {
+        p.text.color()
+    } else {
+        state::theme::rgba(255, 255, 255, 0.9)
+    }
+}
+
+/// An icon's drawn size: the large size for the Kiri Settings item and the icon-only style.
+fn icon_size(s: &Shell, m: &Metrics, large: bool) -> f32 {
+    if large || s.settings.dock_icon_only() {
+        m.large_icon()
+    } else {
+        m.icon
+    }
+}
+
+fn start_content(s: &Shell, m: &Metrics) -> El {
+    let size = icon_size(s, m, false);
+    match s.dock.start_icon.as_ref() {
+        Some((preset, _, Some(img))) => {
+            let el = picture(s, img, size);
+            if preset.starts_with("custom:") {
+                el.radius(8.)
+            } else {
+                el
+            }
+        }
+        _ => ui::mark(size, s.palette().text.color()),
+    }
+}
+
+/// An app's icon (or its first letter while none is known).
+fn app_content(s: &Shell, m: &Metrics, app: &AppInfo) -> El {
+    match data::app_image(s, app) {
+        Some(img) => picture(s, img, icon_size(s, m, app.path == items::KIRI_SETTINGS)),
+        None => fallback(s, m, &app.name),
+    }
+}
+
+/// `.fallback-icon`: the first letter of a name.
+fn fallback(s: &Shell, m: &Metrics, name: &str) -> El {
+    let letter = name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_default();
+    text(letter)
+        .font(kiri::font(m.fallback_text(), kiri::W_MEDIUM))
+        .color(glass::text_mix(s.palette(), 0.7))
 }
 
 fn slot_key(item: &Item) -> String {
@@ -393,7 +478,6 @@ fn slot_key(item: &Item) -> String {
         Item::Pin(k) => format!("pin:{k}"),
         Item::Running(k) => format!("run:{k}"),
         Item::Chevron => "chevron".into(),
-        Item::Clock => "clock".into(),
     }
 }
 
@@ -404,64 +488,43 @@ fn launching(s: &Shell, item: &Item) -> Option<Instant> {
     }
 }
 
-/// The running indicator: 3 tall, 2 above the bottom; wider for more windows; the accent
-/// for the app in front.
-fn indicator(s: &Shell, item: &Item, app: &AppInfo, w: f32, h: f32) -> El {
+/// The running indicator: a short tab rising from the pill's bottom edge under the app,
+/// wider for more windows (1–3), quieter for background apps; it pulses while an app
+/// launches.
+fn indicator(s: &Shell, item: &Item, center: f32, h: f32) -> Option<El> {
     let p = s.palette();
-    let active = is_foreground_app(s, app);
-    let n = window_list(app).len();
-    let iw = dock_layout::indicator_width(n, active);
-    let color = if active {
-        p.accent.color()
-    } else if app.is_background == Some(true) {
-        p.text_muted.with_alpha(0.45).color()
-    } else {
-        p.text_muted.color()
-    };
-    let mut bar = el()
-        .absolute((w - iw) / 2., h - 5.)
-        .size(iw, 3.)
-        .radius(1.5)
-        .fill(color);
-    if let Some(t) = launching(s, item) {
-        bar = bar.opacity(pulse_alpha(t));
+    let launch = launching(s, item);
+    let app = app_of(s, item);
+    let running = app.as_ref().is_some_and(|a| {
+        a.is_running && (s.settings.dock_show_background_apps() || a.is_background != Some(true))
+    });
+    if !running && launch.is_none() {
+        return None;
     }
-    bar
-}
-
-fn pulse(s: &Shell, w: f32, h: f32, since: Instant) -> El {
-    el().absolute((w - 6.) / 2., h - 5.)
-        .size(6., 3.)
-        .radius(1.5)
-        .fill(s.palette().text_muted.color())
-        .opacity(pulse_alpha(since))
+    let background = app.as_ref().is_some_and(|a| a.is_background == Some(true));
+    let windows = if background || !running {
+        1
+    } else {
+        app.as_ref().map_or(1, |a| window_list(a).len())
+    };
+    let w = dock_layout::indicator_width(windows);
+    let color = glass::text_mix(p, if background { 0.30 } else { 0.70 });
+    let mut dot = el()
+        .key(format!("dock/indicator/{}", slot_key(item)))
+        .absolute(center - w / 2., h - kiri::TAB_THICKNESS)
+        .size(w, kiri::TAB_THICKNESS)
+        .corners(kiri::tab_radii(kiri::Edge::Bottom, 1.5))
+        .fill(color)
+        .inert();
+    if let Some(t) = launch {
+        dot = dot.opacity(pulse_alpha(t));
+    }
+    Some(dot)
 }
 
 fn pulse_alpha(since: Instant) -> f32 {
     let t = since.elapsed().as_secs_f32();
     0.35 + 0.65 * (t * std::f32::consts::TAU).cos().abs()
-}
-
-/// An app's icon (or its first letter while none is known).
-pub(super) fn app_icon(s: &Shell, _: &mut Cx<Shell>, app: &AppInfo) -> El {
-    let icon = s.settings.dock_icon_size();
-    match data::app_image(s, app) {
-        Some(img) => picture(s, img, icon),
-        None => {
-            let p = s.palette();
-            let letter = app
-                .name
-                .chars()
-                .next()
-                .map(|c| c.to_uppercase().to_string())
-                .unwrap_or_default();
-            el().size(icon, icon)
-                .radius(kiri::R_CONTROL)
-                .fill(glass::text_mix(p, 0.1))
-                .center()
-                .child(text(letter).font(kiri::BODY_MEDIUM).color(p.text.color()))
-        }
-    }
 }
 
 /// `img` drawn `size` points wide, never larger than its own pixels (a small icon stays
@@ -479,15 +542,7 @@ fn picture(s: &Shell, img: &rune::Pixels, size: f32) -> El {
         .pixels_fit(img, rune::SurfaceFit::Fit)
 }
 
-fn extra_glyph(kind: &str) -> IconName {
-    match kind {
-        "drive" => IconName::HardDrive,
-        "recycle-bin" | "recycle_bin" | "recyclebin" => IconName::Trash,
-        _ => IconName::Folder,
-    }
-}
-
-/// Task View: two stacked windows (the legacy dock's glyph).
+/// Task View: a window in front of another, as on the taskbar (24 px viewBox).
 fn task_view_icon() -> &'static Icon {
     static ICON: OnceLock<Icon> = OnceLock::new();
     ICON.get_or_init(|| {

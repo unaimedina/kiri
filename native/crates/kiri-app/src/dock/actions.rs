@@ -69,7 +69,6 @@ pub(super) fn activate(
             }
         }
         Item::Chevron => popup::open_tray(s, tx),
-        Item::Clock => platform::system::open_notification_center(),
         Item::Pin(_) | Item::Running(_) => {
             let Some(app) = app_of(s, item) else {
                 return;

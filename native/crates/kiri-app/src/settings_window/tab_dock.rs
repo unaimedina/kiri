@@ -1,8 +1,6 @@
 //! Dock tab (src/settings/DockTab.tsx), including the dock extras (drives, special and
 //! custom folders). The Start button icon picker lives here too and shows in the Start
-//! menu tab. The redesigned dock has one flat style that always spans the monitor, so the
-//! old "Icons only" and "Adaptive width" toggles are gone; `kiri-dock-layout` places the
-//! apps instead.
+//! menu tab.
 use std::sync::OnceLock;
 
 use kiri_logic::dock_extras as extras;
@@ -15,7 +13,7 @@ use super::rows::{
 use super::{dialogs, model, set};
 use crate::dock::icons::start_preset_key;
 use crate::platform;
-use crate::state::settings::{DockLayout, EdgeMode};
+use crate::state::settings::EdgeMode;
 use crate::state::theme::ColorExt;
 use crate::state::Shell;
 use crate::t;
@@ -190,30 +188,6 @@ pub fn view(s: &Shell) -> Vec<El> {
                 },
             ));
         }
-        let layout = match settings.dock_layout() {
-            DockLayout::Full => "full",
-            DockLayout::Centered => "centered",
-        };
-        let layouts: Vec<SelectOption> = model::DOCK_LAYOUTS
-            .iter()
-            .map(|(v, label)| SelectOption::new(*v, t!(label)))
-            .collect();
-        items.push(row_with(
-            p,
-            "dock-layout",
-            IconName::LayoutPanelLeft,
-            t!("settings.dock.layout"),
-            Some(t!("settings.dock.layoutDesc")),
-            ui::select(
-                p,
-                "dock-layout-select",
-                &layouts,
-                layout,
-                80.,
-                false,
-                |s: &mut Shell, v: &str, _: &mut Tx| set(s, "kiri-dock-layout", Some(v)),
-            ),
-        ));
         let icon_size = super::slider_value(s, "kiri-dock-icon-size").round() as i64;
         items.push(row_with(
             p,
@@ -243,6 +217,12 @@ pub fn view(s: &Shell) -> Vec<El> {
                 "settings.dock.showHiddenIconsDesc",
             ),
             (
+                "kiri-dock-icon-only",
+                IconName::Circle,
+                "settings.dock.iconOnly",
+                "settings.dock.iconOnlyDesc",
+            ),
+            (
                 "kiri-dock-separator-enabled",
                 IconName::Columns2,
                 "ui.dockTab.appSeparator",
@@ -268,6 +248,15 @@ pub fn view(s: &Shell) -> Vec<El> {
             ),
         ] {
             items.push(toggle_row(s, key, icon, label, desc));
+        }
+        if mode == "fixed" {
+            items.push(toggle_row(
+                s,
+                "kiri-dock-adaptive",
+                IconName::Maximize2,
+                "settings.dock.adaptive",
+                "settings.dock.adaptiveDesc",
+            ));
         }
         let position = settings.string("kiri-dock-extras-position");
         let positions = [

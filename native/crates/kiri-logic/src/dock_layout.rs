@@ -1,37 +1,79 @@
-//! The dock bar's geometry and hit-testing (pure), in view points before `kiri-scale` (the
-//! dock's views zoom by it).
+//! The dock's geometry and hit-testing (pure), in view points before `kiri-scale` (the dock's
+//! views zoom by it).
 //!
-//! The bar is full width and exactly as tall as a slot. Slots touch: the gaps between zones are
-//! split between the neighbours' hit areas, and the bar's outer pixels belong to the first and
-//! last slots, so every pixel of the bar either hits a slot or the bar itself (its menu).
+//! The dock is Kiri's pill (`src/Dock.css`): a tab rising from the bottom edge, centred on the
+//! monitor and as wide as its content, the tiles `GAP` apart inside `PAD_X`/`PAD_Y` padding.
+//! Its window is exactly the pill, so slots touch for input: the gaps (and the dividers in
+//! them) are split between the neighbours' hit areas and the padding belongs to the first and
+//! last slots, so every pixel of the pill hits a slot. A stretched pill (adaptive width) is
+//! wider than its content; the space beside the content is the bar itself (its menu).
 //!
 //! ```text
-//! [Start][Task View]  [extras]  [pin][pin][pin] | [run][run]          [extras]  [^][clock]
+//! ( [Start] [Task View] [extras] | [pin] [pin] [pin] | [run] [run] | [extras] [^] )
 //! ```
 //!
-//! [`Held`] keeps the running apps where they are while the pointer is on the bar, so nothing
-//! moves under the cursor.
+//! [`Held`] keeps the running apps where they are while the pointer is on the dock, so
+//! nothing moves under the cursor.
 
-/// Padding at both ends of the bar.
-pub const PAD: f32 = 4.;
-/// Gap between zones (Start ↔ apps, apps ↔ extras, extras ↔ tray) and between the pinned and
-/// running apps.
-pub const ZONE_GAP: f32 = 8.;
-/// A slot's padding around its icon: the bar is `icon + 2 × SLOT_INSET` tall.
-pub const SLOT_INSET: f32 = 10.;
-/// A shrunk app slot's padding (when the apps don't fit).
-pub const SHRUNK_INSET: f32 = 6.;
-/// The tray chevron's width.
-pub const CHEVRON_W: f32 = 32.;
-/// Hold layout changes this long after the pointer last moved over the bar (ms).
-pub const HOLD_IDLE_MS: u64 = 1500;
+/// `.dock` / `.dock-reorder-container` gap between tiles.
+pub const GAP: f32 = 12.;
+/// `.dock` padding (9px 10px).
+pub const PAD_X: f32 = 10.;
+pub const PAD_Y: f32 = 9.;
+/// Padding between a tile's edge and its icon (44px tile − 34px icon, halved).
+pub const TILE_INSET: f32 = 5.;
+/// `.dock-app-divider`: a 1px line with 2px margins.
+pub const DIVIDER_W: f32 = 5.;
+/// Margin the pill keeps from the monitor's sides when it is stretched (adaptive width) or
+/// its content does not fit.
+pub const SIDE_MARGIN: f32 = 24.;
 
-/// The bar height for an icon size: icon + 20.
-pub fn bar_height(icon: f32) -> f32 {
-    icon + 2. * SLOT_INSET
+/// Dock sizes derived from the icon size (`kiri-dock-icon-size`), before `kiri-scale`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    /// An app icon (`.dock-icon img`, 34px by default).
+    pub icon: f32,
+    /// `.dock-icon`: the square tile holding an icon (44px by default).
+    pub tile: f32,
+    /// The pill's height: the tile plus the bar's padding (62px by default).
+    pub bar_h: f32,
+    /// `.dock-app-divider` height (32px by default).
+    pub divider_h: f32,
 }
 
-/// One thing on the bar.
+impl Metrics {
+    pub fn new(icon: f32) -> Self {
+        let tile = icon + 2. * TILE_INSET;
+        Self {
+            icon,
+            tile,
+            bar_h: tile + 2. * PAD_Y,
+            divider_h: tile - 12.,
+        }
+    }
+
+    /// The larger icon of the Kiri Settings item and of the icon-only style (40px by default).
+    pub fn large_icon(&self) -> f32 {
+        self.icon + 6.
+    }
+
+    /// Line glyphs drawn in a tile (Task View, the tray chevron; 28px by default).
+    pub fn glyph(&self) -> f32 {
+        self.icon - 6.
+    }
+
+    /// The first-letter fallback of an app without an icon (16px by default).
+    pub fn fallback_text(&self) -> f32 {
+        self.icon * 16. / 34.
+    }
+}
+
+/// The pill's height for an icon size: icon + 28.
+pub fn bar_height(icon: f32) -> f32 {
+    Metrics::new(icon).bar_h
+}
+
+/// One thing on the dock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
     Start,
@@ -44,7 +86,6 @@ pub enum Slot {
     Running(usize),
     /// The hidden tray icons.
     Chevron,
-    Clock,
 }
 
 impl Slot {
@@ -54,31 +95,31 @@ impl Slot {
     }
 }
 
-/// What the bar shows.
+/// What the dock shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spec {
     pub icon: f32,
     pub task_view: bool,
     pub extras: usize,
-    /// Extras after Task View (`left`), else before the tray (`right`).
+    /// Extras after Start (`left`), else after the apps (`right`); a divider separates them
+    /// from the apps.
     pub extras_left: bool,
     pub pins: usize,
     pub running: usize,
+    /// A divider between the pinned and the running apps (`kiri-dock-separator-enabled`),
+    /// shown while any app runs unpinned.
+    pub separator: bool,
     pub chevron: bool,
-    /// The clock's width (0 = no clock).
-    pub clock_w: f32,
-    /// The left group (Start … apps) is centred on the bar.
-    pub centered: bool,
 }
 
-/// A slot placed on the bar.
+/// A slot placed on the pill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
     pub slot: Slot,
-    /// Drawn box: left and width (the box is the bar's full height).
+    /// The tile: left and width (it is `tile` tall, `PAD_Y` below the pill's top).
     pub x: f32,
     pub w: f32,
-    /// Hit area: `[from, to)` along the bar.
+    /// Hit area: `[from, to)` across the pill (the pill's full height).
     pub hit: (f32, f32),
 }
 
@@ -88,22 +129,23 @@ impl Placed {
     }
 }
 
-/// The laid-out bar.
+/// The laid-out pill.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     pub slots: Vec<Placed>,
+    /// The x of each divider line's left edge.
+    pub dividers: Vec<f32>,
+    /// The pill's size.
     pub width: f32,
     pub height: f32,
-    /// The x of the pinned ↔ running separator line, when both groups show.
-    pub separator: Option<f32>,
-    /// App slots shrank to fit.
-    pub shrunk: bool,
+    /// The pill's width for its content alone (`width` unless stretched).
+    pub natural: f32,
     /// Apps that did not fit at all (cut from the end).
     pub hidden_apps: usize,
 }
 
 impl Layout {
-    /// The slot whose hit area holds `x` (anywhere on the bar's height).
+    /// The slot whose hit area holds `x` (anywhere on the pill's height).
     pub fn hit(&self, x: f32) -> Option<Slot> {
         self.slots
             .iter()
@@ -116,7 +158,7 @@ impl Layout {
     }
 
     /// Where a dragged pin would land for the pointer at `x`: the pin slot under it, clamped
-    /// to the pins (slots have equal widths, so the dragged pin's own position doesn't matter).
+    /// to the pins (pins have equal widths, so the dragged pin's own position doesn't matter).
     pub fn pin_index_at(&self, x: f32) -> Option<usize> {
         let pins: Vec<&Placed> = self
             .slots
@@ -124,197 +166,130 @@ impl Layout {
             .filter(|p| matches!(p.slot, Slot::Pin(_)))
             .collect();
         let first = pins.first()?;
-        let i = ((x - first.x) / first.w).floor();
+        let step = first.w + GAP;
+        let i = ((x - first.x + GAP / 2.) / step).floor();
         Some(i.clamp(0., (pins.len() - 1) as f32) as usize)
     }
-}
 
-struct Item {
-    slot: Slot,
-    w: f32,
-    /// Gap before this item (0 when it touches the previous one).
-    gap: f32,
-}
-
-fn group_width(items: &[Item]) -> f32 {
-    items.iter().map(|i| i.w + i.gap).sum()
-}
-
-/// Lays the bar out `width` points wide.
-pub fn layout(spec: &Spec, width: f32) -> Layout {
-    let height = bar_height(spec.icon);
-    let slot_w = height;
-
-    // Right group: [extras] [chevron] [clock], anchored to the right end.
-    let mut right: Vec<Item> = Vec::new();
-    if !spec.extras_left {
-        for i in 0..spec.extras {
-            right.push(Item {
-                slot: Slot::Extra(i),
-                w: slot_w,
-                gap: 0.,
-            });
+    /// The same layout moved `dx` points right (the pill centred in a window of another
+    /// width while the window catches up).
+    pub fn shifted(mut self, dx: f32) -> Self {
+        if dx != 0. {
+            for p in &mut self.slots {
+                p.x += dx;
+                p.hit = (p.hit.0 + dx, p.hit.1 + dx);
+            }
+            for d in &mut self.dividers {
+                *d += dx;
+            }
         }
+        self
     }
-    let tray_gap = if right.is_empty() { 0. } else { ZONE_GAP };
+}
+
+#[derive(Clone, Copy)]
+enum Piece {
+    Slot(Slot),
+    Divider,
+}
+
+fn pieces(spec: &Spec, pins: usize, running: usize) -> Vec<Piece> {
+    let mut out = vec![Piece::Slot(Slot::Start)];
+    if spec.task_view {
+        out.push(Piece::Slot(Slot::TaskView));
+    }
+    if spec.extras_left && spec.extras > 0 {
+        out.extend((0..spec.extras).map(|i| Piece::Slot(Slot::Extra(i))));
+        out.push(Piece::Divider);
+    }
+    out.extend((0..pins).map(|i| Piece::Slot(Slot::Pin(i))));
+    if spec.separator && running > 0 {
+        out.push(Piece::Divider);
+    }
+    out.extend((0..running).map(|i| Piece::Slot(Slot::Running(i))));
+    if !spec.extras_left && spec.extras > 0 {
+        out.push(Piece::Divider);
+        out.extend((0..spec.extras).map(|i| Piece::Slot(Slot::Extra(i))));
+    }
     if spec.chevron {
-        right.push(Item {
-            slot: Slot::Chevron,
-            w: CHEVRON_W,
-            gap: tray_gap,
-        });
-    }
-    if spec.clock_w > 0. {
-        let gap = if spec.chevron { 0. } else { tray_gap };
-        right.push(Item {
-            slot: Slot::Clock,
-            w: spec.clock_w,
-            gap,
-        });
-    }
-    let right_w = group_width(&right);
-    let right_start = width - PAD - right_w;
-
-    // Left group: Start, Task View, [extras], pins | running.
-    let build = |app_w: f32, pins: usize, running: usize| {
-        let mut left = vec![Item {
-            slot: Slot::Start,
-            w: slot_w,
-            gap: 0.,
-        }];
-        if spec.task_view {
-            left.push(Item {
-                slot: Slot::TaskView,
-                w: slot_w,
-                gap: 0.,
-            });
-        }
-        if spec.extras_left {
-            for i in 0..spec.extras {
-                left.push(Item {
-                    slot: Slot::Extra(i),
-                    w: slot_w,
-                    gap: if i == 0 { ZONE_GAP } else { 0. },
-                });
-            }
-        }
-        for i in 0..pins {
-            left.push(Item {
-                slot: Slot::Pin(i),
-                w: app_w,
-                gap: if i == 0 { ZONE_GAP } else { 0. },
-            });
-        }
-        for i in 0..running {
-            left.push(Item {
-                slot: Slot::Running(i),
-                w: app_w,
-                gap: if i == 0 { ZONE_GAP } else { 0. },
-            });
-        }
-        left
-    };
-    let room = (right_start - if right.is_empty() { 0. } else { ZONE_GAP } - PAD).max(0.);
-    let (mut pins, mut running) = (spec.pins, spec.running);
-    let mut app_w = slot_w;
-    let mut left = build(app_w, pins, running);
-    let mut shrunk = false;
-    if group_width(&left) > room && pins + running > 0 {
-        shrunk = true;
-        app_w = spec.icon + 2. * SHRUNK_INSET;
-        left = build(app_w, pins, running);
-        while group_width(&left) > room && pins + running > 0 {
-            if running > 0 {
-                running -= 1;
-            } else {
-                pins -= 1;
-            }
-            left = build(app_w, pins, running);
-        }
-    }
-    let hidden_apps = spec.pins + spec.running - pins - running;
-    let left_w = group_width(&left);
-    let left_start = if spec.centered {
-        let max = (right_start - if right.is_empty() { 0. } else { ZONE_GAP } - left_w).max(PAD);
-        ((width - left_w) / 2.).clamp(PAD, max)
-    } else {
-        PAD
-    };
-
-    let mut out = Layout {
-        width,
-        height,
-        shrunk,
-        hidden_apps,
-        ..Layout::default()
-    };
-    place(
-        &mut out.slots,
-        &left,
-        left_start,
-        left_start <= PAD,
-        false,
-        width,
-    );
-    place(&mut out.slots, &right, right_start, false, true, width);
-    if pins > 0 && running > 0 {
-        out.separator = out.find(Slot::Running(0)).map(|p| p.x - ZONE_GAP / 2.);
+        out.push(Piece::Slot(Slot::Chevron));
     }
     out
 }
 
-/// Places a group from `start`; gaps inside it are split between neighbours. `from_edge`
-/// gives the first slot the bar's left end, `to_edge` the last one the right end.
-fn place(
-    out: &mut Vec<Placed>,
-    items: &[Item],
-    start: f32,
-    from_edge: bool,
-    to_edge: bool,
-    width: f32,
-) {
-    let first = out.len();
-    let mut x = start;
-    for (i, item) in items.iter().enumerate() {
-        x += item.gap;
-        let next_gap = items.get(i + 1).map_or(0., |n| n.gap);
-        out.push(Placed {
-            slot: item.slot,
-            x,
-            w: item.w,
-            hit: (x - item.gap / 2., x + item.w + next_gap / 2.),
-        });
-        x += item.w;
+fn piece_w(p: Piece, tile: f32) -> f32 {
+    match p {
+        Piece::Slot(_) => tile,
+        Piece::Divider => DIVIDER_W,
     }
-    if out.len() > first {
-        if from_edge {
-            out[first].hit.0 = 0.;
+}
+
+fn content_width(pieces: &[Piece], tile: f32) -> f32 {
+    let n = pieces.len() as f32;
+    pieces.iter().map(|&p| piece_w(p, tile)).sum::<f32>() + GAP * (n - 1.).max(0.)
+}
+
+/// The pill's width for its content alone (`.dock`: the tiles, gaps and padding).
+pub fn natural_width(spec: &Spec) -> f32 {
+    let tile = Metrics::new(spec.icon).tile;
+    content_width(&pieces(spec, spec.pins, spec.running), tile) + 2. * PAD_X
+}
+
+/// Lays the pill out. It is as wide as its content, at most `max_w` (apps that don't fit are
+/// cut from the end: running apps first, then pins); `stretch` widens it to `max_w` with the
+/// content centred (adaptive width).
+pub fn layout(spec: &Spec, max_w: f32, stretch: bool) -> Layout {
+    let m = Metrics::new(spec.icon);
+    let (mut pins, mut running) = (spec.pins, spec.running);
+    let mut list = pieces(spec, pins, running);
+    while content_width(&list, m.tile) + 2. * PAD_X > max_w && pins + running > 0 {
+        if running > 0 {
+            running -= 1;
         } else {
-            out[first].hit.0 = out[first].x;
+            pins -= 1;
         }
-        let last = out.len() - 1;
-        if to_edge {
-            out[last].hit.1 = width;
-        }
+        list = pieces(spec, pins, running);
     }
+    let natural = content_width(&list, m.tile) + 2. * PAD_X;
+    let width = if stretch { max_w.max(natural) } else { natural };
+    let mut out = Layout {
+        width,
+        height: m.bar_h,
+        natural,
+        hidden_apps: spec.pins + spec.running - pins - running,
+        ..Layout::default()
+    };
+    let mut x = (width - natural) / 2. + PAD_X;
+    // The left end of the next slot's hit area: the middle of the space since the last slot.
+    let mut from = x - PAD_X;
+    let mut last_right = None::<f32>;
+    for piece in list {
+        let w = piece_w(piece, m.tile);
+        match piece {
+            Piece::Divider => out.dividers.push(x + (DIVIDER_W - 1.) / 2.),
+            Piece::Slot(slot) => {
+                if let (Some(right), Some(prev)) = (last_right, out.slots.last_mut()) {
+                    let mid = (right + x) / 2.;
+                    prev.hit.1 = mid;
+                    from = mid;
+                }
+                out.slots.push(Placed {
+                    slot,
+                    x,
+                    w,
+                    hit: (from, x + w + PAD_X),
+                });
+                last_right = Some(x + w);
+            }
+        }
+        x += w + GAP;
+    }
+    out
 }
 
-/// The running indicator's width for `windows` open windows (1, 2, 3+); the foreground app's
-/// is the widest.
-pub fn indicator_width(windows: usize, active: bool) -> f32 {
-    if active {
-        return 18.;
-    }
-    match windows {
-        0 | 1 => 6.,
-        2 => 12.,
-        _ => 18.,
-    }
-}
-
-/// Whether layout changes wait: the pointer is on the bar and moved recently.
-pub fn should_hold(pointer_inside: bool, idle_ms: u64) -> bool {
-    pointer_inside && idle_ms < HOLD_IDLE_MS
+/// The running indicator's width for `windows` open windows: 8, 12, 16 (3 or more).
+pub fn indicator_width(windows: usize) -> f32 {
+    4. + 4. * windows.clamp(1, 3) as f32
 }
 
 /// A list shown in a held order: while held, it keeps the keys it showed (a removed one
@@ -351,7 +326,7 @@ impl<K: Clone + PartialEq> Held<K> {
 
 // ---- popups ---------------------------------------------------------------------------------
 
-/// Where a popup card `w`×`h` (physical px) goes: its bottom on the bar's top, centred on
+/// Where a popup card `w`×`h` (physical px) goes: its bottom on the pill's top, centred on
 /// `anchor_x`, kept `margin` inside the monitor's `[left, right)`.
 pub fn popup_origin(
     anchor_x: i32,
@@ -501,75 +476,98 @@ mod tests {
 
     fn spec() -> Spec {
         Spec {
-            icon: 28.,
+            icon: 34.,
             pins: 3,
             running: 2,
+            separator: true,
             chevron: true,
-            clock_w: 72.,
             ..Spec::default()
         }
     }
 
     #[test]
-    fn the_bar_follows_the_icon_size() {
-        assert_eq!(bar_height(28.), 48.);
-        assert_eq!(bar_height(20.), 40.);
-        assert_eq!(bar_height(36.), 56.);
+    fn metrics_follow_the_icon_size() {
+        // The defaults are the original dock: 34px icons in 44px tiles on a 62px bar.
+        let m = Metrics::new(34.);
+        assert_eq!((m.icon, m.tile, m.bar_h, m.divider_h), (34., 44., 62., 32.));
+        assert_eq!(
+            (m.large_icon(), m.glyph(), m.fallback_text()),
+            (40., 28., 16.)
+        );
+        assert_eq!(bar_height(24.), 52.);
+        assert_eq!(bar_height(56.), 84.);
     }
 
     #[test]
-    fn slots_touch_and_zone_gaps_split_between_neighbours() {
-        let l = layout(&spec(), 1000.);
+    fn the_pill_is_as_wide_as_its_content() {
+        // Start, 3 pins, divider, 2 running, chevron: 7 tiles, a divider, 7 gaps, padding.
+        let w = 7. * 44. + DIVIDER_W + 7. * GAP + 2. * PAD_X;
+        assert_eq!(natural_width(&spec()), w);
+        let l = layout(&spec(), 1920., false);
+        assert_eq!((l.width, l.natural, l.height), (w, w, 62.));
         let start = l.find(Slot::Start).unwrap();
-        assert_eq!((start.x, start.w), (PAD, 48.));
-        // The bar's first pixel belongs to Start.
-        assert_eq!(start.hit.0, 0.);
-        // Start ↔ first pin: 8 points split 4/4.
+        assert_eq!((start.x, start.w), (PAD_X, 44.));
         let p0 = l.find(Slot::Pin(0)).unwrap();
-        assert_eq!(p0.x, PAD + 48. + ZONE_GAP);
-        assert_eq!(start.hit.1, PAD + 48. + 4.);
-        assert_eq!(p0.hit.0, start.hit.1);
-        // Pins touch.
-        let p1 = l.find(Slot::Pin(1)).unwrap();
-        assert_eq!(p1.x, p0.x + 48.);
-        assert_eq!(p0.hit.1, p1.hit.0);
-        // Pins ↔ running: the separator sits in the middle of the gap.
+        assert_eq!(p0.x, PAD_X + 44. + GAP);
+        // The separator sits in its gap, the running apps after it.
+        let p2 = l.find(Slot::Pin(2)).unwrap();
+        assert_eq!(l.dividers, vec![p2.x + 44. + GAP + 2.]);
         let r0 = l.find(Slot::Running(0)).unwrap();
-        assert_eq!(r0.x, p0.x + 3. * 48. + ZONE_GAP);
-        assert_eq!(l.separator, Some(r0.x - 4.));
-        assert_eq!(l.hit(r0.x - 5.), Some(Slot::Pin(2)));
-        assert_eq!(l.hit(r0.x - 3.), Some(Slot::Running(0)));
-        // The right group is anchored right; the last pixel belongs to the clock.
-        let clock = l.find(Slot::Clock).unwrap();
-        assert_eq!(clock.x + clock.w, 1000. - PAD);
-        assert_eq!(clock.hit.1, 1000.);
-        assert_eq!(l.hit(999.5), Some(Slot::Clock));
+        assert_eq!(r0.x, p2.x + 44. + GAP + DIVIDER_W + GAP);
         let chevron = l.find(Slot::Chevron).unwrap();
-        assert_eq!(chevron.x + chevron.w, clock.x);
-        // Between the groups is the bar itself.
-        assert_eq!(l.hit(600.), None);
-        assert_eq!(l.hit(-1.), None);
-    }
-
-    #[test]
-    fn adding_a_running_app_moves_nothing_to_its_left() {
-        let a = layout(&spec(), 1200.);
-        let b = layout(
+        assert_eq!(chevron.x + 44. + PAD_X, w);
+        // Without the separator (or without running apps) there is no divider.
+        let no_sep = layout(
             &Spec {
-                running: 3,
+                separator: false,
                 ..spec()
             },
-            1200.,
+            1920.,
+            false,
         );
-        for p in &a.slots {
-            if p.slot != Slot::Clock && p.slot != Slot::Chevron {
-                assert_eq!(b.find(p.slot).map(|q| q.x), Some(p.x));
-            }
+        assert!(no_sep.dividers.is_empty());
+        assert_eq!(no_sep.width, w - DIVIDER_W - GAP);
+    }
+
+    #[test]
+    fn every_pixel_of_the_pill_hits_a_slot() {
+        let l = layout(&spec(), 1920., false);
+        assert_eq!(l.hit(0.), Some(Slot::Start));
+        assert_eq!(l.hit(l.width - 0.5), Some(Slot::Chevron));
+        assert_eq!(l.hit(l.width), None);
+        assert_eq!(l.hit(-1.), None);
+        // Neighbours split the gap between them.
+        let (p0, p1) = (l.find(Slot::Pin(0)).unwrap(), l.find(Slot::Pin(1)).unwrap());
+        assert_eq!(p0.hit.1, p0.x + 44. + GAP / 2.);
+        assert_eq!(p1.hit.0, p0.hit.1);
+        // Across a divider the split is the divider's middle.
+        let (p2, r0) = (
+            l.find(Slot::Pin(2)).unwrap(),
+            l.find(Slot::Running(0)).unwrap(),
+        );
+        assert_eq!(p2.hit.1, r0.hit.0);
+        assert_eq!(p2.hit.1, (p2.x + 44. + r0.x) / 2.);
+        let mut x = 0.;
+        while x < l.width {
+            assert!(l.hit(x).is_some(), "{x} hits nothing");
+            x += 0.5;
         }
     }
 
     #[test]
-    fn extras_go_left_or_right() {
+    fn a_stretched_pill_centres_its_content() {
+        let l = layout(&spec(), 1872., true);
+        assert_eq!(l.width, 1872.);
+        let start = l.find(Slot::Start).unwrap();
+        assert_eq!(start.x, (1872. - l.natural) / 2. + PAD_X);
+        // The space beside the content is the bar itself.
+        assert_eq!(l.hit(5.), None);
+        assert_eq!(l.hit(start.x - PAD_X), Some(Slot::Start));
+        assert_eq!(l.hit(1867.), None);
+    }
+
+    #[test]
+    fn extras_go_left_or_right_behind_a_divider() {
         let left = layout(
             &Spec {
                 extras: 2,
@@ -577,66 +575,66 @@ mod tests {
                 task_view: true,
                 ..spec()
             },
-            1200.,
+            1920.,
+            false,
         );
         let e0 = left.find(Slot::Extra(0)).unwrap();
-        assert_eq!(e0.x, PAD + 96. + ZONE_GAP);
-        assert!(left.find(Slot::Pin(0)).unwrap().x > e0.x);
+        assert_eq!(e0.x, PAD_X + 2. * (44. + GAP));
+        let e1 = left.find(Slot::Extra(1)).unwrap();
+        assert_eq!(left.dividers[0], e1.x + 44. + GAP + 2.);
+        assert!(left.find(Slot::Pin(0)).unwrap().x > left.dividers[0]);
         let right = layout(
             &Spec {
                 extras: 2,
                 ..spec()
             },
-            1200.,
+            1920.,
+            false,
         );
-        let e1 = right.find(Slot::Extra(1)).unwrap();
-        assert_eq!(e1.x + e1.w + ZONE_GAP, right.find(Slot::Chevron).unwrap().x);
+        let r1 = right.find(Slot::Running(1)).unwrap();
+        let e0 = right.find(Slot::Extra(0)).unwrap();
+        assert_eq!(e0.x, r1.x + 44. + GAP + DIVIDER_W + GAP);
+        assert_eq!(
+            right.find(Slot::Chevron).unwrap().x,
+            right.find(Slot::Extra(1)).unwrap().x + 44. + GAP
+        );
     }
 
     #[test]
-    fn centred_layout_centres_the_left_group() {
+    fn apps_are_cut_when_the_pill_does_not_fit() {
         let s = Spec {
-            centered: true,
-            chevron: false,
-            clock_w: 0.,
+            pins: 30,
+            running: 10,
             ..spec()
         };
-        let l = layout(&s, 1000.);
-        let start = l.find(Slot::Start).unwrap();
-        let last = l.find(Slot::Running(1)).unwrap();
-        let mid = (start.x + last.x + last.w) / 2.;
-        assert!((mid - 500.).abs() < 0.01);
-        // Not at the edge: the first slot's hit area starts at its box.
-        assert_eq!(start.hit.0, start.x);
-    }
-
-    #[test]
-    fn apps_shrink_then_cut_when_they_do_not_fit() {
-        let s = Spec {
-            pins: 10,
-            running: 4,
-            ..spec()
-        };
-        let l = layout(&s, 600.);
-        assert!(l.shrunk);
-        assert_eq!(l.find(Slot::Pin(0)).unwrap().w, 28. + 12.);
-        assert!(l.hidden_apps > 0);
-        let last = l.slots.iter().rfind(|p| p.slot.is_app()).unwrap();
-        assert!(last.x + last.w <= l.find(Slot::Chevron).unwrap().x - ZONE_GAP + 0.01);
-        // Plenty of room: nothing shrinks.
-        assert!(!layout(&s, 2000.).shrunk);
+        let l = layout(&s, 1000., false);
+        assert!(l.width <= 1000.);
+        assert!(l.hidden_apps > 10, "running apps go first, then pins");
+        assert!(l.find(Slot::Running(0)).is_none());
+        assert!(l.find(Slot::Chevron).is_some());
+        assert_eq!(layout(&s, 4000., false).hidden_apps, 0);
     }
 
     #[test]
     fn drag_lands_on_the_pin_under_the_pointer() {
-        let l = layout(&spec(), 1000.);
+        let l = layout(&spec(), 1920., false);
         let p0 = l.find(Slot::Pin(0)).unwrap();
         assert_eq!(l.pin_index_at(p0.x + 1.), Some(0));
-        assert_eq!(l.pin_index_at(p0.x + 48. * 1.5), Some(1));
+        assert_eq!(l.pin_index_at(p0.x + 44. + GAP + 1.), Some(1));
+        assert_eq!(l.pin_index_at(p0.x - GAP / 2. + 0.5), Some(0));
         assert_eq!(l.pin_index_at(0.), Some(0));
-        assert_eq!(l.pin_index_at(999.), Some(2));
-        let none = layout(&Spec { pins: 0, ..spec() }, 1000.);
+        assert_eq!(l.pin_index_at(l.width), Some(2));
+        let none = layout(&Spec { pins: 0, ..spec() }, 1920., false);
         assert_eq!(none.pin_index_at(10.), None);
+    }
+
+    #[test]
+    fn a_shifted_layout_moves_everything() {
+        let l = layout(&spec(), 1920., false);
+        let s = l.clone().shifted(10.);
+        assert_eq!(s.hit(10.), Some(Slot::Start));
+        assert_eq!(s.hit(5.), None);
+        assert_eq!(s.dividers[0], l.dividers[0] + 10.);
     }
 
     #[test]
@@ -653,17 +651,14 @@ mod tests {
         assert!(!h.pending(&["b", "c"]));
         h.set(&["x"]);
         assert_eq!(h.shown(), ["x"]);
-        assert!(should_hold(true, 100));
-        assert!(!should_hold(true, HOLD_IDLE_MS));
-        assert!(!should_hold(false, 0));
     }
 
     #[test]
     fn indicators() {
-        assert_eq!(indicator_width(1, false), 6.);
-        assert_eq!(indicator_width(2, false), 12.);
-        assert_eq!(indicator_width(5, false), 18.);
-        assert_eq!(indicator_width(1, true), 18.);
+        assert_eq!(indicator_width(0), 8.);
+        assert_eq!(indicator_width(1), 8.);
+        assert_eq!(indicator_width(2), 12.);
+        assert_eq!(indicator_width(5), 16.);
     }
 
     #[test]

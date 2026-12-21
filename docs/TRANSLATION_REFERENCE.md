@@ -180,10 +180,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.iconOnlyDesc` | No tile behind app icons |
 | `settings.dock.iconSize` | Icon size |
 | `settings.dock.iconSizeDesc` | App icons are {{size}} px; the dock grows with them |
-| `settings.dock.layout` | Layout |
-| `settings.dock.layoutDesc` | Where the apps sit on the bar |
-| `settings.dock.layoutFull` | Left |
-| `settings.dock.layoutCentered` | Centered |
 | `settings.dock.winNumber` | Win+number shortcuts |
 | `settings.dock.winNumberDesc` | Open pinned apps with Win+1 through Win+9 |
 | `settings.dock.customStartMenu` | Kiri Start menu |
@@ -1099,7 +1095,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `preview.brightnessOff` | Brightness HUD is off |
 | `preview.sampleVolume` | Sample volume |
 | `preview.sampleBrightness` | Sample brightness |
-| `preview.dockLayout` | {{mode}} · {{layout}} · Extras {{position}} · Previews {{previews}} |
 
 ## Settings previews → Panels
 

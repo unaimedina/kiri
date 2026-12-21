@@ -96,8 +96,8 @@ fn emit_dock_state() {
     ));
 }
 
-/// Shows the dock in `mode` ("fixed" registers an AppBar exactly the size of the bar;
-/// anything else leaves the placement to the app, which may tuck the window away) and
+/// Shows the dock in `mode` ("fixed" registers an AppBar as tall as the bar; the app always
+/// places the window itself: the pill, or a strip while an auto-hiding dock is tucked) and
 /// hands the taskbar over once it is on screen. Disables the dock instead when `kiri-dock-enabled` is off.
 /// Returns at once; placement retries in the background.
 pub fn init_dock(mode: &str) {

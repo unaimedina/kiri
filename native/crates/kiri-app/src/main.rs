@@ -32,6 +32,12 @@ fn main() {
         overlay::preview::run();
         return;
     }
+    // Development harness: the dock's pill (dock/preview.rs).
+    #[cfg(debug_assertions)]
+    if dock::preview::requested() {
+        dock::preview::run();
+        return;
+    }
     // Development harness: the Settings tabs and the onboarding steps
     // (settings_window/harness.rs).
     #[cfg(debug_assertions)]
