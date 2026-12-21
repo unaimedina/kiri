@@ -1,15 +1,17 @@
-//! The dock: a bar at the bottom of the active monitor that replaces Windows' taskbar.
+//! The dock: Kiri's pill at the bottom of the active monitor that replaces Windows' taskbar.
 //!
-//! The window is exactly the bar (full monitor width, `icon + 20` × `kiri-scale` tall): no
-//! region, no hook-driven click-through, so every pixel of it is the dock's and every pixel
-//! above it belongs to the window behind. The zones are fixed (`kiri_logic::dock_layout`):
-//! Start | Task View | apps (pinned · running) | extras | hidden tray + clock; slots touch,
-//! and running apps that open or close while the pointer is on the bar wait until it leaves.
+//! The pill (`src/Dock.css`) rises from the bottom edge, centred and as wide as its content:
+//! Start, Task View, extras, pinned apps, running apps, extras, the hidden-tray chevron
+//! (`kiri_logic::dock_layout`). The window is exactly the pill: no region, no hook-driven
+//! click-through, so every pixel of it is the dock's and every pixel beside or above it
+//! belongs to the window behind. When the content changes width the window is placed again
+//! ([`sync_rect`]); running apps that open or close while the pointer is on the dock (or a
+//! press, drag or popup is in progress) wait until it is away, so nothing moves under it.
 //!
 //! Actions run on release: [`bar`] reads the press, [`actions`] runs it. Tooltips, window
 //! previews (live DWM thumbnails), menus, the hidden tray and Add App share one popup window
-//! that touches the bar ([`popup`]). Smart and peek modes tuck the window into a 2-pixel
-//! strip on the bottom edge; dwelling there reveals the whole bar at once.
+//! that touches the pill ([`popup`]). Smart and peek modes tuck the window into a 2-pixel
+//! strip as wide as the pill on the bottom edge; dwelling there reveals the whole pill.
 //!
 //! **Taskbar hand-over:** once the window exists in production, [`on_ready`] calls
 //! `platform::shell::init_dock(mode)` (off the UI thread): it registers the AppBar in fixed
@@ -20,6 +22,8 @@ mod data;
 pub mod icons;
 pub mod items;
 mod popup;
+#[cfg(debug_assertions)]
+pub mod preview;
 #[cfg(test)]
 mod tests;
 
@@ -36,7 +40,7 @@ use crate::platform::bus::Event;
 use crate::platform::monitor::Monitor;
 use crate::platform::types::IntRect;
 use crate::platform::windows::Role;
-use crate::state::settings::{DockLayout, EdgeMode};
+use crate::state::settings::EdgeMode;
 use crate::state::Shell;
 use crate::win::{self, Surface};
 
@@ -96,7 +100,6 @@ pub enum Item {
     /// A running app that is not pinned, by item key.
     Running(String),
     Chevron,
-    Clock,
 }
 
 /// A press on the bar, until its release.
@@ -111,6 +114,8 @@ struct Press {
     ctrl: bool,
     /// Pointer travel passed the slop.
     moved: bool,
+    /// The hidden tray was open when the press started (the chevron then only closes it).
+    tray_open: bool,
 }
 
 /// A pin being dragged to a new place.
@@ -134,8 +139,6 @@ pub struct DockState {
     extras: Vec<Extra>,
     /// Installed apps (Add App, pinning), loaded on demand.
     installed: Option<Vec<AppInfo>>,
-    /// The foreground window at the last refresh (the active app's indicator).
-    foreground: isize,
     /// Pins merged with their windows, and the running apps (live).
     items: DockItems,
     /// The running apps' keys as the bar shows them (held while the pointer is on it).
@@ -151,16 +154,17 @@ pub struct DockState {
     /// Physical pixel size icons are decoded at.
     icon_px: u32,
     // ---- pointer ----
-    /// The bar's width in view points (zoomed by `kiri-scale`).
+    /// The window's width in view points (zoomed by `kiri-scale`).
     view_w: f32,
     inside: bool,
-    last_move: Option<Instant>,
     hovered: Option<Item>,
     hover_since: Option<Instant>,
     press: Option<Press>,
     drag: Option<PinDrag>,
     // ---- visibility ----
     overlapped: bool,
+    /// The window in front is maximized (fixed mode's adaptive width).
+    maximized: bool,
     /// False while a fullscreen app is in front.
     system_visible: bool,
     start_menu_open: bool,
@@ -185,10 +189,9 @@ pub struct DockState {
     /// The window in front when a popup that takes focus opened (given back on Escape).
     popup_restore: isize,
     thumbs: Vec<platform::thumbnail::Thumbnail>,
-    clock: platform::clock::LocalClock,
     // ---- placement ----
     monitor: Option<Monitor>,
-    /// The bar's physical rect (also while tucked).
+    /// The pill's physical rect (also while tucked).
     bar_rect: IntRect,
     hooks_started: bool,
     /// The last safety re-sync ([`RESYNC`]).
@@ -205,7 +208,6 @@ impl Default for DockState {
             observed_tray: HashSet::new(),
             extras: Vec::new(),
             installed: None,
-            foreground: 0,
             items: DockItems::default(),
             running: Held::default(),
             poll_seq: 0,
@@ -217,12 +219,12 @@ impl Default for DockState {
             icon_px: 0,
             view_w: 0.,
             inside: false,
-            last_move: None,
             hovered: None,
             hover_since: None,
             press: None,
             drag: None,
             overlapped: false,
+            maximized: false,
             system_visible: true,
             start_menu_open: false,
             native_menu_open: false,
@@ -237,7 +239,6 @@ impl Default for DockState {
             add_query: rune::TextEdit::default(),
             popup_restore: 0,
             thumbs: Vec::new(),
-            clock: platform::clock::LocalClock::default(),
             monitor: None,
             bar_rect: IntRect::new(0, 0, 0, 0),
             hooks_started: false,
@@ -284,20 +285,65 @@ fn mode_name(s: &Shell) -> &'static str {
     }
 }
 
-/// The bar's height in view points (before `kiri-scale`).
-fn bar_h(s: &Shell) -> f32 {
-    dock_layout::bar_height(s.settings.dock_icon_size())
+/// Physical pixels per view point on a monitor (the views zoom by `kiri-scale`).
+fn px_per_point(s: &Shell, m: &Monitor) -> f32 {
+    s.settings.scale() * m.scale_factor as f32
 }
 
-/// Physical rect of the bar on a monitor: full width, `(icon + 20) × kiri-scale` tall, at the
-/// bottom (the AppBar reserves the same rect in fixed mode).
+/// The widest the pill may be on a monitor, in view points: the monitor less a margin on
+/// each side (adaptive width stretches to it).
+fn max_width(s: &Shell, m: &Monitor) -> f32 {
+    (m.rect.width as f32 / px_per_point(s, m) - 2. * dock_layout::SIDE_MARGIN).max(1.)
+}
+
+/// Adaptive width (`kiri-dock-adaptive`): a fixed dock spans the monitor while the window in
+/// front is maximized.
+fn stretched(s: &Shell) -> bool {
+    s.settings.dock_adaptive() && mode(s) == EdgeMode::Fixed && s.dock.maximized
+}
+
+/// The pill laid out for a monitor.
+fn layout_on(s: &Shell, m: &Monitor) -> dock_layout::Layout {
+    dock_layout::layout(&bar::spec(s), max_width(s, m), stretched(s))
+}
+
+/// Physical rect of the pill on a monitor: centred on its bottom edge, as wide as the
+/// content (or stretched), `(icon + 28) × kiri-scale` tall (the AppBar reserves that height
+/// across the monitor in fixed mode).
 pub fn rect(s: &Shell, m: &Monitor) -> IntRect {
-    let h = win::to_px(m, bar_h(s) * s.settings.scale());
-    IntRect::new(m.rect.x, m.rect.bottom() - h - dev_lift(m), m.rect.width, h)
+    let l = layout_on(s, m);
+    let k = px_per_point(s, m);
+    let w = ((l.width * k).round() as i32).min(m.rect.width);
+    let h = (l.height * k).round() as i32;
+    IntRect::new(
+        m.rect.x + (m.rect.width - w) / 2,
+        m.rect.bottom() - h - dev_lift(m),
+        w,
+        h,
+    )
 }
 
+/// The strip a tucked pill leaves on the bottom edge: as wide as the pill, so it comes back
+/// where it was (and the rest of the edge stays the windows').
 fn strip_rect(bar: IntRect) -> IntRect {
     IntRect::new(bar.x, bar.bottom() - STRIP_PX, bar.width, STRIP_PX)
+}
+
+/// Places the window again when the pill's rect changed (its content changed width, the
+/// window in front was maximized, a setting changed) and reports it.
+pub(crate) fn sync_rect(s: &mut Shell) {
+    let Some(m) = s.dock.monitor else {
+        return;
+    };
+    let r = rect(s, &m);
+    if r == s.dock.bar_rect {
+        return;
+    }
+    s.dock.bar_rect = r;
+    platform::shell::set_dock_bar_rect(r);
+    if !s.dock.window_hidden {
+        win::place(KEY, if s.dock.tucked { strip_rect(r) } else { r });
+    }
 }
 
 /// Opens the dock surface on `m` (called by `shell::open`).
@@ -359,6 +405,10 @@ pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
             s.dock.overlapped = *v;
             update_visibility(s, tx);
         }
+        Event::DockMaximized(v) => {
+            s.dock.maximized = *v;
+            sync_rect(s);
+        }
         Event::VisibilityChange(v) => {
             s.dock.system_visible = *v;
             update_visibility(s, tx);
@@ -396,7 +446,18 @@ fn on_setting(s: &mut Shell, tx: &mut Tx, key: &str) {
                 );
             }
             update_visibility(s, tx);
+            sync_rect(s);
         }
+        "kiri-dock-adaptive"
+        | "kiri-dock-task-view"
+        | "kiri-dock-separator-enabled"
+        | "kiri-dock-show-hidden-icons" => {
+            if key == "kiri-dock-show-hidden-icons" && !s.settings.dock_show_hidden_icons() {
+                popup::close_if(s, tx, |k| matches!(k, popup::Kind::Tray));
+            }
+            sync_rect(s);
+        }
+        "kiri-dock-icon-only" => data::set_icon_px(s),
         "kiri-dock-icon-size" | "kiri-scale" => {
             replace(s, tx);
             if production && mode(s) == EdgeMode::Fixed {
@@ -408,13 +469,13 @@ fn on_setting(s: &mut Shell, tx: &mut Tx, key: &str) {
         | "kiri-dock-extras-recycle-bin"
         | "kiri-dock-extras-hidden-drives"
         | "kiri-dock-extras-folders"
-        | "kiri-dock-extras-custom-folders" => data::load_extras(s),
+        | "kiri-dock-extras-custom-folders" => {
+            data::load_extras(s);
+            sync_rect(s);
+        }
         "kiri-start-icon" => s.dock.start_icon = None,
         "kiri-dock-hidden-background-paths" | "kiri-dock-show-background-apps" => {
             data::refresh_items(s, true)
-        }
-        "kiri-dock-show-hidden-icons" if !s.settings.dock_show_hidden_icons() => {
-            popup::close_if(s, tx, |k| matches!(k, popup::Kind::Tray));
         }
         _ => {}
     }
@@ -425,7 +486,7 @@ fn on_setting(s: &mut Shell, tx: &mut Tx, key: &str) {
 }
 
 /// Places the dock on the active monitor (display, DPI and active-monitor changes, icon size
-/// and scale changes) and reports the bar's rect.
+/// and scale changes) and reports the pill's rect.
 pub fn replace(s: &mut Shell, tx: &mut Tx) {
     let Some(m) = platform::monitor::active_monitor() else {
         return;
@@ -449,7 +510,7 @@ fn cursor() -> Option<(i32, i32)> {
     platform::monitor::cursor_position()
 }
 
-/// Whether the pointer is on the bar or the popup (by cursor position, not hover events).
+/// Whether the pointer is on the pill or the popup (by cursor position, not hover events).
 fn pointer_on_dock(s: &Shell) -> bool {
     let Some((x, y)) = cursor() else {
         return false;
@@ -485,7 +546,10 @@ fn update_visibility(s: &mut Shell, tx: &mut Tx) {
         return;
     }
     if s.dock.window_hidden {
+        // The pill may have changed width while the window was hidden.
         s.dock.window_hidden = false;
+        let r = s.dock.bar_rect;
+        win::place(KEY, if s.dock.tucked { strip_rect(r) } else { r });
         win::show(KEY);
     }
     let auto_hide = match mode(s) {
@@ -520,6 +584,7 @@ fn tuck(s: &mut Shell, tx: &mut Tx) {
     s.dock.tucked = true;
     s.dock.dwell_since = None;
     s.dock.hovered = None;
+    s.dock.inside = false;
     popup::close(s, tx);
     win::place(KEY, strip_rect(s.dock.bar_rect));
 }
@@ -541,23 +606,12 @@ fn strip_move(s: &mut Shell, tx: &mut Tx) {
 
 // ---- poll ---------------------------------------------------------------------------------------
 
-/// The dock window's poll: the clock, hover delays, auto-hide, held layout changes.
+/// The dock window's poll: hover delays, auto-hide, held layout changes, the pill's rect.
 pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     let now = Instant::now();
-
-    let clock = platform::clock::now(s.settings.time_format_24h());
-    if clock.time != s.dock.clock.time || clock.date != s.dock.clock.date {
-        s.dock.clock = clock.clone();
-        changed = true;
-    }
-    // The clock's next minute, and the app in front (its indicator) every second.
     let mut wake = Duration::from_secs(1);
     let fg = platform::windows_list::foreground_window();
-    if fg != s.dock.foreground && !popup::is_popup_window(fg) {
-        s.dock.foreground = fg;
-        changed = true;
-    }
 
     if s.dock.start_icon.is_none() && s.dock.icon_px > 0 {
         data::load_start_icon(s);
@@ -633,7 +687,7 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
         }
     }
 
-    // Held running apps: apply once the pointer left or rested.
+    // Held running apps: apply once the pointer is away from the dock.
     let live: Vec<String> = s.dock.items.unpinned.iter().map(items::item_key).collect();
     if s.dock.running.pending(&live) {
         if s.dock.running.update(&live, hold(s)) {
@@ -642,6 +696,7 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
             wake = wake.min(TICK);
         }
     }
+    sync_rect(s);
 
     // Safety net: converge on the real windows, tray icons and drives.
     let due = s
@@ -685,14 +740,11 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Whether layout changes wait: the pointer is on the bar and moved recently, or a press or
-/// popup is in progress.
+/// Whether layout changes wait: the pointer is on the dock or its popup, or a press, drag,
+/// popup or native tray menu is in progress. The pill is centred, so a change anywhere
+/// moves every cell; it applies once the pointer is away.
 fn hold(s: &Shell) -> bool {
-    let idle = s
-        .dock
-        .last_move
-        .map_or(u64::MAX, |t| t.elapsed().as_millis() as u64);
-    dock_layout::should_hold(s.dock.inside, idle) || s.dock.press.is_some() || s.dock.drag.is_some()
+    s.dock.inside || interacting(s)
 }
 
 // ---- cross-feature ------------------------------------------------------------------------------
@@ -725,11 +777,6 @@ pub fn toggle_dock_pin(s: &mut Shell, tx: &mut Tx, name: &str, path: &str) {
     actions::toggle_pin(s, tx, &app);
 }
 
-/// The layout style (`kiri-dock-layout`).
-fn centered(s: &Shell) -> bool {
-    s.settings.dock_layout() == DockLayout::Centered
-}
-
 /// The bar's slot under `slot`, as an [`Item`].
 fn item_of(s: &Shell, slot: Slot) -> Option<Item> {
     Some(match slot {
@@ -739,7 +786,6 @@ fn item_of(s: &Shell, slot: Slot) -> Option<Item> {
         Slot::Pin(i) => Item::Pin(bar::pin_keys(s).get(i)?.clone()),
         Slot::Running(i) => Item::Running(s.dock.running.shown().get(i)?.clone()),
         Slot::Chevron => Item::Chevron,
-        Slot::Clock => Item::Clock,
     })
 }
 

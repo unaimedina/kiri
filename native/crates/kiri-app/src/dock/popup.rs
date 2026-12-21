@@ -105,6 +105,18 @@ impl Popup {
     pub(super) fn size(&self) -> (f32, f32) {
         self.size
     }
+
+    /// A popup of `kind` as if it were shown.
+    #[cfg(test)]
+    pub(super) fn test(kind: Kind) -> Self {
+        Self {
+            kind,
+            opened: Instant::now(),
+            size: (100., 100.),
+            rect: IntRect::new(0, 0, 100, 100),
+            anchor_x: 0,
+        }
+    }
 }
 
 /// Creates the (hidden) popup window once the bar exists.
@@ -275,9 +287,13 @@ fn place_thumbnails(s: &mut Shell, popup: isize, windows: &[(i64, String)], card
     }
 }
 
+/// Previews fit the monitor (the pill may be narrower than they are).
 fn preview_layout(s: &Shell, n: usize, _: f32) -> PreviewLayout {
-    let max_w = s.dock.view_w - 16.;
-    geo::preview_layout(n, max_w.max(200.))
+    let monitor_w = s
+        .dock
+        .monitor
+        .map_or(s.dock.view_w, |m| m.rect.width as f32 / scale(s));
+    geo::preview_layout(n, (monitor_w - 16.).max(200.))
 }
 
 // ---- opening ------------------------------------------------------------------------------------
@@ -329,7 +345,6 @@ fn tooltip_label(s: &Shell, item: &Item) -> String {
         Item::Extra(id) => super::extra_of(s, id).map(|e| e.name).unwrap_or_default(),
         Item::Pin(_) | Item::Running(_) => app_of(s, item).map(|a| a.name).unwrap_or_default(),
         Item::Chevron => t!("dock.tray.title"),
-        Item::Clock => s.dock.clock.long_date.clone(),
     }
 }
 
@@ -351,7 +366,7 @@ pub(super) fn open_preview_pinned(s: &mut Shell, tx: &mut Tx, item: &Item, app: 
 /// A context menu for `item` (the bar's own menu without one).
 pub(super) fn open_menu_for(s: &mut Shell, tx: &mut Tx, item: Option<Item>, view_x: f32) {
     let target = match &item {
-        None | Some(Item::Clock) | Some(Item::Chevron) => Target::Bar,
+        None | Some(Item::Chevron) => Target::Bar,
         Some(Item::Start) => Target::Start,
         Some(Item::TaskView) => Target::TaskView,
         Some(Item::Extra(id)) => match super::extra_of(s, id) {

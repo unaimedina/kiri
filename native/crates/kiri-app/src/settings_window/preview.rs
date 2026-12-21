@@ -95,11 +95,6 @@ fn mode_name(m: EdgeMode) -> String {
     })
 }
 
-/// `kiri-dock-layout` is `centered` (else the apps start beside Start).
-fn dock_centered(s: &Settings) -> bool {
-    s.get("kiri-dock-layout") == Some("centered")
-}
-
 /// `previewDescription`.
 fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> String {
     match f {
@@ -155,17 +150,13 @@ fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> Str
             glow = flag(s.media_compact_glow_enabled())
         ),
         Feature::Dock => t!(
-            "preview.dockLayout",
+            "preview.dock",
             mode = if s.dock_enabled() {
                 t!("preview.dockMode", mode = mode_name(s.dock_mode()))
             } else {
                 t!("ui.featurePreview.dockOff")
             },
-            layout = t!(if dock_centered(s) {
-                "settings.dock.layoutCentered"
-            } else {
-                "settings.dock.layoutFull"
-            }),
+            icons = flag(s.dock_icon_only()),
             position = match s.string("kiri-dock-extras-position").as_str() {
                 "left" => t!("common.left"),
                 "right" => t!("common.right"),
@@ -226,7 +217,7 @@ fn hex(c: u32) -> Color {
 
 fn dock_mock(p: &Palette, s: &Settings) -> El {
     // Stand-ins for app icons: content, so they keep their own (muted) colours. They follow
-    // `kiri-dock-icon-size` (28px stand for the default icons).
+    // `kiri-dock-icon-size` (28px stand for the default 34px icons).
     let colors: [u32; 5] = [0x3b82c4, 0x3f9d6a, 0xd08a2e, 0x8a6cc2, 0xc4566a];
     let k = s.dock_icon_size() / crate::platform::settings::DOCK_ICON_SIZE_DEFAULT as f32;
     let icon = 28. * k;
@@ -258,11 +249,6 @@ fn dock_mock(p: &Palette, s: &Settings) -> El {
         );
     }
     bar = bar.child(tile(9, 0x8a8a8a));
-    // The bar always spans the screen edge: the apps start beside Start, or sit centred.
-    bar = bar.w_full();
-    if dock_centered(s) {
-        bar = bar.justify_center();
-    }
     glass::edge_surface(bar, p, false, kiri::R_SCREEN)
 }
 

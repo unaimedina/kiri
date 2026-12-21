@@ -147,12 +147,6 @@ pub const DOCK_ICON_SIZE: Range = Range::new(
     crate::platform::settings::DOCK_ICON_SIZE_STEP,
 );
 
-/// `kiri-dock-layout` choices: setting value, label key.
-pub const DOCK_LAYOUTS: [(&str, &str); 2] = [
-    ("full", "settings.dock.layoutFull"),
-    ("centered", "settings.dock.layoutCentered"),
-];
-
 /// `kiri-scale` bounds and step (AppearanceTab).
 pub const SCALE_MIN: f64 = 0.8;
 pub const SCALE_MAX: f64 = 1.3;

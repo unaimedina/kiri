@@ -21,11 +21,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
-/// What the dock bar adds around an icon vertically at scale 1: 10px above and below.
-pub const DOCK_CHROME_HEIGHT: f64 = 20.0;
+/// What the dock adds around an icon vertically at scale 1: 5px tile padding above and
+/// below the icon and the bar's 9px padding above and below the tile (`src/Dock.css`).
+pub const DOCK_CHROME_HEIGHT: f64 = 28.0;
 
-/// Height of the dock bar (and of its window) at scale 1 for icons of `icon_size` (48 for
-/// the default 28px icons); fixed mode reserves exactly this as an AppBar.
+/// Height of the dock bar (and of its window) at scale 1 for icons of `icon_size` (62 for
+/// the default 34px icons); fixed mode reserves exactly this as an AppBar.
 pub fn dock_reserved_height(icon_size: f64) -> f64 {
     icon_size + DOCK_CHROME_HEIGHT
 }
@@ -235,9 +236,10 @@ pub fn apply_notch_mode(reserve: bool) {
 
 // ---- Dock ------------------------------------------------------------------
 
-/// Registers the dock as a bottom AppBar (fixed mode) exactly the size of the bar, places
-/// the window on that rect at the bottom of the active monitor, shows it and hides
-/// Windows' taskbar. Retries in the background while the window or monitor isn't ready.
+/// Registers the dock as a bottom AppBar (fixed mode) as tall as the dock's bar across the
+/// active monitor, shows the window (the app places it: the pill, centred on the bottom
+/// edge) and hides Windows' taskbar. Retries in the background while the window or monitor
+/// isn't ready.
 pub fn register_dock() {
     register_dock_inner(0);
 }
@@ -317,13 +319,8 @@ fn register_dock_inner(attempt: i32) {
         };
         SHAppBarMessage(ABM_QUERYPOS, &mut abd);
         SHAppBarMessage(ABM_SETPOS, &mut abd);
-
-        // The window is the reserved bar, at the real bottom of the screen, whatever
-        // ABM_SETPOS may have "corrected" (like stacking on a hidden taskbar).
-        let final_width = abd.rc.right - abd.rc.left;
-        if final_width <= 0 || !place_window(hwnd, abd.rc.left, m.bottom() - pr, final_width, pr) {
-            return;
-        }
+        // The reserved strip spans the monitor; the window is only the dock's pill, centred
+        // on its bottom edge and sized to its content, and the app places it itself.
     }
     re_assert_topmost(hwnd);
     if show_window(hwnd) && crate::taskbar::set_taskbar_visibility(false, false) {
@@ -362,9 +359,9 @@ mod tests {
 
     #[test]
     fn the_dock_reserves_its_bar_for_any_icon_size() {
-        assert_eq!(dock_reserved_height(28.), 48.);
-        assert_eq!(dock_reserved_height(20.), 40.);
-        assert_eq!(dock_reserved_height(36.), 56.);
+        assert_eq!(dock_reserved_height(34.), 62.);
+        assert_eq!(dock_reserved_height(24.), 52.);
+        assert_eq!(dock_reserved_height(56.), 84.);
     }
 
     #[test]

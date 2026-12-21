@@ -114,7 +114,7 @@ state::dispatch(s, &Event, tx)   // applies SettingChanged (settings, theme, lan
 
 Settings::set(key, Option<&str>) -> Result<(), String>   // via platform; Shell updates on the echo
 settings.raw(key) / get(key) (with default) / string / bool / f32_in / i64_in / apply
-settings.dock_mode() -> EdgeMode, notch_mode(), dock_edge_delay(), dock_layout() -> DockLayout,
+settings.dock_mode() -> EdgeMode, notch_mode(), dock_edge_delay(),
          dock_icon_size(), dock_extras_position(), scale(), language(), theme_mode(),
          notch_default_panel() -> NotchPanel, module_mode(key) -> ModuleMode, …
          (one bool getter per boolean key; defaults table `settings::DEFAULTS` from SETTINGS.md)
@@ -285,52 +285,67 @@ once both HWNDs are registered (production only: the hooks look the windows up b
 
 ## `dock` (`src/dock/`)
 
-The dock replaces Windows' taskbar with a bar at the bottom of the active monitor.
+The dock replaces Windows' taskbar with Kiri's pill (the look of `src/Dock.css`): a tab rising
+from the bottom edge of the active monitor, centred, as wide as its content, square where it
+meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
 
-* **Window = the bar.** The `Surface::overlay` window (`Role::Dock`) is exactly the bar: full
-  monitor width, `(icon + 20) × kiri-scale` tall (`kiri_logic::dock_layout::bar_height`,
-  `dock::rect`). No window region and no hook-driven click-through: every pixel of the window
-  is the dock's and every pixel above it belongs to the window behind. The bar rect goes to
-  `platform::shell::set_dock_bar_rect` (overlap loop, Start menu placement, tray menus), also
-  while the bar is tucked.
-* **Fixed cells.** `kiri_logic::dock_layout` lays the bar out (pure, view points before
-  `kiri-scale`; the views zoom by it): Start | Task View | apps (pinned · running) | extras |
-  hidden-tray chevron + clock. Slots touch: gaps between zones are split between the
-  neighbours' hit areas, so every pixel hits a slot or the bar itself (its menu).
-  `kiri-dock-layout` = `full` (apps from the left after Start) or `centered` (the Start … apps
-  group centred on the bar); the window stays full width either way. When the apps don't fit
-  they shrink, then the last ones are cut. `dock_layout::Held` keeps the running apps where
-  they are while the pointer is on the bar and moved in the last 1.5 s (`should_hold`), so
-  nothing moves under the cursor; pins and unpins apply at once.
+* **Window = the pill.** The `Surface::overlay` window (`Role::Dock`) is exactly the pill:
+  `kiri_logic::dock_layout::natural_width` wide, `(icon + 28) × kiri-scale` tall
+  (`bar_height`, `dock::rect`), centred on the bottom edge. No window region and no
+  hook-driven click-through: every pixel of the window is the dock's, every pixel beside or
+  above it belongs to the window behind. When the content changes width, `dock::sync_rect`
+  places the window again and reports the rect to `platform::shell::set_dock_bar_rect`
+  (overlap loop, Start menu placement, tray menus), also while the dock is tucked.
+  `kiri-dock-adaptive` stretches a fixed dock to the monitor less 24 px a side while the window
+  in front is maximized (`Event::DockMaximized`).
+* **Cells.** `kiri_logic::dock_layout` lays the pill out (pure, view points before
+  `kiri-scale`; the views zoom by it): Start | Task View | [extras ·] pins [· running] [· extras]
+  | hidden-tray chevron, 44 px tiles (`Metrics`: icon + 10) 12 px apart inside 10/9 px padding,
+  1 px dividers (`DIVIDER_W` 5) before/after the extras and, with `kiri-dock-separator-enabled`,
+  between pins and running apps. Gaps and dividers are split between the neighbours' hit
+  areas and the padding belongs to the end slots, so every pixel of the pill hits a slot.
+  Running apps that open or close wait (`dock_layout::Held`) while the pointer is on the pill
+  or its popup, or a press, drag, popup or native tray menu is in progress: the pill is
+  centred, so any change moves every cell, and it only re-lays out (and the window only
+  resizes, without animation) once the pointer is away. Pins and unpins apply at once. Apps
+  that do not fit the monitor are cut from the end (running first).
+* **Look.** Tiles are a flat step above the dock (white 10 % / black 4 %, none with
+  `kiri-dock-icon-only`, which draws icons 6 px larger); a hovered or menu-anchored slot gets
+  the `FILL_REST` plate and its tile rises 2 px, a pressed one shrinks to 0.97 (springs on
+  the tile's offset and scale); a dragged pin follows the pointer 4 px up at 1.1×. The running
+  indicator is a 3 px tab on the bottom edge, 8/12/16 px for 1/2/3+ windows, quieter for
+  background apps; it pulses while an app launches.
 * **Actions on release.** `bar.rs` has one element that takes every press, move and right
   click and hit-tests them against the layout; the slots are drawn inert on top. A press
   records the slot, button, modifiers and the window in front (the dock never activates, so
   that is the user's app); the action runs on release, only on the slot that was pressed and
   only if the pointer did not travel past the drag slop (6 px, which starts dragging a pin
   instead). `actions.rs` runs it: Start (`start_menu::open_start`), Task View, extras, the
-  chevron, the clock (notification center), and apps (tray-only apps open from their tray icon;
-  one window toggles; several focus the most recent or show their previews when one was in
-  front; Ctrl cycles; middle click or Shift starts a new instance; no window launches it).
-  Win+1…9 (`Event::DockWinNumber`) clicks the n-th pin. Blocking platform calls run through
+  chevron (toggles the hidden tray), and apps (tray-only apps open from their tray icon; one
+  window toggles; several focus the most recent or show their previews when one was in front;
+  Ctrl cycles; middle click or Shift starts a new instance; no window launches it). Win+1…9
+  (`Event::DockWinNumber`) clicks the n-th pin. Blocking platform calls run through
   `app::spawn`; failures show a toast.
 * **One popup window.** `popup.rs` owns one `Surface::popup` (`"dock-popup"`, created hidden
   in `on_ready`) for tooltips, window previews (live DWM thumbnails), toasts, the context menu
   with its "Kiri options" page, the hidden tray icons and Add App. The window is always exactly
-  the card, its bottom touches the bar's top and it is centred on its slot, 8 px inside the
+  the card, its bottom touches the pill's top and it is centred on its slot, 8 px inside the
   monitor (`dock_layout::popup_origin`). Tooltips and previews don't take focus and close
-  once the pointer is away from bar and popup; a toast closes after 5 s; menus, the tray and
+  once the pointer is away from pill and popup; a toast closes after 5 s; menus, the tray and
   Add App take focus, close when it goes, and Escape hands it back.
-* **Auto-hide.** `kiri-dock-mode` = `fixed` (AppBar exactly the size of the bar), `smart`
-  (tucks while a window overlaps the bar, `Event::DockOverlap`) or `peek` (always tucked when
-  idle). Tucking places the window as a 2 px strip on the bottom edge; dwelling in the strip
-  for `kiri-dock-edge-delay` reveals the whole bar at once; it tucks again 600 ms after the
-  pointer left bar and popup. A fullscreen app (`VisibilityChange`) or `kiri-dock-enabled` off
-  hides the window; the open Start menu keeps it up.
+* **Auto-hide.** `kiri-dock-mode` = `fixed` (AppBar as tall as the pill across the monitor),
+  `smart` (tucks while a window overlaps the pill, `Event::DockOverlap`) or `peek` (always
+  tucked when idle). Tucking places the window as a 2 px strip as wide as the pill on the
+  bottom edge (the rest of the edge stays the windows'); dwelling in the strip for
+  `kiri-dock-edge-delay` reveals the whole pill at once; it tucks again 600 ms after the
+  pointer left pill and popup. A fullscreen app (`VisibilityChange`) or `kiri-dock-enabled`
+  off hides the window; the open Start menu keeps it up.
 * **Taskbar hand-over.** In production `on_ready` calls `platform::shell::init_dock(mode)` off
-  the UI thread: it shows the window, registers the AppBar in fixed mode and hides Windows'
-  taskbar (or disables the dock when `kiri-dock-enabled` is off). Setting changes call
-  `toggle_dock`, `change_dock_mode` and, for icon size or scale in fixed mode, `sync_appbar`.
-  Development instances never do; they start the window hooks themselves (read-only).
+  the UI thread: it shows the window, registers the AppBar in fixed mode (the platform never
+  places the dock window; the app does) and hides Windows' taskbar (or disables the dock when
+  `kiri-dock-enabled` is off). Setting changes call `toggle_dock`, `change_dock_mode` and, for
+  icon size or scale in fixed mode, `sync_appbar`. Development instances never do; they
+  start the window hooks themselves (read-only).
 * **Data** (`data.rs`, `icons.rs`): pins (`pinned_apps.json` through `platform::apps`), running
   windows, tray apps and extras are loaded off the UI thread and re-synced every 10 s as a
   safety net. Icons are decoded at the physical size they are drawn at (Lanczos on
@@ -546,6 +561,8 @@ scene headlessly, e.g. `KIRI_PANELS_PREVIEW=1 kiri.exe --snap music.png --scene 
 * `KIRI_PANELS_PREVIEW=1` (`notch/panels/preview.rs`): the notch panels.
 * `KIRI_OVERLAY_PREVIEW=1` (`overlay/preview.rs`): the HUDs, splashes and the Run window.
 * `KIRI_SETTINGS_PREVIEW=1` (`settings_window/harness.rs`): one Settings tab or onboarding step.
+* `KIRI_DOCK_PREVIEW=1` (`dock/preview.rs`): the dock's pill with fake apps (`dock`,
+  `dock-hover`, `dock-icon-only`, `dock-extras`, `dock-large`, `dock-adaptive`).
 
 ## Known Rune issues
 

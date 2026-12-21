@@ -76,16 +76,22 @@ fn the_last_notch_panel_stays_on() {
 }
 
 #[test]
-fn the_dock_tab_has_the_layout_and_no_retired_toggles() {
+fn the_dock_tab_has_the_style_toggles() {
     let mut s = shell(&[("kiri-dock-mode", "fixed")]);
     s.settings_win.tab = Tab::Dock;
     s.settings_win.drives = Some(Vec::new());
-    let rt = runtime(s);
-    assert!(rt.find("dock-layout-select").is_some());
-    assert!(rt.find("kiri-dock-icon-only-toggle").is_none());
-    assert!(rt.find("kiri-dock-adaptive-toggle").is_none());
-    // Fixed mode has no edge delay.
+    let mut rt = runtime(s);
+    assert!(rt.find("dock-layout-select").is_none());
+    click(&mut rt, "kiri-dock-icon-only-toggle");
+    assert!(rt.state.settings.dock_icon_only());
+    // Adaptive width is a fixed dock's; fixed mode has no edge delay.
+    assert!(rt.find("kiri-dock-adaptive-toggle").is_some());
     assert!(rt.find("kiri-dock-edge-delay-slider").is_none());
+    let mut s = shell(&[("kiri-dock-mode", "smart")]);
+    s.settings_win.tab = Tab::Dock;
+    s.settings_win.drives = Some(Vec::new());
+    let rt = runtime(s);
+    assert!(rt.find("kiri-dock-adaptive-toggle").is_none());
 }
 
 #[test]
