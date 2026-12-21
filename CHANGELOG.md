@@ -6,6 +6,12 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 1.1.1 - 2026-12-21
+
+### Other
+
+- **notch:** stop rebuilding every window while music plays
+
 ## 1.1.0 - 2026-12-21
 
 ### Features
