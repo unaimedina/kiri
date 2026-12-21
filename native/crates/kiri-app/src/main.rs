@@ -1,5 +1,4 @@
-//! Kiri's native shell on Rune. See native/ARCHITECTURE.md and native/RUNE_PORT.md
-//! ("Foundation API") for the module APIs.
+//! Kiri's native shell on Rune. See native/ARCHITECTURE.md for the module APIs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod anim;
