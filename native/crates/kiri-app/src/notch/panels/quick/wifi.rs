@@ -1,6 +1,7 @@
 //! Wi-Fi networks (`src/components/WifiPanel.tsx`), opened from the Command Center's Wi-Fi
 //! tile: the radio switch, a scan button, the networks with their signal, and per network
 //! connect (with a password field for personal networks), disconnect and forget.
+use crate::notch::NotchPress;
 use std::time::{Duration, Instant};
 
 use rune::{secret_input, Cx, El, Key, KeyEvent, SecretInput, Tx};
@@ -474,13 +475,18 @@ fn body(s: &Shell) -> El {
             },
         ));
     }
-    let rows = list.networks.iter().enumerate().map(|(i, n)| {
+    let rows = list.networks.iter().map(|n| {
         let expanded = w.selected.as_deref() == Some(&n.ssid);
         let ssid = n.ssid.clone();
-        let mut main = style::row_main(&format!("wifi-main-{i}"), p, expanded, true)
-            .on_press(move |s: &mut Shell, tx: &mut Tx| toggle_row(s, &ssid, tx))
-            .child(style::row_icon(p, signal_icon(n.signal), n.connected))
-            .child(style::row_text(p, n.ssid.clone(), status_text(w, n)));
+        let mut main = style::row_main(
+            &crate::notch::stable_key("wifi-main", &n.ssid),
+            p,
+            expanded,
+            true,
+        )
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| toggle_row(s, &ssid, tx))
+        .child(style::row_icon(p, signal_icon(n.signal), n.connected))
+        .child(style::row_text(p, n.ssid.clone(), status_text(w, n)));
         if n.security != "open" {
             main = main.child(style::icon(
                 IconName::Lock,
@@ -488,7 +494,8 @@ fn body(s: &Shell) -> El {
                 p.text_muted.with_alpha(0.45).color(),
             ));
         }
-        let mut r = style::row_box(&format!("wifi-row-{i}"), p, expanded).child(main);
+        let mut r =
+            style::row_box(&crate::notch::stable_key("wifi-row", &n.ssid), p, expanded).child(main);
         if expanded {
             r = r.child(actions(s, n));
         }
@@ -617,8 +624,9 @@ mod tests {
     #[test]
     fn a_row_expands_on_press_and_the_back_button_asks_for_the_command_center() {
         let mut rt = runtime(mocked(), panel_view, (300., 264.));
-        assert!(rt.find("wifi-main-1").is_some(), "the networks are listed");
-        rt.click("wifi-main-1");
+        let cafe = crate::notch::stable_key("wifi-main", "Cafe Guest");
+        assert!(rt.find(&cafe).is_some(), "the networks are listed");
+        rt.click(&cafe);
         settle(&mut rt);
         assert_eq!(
             rt.state.notch.panels.quick.wifi.selected.as_deref(),
@@ -629,7 +637,7 @@ mod tests {
             "an open network can connect"
         );
         assert!(rt.find(PASSWORD_KEY).is_none(), "and needs no password");
-        rt.click("wifi-main-1");
+        rt.click(&cafe);
         settle(&mut rt);
         assert_eq!(rt.state.notch.panels.quick.wifi.selected, None);
         rt.click("wifi-back");
@@ -643,7 +651,7 @@ mod tests {
     #[test]
     fn a_personal_network_asks_for_a_password_and_pins_the_notch() {
         let mut rt = runtime(mocked(), panel_view, (300., 264.));
-        rt.click("wifi-main-2");
+        rt.click(&crate::notch::stable_key("wifi-main", "Neighbour 5G"));
         settle(&mut rt);
         assert!(rt.find(PASSWORD_KEY).is_some());
         assert!(rt
@@ -652,7 +660,7 @@ mod tests {
             .requests
             .contains(&NotchRequest::SetPinned(true)));
         // Escape-free collapse: pressing the row again unpins.
-        rt.click("wifi-main-2");
+        rt.click(&crate::notch::stable_key("wifi-main", "Neighbour 5G"));
         settle(&mut rt);
         assert_eq!(
             rt.state.notch.requests.last(),

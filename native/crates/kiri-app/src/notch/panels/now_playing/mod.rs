@@ -4,6 +4,7 @@
 pub mod ambience;
 pub mod demo;
 
+use crate::notch::NotchPress;
 use std::time::{Duration, Instant};
 
 use rune::{col, el, row, text, Color, Cx, Drag, El, Phase, Pixels, SurfaceFit, Transition, Tx};
@@ -225,6 +226,13 @@ fn set_layout(s: &mut Shell, compact: bool) {
     np.volume_expanded = false;
 }
 
+/// Tests: whether it shows as playing, and the previous / next presses so far.
+#[cfg(test)]
+pub(crate) fn transport_for_test(s: &Shell) -> (bool, u32, u32) {
+    let np = &s.notch.panels.now_playing;
+    (playing(s), np.prev_presses, np.next_presses)
+}
+
 pub(in crate::notch::panels) fn toggle_play(s: &mut Shell) {
     let now = playing(s);
     s.notch.panels.now_playing.playing_override = Some(!now);
@@ -424,7 +432,7 @@ fn track_info(s: &Shell, p: &Palette, title_size: f32) -> El {
                 .w_full()
                 .clip_rounded(0.)
                 .cursor(rune::Cursor::Pointer)
-                .on_press(|_: &mut Shell| run(platform::media::open_source_app))
+                .notch_press(|_: &mut Shell| run(platform::media::open_source_app))
                 .on_layout(|s: &mut Shell, [_, _, w, _]: [f32; 4]| {
                     s.notch.panels.now_playing.marquee_box = w;
                 })
@@ -471,7 +479,7 @@ fn skip_button(s: &Shell, next: bool, box_h: f32, fg: Color) -> El {
         .hover_fill(glass::rgba(255, 255, 255, 0.08))
         .center()
         .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut Shell, tx: &mut Tx| skip(s, next, tx))
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| skip(s, next, tx))
         .child(
             el().w(32.).h(box_h).clip_rounded(0.).child(
                 el().key(format!("{key}-icon-{presses}"))
@@ -507,7 +515,7 @@ fn play_button(playing: bool, fg: Color) -> El {
         .hover_fill(glass::rgba(255, 255, 255, 0.08))
         .center()
         .cursor(rune::Cursor::Pointer)
-        .on_press(|s: &mut Shell| toggle_play(s))
+        .notch_press(|s: &mut Shell| toggle_play(s))
         .child(inner)
 }
 
@@ -572,11 +580,11 @@ fn sources(s: &Shell, p: &Palette) -> Option<El> {
     if sources.len() < 2 {
         return None;
     }
-    let chips = sources.iter().enumerate().map(|(i, source)| {
+    let chips = sources.iter().map(|source| {
         let shown = source.key == media.info.source;
         let key = source.key.clone();
         let mut chip = row()
-            .key(format!("np/source-{i}"))
+            .key(crate::notch::stable_key("np/source", &source.key))
             .h_full()
             .shrink()
             .min_w(0.)
@@ -587,7 +595,7 @@ fn sources(s: &Shell, p: &Palette) -> Option<El> {
             .radius(kiri::R_CONTROL)
             .cursor(rune::Cursor::Pointer)
             .help(source.title.clone())
-            .on_press(move |_: &mut Shell| {
+            .notch_press(move |_: &mut Shell| {
                 if live() {
                     platform::media::select_source(Some(key.clone()));
                 }
@@ -630,7 +638,7 @@ fn classic(s: &Shell, p: &Palette) -> El {
     let art = art(media, 96., 32.)
         .key("np/art")
         .cursor(rune::Cursor::Pointer)
-        .on_press(|s: &mut Shell| set_layout(s, true));
+        .notch_press(|s: &mut Shell| set_layout(s, true));
     let hovered = s.notch.panels.now_playing.header_hovered;
     let mut visualizer_box = el()
         .key("np/visualizer")
@@ -649,7 +657,7 @@ fn classic(s: &Shell, p: &Palette) -> El {
                 .padding(2.)
                 .cursor(rune::Cursor::Pointer)
                 .help(t!("notch.music.audioOutput"))
-                .on_press(|_: &mut Shell| run(platform::system::open_sound_settings))
+                .notch_press(|_: &mut Shell| run(platform::system::open_sound_settings))
                 .child(icon(GlyphName::Headphones, 18., fg)),
         );
     }
@@ -707,7 +715,7 @@ fn compact_layout(s: &Shell, p: &Palette) -> El {
     let art = art(media, 50., 22.)
         .key("np/art")
         .cursor(rune::Cursor::Pointer)
-        .on_press(|s: &mut Shell| set_layout(s, false));
+        .notch_press(|s: &mut Shell| set_layout(s, false));
     let info_row = row()
         .w_full()
         .items_center()
@@ -797,7 +805,7 @@ fn compact_layout(s: &Shell, p: &Palette) -> El {
         .child(
             side("np/volume-toggle", speaker)
                 .help(t!("notch.music.volume"))
-                .on_press(|s: &mut Shell| {
+                .notch_press(|s: &mut Shell| {
                     let np = &mut s.notch.panels.now_playing;
                     np.volume_expanded = !np.volume_expanded;
                 }),
@@ -813,7 +821,7 @@ fn compact_layout(s: &Shell, p: &Palette) -> El {
         .child(
             side("np/output", GlyphName::Headphones)
                 .help(t!("notch.music.audioOutput"))
-                .on_press(|_: &mut Shell| run(platform::system::open_sound_settings)),
+                .notch_press(|_: &mut Shell| run(platform::system::open_sound_settings)),
         );
     let half = p.text.with_alpha(0.5).color();
     let expand = np.volume_expanded.then(|| {

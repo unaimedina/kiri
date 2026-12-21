@@ -1,6 +1,7 @@
 //! The Pomodoro timer of the calendar panel (src/App.tsx "Timer state"): the model shared by
 //! the panel and the header clock, the pure digit helpers, the rolling clock digits and the
 //! compact timer that replaces the notch clock while a timer is set ([`clock_override`]).
+use crate::notch::NotchPress;
 use std::time::{Duration, Instant};
 
 use rune::{el, row, text, Color, Cx, El, Transition, Tx};
@@ -502,7 +503,7 @@ pub fn clock_override(s: &Shell, _: &mut Cx<Shell>) -> Option<El> {
     if finished {
         e = e
             .cursor(rune::Cursor::Pointer)
-            .on_press(|s: &mut Shell, tx: &mut Tx| act(s, tx, Timer::reset))
+            .notch_press(|s: &mut Shell, tx: &mut Tx| act(s, tx, Timer::reset))
             .child(icon(IconName::BellRing, 13., red()));
     }
     Some(

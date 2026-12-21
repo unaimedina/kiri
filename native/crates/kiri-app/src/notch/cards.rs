@@ -1,5 +1,6 @@
 //! The cards that hold the pill until dismissed: the announcement (`.announcement-content`)
 //! and the startup update card ("Kiri x.y.z is available" / "What's new").
+use crate::notch::NotchPress;
 use std::time::Duration;
 
 use rune::{col, el, row, text, Cursor, El, ScrollSpec, Tx};
@@ -98,7 +99,7 @@ pub fn announcement(a: &Announcement, p: &Palette) -> El {
                 .hover_fill(glass::text_mix(p, kiri::FILL_HOVER))
                 .label(t!("common.dismiss"))
                 .child(icon(IconName::X, 13., p.text_muted.color()))
-                .on_press(move |_: &mut Shell, tx: &mut Tx| {
+                .notch_press(move |_: &mut Shell, tx: &mut Tx| {
                     if let Err(e) = announcement::dismiss(&dismiss) {
                         eprintln!("kiri: dismissing the announcement failed: {e}");
                     }
@@ -115,7 +116,7 @@ pub fn announcement(a: &Announcement, p: &Palette) -> El {
         .pb(12. + ROW_HEIGHT)
         .gap(6.)
         .clip_y()
-        .on_press(|_: &mut Shell, _: &mut Tx| {})
+        .notch_press(|_: &mut Shell, _: &mut Tx| {})
         .child(header);
     if !a.body.is_empty() {
         card = card.child(
@@ -130,7 +131,7 @@ pub fn announcement(a: &Announcement, p: &Palette) -> El {
         card = card.child(el().grow(1.)).child(
             primary("notch/announcement-link", t!("common.learnMore"), p)
                 .self_start()
-                .on_press(move |_: &mut Shell, _: &mut Tx| open_url(url.clone())),
+                .notch_press(move |_: &mut Shell, _: &mut Tx| open_url(url.clone())),
         );
     }
     card
@@ -163,7 +164,7 @@ pub fn update(s: &Shell, notice: &UpdateNotice, p: &Palette, notes: f32) -> El {
     let mut actions = row().mt(10.).h(28.).items_center().gap(8.);
     if whats_new {
         actions = actions.child(
-            primary("notch/update-got-it", t!("notch.updateCard.gotIt"), p).on_press(
+            primary("notch/update-got-it", t!("notch.updateCard.gotIt"), p).notch_press(
                 |s: &mut Shell, tx: &mut Tx| {
                     super::dismiss_update_notice(s);
                     wake(tx);
@@ -179,19 +180,18 @@ pub fn update(s: &Shell, notice: &UpdateNotice, p: &Palette, notes: f32) -> El {
                     t!("notch.updateCard.install")
                 };
                 actions = actions
-                    .child(primary("notch/update-install", label, p).on_press(
+                    .child(primary("notch/update-install", label, p).notch_press(
                         |s: &mut Shell, tx: &mut Tx| {
                             super::install_update(s);
                             wake(tx);
                         },
                     ))
                     .child(
-                        secondary("notch/update-later", t!("notch.updateCard.later"), p).on_press(
-                            |s: &mut Shell, tx: &mut Tx| {
+                        secondary("notch/update-later", t!("notch.updateCard.later"), p)
+                            .notch_press(|s: &mut Shell, tx: &mut Tx| {
                                 super::dismiss_update_notice(s);
                                 wake(tx);
-                            },
-                        ),
+                            }),
                     );
             }
             UpdateCard::Installing(Some(percent)) => {
@@ -223,7 +223,7 @@ pub fn update(s: &Shell, notice: &UpdateNotice, p: &Palette, notes: f32) -> El {
                     .font(kiri::CAPTION)
                     .color(muted),
             )
-            .on_press(move |_: &mut Shell, _: &mut Tx| open_url(url.clone())),
+            .notch_press(move |_: &mut Shell, _: &mut Tx| open_url(url.clone())),
     );
 
     let notes_body = if n.update_blocks.is_empty() {
@@ -254,7 +254,7 @@ pub fn update(s: &Shell, notice: &UpdateNotice, p: &Palette, notes: f32) -> El {
         .px(16.)
         .pt(12.)
         .pb(14.)
-        .on_press(|_: &mut Shell, _: &mut Tx| {})
+        .notch_press(|_: &mut Shell, _: &mut Tx| {})
         .child(
             row()
                 .h(20.)

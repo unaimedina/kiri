@@ -5,6 +5,7 @@
 pub mod chime;
 pub mod timer;
 
+use crate::notch::NotchPress;
 use std::time::{Duration, Instant};
 
 use rune::{col, el, row, text, Color, Cx, El, Key, KeyEvent, Tx, WheelEvent};
@@ -296,7 +297,7 @@ fn header(s: &Shell, p: &Palette, current: bool) -> El {
             .gap(2.)
             .child(
                 small_button("cal/year-prev", hover)
-                    .on_press(|s: &mut Shell| change_month(s, -12))
+                    .notch_press(|s: &mut Shell| change_month(s, -12))
                     .child(chevron(IconName::ChevronLeft)),
             )
             .child(
@@ -306,14 +307,14 @@ fn header(s: &Shell, p: &Palette, current: bool) -> El {
             )
             .child(
                 small_button("cal/year-next", hover)
-                    .on_press(|s: &mut Shell| change_month(s, 12))
+                    .notch_press(|s: &mut Shell| change_month(s, 12))
                     .child(chevron(IconName::ChevronRight)),
             )
             .child(el().grow(1.))
             .child(
                 small_button("cal/done", hover)
                     .help(t!("ui.calendar.doneChoosingMonth"))
-                    .on_press(|s: &mut Shell| s.notch.panels.calendar.picking = false)
+                    .notch_press(|s: &mut Shell| s.notch.panels.calendar.picking = false)
                     .child(chevron(IconName::Check)),
             );
     }
@@ -327,7 +328,7 @@ fn header(s: &Shell, p: &Palette, current: bool) -> El {
         .help(t!(
             "ui.calendar.changeMonthOrYearScrollToBrowseShiftScrollChanges"
         ))
-        .on_press(|s: &mut Shell| s.notch.panels.calendar.picking = true)
+        .notch_press(|s: &mut Shell| s.notch.panels.calendar.picking = true)
         .child(
             text(title)
                 .font(kiri::font(12., kiri::W_MEDIUM))
@@ -341,7 +342,7 @@ fn header(s: &Shell, p: &Palette, current: bool) -> El {
         small_button("cal/today", hover)
             .w(34.)
             .opacity(0.65)
-            .on_press(|s: &mut Shell| go_today(s))
+            .notch_press(|s: &mut Shell| go_today(s))
     }
     .child(
         text(t!("ui.calendar.today"))
@@ -369,13 +370,13 @@ fn header(s: &Shell, p: &Palette, current: bool) -> El {
         .child(
             round("cal/prev")
                 .help(t!("ui.calendar.previousMonth"))
-                .on_press(|s: &mut Shell| change_month(s, -1))
+                .notch_press(|s: &mut Shell| change_month(s, -1))
                 .child(chevron(IconName::ChevronLeft)),
         )
         .child(
             round("cal/next")
                 .help(t!("ui.calendar.nextMonth"))
-                .on_press(|s: &mut Shell| change_month(s, 1))
+                .notch_press(|s: &mut Shell| change_month(s, 1))
                 .child(chevron(IconName::ChevronRight)),
         );
     row()
@@ -441,7 +442,7 @@ fn month_grid(s: &Shell, p: &Palette) -> El {
                 .center()
                 .radius(kiri::R_CONTROL)
                 .cursor(rune::Cursor::Pointer)
-                .on_press(move |s: &mut Shell| {
+                .notch_press(move |s: &mut Shell| {
                     s.notch.panels.calendar.picking = false;
                     let y = s.notch.panels.calendar.year;
                     set_month(s, y, m);
@@ -510,7 +511,7 @@ fn timer_column(s: &Shell, p: &Palette) -> El {
         .items_center()
         .justify_center()
         .cursor(rune::Cursor::Text)
-        .on_press(begin_edit)
+        .notch_press(begin_edit)
         .child(timer::roll_digits(&padded, compact, digit_color))
         .child(
             el().key("cal/underline")
@@ -558,7 +559,7 @@ fn timer_column(s: &Shell, p: &Palette) -> El {
         .hover_group()
         .cursor(rune::Cursor::Pointer)
         .help(primary_label)
-        .on_press(|s: &mut Shell, tx: &mut Tx| act(s, tx, Timer::primary))
+        .notch_press(|s: &mut Shell, tx: &mut Tx| act(s, tx, Timer::primary))
         .child(play_face);
     let reset_enabled = remaining > 0 || finished;
     // 0.35 (0.08 disabled), 0.8 on hover.
@@ -573,7 +574,7 @@ fn timer_column(s: &Shell, p: &Palette) -> El {
         reset = reset
             .hover_group()
             .cursor(rune::Cursor::Pointer)
-            .on_press(|s: &mut Shell, tx: &mut Tx| act(s, tx, Timer::reset))
+            .notch_press(|s: &mut Shell, tx: &mut Tx| act(s, tx, Timer::reset))
             .child(reset_icon.group_opacity(0.35, 0.8));
     } else {
         reset = reset.child(reset_icon.opacity(0.08));
@@ -596,7 +597,7 @@ fn timer_column(s: &Shell, p: &Palette) -> El {
                 .radius(kiri::R_CONTROL)
                 .hover_group()
                 .cursor(rune::Cursor::Pointer)
-                .on_press(move |s: &mut Shell, tx: &mut Tx| act(s, tx, |t| t.start(mins * 60)))
+                .notch_press(move |s: &mut Shell, tx: &mut Tx| act(s, tx, |t| t.start(mins * 60)))
                 .child(label);
             if active {
                 cell.fill(p.border.color())

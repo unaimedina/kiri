@@ -34,13 +34,15 @@ pub struct State {
     notch_override: Option<EdgeMode>,
     /// The preview harness and tests: whether the brightness and battery modules are on
     /// (instead of asking the hardware).
-    hw_override: Option<Hardware>,
+    pub(crate) hw_override: Option<Hardware>,
     last_poll: Option<Instant>,
     /// Debounced re-reads (`WifiChanged`, `BluetoothChanged`, after a toggle).
     wifi_due: Option<Instant>,
     bt_due: Option<Instant>,
     /// A failed status read retries while the WLAN service is still starting.
     wifi_retry: Option<(Instant, u32)>,
+    /// Whether the media module showed when a press began (the layout holds while pressed).
+    media_held: bool,
 }
 
 impl Default for State {
@@ -57,6 +59,7 @@ impl Default for State {
             wifi_due: None,
             bt_due: None,
             wifi_retry: None,
+            media_held: false,
         }
     }
 }
@@ -84,6 +87,22 @@ fn mode_label(m: EdgeMode) -> String {
         EdgeMode::Smart => "common.behavior.smart",
         EdgeMode::Peek => "common.behavior.peek",
     })
+}
+
+/// Whether the media module shows: while a player has a session, except that a press held on
+/// the notch keeps the layout it began on (a player appearing would push the controls below it
+/// away from the pointer).
+pub fn has_media(s: &Shell) -> bool {
+    if s.notch.pressing {
+        s.notch.panels.controls.media_held
+    } else {
+        s.notch.media.info.has_media
+    }
+}
+
+/// A press began: the media module keeps its place until it ends.
+pub fn hold_layout(s: &mut Shell) {
+    s.notch.panels.controls.media_held = s.notch.media.info.has_media;
 }
 
 /// `CommandVolumeIcon`.
@@ -414,8 +433,51 @@ fn cycle(s: &mut Shell, notch: bool) {
     }
 }
 
+/// Whether an action that leaves Kiri (a Settings page, the notification center) may run:
+/// never in tests or the preview, where it is only recorded ([`take_launched`]).
+fn launch(what: &'static str) -> bool {
+    #[cfg(test)]
+    LAUNCHED.with(|l| l.borrow_mut().push(what));
+    let _ = what;
+    live()
+}
+
+#[cfg(test)]
+thread_local! {
+    static LAUNCHED: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Tests: the dock and notch modes as the tiles show them.
+#[cfg(test)]
+pub(crate) fn modes_for_test(s: &Shell) -> (EdgeMode, EdgeMode) {
+    (dock_mode(s), notch_mode(s))
+}
+
+/// Tests: whether the Wi-Fi tile shows the radio on.
+#[cfg(test)]
+pub(crate) fn wifi_on_for_test(s: &Shell) -> bool {
+    s.notch
+        .panels
+        .controls
+        .wifi
+        .as_ref()
+        .is_some_and(|w| w.enabled)
+}
+
+/// Tests: whether the Bluetooth tile shows the radio on.
+#[cfg(test)]
+pub(crate) fn bluetooth_on_for_test(s: &Shell) -> bool {
+    s.notch.panels.controls.bluetooth
+}
+
+/// Tests: the actions [`launch`] was asked for since the last call.
+#[cfg(test)]
+pub(crate) fn take_launched() -> Vec<&'static str> {
+    LAUNCHED.with(|l| std::mem::take(&mut *l.borrow_mut()))
+}
+
 fn open_uri(uri: &'static str) {
-    if !live() {
+    if !launch(uri) {
         return;
     }
     std::thread::spawn(move || {

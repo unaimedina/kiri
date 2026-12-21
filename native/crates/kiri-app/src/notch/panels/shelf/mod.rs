@@ -15,6 +15,7 @@
 //! pill's [`bubble`] ([`bubble_width`] wide).
 pub mod model;
 
+use crate::notch::NotchPress;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -599,7 +600,9 @@ pub fn bubble(s: &Shell, _: &mut Cx<Shell>) -> Option<El> {
                 .font(kiri::font(11., kiri::W_MEDIUM))
                 .color(p.text.color()),
         )
-        .on_press(|s: &mut Shell, tx: &mut Tx| request(s, NotchRequest::Open(PanelId::Shelf), tx));
+        .notch_press(|s: &mut Shell, tx: &mut Tx| {
+            request(s, NotchRequest::Open(PanelId::Shelf), tx)
+        });
     Some(content)
 }
 
@@ -724,9 +727,9 @@ fn tile(s: &Shell, item: &ShelfItem) -> El {
                 .group_opacity(0., 1.)
                 .cursor(rune::Cursor::Pointer)
                 .child(ui::icon(IconName::X, 11., white(1.)))
-                .on_press(move |s: &mut Shell, tx: &mut Tx| remove(s, &id_remove, tx)),
+                .notch_press(move |s: &mut Shell, tx: &mut Tx| remove(s, &id_remove, tx)),
         )
-        .on_press(move |s: &mut Shell, tx: &mut Tx| open_item(s, &id_open, tx));
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| open_item(s, &id_open, tx));
     // A tile that was just added fades in.
     if fresh(sh.fresh.get(&item.id).copied()) {
         e = e.transition(Transition::opacity());

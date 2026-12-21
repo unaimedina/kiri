@@ -3,6 +3,7 @@
 //! tray icon and a right click opens its native tray menu, like the dock's hidden-tray popup.
 //! The list is read (`platform::tray::get_tray_apps`) only while the panel shows, every few
 //! seconds.
+use crate::notch::NotchPress;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -221,7 +222,7 @@ fn initial(name: &str) -> String {
         .unwrap_or_default()
 }
 
-fn tile(b: &Background, index: usize, entry: &Entry, p: &Palette) -> El {
+fn tile(b: &Background, entry: &Entry, p: &Palette) -> El {
     let icon = match b.icons.get(&entry.path) {
         Some(Some(image)) => el().size(26., 26.).pixels(image),
         _ => text(initial(&entry.name))
@@ -230,7 +231,7 @@ fn tile(b: &Background, index: usize, entry: &Entry, p: &Palette) -> El {
     };
     let (click_ids, menu_ids, path) = (entry.ids.clone(), entry.ids.clone(), entry.path.clone());
     let e = col()
-        .key(format!("bg-app-{index}"))
+        .key(crate::notch::stable_key("bg-app", &entry.path))
         .role("button")
         .grow(1.)
         .shrink()
@@ -245,7 +246,7 @@ fn tile(b: &Background, index: usize, entry: &Entry, p: &Palette) -> El {
         .cursor(rune::Cursor::Pointer)
         .hover_fill(p.group_bg.color())
         .help(entry.tooltip.clone())
-        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| {
             activate(s, click_ids.clone(), path.clone(), tx)
         })
         .on_secondary_press(move |s: &mut Shell, _: PointerPress, tx: &mut Tx| {
@@ -289,10 +290,10 @@ pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
                 },
             ))
     } else {
-        let rows = b.entries.chunks(COLUMNS).enumerate().map(|(r, chunk)| {
+        let rows = b.entries.chunks(COLUMNS).map(|chunk| {
             let mut line = row().gap(4.);
-            for (c, entry) in chunk.iter().enumerate() {
-                line = line.child(tile(b, r * COLUMNS + c, entry, p));
+            for entry in chunk {
+                line = line.child(tile(b, entry, p));
             }
             for _ in chunk.len()..COLUMNS {
                 line = line.child(el().grow(1.).shrink().min_w(0.).w(0.));
@@ -405,10 +406,15 @@ mod tests {
         let mut s = shell();
         mock(&mut s.notch.panels.quick.background);
         let mut rt = runtime(s, panel_view, (340., 264.));
-        for i in 0..5 {
-            assert!(rt.find(&format!("bg-app-{i}")).is_some(), "tile {i}");
+        let entries = rt.state.notch.panels.quick.background.entries.clone();
+        assert_eq!(entries.len(), 5);
+        for e in &entries {
+            let key = crate::notch::stable_key("bg-app", &e.path);
+            assert!(rt.find(&key).is_some(), "tile {}", e.name);
         }
-        assert!(rt.find("bg-app-5").is_none());
+        assert!(rt
+            .find(&crate::notch::stable_key("bg-app", "C:\\Apps\\None.exe"))
+            .is_none());
         rt.click("bg-apps-back");
         rt.frame(1.0 / 60.0);
         assert_eq!(

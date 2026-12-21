@@ -375,13 +375,28 @@ with `win::set_region` (pill, bubbles, tooltip, screen corners) and reports the 
 `shell::update_notch_rect` / `set_notch_visible`, hover to `set_notch_hovered`; `view` (in
 `view.rs`) only draws, in CSS px under `Cx::zoom(kiri-scale)`. Every "pointer left" (Rune's
 leave, the mouse hook's `NotchPointerLeft`, a pin ending) is checked against the real cursor
-(`kiri_logic::notch_hover`) and held while it is still over the notch.
+(`kiri_logic::notch_hover`) and held while it is still over the notch. When the open notch
+switches to a smaller panel (a Command Center entry, the arrows), what the old panel covered
+stays part of the notch for the hover (`switch_hold`) until the cursor goes back over the pill
+or leaves that area: a panel shrinking under a still pointer is not the pointer leaving. The
+window is tall enough for the largest panel (the Command Center with its media module); a test
+checks every panel fits.
+
+Presses: the notch's controls use `notch_press` (`NotchPress`), `on_press` plus a passive
+`on_pressing_change`. While a press is held (`NotchState::pressing`) the open panel keeps its
+size and the Command Center its layout (a player appearing does not push the controls under the
+pointer), so the release lands on what was pressed; Rune runs the action only for a release on
+the pressed element. Rows built from lists are keyed by their data (`notch::stable_key`), never
+by position, so a list that reorders under a held press cannot hand it to another row.
+`notch/tests.rs` (`whole`) drives the whole notch headlessly: it opens it as the user does and
+clicks every Command Center control at its centre and near each edge.
 
 Cross-feature API: `notch::alert(s, tx, DeviceAlert)` (device alerts, shortcut notes),
 `rect`, `replace`, `is_open`, `is_shown`, `mode`, `opening_panel`, `may_write_settings`. Shared
 pieces: `notch::media::MediaState`, `notch::alerts`, `notch::roll::RollText` (rolling digits),
-`notch::weather` (fetch/cache). A development instance never writes settings or caches
-(`notch::may_write_settings`).
+`notch::weather` (fetch/cache). A development instance (and a test) never writes settings or
+caches (`notch::may_write_settings`). A panel shown on request as a sub-view is not remembered
+as the last panel: the tab it was opened from is.
 
 ### Notch panels (`notch::panels`)
 

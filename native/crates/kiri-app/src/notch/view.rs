@@ -2,6 +2,7 @@
 //! row, cards, alerts, the open panel, a live activity), the bubbles beside it and the status
 //! tooltip. Pure: every value that moves or times out comes from `notch.frame`, filled by
 //! the poll; sizes are CSS px (`Cx::zoom(kiri-scale)`).
+use crate::notch::NotchPress;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -115,7 +116,7 @@ fn pill(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> El {
             super::on_pill_hover(s, hovered);
             wake(tx);
         })
-        .on_press(|s: &mut Shell, tx: &mut Tx| {
+        .notch_press(|s: &mut Shell, tx: &mut Tx| {
             super::on_pill_press(s);
             wake(tx);
         })
@@ -285,7 +286,7 @@ fn widget_group(s: &Shell, ids: &[String], p: &Palette, side: &'static str) -> O
             if clickable {
                 e = e
                     .cursor(Cursor::Pointer)
-                    .on_press(|s: &mut Shell, tx: &mut Tx| {
+                    .notch_press(|s: &mut Shell, tx: &mut Tx| {
                         s.notch.tooltip = None;
                         super::open_view(s, KiriMode::System);
                         wake(tx);
@@ -332,7 +333,7 @@ fn right_side(s: &Shell, f: &Frame, p: &Palette) -> Option<El> {
             )
             .key("notch/album-art")
             .cursor(Cursor::Pointer)
-            .on_press(|s: &mut Shell, tx: &mut Tx| {
+            .notch_press(|s: &mut Shell, tx: &mut Tx| {
                 super::open_view(s, KiriMode::Music);
                 wake(tx);
             })
@@ -367,7 +368,7 @@ fn center(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> El {
             .radius(kiri::R_TAB)
             .cursor(Cursor::Pointer)
             .child(clock)
-            .on_press(|s: &mut Shell, tx: &mut Tx| {
+            .notch_press(|s: &mut Shell, tx: &mut Tx| {
                 super::on_clock_click(s);
                 wake(tx);
             }),
@@ -382,7 +383,7 @@ fn center(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> El {
             .cursor(Cursor::Pointer)
             .hover_fill(glass::text_mix(p, kiri::FILL_HOVER))
             .child(icon(name, 12., p.text_muted.color()))
-            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            .notch_press(move |s: &mut Shell, tx: &mut Tx| {
                 super::cycle_panel(s, dir);
                 wake(tx);
             })
@@ -423,7 +424,7 @@ fn body(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> Option<El> {
                 .key("notch/device-alert")
                 .size(w.max(0.), h.max(0.))
                 .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                .notch_press(move |s: &mut Shell, tx: &mut Tx| {
                     super::on_alert_press(s, usb);
                     wake(tx);
                 })
@@ -449,7 +450,7 @@ fn body(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> Option<El> {
                     .items_start()
                     .justify_center()
                     // Clicks inside the panel never reach the pill.
-                    .on_press(|_: &mut Shell, _: &mut Tx| {})
+                    .notch_press(|_: &mut Shell, _: &mut Tx| {})
                     .child(panels::view(s, cx, id, size)),
             )
         }
@@ -489,7 +490,7 @@ fn bubbles(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> Vec<El> {
         out.push(
             bubble_tab("notch/music-bubble", x, 30., p, bg)
                 .child(content)
-                .on_press(|s: &mut Shell, tx: &mut Tx| {
+                .notch_press(|s: &mut Shell, tx: &mut Tx| {
                     super::open_view(s, KiriMode::Music);
                     wake(tx);
                 }),

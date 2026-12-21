@@ -6,6 +6,7 @@
 //!
 //! Like the web hook, the snapshot stays alive while the panel is switched on in Settings
 //! (so a tab switch shows data at once): it refreshes on device events and every minute.
+use crate::notch::NotchPress;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -490,7 +491,7 @@ fn art_px(s: &Shell) -> u32 {
     (ART * scale).round() as u32
 }
 
-fn row_view(s: &Shell, index: usize, entry: &DeviceEntry, threshold: f64) -> El {
+fn row_view(s: &Shell, entry: &DeviceEntry, threshold: f64) -> El {
     let p = s.palette();
     let d = &s.notch.panels.quick.devices;
     let lookable = entry.kind == "audio";
@@ -500,7 +501,7 @@ fn row_view(s: &Shell, index: usize, entry: &DeviceEntry, threshold: f64) -> El 
         None => style::icon(IconName::Laptop, 18., p.text.color()),
     };
     let mut line = row()
-        .key(format!("dev-row-{index}"))
+        .key(crate::notch::stable_key("dev-row", &entry.id))
         .items_center()
         .gap(9.)
         .py(4.)
@@ -518,7 +519,7 @@ fn row_view(s: &Shell, index: usize, entry: &DeviceEntry, threshold: f64) -> El 
         let id = entry.id.clone();
         line = line
             .cursor(rune::Cursor::Pointer)
-            .on_press(move |s: &mut Shell| {
+            .notch_press(move |s: &mut Shell| {
                 let d = st(s);
                 d.expanded = if d.expanded.as_deref() == Some(&id) {
                     None
@@ -581,16 +582,12 @@ pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
                     t!("ui.connectedDevicesPanel.noDevicesConnected"),
                 ))
         } else {
-            let mut index = 0;
             let sections = groups.iter().map(|group| {
                 let low = group.key == DeviceGroupKey::Low;
                 let rows: Vec<El> = group
                     .entries
                     .iter()
-                    .map(|e| {
-                        index += 1;
-                        row_view(s, index, e, threshold)
-                    })
+                    .map(|e| row_view(s, e, threshold))
                     .collect();
                 col()
                     .child(
@@ -705,14 +702,19 @@ mod tests {
             "and was measured"
         );
         // The buds row (an audio device) opens its looks.
-        let buds = (1..=4)
-            .find(|i| {
-                rt.click(&format!("dev-row-{i}"));
+        let rows: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key.filter(|k| k.starts_with("dev-row-")))
+            .collect();
+        assert!(rows.len() >= 2, "{rows:?}");
+        rows.iter()
+            .find(|key| {
+                rt.click(key);
                 settle(&mut rt);
                 rt.state.notch.panels.quick.devices.expanded.is_some()
             })
             .expect("an audio row opens");
-        assert!(buds >= 1);
         assert!(rt.find("dev-look-0").is_some());
     }
 
