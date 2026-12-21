@@ -217,7 +217,30 @@ mod whole {
 
     /// The reported settings: Command Center remembered, System on, Devices off (default),
     /// peek notch and dock, compact music notch.
+    /// TEMPORARY (CI crash hunt): prints a backtrace on an access violation.
+    fn crash_report() {
+        use windows::Win32::System::Diagnostics::Debug::{
+            AddVectoredExceptionHandler, EXCEPTION_POINTERS,
+        };
+        unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
+            use std::io::Write;
+            let code = unsafe { (*(*info).ExceptionRecord).ExceptionCode.0 } as u32;
+            if code == 0xC000_0005 || code == 0xC000_00FD {
+                let bt = std::backtrace::Backtrace::force_capture();
+                let name = std::thread::current().name().unwrap_or("?").to_string();
+                let _ = writeln!(std::io::stderr(), "KIRI-CRASH {code:#x} in {name}\n{bt}");
+                let _ = std::io::stderr().flush();
+            }
+            0
+        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            AddVectoredExceptionHandler(1, Some(handler));
+        });
+    }
+
     fn user_shell() -> Shell {
+        crash_report();
         let mut s = shell(&[
             ("kiri-notch-default-panel", "command-center"),
             ("kiri-notch-last-panel", "command-center"),
