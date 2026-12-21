@@ -530,6 +530,9 @@ unsafe fn visualizer() {
                 }
 
                 let mut device_invalidated = false;
+                // Only the newest bands of this wake are sent: one event per ~32 ms instead
+                // of one per FFT (~94 a second at 48 kHz), each of which wakes the UI thread.
+                let mut latest: Option<[f32; NUM_BANDS]> = None;
                 loop {
                     let packet_length = match capture_client.GetNextPacketSize() {
                         Ok(len) => len,
@@ -625,7 +628,7 @@ unsafe fn visualizer() {
                                     output[band_idx] = output[band_idx].clamp(0.18, 1.0);
                                     prev_values[band_idx] = output[band_idx];
                                 }
-                                emit(Event::AudioVisualization(output.to_vec()));
+                                latest = Some(output);
                                 buffer_pos = 0;
                             }
                         }
@@ -633,6 +636,9 @@ unsafe fn visualizer() {
                     }
                 }
 
+                if let Some(bands) = latest {
+                    emit(Event::AudioVisualization(bands.to_vec()));
+                }
                 if device_invalidated {
                     return Err("Device invalidated".into());
                 }

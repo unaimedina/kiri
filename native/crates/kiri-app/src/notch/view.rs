@@ -311,7 +311,7 @@ fn widget_group(s: &Shell, ids: &[String], p: &Palette, side: &'static str) -> O
 
 fn left_side(s: &Shell, f: &Frame, p: &Palette) -> Option<El> {
     if f.compact_icons && f.visualizer {
-        Some(s.notch.visualizer.element(p, 20.))
+        Some(super::media::visualizer(&s.notch.media, p, 20.))
     } else if f.show_widgets {
         widget_group(s, &super::widgets(&s.settings).left, p, "left")
     } else {

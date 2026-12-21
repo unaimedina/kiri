@@ -300,7 +300,7 @@ pub fn run() {
         .name("kiri-bus".into())
         .spawn(move || {
             for ev in bus_rx {
-                pump.update(move |s, tx| crate::state::dispatch(s, &ev, tx));
+                pump.update_if(move |s, tx| crate::state::dispatch(s, &ev, tx));
             }
         });
 
