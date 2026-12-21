@@ -254,6 +254,10 @@ pub struct NotchState {
     release_deferred: bool,
     last_wheel: Option<Instant>,
     shown_panel: Option<PanelId>,
+    /// The panel last shown by a panel's request (`NotchRequest::Show`): a tab switched off
+    /// in Settings may still show as a sub-view (the Command Center's entries to Devices and
+    /// System), so the rule that leaves switched-off tabs spares it.
+    requested_panel: Option<PanelId>,
     // live data
     music_paused_at: Option<Instant>,
     last_track: String,
@@ -331,6 +335,7 @@ impl Default for NotchState {
             release_deferred: false,
             last_wheel: None,
             shown_panel: None,
+            requested_panel: None,
             music_paused_at: None,
             last_track: String::new(),
             was_playing: false,
@@ -620,7 +625,13 @@ fn remember_panel(s: &mut Shell) {
     if !s.notch.open || !s.settings.notch_remember_panel() || !may_write_settings() {
         return;
     }
-    if let Some(value) = s.notch.mode.tab_panel().and_then(PanelId::setting_value) {
+    // A switched-off tab shown as a sub-view (see `requested_panel`) is not remembered.
+    let tab = s
+        .notch
+        .mode
+        .tab_panel()
+        .filter(|p| switches(&s.settings).available(*p));
+    if let Some(value) = tab.and_then(PanelId::setting_value) {
         if s.settings.raw("kiri-notch-last-panel") != Some(value) {
             if let Err(e) = Settings::set("kiri-notch-last-panel", Some(value)) {
                 eprintln!("kiri: saving the last panel failed: {e}");
@@ -1082,7 +1093,10 @@ fn drain_requests(s: &mut Shell) -> bool {
     for r in requests {
         match r {
             NotchRequest::Open(p) => open_view(s, p.mode()),
-            NotchRequest::Show(p) => set_mode(s, p.mode()),
+            NotchRequest::Show(p) => {
+                s.notch.requested_panel = Some(p);
+                set_mode(s, p.mode());
+            }
             NotchRequest::Close => close(s),
             NotchRequest::SetPinned(p) => set_pinned(s, p),
             NotchRequest::Peek(d) => event_peek(s, d),
@@ -1130,7 +1144,7 @@ fn sync(s: &mut Shell, now: Instant) {
         };
     }
     if let Some(panel) = s.notch.mode.tab_panel() {
-        if !switches(&s.settings).available(panel) {
+        if !switches(&s.settings).available(panel) && s.notch.requested_panel != Some(panel) {
             s.notch.mode = fallback(s);
         }
     }

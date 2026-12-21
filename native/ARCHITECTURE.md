@@ -368,7 +368,8 @@ arrows, status widgets), clipped to the pill.
 - `PanelId` — `Music`, `Calendar`, `CommandCenter`, `System`, `Devices`, `Wifi`, `Bluetooth`,
   `Tray`, `Shelf`. Tabs (`TAB_PANELS`, wheel, arrows) are Calendar, Command Center, System and
   Devices, plus Music when media is present, filtered by their `kiri-*` switches; the rest are
-  sub-views.
+  sub-views. A switched-off tab shown by a panel's `Show` request (the Command Center's entries
+  to Devices and System) stays, as a sub-view, and is not remembered as the last panel.
 - Requests: panels push a `NotchRequest` (`Open`, `Show`, `Close`, `SetPinned`, `Peek`,
   `ReleaseHover`, `Alert`) with `panels::request`; `notch::poll` drains them in order.
 - `clock_override` replaces the header clock (the running timer); `live_activity` takes the
@@ -386,7 +387,12 @@ Implemented panels:
   instance). Background apps shows one tile per running app with a notification-area icon
   (`platform::tray::get_tray_apps` while shown); a click activates the tray icon, a right click
   opens its native menu.
-- `now_playing`, `controls` (Command Center), `calendar` — `controls::levels` is the shared
+- `controls` (Command Center) is a grid of modules after iOS's Control Center
+  (`controls/view.rs`): connectivity (Wi-Fi, Bluetooth, dock and notch mode) beside tall volume
+  and brightness sliders, the media module while a player has a session, entries to Background
+  apps, Devices, System and the shelf, and the round actions. Preview scenes `controls`,
+  `controls-media`, `controls-basic` (no brightness or battery), `controls-basic-media`.
+- `now_playing`, `controls`, `calendar` — `controls::levels` is the shared
   volume/brightness model (throttled writes, echo grace). Now Playing bakes its ambience glow per
   track on the CPU (`now_playing::ambience`). The timer (`calendar::timer`) sets the clock
   override while set, persists `kiri-timer-last-duration` and plays a synthesized WAV chime via

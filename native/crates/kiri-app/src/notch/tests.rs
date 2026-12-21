@@ -8,6 +8,8 @@ use crate::notch::alerts::AlertNote;
 
 fn shell(extra: &[(&str, &str)]) -> Shell {
     let mut map = BTreeMap::new();
+    // English, not the machine's language (the catalog is global: other tests compare text).
+    map.insert("kiri-language".to_string(), "en".to_string());
     // Never let a test write the real settings file.
     map.insert("kiri-notch-remember-panel".to_string(), "false".to_string());
     map.insert(
@@ -119,6 +121,29 @@ fn requests_open_show_and_close() {
     drain_requests(&mut s);
     assert!(!s.notch.open);
     assert_eq!(s.notch.mode, KiriMode::Status);
+}
+
+#[test]
+fn a_switched_off_tab_shows_as_a_sub_view_only_when_requested() {
+    // Devices and System are off by default.
+    let mut s = shell(&[]);
+    s.notch
+        .requests
+        .push(NotchRequest::Open(PanelId::CommandCenter));
+    drain_requests(&mut s);
+    // The Command Center's entry shows Devices: the switched-off tab stays.
+    s.notch.requests.push(NotchRequest::Show(PanelId::Devices));
+    drain_requests(&mut s);
+    sync(&mut s, Instant::now());
+    assert!(is_shown(&s, PanelId::Devices));
+    // Opened any other way (a stale remembered panel), it is left at once.
+    s.notch
+        .requests
+        .push(NotchRequest::Show(PanelId::CommandCenter));
+    drain_requests(&mut s);
+    set_mode(&mut s, KiriMode::System);
+    sync(&mut s, Instant::now());
+    assert_eq!(s.notch.mode, KiriMode::Calendar);
 }
 
 #[test]

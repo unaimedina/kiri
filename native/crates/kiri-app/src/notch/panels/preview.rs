@@ -7,7 +7,8 @@
 //! KIRI_PANELS_PREVIEW=1 kiri.exe --snap music.png --scene music-classic --settle
 //! ```
 //!
-//! Scenes: `music-classic`, `music-compact`, `controls`, `calendar`, `calendar-picker`,
+//! Scenes: `music-classic`, `music-compact`, `controls` (`-media`, `-basic`: no brightness or
+//! battery, `-basic-media`), `calendar`, `calendar-picker`,
 //! `timer`, `agents`, `agents-expanded`, `wifi`, `wifi-alt`, `bluetooth`, `bluetooth-pairing`,
 //! `devices`, `system`, `tray`, `shelf`, `shelf-empty`, `shelf-bubble` (and the `-light`
 //! variant of each).
@@ -15,7 +16,7 @@ use std::collections::BTreeMap;
 
 use rune::{col, el, row, text, AppSpec, Cx, El, Tx};
 
-use super::{agents, calendar, now_playing, quick, shelf, PanelId, ROW_HEIGHT};
+use super::{agents, calendar, controls, now_playing, quick, shelf, PanelId, ROW_HEIGHT};
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Shell};
 use crate::ui::kiri;
@@ -79,7 +80,10 @@ macro_rules! scenes {
 const SCENES: &[(&str, fn(&mut Shell))] = scenes![
     "music-classic" => |s: &mut Shell| music(s, false),
     "music-compact" => |s: &mut Shell| music(s, true),
-    "controls" => |s: &mut Shell| open(s, PanelId::CommandCenter),
+    "controls" => |s: &mut Shell| controls::preview_setup(s, false, true),
+    "controls-media" => |s: &mut Shell| controls::preview_setup(s, true, true),
+    "controls-basic" => |s: &mut Shell| controls::preview_setup(s, false, false),
+    "controls-basic-media" => |s: &mut Shell| controls::preview_setup(s, true, false),
     "calendar" => |s: &mut Shell| open(s, PanelId::Calendar),
     "calendar-picker" => |s: &mut Shell| {
         open(s, PanelId::Calendar);
@@ -189,6 +193,6 @@ pub fn run() {
     rune::run(AppSpec {
         scenes: SCENES,
         poll: Some(poll),
-        ..AppSpec::new("Kiri panels", (560., 400.), init, view)
+        ..AppSpec::new("Kiri panels", (560., 520.), init, view)
     });
 }

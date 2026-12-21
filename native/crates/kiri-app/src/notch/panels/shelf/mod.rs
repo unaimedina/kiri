@@ -518,6 +518,11 @@ fn on_thumb_drag(s: &mut Shell, d: &mut Drag, tx: &mut Tx) {
 // ---- notch hooks ------------------------------------------------------------------------
 
 /// The open shelf's size (CSS px, before `kiri-scale`).
+/// How many items the shelf holds (the Command Center's shelf entry).
+pub fn item_count(s: &Shell) -> usize {
+    s.notch.panels.shelf.shelf.len()
+}
+
 pub fn preferred_size(s: &Shell, _: PanelId) -> (f32, f32) {
     s.notch.panels.shelf.shelf.panel_size()
 }

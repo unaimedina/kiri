@@ -1,23 +1,24 @@
-//! The Command Center (`command-center` panel of src/App.tsx): network, dock-mode,
-//! Bluetooth and notch-mode tiles, the circular action row and the volume and brightness
-//! sliders, styled as in App.css (`.cc-*` and "Liquid Glass controls").
+//! The Command Center (`command-center` panel of src/App.tsx), laid out as a grid of rounded
+//! modules in the manner of iOS's Control Center ([`view`]): a connectivity module (Wi-Fi,
+//! Bluetooth, dock mode, notch mode), tall volume and brightness sliders, the media module
+//! while a player has a session, entries to the quick panels (background apps, devices,
+//! system, shelf) and the round action buttons. This file holds the state and the actions.
 pub mod levels;
+mod view;
+
+pub use view::{preferred_size, view};
 
 use std::time::{Duration, Instant};
 
-use rune::{col, el, row, text, Color, Cx, Drag, El, PointerPress, Tx};
+use rune::Tx;
 
 use super::PanelId;
-use crate::notch::mode::COMMAND_CENTER_WIDTH;
 use crate::notch::{may_write_settings, NotchRequest};
 use crate::platform::{self, bus::Event, types::WifiStatus};
 use crate::state::settings::EdgeMode;
-use crate::state::theme::{ColorExt, Palette};
 use crate::state::{Settings, Shell};
 use crate::t;
-use crate::ui::controls::slider_value_at;
-use crate::ui::glass::{self, GlassState};
-use crate::ui::{icon, kiri, GlyphName, IconName};
+use crate::ui::IconName;
 
 /// Wi-Fi changes made outside Kiri are polled this often while the panel is shown.
 const WIFI_POLL: Duration = Duration::from_secs(5);
@@ -31,7 +32,9 @@ pub struct State {
     /// A development instance never writes settings; its tiles cycle locally.
     dock_override: Option<EdgeMode>,
     notch_override: Option<EdgeMode>,
-    hovered_row: Option<u8>,
+    /// The preview harness and tests: whether the brightness and battery modules are on
+    /// (instead of asking the hardware).
+    hw_override: Option<Hardware>,
     last_poll: Option<Instant>,
     /// Debounced re-reads (`WifiChanged`, `BluetoothChanged`, after a toggle).
     wifi_due: Option<Instant>,
@@ -49,7 +52,7 @@ impl Default for State {
             saver: false,
             dock_override: None,
             notch_override: None,
-            hovered_row: None,
+            hw_override: None,
             last_poll: None,
             wifi_due: None,
             bt_due: None,
@@ -132,10 +135,22 @@ pub fn bluetooth_status_text(enabled: bool, names: &[String]) -> String {
     }
 }
 
-/// The open size (`getDynamicHeight` for the Command Center).
-pub fn preferred_size(_: &Shell) -> (f32, f32) {
-    let brightness = platform::modules::brightness_enabled();
-    (COMMAND_CENTER_WIDTH, if brightness { 256. } else { 226. })
+/// The optional hardware modules the layout depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hardware {
+    pub brightness: bool,
+    pub battery: bool,
+}
+
+fn hardware(s: &Shell) -> Hardware {
+    s.notch
+        .panels
+        .controls
+        .hw_override
+        .unwrap_or_else(|| Hardware {
+            brightness: platform::modules::brightness_enabled(),
+            battery: platform::modules::battery_enabled(),
+        })
 }
 
 /// Whether platform calls may run (never in tests or the preview window).
@@ -170,9 +185,7 @@ pub fn on_open(s: &mut Shell, tx: &mut Tx) {
     tx.wake_after(WIFI_POLL);
 }
 
-pub fn on_close(s: &mut Shell, _: &mut Tx) {
-    s.notch.panels.controls.hovered_row = None;
-}
+pub fn on_close(_: &mut Shell, _: &mut Tx) {}
 
 pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
     let c = &mut s.notch.panels.controls;
@@ -266,7 +279,7 @@ fn refresh_wifi(retries: u32) {
 }
 
 fn refresh_saver(s: &mut Shell) {
-    if !platform::modules::battery_enabled() {
+    if !hardware(s).battery {
         s.notch.panels.controls.saver = false;
         return;
     }
@@ -414,483 +427,38 @@ fn show(s: &mut Shell, tx: &mut Tx, panel: PanelId) {
     super::request(s, tx, NotchRequest::Show(panel));
 }
 
-// ---- view ------------------------------------------------------------------------------------
-
-/// `.cc-pill-tile` with its icon wrapper, title, status and optional `›` button.
-#[allow(clippy::too_many_arguments)]
-fn pill(
-    key: &'static str,
-    p: &Palette,
-    active: bool,
-    glyph: GlyphName,
-    icon_opacity: f32,
-    title: String,
-    status: String,
-    more: Option<(String, PanelId)>,
-) -> El {
-    let state = if active {
-        GlassState::Active
-    } else {
-        GlassState::Rest
-    };
-    let fg: Color = glass::control_fg(p, state);
-    let status_color = if active {
-        let c = kiri::on_accent(p);
-        Color { a: c.a * 0.8, ..c }
-    } else {
-        p.text_muted.color()
-    };
-    let icon_color = Color {
-        a: fg.a * icon_opacity,
-        ..fg
-    };
-    let mut tile = glass::control(row().key(key), p, state)
-        .grow(1.)
-        .shrink()
-        .min_w(0.)
-        .h(36.)
-        .items_center()
-        .gap(8.)
-        .pl(8.)
-        .pr(8.)
-        .py(4.)
-        .radius(kiri::R_INSET)
-        .cursor(rune::Cursor::Pointer)
-        .child(
-            el().size(20., 20.)
-                .center()
-                .child(icon(glyph, 16., icon_color)),
-        )
-        .child(
-            col()
-                .grow(1.)
-                .shrink()
-                .min_w(0.)
-                .child(
-                    text(title)
-                        .font(kiri::font(11., kiri::W_MEDIUM).lh(14.))
-                        .color(fg)
-                        .truncate(),
-                )
-                .child(
-                    text(status)
-                        .font(kiri::font(10., kiri::W_REGULAR).lh(12.))
-                        .color(status_color)
-                        .truncate(),
-                ),
-        );
-    if let Some((label, panel)) = more {
-        tile = tile.child(
-            el().key(format!("{key}-more"))
-                .size(20., 20.)
-                .radius(kiri::R_TAB)
-                .center()
-                .hover_fill(p.group_bg.color())
-                .cursor(rune::Cursor::Pointer)
-                .help(label)
-                .on_press(move |s: &mut Shell, tx: &mut Tx| show(s, tx, panel))
-                .hover_group()
-                .child(
-                    el().group_opacity(0.55, 1.)
-                        .child(icon(IconName::ChevronRight, 12., fg)),
-                ),
-        );
+/// The preview harness: sample radio states, both hardware modules on (`full`) or off, and
+/// the demo track when `media` is set, as if the panel were open.
+#[cfg(debug_assertions)]
+pub fn preview_setup(s: &mut Shell, media: bool, full: bool) {
+    if media {
+        super::now_playing::load_demo(s);
     }
-    tile
-}
-
-/// `.cc-circular-btn`.
-fn round_button(
-    key: &'static str,
-    p: &Palette,
-    glyph: GlyphName,
-    active: bool,
-    title: String,
-    on_press: impl Fn(&mut Shell, &mut Tx) + 'static,
-) -> El {
-    let state = if active {
-        GlassState::Active
-    } else {
-        GlassState::Rest
-    };
-    let fg = if active {
-        glass::control_fg(p, GlassState::Active)
-    } else {
-        p.text_muted.color()
-    };
-    glass::control(el().key(key), p, state)
-        .size(32., 32.)
-        .radius(kiri::R_CONTROL)
-        .center()
-        .cursor(rune::Cursor::Pointer)
-        .help(title)
-        .on_press(on_press)
-        .child(icon(glyph, 16., fg))
-}
-
-/// Which level a slider row drives.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Level {
-    Volume,
-    Brightness,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn slider_row(
-    s: &Shell,
-    level: Level,
-    p: &Palette,
-    glyph: IconName,
-    label: String,
-    toggle_title: String,
-    value: f32,
-    percent: u32,
-) -> El {
-    let row_id = level as u8;
-    let hovered = s.notch.panels.controls.hovered_row == Some(row_id);
-    let muted = p.text_muted.color();
-    let text_color = p.text.color();
-    let hover_bg = glass::text_mix(p, 0.12);
-    let toggle = el()
-        .key(format!("cc/level-toggle-{row_id}"))
-        .size(22., 22.)
-        .radius(kiri::R_TAB)
-        .center()
-        .cursor(rune::Cursor::Pointer)
-        .fill(if value <= 0. {
-            hover_bg
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover_fill(hover_bg)
-        .help(toggle_title)
-        .on_press(move |s: &mut Shell, tx: &mut Tx| {
-            let l = &mut s.notch.panels.levels;
-            match level {
-                Level::Volume => l.toggle_volume(tx),
-                Level::Brightness => l.toggle_brightness(tx),
-            }
-        })
-        .child(icon(glyph, 12., p.text.with_alpha(0.7).color()));
-    let track = el()
-        .grow(1.)
-        .shrink()
-        .h(4.)
-        .radius(2.)
-        .fill(glass::text_mix(p, if hovered { 0.16 } else { 0.12 }))
-        .child(
-            el().pin(Some(0.), Some(0.), None, Some(0.))
-                .w_frac(value.clamp(0., 1.))
-                .radius(2.)
-                .fill(p.accent.color()),
-        )
-        // The range input is taller than the drawn track (`.cc-classic-input`).
-        .child(
-            el().key(format!("cc/slider-{row_id}"))
-                .role("slider")
-                .pin(Some(0.), Some(-7.), Some(0.), None)
-                .h(18.)
-                .cursor(rune::Cursor::Pointer)
-                .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| {
-                    if d.cancelled() {
-                        return;
-                    }
-                    let v = slider_value_at(d.x, d.w);
-                    let l = &mut s.notch.panels.levels;
-                    match level {
-                        Level::Volume => l.set_volume(v, tx),
-                        Level::Brightness => l.set_brightness((v * 100.).round() as u32, tx),
-                    }
-                }),
-        );
-    row()
-        .key(format!("cc/slider-row-{row_id}"))
-        .w_full()
-        .h(20.)
-        .items_center()
-        .gap(10.)
-        .on_hover_change(move |s: &mut Shell, h: bool, _: &mut Tx| {
-            let c = &mut s.notch.panels.controls;
-            if h {
-                c.hovered_row = Some(row_id);
-            } else if c.hovered_row == Some(row_id) {
-                c.hovered_row = None;
-            }
-        })
-        .child(
-            row().w(86.).items_center().gap(6.).child(toggle).child(
-                text(label)
-                    .font(kiri::font(11., kiri::W_REGULAR))
-                    .color(muted)
-                    .truncate(),
-            ),
-        )
-        .child(track)
-        .child(
-            row().w(28.).justify_end().child(
-                text(format!("{percent}%"))
-                    .font(kiri::font(11., kiri::W_REGULAR))
-                    .color(if hovered { text_color } else { muted }),
-            ),
-        )
-}
-
-/// The Command Center.
-pub fn view(s: &Shell, _: &mut Cx<Shell>, _size: (f32, f32)) -> El {
-    let p = *s.palette();
-    let c = &s.notch.panels.controls;
-    let wifi = c.wifi.clone();
-    let ethernet = wifi.as_ref().is_some_and(|w| w.ethernet);
-    let wifi_on = wifi.as_ref().is_some_and(|w| w.enabled);
-    let wifi_connected = wifi.as_ref().is_some_and(|w| w.connected);
-    let wifi_available = wifi.as_ref().is_none_or(|w| w.available);
-
-    let network = if ethernet {
-        let title = if wifi_connected {
-            t!("notch.commandCenter.ethernetAndWifi")
-        } else {
-            t!("notch.commandCenter.ethernet")
-        };
-        let status = if wifi_connected {
-            wifi.as_ref()
-                .and_then(|w| w.ssid.clone())
-                .unwrap_or_else(|| t!("notch.commandCenter.connected"))
-        } else {
-            t!("notch.commandCenter.connected")
-        };
-        let tile = pill(
-            "cc/network",
-            &p,
-            true,
-            GlyphName::Ethernet,
-            1.,
-            title,
-            status,
-            wifi_available.then(|| (t!("ui.app.wiFiNetworks"), PanelId::Wifi)),
-        )
-        .help(t!("notch.commandCenter.openEthernetSettings"))
-        .on_press(|_: &mut Shell| open_uri("ms-settings:network-ethernet"));
-        if wifi_available {
-            tile.on_secondary_press(|s: &mut Shell, _: PointerPress, tx: &mut Tx| {
-                show(s, tx, PanelId::Wifi)
-            })
-        } else {
-            tile
-        }
-    } else {
-        let opacity = if !wifi_on {
-            0.4
-        } else if wifi_connected {
-            1.
-        } else {
-            0.7
-        };
-        pill(
-            "cc/network",
-            &p,
-            wifi_on,
-            GlyphName::Wifi,
-            opacity,
-            t!("notch.commandCenter.wifi"),
-            wifi_status_text(wifi.as_ref()),
-            Some((t!("ui.app.wiFiNetworks"), PanelId::Wifi)),
-        )
-        .help(t!("ui.app.leftClickToToggleRightClickForNetworks"))
-        .on_press(|s: &mut Shell| toggle_wifi(s))
-        .on_secondary_press(|s: &mut Shell, _: PointerPress, tx: &mut Tx| {
-            show(s, tx, PanelId::Wifi)
-        })
-    };
-
-    let fixed = t!("common.behavior.fixed");
-    let smart = t!("common.behavior.smart");
-    let peek = t!("common.behavior.peek");
-    let dock_mode = dock_mode(s);
-    let dock = pill(
-        "cc/dock",
-        &p,
-        dock_mode == EdgeMode::Fixed,
-        GlyphName::Dock,
-        1.,
-        t!("notch.commandCenter.dockMode"),
-        mode_label(dock_mode),
-        None,
-    )
-    .help(t!(
-        "notch.commandCenter.cycleDockMode",
-        fixed = fixed.clone(),
-        smart = smart.clone(),
-        peek = peek.clone()
-    ))
-    .on_press(|s: &mut Shell| cycle(s, false));
-
-    let bluetooth = pill(
-        "cc/bluetooth",
-        &p,
-        c.bluetooth,
-        GlyphName::Bluetooth,
-        1.,
-        t!("notch.commandCenter.bluetooth"),
-        bluetooth_status_text(c.bluetooth, &c.bt_names),
-        Some((t!("ui.app.bluetoothDevices"), PanelId::Bluetooth)),
-    )
-    .help(t!("ui.app.leftClickToToggleRightClickForDevices"))
-    .on_press(|s: &mut Shell| toggle_bluetooth(s))
-    .on_secondary_press(|s: &mut Shell, _: PointerPress, tx: &mut Tx| {
-        show(s, tx, PanelId::Bluetooth)
+    let c = &mut s.notch.panels.controls;
+    c.wifi = Some(WifiStatus {
+        enabled: true,
+        connected: true,
+        ssid: Some("Kiri Studio 5G".into()),
+        available: true,
+        ethernet: false,
     });
-
-    let notch_mode = notch_mode(s);
-    let notch = pill(
-        "cc/notch",
-        &p,
-        notch_mode == EdgeMode::Fixed,
-        GlyphName::Notch,
-        1.,
-        t!("notch.commandCenter.notchMode"),
-        mode_label(notch_mode),
-        None,
-    )
-    .help(t!(
-        "notch.commandCenter.cycleNotchMode",
-        fixed = fixed,
-        smart = smart,
-        peek = peek
-    ))
-    .on_press(|s: &mut Shell| cycle(s, true));
-
-    let grid = col()
-        .w_full()
-        .h(82.)
-        .gap(10.)
-        .child(row().w_full().gap(10.).child(network).child(dock))
-        .child(row().w_full().gap(10.).child(bluetooth).child(notch));
-
-    let saver_state = if c.saver {
-        t!("notch.commandCenter.on")
-    } else {
-        t!("notch.commandCenter.off")
-    };
-    let mut actions = row()
-        .w_full()
-        .px(4.)
-        .items_center()
-        .justify_between()
-        .child(round_button(
-            "cc/dnd",
-            &p,
-            GlyphName::Moon,
-            false,
-            t!("ui.app.doNotDisturbOpenWindowsNotificationSettings"),
-            |_, _| open_uri("ms-settings:notifications"),
-        ));
-    if platform::modules::battery_enabled() {
-        actions = actions.child(round_button(
-            "cc/saver",
-            &p,
-            GlyphName::BatterySaver,
-            c.saver,
-            t!("notch.commandCenter.energySaver", state = saver_state),
-            |_, _| {
-                if live() {
-                    std::thread::spawn(|| {
-                        let _ = platform::devices::battery::open_saver_settings();
-                    });
-                }
-            },
-        ));
-    }
-    let actions = actions
-        .child(round_button(
-            "cc/tray",
-            &p,
-            GlyphName::Tray,
-            false,
-            t!("notch.backgroundApps.title"),
-            |s, tx| show(s, tx, PanelId::Tray),
-        ))
-        .child(round_button(
-            "cc/notifications",
-            &p,
-            GlyphName::Bell,
-            false,
-            t!("notch.commandCenter.notificationCenter"),
-            |_, _| {
-                if live() {
-                    std::thread::spawn(platform::system::open_notification_center);
-                }
-            },
-        ))
-        .child(round_button(
-            "cc/settings",
-            &p,
-            GlyphName::Settings,
-            false,
-            t!("notch.commandCenter.appSettings"),
-            |_, _| platform::bus::emit(Event::OpenSettings),
-        ))
-        .child(round_button(
-            "cc/restart",
-            &p,
-            GlyphName::Reload,
-            false,
-            t!("notch.commandCenter.restartApp"),
-            |_, _| platform::bus::emit(Event::RestartRequested),
-        ));
-
-    let levels = &s.notch.panels.levels;
-    let (volume, brightness) = (levels.display_volume(), levels.brightness);
-    let volume_toggle = if volume > 0. {
-        t!("ui.app.muteVolume")
-    } else {
-        t!("ui.app.restoreVolume")
-    };
-    let mut sliders = col().w_full().gap(10.).child(slider_row(
-        s,
-        Level::Volume,
-        &p,
-        volume_icon(volume),
-        t!("notch.music.volume"),
-        volume_toggle,
-        volume,
-        (volume * 100.).round() as u32,
-    ));
-    if platform::modules::brightness_enabled() {
-        let title = if brightness > 0 {
-            t!("ui.app.minimizeBrightness")
-        } else {
-            t!("ui.app.restoreBrightness")
-        };
-        sliders = sliders.child(slider_row(
-            s,
-            Level::Brightness,
-            &p,
-            brightness_icon(brightness),
-            t!("notch.commandCenter.brightness"),
-            title,
-            brightness as f32 / 100.,
-            brightness,
-        ));
-    }
-    col()
-        .key("command-center")
-        .w_full()
-        .h_full()
-        .pt(14.)
-        .px(20.)
-        .pb(18.)
-        .justify_between()
-        .items_center()
-        .child(grid)
-        .child(actions)
-        .child(sliders)
+    c.bluetooth = true;
+    c.bt_names = vec!["WH-1000XM5".into()];
+    c.hw_override = Some(Hardware {
+        brightness: full,
+        battery: full,
+    });
+    c.saver = full;
+    s.notch.panels.levels.brightness = 70;
+    s.notch.panels.shown = Some(PanelId::CommandCenter);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notch::panels::test_support::shell;
-    use rune::{Env, Runtime};
+    use crate::notch::panels::test_support::{shell, shell_with};
+    use crate::notch::panels::ROW_HEIGHT;
+    use rune::{Cx, El, Env, Runtime};
 
     #[test]
     fn modes_cycle_fixed_smart_peek() {
@@ -936,53 +504,189 @@ mod tests {
     }
 
     fn test_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
-        view(s, cx, (395., 220.))
+        let (w, h) = preferred_size(s);
+        view(s, cx, (w, h - ROW_HEIGHT))
+    }
+
+    /// The panel as the notch shows it: its preferred size below the header row, with the
+    /// hardware modules as given.
+    fn runtime(mut s: Shell, brightness: bool, battery: bool) -> Runtime<Shell> {
+        s.notch.panels.controls.hw_override = Some(Hardware {
+            brightness,
+            battery,
+        });
+        let (w, h) = preferred_size(&s);
+        let mut rt = Runtime::new(s, test_view, (w, h - ROW_HEIGHT), Env::default());
+        rt.frame(0.0);
+        rt
+    }
+
+    fn last_request(rt: &Runtime<Shell>) -> Option<&NotchRequest> {
+        rt.state.notch.requests.last()
     }
 
     #[test]
-    fn tiles_toggle_cycle_and_show_panels() {
-        let mut rt = Runtime::new(shell(), test_view, (395., 220.), Env::default());
-        rt.frame(0.0);
-        // The dev/test instance cycles the dock mode locally.
+    fn connectivity_toggles_cycle_and_open_their_panels() {
+        let mut rt = runtime(shell(), true, true);
+        // The dev/test instance cycles the dock and notch modes locally.
         let before = dock_mode(&rt.state);
         rt.click("cc/dock");
         rt.frame(0.1);
         assert_eq!(dock_mode(&rt.state), next_mode(before));
+        let before = notch_mode(&rt.state);
+        rt.click("cc/notch-more");
+        rt.frame(0.15);
+        assert_eq!(notch_mode(&rt.state), next_mode(before));
         // Bluetooth toggles optimistically.
         assert!(rt.state.notch.panels.controls.bluetooth);
         rt.click("cc/bluetooth");
         rt.frame(0.2);
         assert!(!rt.state.notch.panels.controls.bluetooth);
-        // The `›` button asks the notch for the devices panel, without toggling the tile.
+        // The caption asks the notch for the devices panel, without toggling.
         rt.click("cc/bluetooth-more");
         rt.frame(0.3);
         assert!(!rt.state.notch.panels.controls.bluetooth);
         assert_eq!(
-            rt.state.notch.requests.last(),
+            last_request(&rt),
             Some(&NotchRequest::Show(PanelId::Bluetooth))
         );
-        rt.click("cc/tray");
-        assert_eq!(
-            rt.state.notch.requests.last(),
-            Some(&NotchRequest::Show(PanelId::Tray))
-        );
+        // Wi-Fi: the toggle switches the radio, the caption opens the networks.
+        rt.click("cc/network");
+        rt.frame(0.4);
+        assert!(rt
+            .state
+            .notch
+            .panels
+            .controls
+            .wifi
+            .as_ref()
+            .is_some_and(|w| w.enabled));
+        rt.click("cc/network-more");
+        rt.frame(0.5);
+        assert_eq!(last_request(&rt), Some(&NotchRequest::Show(PanelId::Wifi)));
     }
 
     #[test]
-    fn the_volume_slider_sets_and_toggles_the_level() {
-        let mut rt = Runtime::new(shell(), test_view, (395., 220.), Env::default());
-        rt.frame(0.0);
+    fn entries_open_the_quick_panels() {
+        let mut rt = runtime(shell(), false, false);
+        for (key, panel) in [
+            ("cc/tray", PanelId::Tray),
+            ("cc/devices", PanelId::Devices),
+            ("cc/system", PanelId::System),
+            ("cc/shelf", PanelId::Shelf),
+        ] {
+            assert!(rt.find(key).is_some(), "{key}");
+            rt.click(key);
+            rt.frame(0.1);
+            assert_eq!(last_request(&rt), Some(&NotchRequest::Show(panel)), "{key}");
+        }
+    }
+
+    #[test]
+    fn entries_stay_while_their_tabs_are_switched_off() {
+        let s = shell_with(&[
+            ("kiri-notch-devices-enabled", "false"),
+            ("kiri-notch-system-enabled", "false"),
+        ]);
+        let rt = runtime(s, false, false);
+        for key in ["cc/tray", "cc/devices", "cc/system", "cc/shelf"] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn round_actions_follow_the_battery_module() {
+        let rt = runtime(shell(), false, false);
+        for key in ["cc/dnd", "cc/notifications", "cc/settings", "cc/restart"] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        assert!(rt.find("cc/saver").is_none());
+        let rt = runtime(shell(), true, true);
+        assert!(rt.find("cc/saver").is_some());
+    }
+
+    #[test]
+    fn the_volume_slider_drags_from_the_bottom_and_mutes() {
+        let mut rt = runtime(shell(), false, false);
+        assert!(rt.find("cc/slider-1").is_none());
         let ([x, y, w, h], _) = rt.presented("cc/slider-0").expect("volume slider");
-        rt.pointer_down(x + w * 0.75, y + h / 2.);
-        rt.pointer_up(x + w * 0.75, y + h / 2.);
+        // A quarter down from the top is three quarters full.
+        rt.pointer_down(x + w / 2., y + h * 0.25);
+        rt.pointer_up(x + w / 2., y + h * 0.25);
         rt.frame(0.1);
         let v = rt.state.notch.panels.levels.volume;
         assert!((v - 0.75).abs() < 0.03, "{v}");
+        // The icon mutes and restores without moving the level.
         rt.click("cc/level-toggle-0");
         rt.frame(0.2);
         assert_eq!(rt.state.notch.panels.levels.display_volume(), 0.);
         rt.click("cc/level-toggle-0");
         rt.frame(0.3);
         assert!((rt.state.notch.panels.levels.volume - v).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_brightness_slider_sets_the_level() {
+        let mut rt = runtime(shell(), true, false);
+        let ([x, y, w, h], _) = rt.presented("cc/slider-1").expect("brightness slider");
+        rt.pointer_down(x + w / 2., y + h * 0.6);
+        rt.pointer_up(x + w / 2., y + h * 0.6);
+        rt.frame(0.1);
+        let b = rt.state.notch.panels.levels.brightness;
+        assert!((38..=42).contains(&b), "{b}");
+    }
+
+    #[test]
+    fn the_media_module_shows_with_a_session_and_drives_the_player() {
+        let rt = runtime(shell(), false, false);
+        assert!(rt.find("cc/media").is_none());
+        let without = preferred_size(&rt.state).1;
+
+        let mut s = shell();
+        crate::notch::panels::now_playing::load_demo(&mut s);
+        assert_eq!(preferred_size(&s).1, without + 74.);
+        let mut rt = runtime(s, false, false);
+        assert!(rt.find("cc/media").is_some());
+        let playing = crate::notch::panels::now_playing::playing(&rt.state);
+        rt.click("cc/media-play");
+        rt.frame(0.1);
+        assert_eq!(
+            crate::notch::panels::now_playing::playing(&rt.state),
+            !playing
+        );
+        rt.click("cc/media-art");
+        rt.frame(0.2);
+        assert_eq!(last_request(&rt), Some(&NotchRequest::Show(PanelId::Music)));
+        rt.state.notch.requests.clear();
+        rt.click("cc/media-info");
+        rt.frame(0.3);
+        assert_eq!(last_request(&rt), Some(&NotchRequest::Show(PanelId::Music)));
+    }
+
+    #[test]
+    fn every_layout_fits_its_preferred_size() {
+        for (brightness, battery, media) in [
+            (false, false, false),
+            (true, true, false),
+            (true, true, true),
+            (false, true, true),
+        ] {
+            let mut s = shell();
+            if media {
+                crate::notch::panels::now_playing::load_demo(&mut s);
+            }
+            let rt = runtime(s, brightness, battery);
+            let (w, h) = preferred_size(&rt.state);
+            let body = h - ROW_HEIGHT;
+            let ([x, y, aw, ah], _) = rt.presented("cc/actions").expect("actions");
+            assert!(
+                (y + ah - (body - 14.)).abs() < 0.5,
+                "{brightness} {battery} {media}: actions end at {} of {body}",
+                y + ah
+            );
+            assert!(x >= 13.5 && x + aw <= w - 13.5);
+            let ([cx, _, cw, ch], _) = rt.presented("cc/connectivity").expect("connectivity");
+            assert!(cx >= 13.5 && cw > 150. && (ch - 172.).abs() < 0.5);
+        }
     }
 }

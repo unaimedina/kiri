@@ -125,7 +125,9 @@ pub fn bar_level(playing: bool, band: Option<f32>) -> f32 {
 
 // ---- state ------------------------------------------------------------------------------------
 
-fn playing(s: &Shell) -> bool {
+/// Whether the player plays (with the optimistic state of a press); shared with the Command
+/// Center's media module.
+pub(in crate::notch::panels) fn playing(s: &Shell) -> bool {
     s.notch
         .panels
         .now_playing
@@ -223,13 +225,13 @@ fn set_layout(s: &mut Shell, compact: bool) {
     np.volume_expanded = false;
 }
 
-fn toggle_play(s: &mut Shell) {
+pub(in crate::notch::panels) fn toggle_play(s: &mut Shell) {
     let now = playing(s);
     s.notch.panels.now_playing.playing_override = Some(!now);
     run(platform::media::play_pause);
 }
 
-fn skip(s: &mut Shell, next: bool, tx: &mut Tx) {
+pub(in crate::notch::panels) fn skip(s: &mut Shell, next: bool, tx: &mut Tx) {
     let np = &mut s.notch.panels.now_playing;
     if next {
         np.next_presses = np.next_presses.wrapping_add(1);
@@ -372,7 +374,7 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
 // ---- pieces ------------------------------------------------------------------------------------
 
 /// The album art (fading in per track), or the music-note placeholder.
-fn art(media: &MediaState, size: f32, note: f32) -> El {
+pub(in crate::notch::panels) fn art(media: &MediaState, size: f32, note: f32) -> El {
     let tile = el()
         .size(size, size)
         .radius(kiri::R_INSET)
