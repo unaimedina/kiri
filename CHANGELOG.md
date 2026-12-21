@@ -6,6 +6,36 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 1.1.0 - 2026-12-21
+
+### Features
+
+- **notch:** regroup the Command Center into iOS-style modules
+- **dock:** bring back the floating centred pill
+- **settings:** port the settings window and onboarding to Rune
+- **overlay:** port the volume and brightness HUDs, splash and Run window to Rune
+- **notch:** port the quick panels and the file shelf to Rune
+- **dock:** redesign the dock on Rune
+- **notch:** port Now Playing, controls, calendar and agents panels to Rune
+- **start:** port the Start menu to Rune
+- **notch:** port the notch to Rune
+
+### Fixes
+
+- **notch:** never run system calls from tests
+- **dock:** the Start button closes an open Start menu instead of reopening it
+- **notch:** keep the notch open when a panel switch shrinks it, and fit the player
+- **start:** rename a pinned folder by double-clicking its name
+- **notch:** build the quick panels' sample data only in debug builds
+
+### Other
+
+- **native:** hand idle memory back to Windows after Kiri settles
+- **native:** delete the GPUI crate kept as reference during the port
+- **native:** drop the crate-wide dead_code allow
+- **native:** move clock and chime calls into kiri-platform, place Start exactly across DPI
+- **native:** move the UI to Rune, foundation
+
 ## 1.0.0 - 2026-12-20
 
 ### Features
