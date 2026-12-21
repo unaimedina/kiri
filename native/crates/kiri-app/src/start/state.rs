@@ -7,6 +7,8 @@ use kiri_logic::reorder::{self, DropZone};
 use kiri_logic::start_menu::{self as logic, BlurGuard, Pin, PinEntry, Tab, COLUMNS};
 use rune::TextEdit;
 
+use crate::platform::start_menu::Anchor;
+
 use super::icons::IconCache;
 use super::model::{self, Filter, GridItem, ListRow};
 
@@ -58,7 +60,7 @@ pub struct StartState {
     /// The window is being created.
     pub(super) creating: bool,
     /// Open the window as soon as it is created.
-    pub(super) open_when_created: bool,
+    pub(super) open_when_created: Option<Anchor>,
     /// The window's HWND (0 until created).
     pub(super) hwnd: isize,
     /// Bumped on every open, so a pending hide or check from an earlier open is ignored.
@@ -129,7 +131,7 @@ impl Default for StartState {
             previous: 0,
             created: false,
             creating: false,
-            open_when_created: false,
+            open_when_created: None,
             hwnd: 0,
             generation: 0,
             blur: BlurGuard::default(),

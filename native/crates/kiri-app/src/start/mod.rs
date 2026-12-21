@@ -1,8 +1,9 @@
 //! Kiri's own Start menu (backend in `platform::start_menu`).
 //!
 //! A focusable, topmost popup with no taskbar entry (`win::Surface::popup`, [`Role::Start`])
-//! placed by `platform::start_menu::placement()` just above the dock on the dock's monitor.
-//! It opens and closes on `Event::StartMenuToggle` (a lone Win press, the dock's Start
+//! placed by `platform::start_menu::placement(anchor)` at the bottom of the anchor's monitor,
+//! just above the dock when it is there. It opens and closes on
+//! `Event::StartMenuToggle(anchor)` (a lone Win press on the primary monitor, the dock's Start
 //! button), closes on Escape, on losing focus, on a click outside the panel and after
 //! launching something, and reports its visibility with `start_menu::set_visible` /
 //! `on_hidden` so the dock stays up underneath.
@@ -48,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub use state::StartState;
 use state::{ContextMenu, DraggedPin, MenuTarget};
 
-use crate::platform::{self, bus::Event, windows::Role};
+use crate::platform::{self, bus::Event, start_menu::Anchor, windows::Role};
 use crate::state::Shell;
 use crate::{t, win};
 use model::{EscapeStep, GridItem, ListRow, MenuItem};
@@ -103,7 +104,7 @@ pub fn init(s: &mut Shell, _: &mut Tx) {
             std::thread::sleep(PRECREATE_AFTER);
             crate::app::update(|s, _| {
                 if !s.start.created && !s.start.creating {
-                    create(s, false);
+                    create(s, None);
                 }
             });
         });
@@ -112,7 +113,7 @@ pub fn init(s: &mut Shell, _: &mut Tx) {
 /// Bus events.
 pub fn on_event(s: &mut Shell, event: &Event, tx: &mut Tx) {
     match event {
-        Event::StartMenuToggle => toggle(s, tx),
+        Event::StartMenuToggle(anchor) => toggle(s, tx, *anchor),
         Event::InstalledAppsUpdated if s.start.apps_requested => reload_apps(),
         Event::SettingChanged { key, .. } => match key.as_str() {
             logic::PINNED_KEY => sync_pins(s),
@@ -125,26 +126,28 @@ pub fn on_event(s: &mut Shell, event: &Event, tx: &mut Tx) {
     }
 }
 
-/// Opens the menu, or closes it when it is open.
-pub fn toggle(s: &mut Shell, tx: &mut Tx) {
+/// Opens the menu on `anchor`'s monitor, or closes it when it is open.
+pub fn toggle(s: &mut Shell, tx: &mut Tx, anchor: Anchor) {
     if s.start.open {
         close(s, tx, Close::Toggle);
     } else {
-        show(s, tx);
+        show(s, tx, anchor);
     }
 }
 
 // ---- window -------------------------------------------------------------------------------
 
-/// Creates the (hidden) window; it opens as soon as it exists when `open` (or when a press
-/// came meanwhile).
-fn create(s: &mut Shell, open: bool) {
-    let Some(rect) = platform::start_menu::placement() else {
+/// Creates the (hidden) window; it opens on `open`'s monitor as soon as it exists (or on
+/// that of a press that came meanwhile).
+fn create(s: &mut Shell, open: Option<Anchor>) {
+    let Some(rect) = platform::start_menu::placement(open.unwrap_or(Anchor::Primary)) else {
         eprintln!("kiri: no monitor for the Start menu");
         return;
     };
     s.start.creating = true;
-    s.start.open_when_created |= open;
+    if open.is_some() {
+        s.start.open_when_created = open;
+    }
     let opened = win::Surface::popup(KEY, rect, view::view)
         .role(Role::Start)
         .title("Kiri Start")
@@ -165,8 +168,8 @@ fn created(s: &mut Shell, tx: &mut Tx) {
     st.creating = false;
     st.created = true;
     st.hwnd = win::hwnd(KEY).map(|h| h.0 as isize).unwrap_or(0);
-    if std::mem::take(&mut st.open_when_created) {
-        show(s, tx);
+    if let Some(anchor) = st.open_when_created.take() {
+        show(s, tx, anchor);
     }
 }
 
@@ -180,14 +183,15 @@ fn closed(s: &mut Shell, _: &mut Tx) {
     }
 }
 
-/// Opens the menu above the dock on the active monitor, focused, search field ready.
-pub fn show(s: &mut Shell, tx: &mut Tx) {
+/// Opens the menu at the bottom of `anchor`'s monitor (above the dock when it is there),
+/// focused, search field ready.
+pub fn show(s: &mut Shell, tx: &mut Tx, anchor: Anchor) {
     if !s.start.created {
         if s.start.creating {
             // A press while the window is being created opens it when ready.
-            s.start.open_when_created = true;
+            s.start.open_when_created = Some(anchor);
         } else {
-            create(s, true);
+            create(s, Some(anchor));
         }
         return;
     }
@@ -202,7 +206,7 @@ pub fn show(s: &mut Shell, tx: &mut Tx) {
     s.start.prepare_open(previous);
     tx.scroll_to_instant(view::SCROLL_KEY, 0., 0.);
     tx.animated();
-    if let Some(rect) = platform::start_menu::placement() {
+    if let Some(rect) = platform::start_menu::placement(anchor) {
         win::place(KEY, rect);
     }
     platform::start_menu::set_visible(true);
@@ -344,7 +348,8 @@ fn dev_keep_open() -> bool {
     crate::app::dev_instance().is_some() && std::env::var_os("KIRI_START_KEEP_OPEN").is_some()
 }
 
-/// `KiriStart-<suffix>` (auto-reset) → `start_menu::request_toggle`, like the Win key.
+/// `KiriStart-<suffix>` (auto-reset) → `start_menu::request_toggle_from_key`, like the
+/// Win key.
 fn start_dev_trigger(suffix: &str) {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
@@ -364,7 +369,7 @@ fn start_dev_trigger(suffix: &str) {
             if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
                 break;
             }
-            platform::start_menu::request_toggle();
+            platform::start_menu::request_toggle_from_key();
         });
 }
 

@@ -60,8 +60,9 @@ pub enum Event {
     DockShellInteraction(bool),
     /// Win+1..9 pressed with the dock's numbering on: zero-based index.
     DockWinNumber(u8),
-    /// The Win key asked to toggle Kiri's Start menu.
-    StartMenuToggle,
+    /// The Win key or the dock's Start button asked to toggle Kiri's Start menu,
+    /// opening it on the anchor's monitor.
+    StartMenuToggle(crate::start_menu::Anchor),
     /// Win+R asked for Kiri's Run window.
     RunDialogOpen,
     /// A shortcut's hotkey was pressed (the shortcut's id).

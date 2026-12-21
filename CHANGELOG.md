@@ -6,6 +6,18 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 1.0.0 - 2026-12-20
+
+### Features
+
+- **start:** drag to reorder pinned apps and folders
+
+### Fixes
+
+- **i18n:** translate the missing messages in every language
+- **start:** open the Start menu on the primary monitor from the Win key
+- **start:** wrap pinned tile names to two lines
+
 ## 0.11.0 - 2026-12-19
 
 ### Features

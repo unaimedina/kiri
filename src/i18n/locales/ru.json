@@ -21,13 +21,25 @@
 	"settings": {
 		"title": "Настройки",
 		"closeTitle": "Закрыть настройки",
+		"nav": {
+			"search": "Поиск настроек",
+			"clearSearch": "Очистить поиск",
+			"noResults": "Нет результатов",
+			"groups": {
+				"app": "Приложение",
+				"desktop": "Рабочий стол",
+				"more": "Другое"
+			}
+		},
 		"tabs": {
 			"general": "Общие",
 			"appearance": "Внешний вид",
 			"notch": "Вырез",
 			"dock": "Док",
+			"startMenu": "Меню «Пуск»",
 			"overlays": "Оверлеи",
 			"integrations": "Интеграции",
+			"shortcuts": "Ярлыки",
 			"about": "О программе"
 		},
 		"groups": {
@@ -36,6 +48,7 @@
 			"theme": "Тема",
 			"display": "Экран",
 			"dock": "Док",
+			"startMenu": "Меню «Пуск»",
 			"notch": "Вырез",
 			"weather": "Погода",
 			"widgets": "Виджеты",
@@ -44,18 +57,37 @@
 			"data": "Данные",
 			"hardware": "Оборудование"
 		},
+		"startMenu": {
+			"allView": "Вид «Все приложения»",
+			"allViewDesc": "Список с разделами по буквам или сетка значков",
+			"viewList": "Список",
+			"viewGrid": "Сетка",
+			"folders": "Группировать в папки",
+			"foldersDesc": "Оставлять приложения в папках, которые создаёт Windows, например AutoHotkey или EA",
+			"shortcuts": "Показывать ярлыки",
+			"shortcutsDesc": "Показывать ваши ярлыки среди приложений"
+		},
 		"general": {
 			"language": "Язык",
+			"languageDesc": "Язык интерфейса Kiri",
 			"languageSystem": "Как в системе",
 			"launchAtLogin": "Запускать при входе",
+			"launchAtLoginDesc": "Открывать Kiri при входе в Windows",
 			"updateIndicator": "Индикатор обновлений",
+			"updateIndicatorDesc": "Показывать точку в вырезе, когда доступно обновление",
 			"time24h": "24-часовой формат",
+			"time24hDesc": "Использовать 24-часовой формат",
 			"lowBattery": "Уведомление о низком заряде",
+			"lowBatteryDesc": "Уведомлять при {{percent}}%",
 			"reset": "Сбросить настройки",
+			"resetDesc": "Вернуть все настройки и перезапустить Kiri",
 			"restart": "Перезапустить Kiri",
+			"restartDesc": "Перезагрузить вырез, док и оверлеи",
 			"quit": "Выйти из Kiri",
+			"quitDesc": "Закрыть Kiri и вернуть панель задач Windows",
 			"languageFallbackDesc": "Непереведённый текст отображается на английском. Переводы сообщества могут быть неполными.",
 			"batteryModule": "Батарея",
+			"batteryModuleDesc": "Виджет батареи, уведомления о зарядке и низком заряде, кнопка энергосбережения",
 			"brightnessModule": "Яркость",
 			"brightnessModuleDesc": "Ползунок яркости, индикатор и наведение на правый край",
 			"moduleAutoDetected": "Авто (обнаружено)",
@@ -66,35 +98,78 @@
 			"followCursorMonitorDesc": "Вырез и док перемещаются на экран, где находится указатель"
 		},
 		"appearance": {
+			"themeMode": "Тема",
+			"themeModeDesc": "Цвета выреза, дока и оверлеев",
 			"themeDark": "Тёмная (полупрозрачная)",
 			"themeLight": "Светлая (полупрозрачная)",
 			"themeCustom": "Свой цвет",
+			"themeAdaptive": "Акцентный цвет Windows",
+			"customColor": "Цвет темы",
+			"customColorDesc": "Окрашивает фон всех поверхностей",
 			"opacity": "Непрозрачность фона",
+			"opacityDesc": "Прозрачность поверхностей ({{percent}}%)",
 			"saturation": "Насыщенность цвета",
+			"saturationDesc": "Насыщенность цвета ({{percent}}%)",
 			"brightness": "Яркость фона",
+			"brightnessDesc": "Светлость фона ({{percent}}%)",
 			"corners": "Скругление углов",
+			"cornersDesc": "Скруглять верхние углы экрана",
+			"scale": "Масштаб интерфейса",
+			"scaleDesc": "Размер выреза, дока и текста ({{percent}}%)",
 			"decreaseScale": "Уменьшить масштаб",
 			"increaseScale": "Увеличить масштаб"
 		},
 		"dock": {
 			"enabled": "Док Kiri",
+			"enabledDesc": "Заменить панель задач Windows",
 			"behavior": "Поведение",
+			"behaviorDesc": "Когда док остаётся на экране",
+			"previews": "Превью приложений",
 			"previewsDesc": "Показывать миниатюры окон при наведении",
+			"showHiddenIcons": "Скрытые значки трея",
 			"showHiddenIconsDesc": "Добавить кнопку в док; незакреплённые фоновые приложения переместятся туда",
+			"iconOnly": "Только значки",
+			"iconOnlyDesc": "Без подложки под значками приложений",
+			"iconSize": "Размер значков",
+			"iconSizeDesc": "Значки приложений — {{size}} пикс.; док растёт вместе с ними",
 			"winNumber": "Сочетания Win+цифра",
 			"winNumberDesc": "Открывать закреплённые приложения по Win+1…Win+9",
 			"customStartMenu": "Меню «Пуск» Kiri",
+			"customStartMenuDesc": "Открывать меню «Пуск» Kiri кнопкой «Пуск» и клавишей Win",
+			"runDialog": "Окно «Выполнить» Kiri",
+			"runDialogDesc": "Открывать окно «Выполнить» Kiri по Win+R вместо окна Windows",
+			"adaptive": "Адаптивная ширина",
 			"adaptiveDesc": "Растягивать на всю ширину при развёрнутом окне",
+			"startIcon": "Значок кнопки «Пуск»",
+			"startIconDesc": "Значок на кнопке «Пуск» в доке",
 			"startIconCustom": "Свой значок",
 			"startIconReset": "Сбросить по умолчанию",
+			"iconDefault": "По умолчанию",
 			"iconWindows": "Windows"
 		},
 		"notch": {
 			"behavior": "Поведение выреза",
+			"behaviorDesc": "Когда вырез остаётся на экране",
 			"peekDelay": "Задержка показа",
+			"peekInstant": "Показывать сразу при касании верхнего края",
 			"peekDelayed": "Удерживайте курсор у верхнего края {{ms}} мс",
+			"calendar": "Календарь и таймер",
+			"calendarDesc": "Месяц с таймером рядом",
 			"timerSound": "Звук таймера",
 			"timerSoundDesc": "Проигрывать звук по завершении таймера",
+			"music": "Музыка",
+			"musicDesc": "Управление воспроизведением, пока плеер активен",
+			"compact": "Компактный плеер",
+			"compactDesc": "Показывать обложку и визуализатор в свёрнутом виде",
+			"mediaLayout": "Вид плеера",
+			"mediaLayoutDesc": "Стиль развёрнутого плеера",
+			"ambience": "Фоновый цвет",
+			"ambienceDesc": "Цвет обложки за развёрнутым плеером",
+			"compactGlow": "Свечение обложки",
+			"compactGlowDesc": "Мягкое свечение вокруг свёрнутой обложки",
+			"weather": "Погода",
+			"weatherAuto": "Местоположение определено автоматически",
+			"cityPlaceholder": "Город",
 			"cityClear": "Очистить город"
 		},
 		"widgets": {
@@ -106,8 +181,56 @@
 			"net": "Сеть"
 		},
 		"overlays": {
+			"volume": "Индикатор громкости",
+			"volumeDesc": "Показывать изменения громкости у левого края",
 			"volumeEdge": "При наведении на край",
-			"brightnessEdge": "При наведении на край"
+			"volumeEdgeDesc": "Наведите на левый край, чтобы менять громкость",
+			"brightness": "Индикатор яркости",
+			"brightnessDesc": "Показывать изменения яркости у правого края",
+			"brightnessEdge": "При наведении на край",
+			"brightnessEdgeDesc": "Наведите на правый край, чтобы менять яркость"
+		},
+		"shortcuts": {
+			"title": "Ярлыки",
+			"description": "Наборы действий с именами, запускаемые горячей клавишей или из меню «Пуск»",
+			"open": "Открыть файл ярлыков",
+			"reload": "Перезагрузить",
+			"run": "Выполнить",
+			"list": "Ваши ярлыки",
+			"untitled": "Безымянный ярлык",
+			"steps_one": "{{count}} шаг",
+			"steps_few": "{{count}} шага",
+			"steps_many": "{{count}} шагов",
+			"steps_other": "{{count}} шага",
+			"stepsOff_one": "{{count}} шаг · Выкл",
+			"stepsOff_few": "{{count}} шага · Выкл",
+			"stepsOff_many": "{{count}} шагов · Выкл",
+			"stepsOff_other": "{{count}} шага · Выкл",
+			"fileError": "В файле ярлыков есть ошибка",
+			"hotkeyTaken": "Эта горячая клавиша занята другим приложением",
+			"emptyTitle": "Пока нет ярлыков",
+			"emptyDesc": "Ярлыки хранятся в JSON-файле, который можно открыть любым текстовым редактором. Создайте пример, чтобы увидеть, как они работают.",
+			"createExample": "Создать пример",
+			"problems": {
+				"newerVersion": "Этот файл использует версию формата {{version}}, новее той, которую поддерживает эта версия Kiri",
+				"emptyId": "У этого ярлыка нет id",
+				"badId": "Id может содержать только буквы, цифры, дефисы и подчёркивания",
+				"duplicateId": "Этот id уже использует другой ярлык",
+				"emptyName": "У этого ярлыка нет имени",
+				"duplicateHotkey": "Эту горячую клавишу уже использует другой ярлык",
+				"noSteps": "У этого ярлыка нет шагов",
+				"volumeOutOfRange": "Шагу громкости нужен уровень от 0 до 100",
+				"delayTooLong": "Задержка больше 10 минут — она урезана до 10 минут",
+				"hotkey": {
+					"empty": "Горячая клавиша не задана",
+					"emptyPart": "В горячей клавише пусто между двумя знаками +",
+					"modifierAfterKey": "В горячей клавише {{modifier}} должен стоять перед клавишей",
+					"twoKeys": "В горячей клавише больше одной клавиши; используйте модификаторы и одну клавишу",
+					"unknownKey": "Горячая клавиша использует неизвестную Kiri клавишу: {{key}}",
+					"noKey": "В горячей клавише есть модификаторы, но нет клавиши",
+					"noModifier": "Горячей клавише нужен Ctrl, Alt или Win"
+				}
+			}
 		},
 		"about": {
 			"version": "Версия {{version}}",
@@ -121,6 +244,11 @@
 			"installing": "Установка…",
 			"noUpdates": "Обновления не найдены",
 			"check": "Проверить обновления",
+			"installDesc": "Установить и перезапустить",
+			"currentVersion": "Работает v{{version}}",
+			"autoUpdate": "Автоматические обновления",
+			"autoUpdateDesc": "Устанавливать обновления при запуске Kiri",
+			"releaseNotes": "Примечания к выпуску",
 			"export": "Экспорт настроек",
 			"exporting": "Экспорт…",
 			"exported": "Экспортировано",
@@ -128,7 +256,10 @@
 			"import": "Импорт настроек",
 			"importing": "Импорт…",
 			"imported": "Импортировано",
-			"importDesc": "Загрузить настройки из файла"
+			"importDesc": "Загрузить настройки из файла",
+			"madeBy": "Автор",
+			"license": "Лицензия GPL-3.0",
+			"licenseTitle": "Открыть лицензию на GitHub"
 		},
 		"dialogs": {
 			"resetTitle": "Сбросить Kiri к настройкам по умолчанию",
@@ -167,6 +298,7 @@
 			"quit": "Выйти из Kiri"
 		},
 		"addApp": {
+			"searchPlaceholder": "Поиск приложений",
 			"noResults": "Ничего не найдено",
 			"emptyHint": "Здесь показываются запущенные приложения — найдите другое, чтобы закрепить",
 			"running": "Запущенные",
@@ -199,6 +331,19 @@
 		"unpin": "Открепить от меню «Пуск»",
 		"moveLeft": "Переместить влево",
 		"moveRight": "Переместить вправо",
+		"moveToFolder": "Переместить в «{{name}}»",
+		"removeFromFolder": "Убрать из папки",
+		"runAsAdmin": "Запуск от имени администратора",
+		"pinToDock": "Закрепить в доке",
+		"unpinFromDock": "Открепить от дока",
+		"openFileLocation": "Открыть расположение файла",
+		"uninstall": "Удалить",
+		"renameFolder": "Переименовать папку",
+		"ungroupFolder": "Разгруппировать папку",
+		"folderName": "Имя папки",
+		"defaultFolderName": "Папка",
+		"backToPinned": "Назад к закреплённым",
+		"shortcut": "Ярлык",
 		"power": "Выключение",
 		"lock": "Заблокировать",
 		"sleep": "Спящий режим",
@@ -210,6 +355,23 @@
 			"desktop": "Классические",
 			"store": "Магазин"
 		}
+	},
+	"runDialog": {
+		"title": "Выполнить",
+		"placeholder": "Программа, папка, файл или адрес",
+		"run": "Выполнить",
+		"runAsAdmin": "Запуск от имени администратора",
+		"keyCtrl": "Ctrl",
+		"keyShift": "Shift",
+		"keyEnter": "Ввод",
+		"browse": "Обзор…",
+		"notFound": "Windows не удаётся найти «{{name}}». Проверьте правильность написания имени, а затем повторите попытку.",
+		"filterPrograms": "Программы",
+		"filterAll": "Все файлы"
+	},
+	"shortcuts": {
+		"failed": "{{name}} не завершился",
+		"crashed": "Во время выполнения что-то пошло не так"
 	},
 	"notch": {
 		"status": {
@@ -244,6 +406,7 @@
 			"presetMinutes": "{{count}} мин"
 		},
 		"commandCenter": {
+			"toggleHint": "Нажмите, чтобы переключить; правый клик — настройки",
 			"wifi": "Wi-Fi",
 			"on": "Вкл",
 			"off": "Выкл",
@@ -289,6 +452,21 @@
 			"title": "Фоновые приложения",
 			"empty": "Нет фоновых приложений",
 			"loading": "Загрузка…"
+		},
+		"updateCard": {
+			"available": "Доступен Kiri {{version}}",
+			"whatsNew": "Что нового в Kiri {{version}}",
+			"installing": "Установка Kiri {{version}}…",
+			"failed": "Не удалось установить Kiri {{version}}",
+			"install": "Установить и перезапустить",
+			"retry": "Повторить",
+			"later": "Позже",
+			"gotIt": "Понятно",
+			"viewOnGitHub": "Смотреть на GitHub",
+			"preparing": "Подготовка загрузки…",
+			"downloading": "Загрузка… {{percent}}%",
+			"restarting": "Перезапуск…",
+			"noNotes": "У этого выпуска нет примечаний."
 		}
 	},
 	"weather": {
@@ -331,7 +509,9 @@
 			"previousPanel": "Предыдущая панель",
 			"nextPanel": "Следующая панель",
 			"openMusic": "Открыть музыку",
+			"leftClickToToggleRightClickForNetworks": "Нажмите, чтобы переключить; правый клик — сети",
 			"wiFiNetworks": "Сети Wi-Fi",
+			"leftClickToToggleRightClickForDevices": "Нажмите, чтобы переключить; правый клик — устройства",
 			"connectedCount_one": "Подключено: {{count}}",
 			"connectedCount_few": "Подключено: {{count}}",
 			"connectedCount_many": "Подключено: {{count}}",
@@ -431,6 +611,7 @@
 			"theDock": "Док",
 			"default": "По умолчанию: ",
 			"welcomeTitle": "Добро пожаловать в Kiri",
+			"welcomeSummary": "Док, вырез и быстрые элементы управления для рабочего стола Windows.",
 			"meetTheIsland": "Знакомьтесь: Остров",
 			"musicWidgetsAndQuickControlsTogetherAtTheTopOf": "Музыка, виджеты и быстрые настройки — вместе в верхней части экрана.",
 			"keepItInReach": "Держите его под рукой",
@@ -440,12 +621,16 @@
 			"giveYourAppsSomeSpace": "Дайте приложениям простор",
 			"chooseWhenYourDockStaysOnScreen": "Выберите, когда док остаётся на экране.",
 			"aLittleLessInterruption": "Меньше отвлечений",
+			"volumeAndBrightnessOnScreenSides": "Kiri показывает громкость и яркость у краёв экрана.",
 			"makeYourselfAtHome": "Чувствуйте себя как дома",
 			"aFewSmallChoicesYourWay": "Несколько настроек — на ваш вкус.",
+			"alreadySetUp": "Уже настроено",
+			"alreadyRunningTryIt": "Kiri запущен. Попробуйте вырез и док.",
 			"closeSetup": "Закрыть настройку",
 			"dark": "Тёмная",
 			"light": "Светлая",
 			"customCurrent": "Своя (текущая)",
+			"adaptiveColor": "Акцентный цвет Windows",
 			"startWithWindows": "Запускать вместе с Windows",
 			"automaticUpdates": "Автоматические обновления",
 			"gettingThingsReady": "Подготовка…",
@@ -454,6 +639,7 @@
 			"skip": "Пропустить",
 			"saving": "Сохранение…",
 			"showMeAround": "Показать, что к чему",
+			"getStarted": "Начать",
 			"continue": "Продолжить",
 			"hoverToRevealWidgets": "Наведите, чтобы увидеть виджеты.",
 			"whileHoveringClickSwipeOrScrollToOpenAndSwitch": "При наведении щёлкайте, проводите или прокручивайте, чтобы открывать и переключать режимы.",
@@ -553,6 +739,7 @@
 		},
 		"aboutTab": {
 			"appLogo": "Логотип Kiri",
+			"author": "Unai Medina",
 			"exportFailedTryAgain": "Не удалось экспортировать. Повторите попытку.",
 			"importFailedCheckTheFileAndTryAgain": "Не удалось импортировать. Проверьте файл и повторите попытку."
 		},
@@ -561,7 +748,9 @@
 			"softReflectionsAroundTheDockAndNotchTurnOffIf": "Мягкие отражения вокруг дока и выреза. Отключите, если анимации стали менее плавными."
 		},
 		"dockTab": {
+			"revealInstantlyOnBottomEdgeContact": "Показывать сразу при касании нижнего края",
 			"restOnTheBottomEdgeForDockedgedelayMsToReveal": "Удерживайте курсор у нижнего края {{dockEdgeDelay}} мс",
+			"showBackgroundApps": "Фоновые приложения",
 			"keepAppsInTheDockWhenTheyCloseToThe": "Оставлять приложения в доке, когда они сворачиваются в системный трей",
 			"appSeparator": "Разделитель приложений",
 			"showADividerBeforeUnpinnedApps": "Показывать разделитель перед незакреплёнными приложениями",
@@ -587,10 +776,15 @@
 			"timeFormatAndUpdateStatusAsTheyAppearInThe": "Формат времени и статус обновления так, как они выглядят в вырезе.",
 			"batteryAlert": "Уведомление о батарее",
 			"theAlertThresholdControlsWhenTheLowBatteryPulseAppears": "Порог определяет, когда появляется пульсация низкого заряда.",
+			"yourThemeOnTheNotchAndDock": "Ваша тема на вырезе и доке.",
 			"resting": "В покое",
 			"theSameCompactNotchShownOnYourDesktop": "Тот же компактный вырез, что и на рабочем столе.",
 			"deviceAlert": "Уведомление об устройстве",
+			"usbAlertWakesTheNotch": "Уведомление USB будит вырез, даже когда он скрыт.",
 			"musicControlsAppearWhenAPlayerIsActive": "Элементы управления музыкой появляются, когда активен плеер.",
+			"theDockRisesFromTheBottomEdge": "Док выезжает от нижнего края.",
+			"volumeHudSlidesInFromTheLeftEdge": "Индикатор громкости выезжает слева.",
+			"theBrightnessHudAppearsOnTheRightEdge": "Индикатор яркости появляется у правого края.",
 			"1mb": "1 МБ",
 			"musicModeIsOff": "Музыкальный режим выключен",
 			"flashDrive": "Флешка",
@@ -615,6 +809,7 @@
 			"tabPreviews": "Предпросмотр: {{tab}}"
 		},
 		"generalTab": {
+			"setupGuide": "Руководство по настройке",
 			"replaySetupAndTheQuickGuide": "Пройти настройку и краткое руководство заново",
 			"openSetup": "Открыть настройку",
 			"saveBeforeSetup": "Перед открытием настройки нужно успешно сохранить параметры."
@@ -623,6 +818,7 @@
 			"atLeastOnePanel": "В вырезе должна быть хотя бы одна панель",
 			"restOnTheTopEdgeForNotchedgedelayMsToReveal": "Удерживайте курсор у верхнего края {{notchEdgeDelay}} мс",
 			"panels": "Панели",
+			"mondayFirstCalendar": "Неделя начинается с понедельника",
 			"startEachWeekOnMondayInsteadOfSunday": "Начинать неделю с понедельника, а не с воскресенья",
 			"commandCenter": "Центр управления",
 			"quickTogglesWiFiAndBluetooth": "Быстрые переключатели, Wi-Fi и Bluetooth",
@@ -639,6 +835,7 @@
 			"shelf": "Полка",
 			"keepItems": "Сохранять элементы",
 			"keepShelfItemsAfterAppCloses": "Сохранять элементы полки после закрытия Kiri",
+			"chooseStatusWidgets": "Виджеты состояния",
 			"arrangeWhatAppearsBesideTheClock": "Настройте, что отображается рядом с часами"
 		},
 		"previewDock": {
@@ -672,6 +869,13 @@
 			"addAFolderToTheDock": "Добавить папку в док"
 		},
 		"settings": {
+			"startupLanguageAndHardware": "Запуск, язык и оборудование",
+			"makeEverySurfaceFeelAtHomeOnYourDesktop": "Тема, прозрачность и масштаб",
+			"chooseWhatAppearsAtTheTopOfYourScreen": "Что вырез показывает вверху экрана",
+			"shapeTheTaskbarReplacementAroundYourWorkflow": "Док вместо панели задач Windows",
+			"keepQuickControlsVisibleOnlyWhenYouNeedThem": "Громкость и яркость у краёв экрана",
+			"connectedAgentsAndCalendars": "Подключённые агенты и календари",
+			"versionUpdatesAndYourSettingsData": "Версия, обновления и данные настроек",
 			"makeItYours": "Настройте под себя",
 			"changesCouldNotBeSavedYourSavedSettingsHaveBeen": "Не удалось сохранить изменения. Сохранённые настройки восстановлены.",
 			"dismissSaveError": "Скрыть ошибку сохранения"
@@ -748,6 +952,7 @@
 		"setup": "Настроить",
 		"connect": "Подключить",
 		"loading": "Загрузка интеграций…",
+		"verifyDescription": "Kiri отметит это подключение как проверенное, когда получит событие.",
 		"allowHooks": "Разрешите хуки Kiri",
 		"reviewHooks": "Проверьте хуки Kiri в настройках Codex или используйте /hooks в CLI.",
 		"restartOpenCode": "Перезапустите OpenCode. Если вы используете общую службу OpenCode 2, остановите её командой opencode service stop, затем снова откройте OpenCode.",
