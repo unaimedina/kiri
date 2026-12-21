@@ -8,12 +8,14 @@
 //! ```
 //!
 //! Scenes: `music-classic`, `music-compact`, `controls`, `calendar`, `calendar-picker`,
-//! `timer`, `agents`, `agents-expanded` (and the `-light` variant of each).
+//! `timer`, `agents`, `agents-expanded`, `wifi`, `wifi-alt`, `bluetooth`, `bluetooth-pairing`,
+//! `devices`, `system`, `tray`, `shelf`, `shelf-empty`, `shelf-bubble` (and the `-light`
+//! variant of each).
 use std::collections::BTreeMap;
 
 use rune::{col, el, row, text, AppSpec, Cx, El, Tx};
 
-use super::{agents, calendar, now_playing, PanelId, ROW_HEIGHT};
+use super::{agents, calendar, now_playing, quick, shelf, PanelId, ROW_HEIGHT};
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Shell};
 use crate::ui::kiri;
@@ -86,6 +88,19 @@ const SCENES: &[(&str, fn(&mut Shell))] = scenes![
     "timer" => timer,
     "agents" => |s: &mut Shell| agents::preview_setup(s, false),
     "agents-expanded" => |s: &mut Shell| agents::preview_setup(s, true),
+    "wifi" => |s: &mut Shell| quick::preview::setup(s, PanelId::Wifi, false),
+    "wifi-alt" => |s: &mut Shell| quick::preview::setup(s, PanelId::Wifi, true),
+    "bluetooth" => |s: &mut Shell| quick::preview::setup(s, PanelId::Bluetooth, false),
+    "bluetooth-pairing" => |s: &mut Shell| quick::preview::setup(s, PanelId::Bluetooth, true),
+    "devices" => |s: &mut Shell| quick::preview::setup(s, PanelId::Devices, false),
+    "system" => |s: &mut Shell| quick::preview::setup(s, PanelId::System, false),
+    "tray" => |s: &mut Shell| quick::preview::setup(s, PanelId::Tray, false),
+    "shelf" => |s: &mut Shell| shelf::preview_setup(s, false),
+    "shelf-empty" => |s: &mut Shell| shelf::preview_setup(s, true),
+    "shelf-bubble" => |s: &mut Shell| {
+        shelf::preview_setup(s, false);
+        s.notch.panels.shown = None;
+    },
 ];
 
 /// The open notch: the header row (clock or timer) above the panel, on the notch fill.
