@@ -24,5 +24,11 @@ pub mod win;
 use kiri_platform as platform;
 
 fn main() {
+    // Development harness: one panel in a plain window (notch/panels/preview.rs).
+    #[cfg(debug_assertions)]
+    if notch::panels::preview::requested() {
+        notch::panels::preview::run();
+        return;
+    }
     app::run();
 }
