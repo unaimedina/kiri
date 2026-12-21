@@ -7,6 +7,15 @@ version = "1.0.0"
 edition = "2021"
 license = "MIT"
 
+# Debug builds (cargo build/run/test) keep line tables for Kiri's own crates, enough for
+# backtraces with file:line, and no debug info for dependencies: compiling, linking and the
+# size of target/ drop a lot, and debugging Rune or windows-rs internals is rare.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 4

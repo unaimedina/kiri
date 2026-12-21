@@ -1,7 +1,8 @@
 name: Build
 
-# Builds, lints and tests the native GPUI app in `native/`, uploads the
-# release exe as a workflow artifact, then builds the MSI installer
+# Lints and tests the native app in `native/` (job `check`) and, in parallel,
+# builds the release exe, uploads it as a workflow artifact, then builds the MSI
+# installer
 # (installer/), installs, upgrades and uninstalls it on the runner and uploads
 # it as a second artifact. Runs on pushes to other branches and on
 # pull requests; pushes to main are built by release.yml, which calls this
@@ -72,6 +73,49 @@ permissions:
   contents: read
 
 jobs:
+  # fmt, clippy and the tests, in parallel with the release build below.
+  check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read toolchain
+        id: meta
+        working-directory: .
+        run: |
+          toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' native/rust-toolchain.toml)
+          if [ -z "$toolchain" ]; then
+            echo "::error::Could not read native/rust-toolchain.toml."
+            exit 1
+          fi
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: ${{ steps.meta.outputs.toolchain }}
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native
+          key: check
+          cache-on-failure: true
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
   native:
     # Branches in this repository are already built by their push; only build
     # pull requests that come from forks.
@@ -123,21 +167,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: ${{ steps.meta.outputs.toolchain }}
-          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native
+          key: release
           cache-on-failure: true
-
-      - name: Check formatting
-        run: cargo fmt --all --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Test
-        run: cargo test --workspace --locked
 
       - name: Build release
         run: cargo build --release --workspace --locked
