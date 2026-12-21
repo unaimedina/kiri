@@ -30,5 +30,11 @@ fn main() {
         notch::panels::preview::run();
         return;
     }
+    // Development harness: the overlays and the Run window (overlay/preview.rs).
+    #[cfg(debug_assertions)]
+    if overlay::preview::requested() {
+        overlay::preview::run();
+        return;
+    }
     app::run();
 }
