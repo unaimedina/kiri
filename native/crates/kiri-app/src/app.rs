@@ -185,6 +185,7 @@ fn startup(s: &mut Shell, tx: &mut Tx) {
     shortcuts::init(s, tx);
     start::init(s, tx);
     run_dialog::init(s, tx);
+    crate::onboarding::init(s, tx);
     // Development: `KIRI_OPEN_SETTINGS=1` opens Settings at startup (no tray in dev).
     if dev_instance().is_some() && std::env::var_os("KIRI_OPEN_SETTINGS").is_some() {
         settings_window::open(s, tx);
