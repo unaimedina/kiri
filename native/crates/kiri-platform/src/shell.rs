@@ -1,7 +1,8 @@
 //! The shell layer: how Kiri's notch and dock replace Windows' taskbar.
 //!
-//! - interaction state the UI reports (hover, menus, rects — physical screen
-//!   pixels), consumed by the mouse hook in [`crate::hooks`];
+//! - interaction state the UI reports (notch hover and rects, the dock bar —
+//!   physical screen pixels), consumed by the mouse hook in [`crate::hooks`] and the
+//!   overlap loop;
 //! - dock and notch modes (`fixed` reserves an AppBar, `smart`/`peek` don't);
 //! - the overlap loop that tells the UI when the foreground window covers
 //!   the dock or notch, is maximized, or is fullscreen;
@@ -55,18 +56,6 @@ fn re_register_appbars() {
 
 // ---- Interaction state reported by the UI ---------------------------------
 
-/// A dock menu/popup opened or closed; `rect` is the menu (physical screen px).
-pub fn set_menu_open(open: bool, rect: Option<IntRect>) {
-    MENU_IS_OPEN.store(open, Ordering::Relaxed);
-    if let Ok(mut r) = MENU_RECT.lock() {
-        *r = rect;
-    }
-}
-
-pub fn set_dock_hovered(hovered: bool) {
-    DOCK_IS_HOVERED.store(hovered, Ordering::Relaxed);
-}
-
 /// The notch's own hover state. Re-evaluates hit-testing right away: during a
 /// native drag the UI never sees the pointer leave.
 pub fn set_notch_hovered(hovered: bool) {
@@ -79,16 +68,12 @@ pub fn set_notch_visible(visible: bool) {
     NOTCH_IS_VISIBLE.store(visible, Ordering::Relaxed);
 }
 
-/// The dock's hit area and, optionally, its expanded bar used for overlap
-/// detection (physical screen pixels).
-pub fn update_dock_rect(rect: IntRect, overlap_rect: Option<IntRect>) {
-    if let Ok(mut r) = DOCK_RECT.lock() {
+/// Where the dock bar shows (physical screen pixels): the overlap loop, the Start menu and
+/// moved tray menus use it. Report the full bar even while an auto-hiding dock is tucked
+/// away. The dock window itself is exactly this rect, so nothing else needs it for input.
+pub fn set_dock_bar_rect(rect: IntRect) {
+    if let Ok(mut r) = DOCK_OVERLAP_RECT.lock() {
         *r = Some(rect);
-    }
-    if let Some(rect) = overlap_rect {
-        if let Ok(mut r) = DOCK_OVERLAP_RECT.lock() {
-            *r = Some(rect);
-        }
     }
 }
 
@@ -96,71 +81,6 @@ pub fn update_dock_rect(rect: IntRect, overlap_rect: Option<IntRect>) {
 pub fn update_notch_rect(rect: IntRect) {
     if let Ok(mut r) = NOTCH_RECT.lock() {
         *r = Some(rect);
-    }
-}
-
-/// The Add App popup needs keyboard input: make the dock activatable and
-/// focus it, or give focus back to the previous app.
-pub fn set_dock_keyboard_focus(active: bool) -> Result<(), String> {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, IsWindow, SetForegroundWindow, WS_EX_NOACTIVATE,
-    };
-    let hwnd = crate::windows::handle(Role::Dock).ok_or("The dock window is not registered")?;
-    if active {
-        DOCK_KEYBOARD_FOCUS.store(true, Ordering::Relaxed);
-        unsafe {
-            let foreground = GetForegroundWindow();
-            if foreground != hwnd {
-                DOCK_PREVIOUS_FOREGROUND.store(foreground.0 as isize, Ordering::Relaxed);
-            }
-        }
-        crate::windows::update_window_ex_style(hwnd, |style| style & !WS_EX_NOACTIVATE.0);
-        crate::windows::set_click_through(hwnd, false);
-        crate::start_menu::force_foreground(hwnd.0 as isize);
-        unsafe {
-            let _ = SetForegroundWindow(hwnd);
-        }
-    } else {
-        DOCK_KEYBOARD_FOCUS.store(false, Ordering::Relaxed);
-        let dock_is_foreground = unsafe { GetForegroundWindow() == hwnd };
-        let previous = DOCK_PREVIOUS_FOREGROUND.swap(0, Ordering::Relaxed);
-        re_assert_topmost(hwnd);
-        // Only return focus if the dock still owns it; an app the user
-        // clicked already has focus and keeps it.
-        if dock_is_foreground && previous != 0 {
-            unsafe {
-                let previous = HWND(previous as *mut _);
-                if IsWindow(Some(previous)).as_bool() {
-                    let _ = SetForegroundWindow(previous);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// A dock popup opened (or closed). Keeps the dock usable over the native
-/// Start menu, which is closed on deliberate dock use.
-pub fn set_dock_popup_active(active: bool) {
-    let active = active && crate::hooks::dock_popup_allowed();
-    let start_open = active && crate::start_menu::is_native_start_open();
-    let press_ms = DOCK_START_PRESS_MS.swap(0, Ordering::Relaxed);
-    let recent_start_press =
-        press_ms > 0 && (0..=1000).contains(&(crate::util::now_ms() - press_ms));
-    let keep_visible = active
-        && (start_open || recent_start_press || DOCK_SHELL_INTERACTION.load(Ordering::Relaxed));
-    if DOCK_SHELL_INTERACTION.swap(keep_visible, Ordering::Relaxed) != keep_visible {
-        emit(Event::DockShellInteraction(keep_visible));
-    }
-    if start_open {
-        // Start's surface may live above ordinary topmost windows. Close it on
-        // deliberate dock use rather than fight its z-order.
-        crate::start_menu::send_key_tap(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0);
-    }
-    if active {
-        if let Some(hwnd) = crate::windows::handle(Role::Dock) {
-            re_assert_topmost(hwnd);
-        }
     }
 }
 
@@ -176,9 +96,9 @@ fn emit_dock_state() {
     ));
 }
 
-/// Shows the dock in `mode` ("fixed" registers an AppBar; anything else
-/// places it at the bottom without one) and hands the taskbar over once it is
-/// on screen. Disables the dock instead when `kiri-dock-enabled` is off.
+/// Shows the dock in `mode` ("fixed" registers an AppBar exactly the size of the bar;
+/// anything else leaves the placement to the app, which may tuck the window away) and
+/// hands the taskbar over once it is on screen. Disables the dock instead when `kiri-dock-enabled` is off.
 /// Returns at once; placement retries in the background.
 pub fn init_dock(mode: &str) {
     if !crate::settings::dock_enabled() {
@@ -214,9 +134,6 @@ pub fn disable_dock() {
     if !crate::taskbar::set_taskbar_visibility(true, true) {
         return;
     }
-    DOCK_SHELL_INTERACTION.store(false, Ordering::Relaxed);
-    DOCK_START_PRESS_MS.store(0, Ordering::Relaxed);
-    emit(Event::DockShellInteraction(false));
     crate::appbar::disable_dock();
     DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
     crate::appbar::reconcile_notch();
@@ -345,7 +262,7 @@ pub fn relaunch() -> std::io::Result<()> {
 
 // ---- Overlap loop ----------------------------------------------------------
 
-/// The horizontal span of the dock's expanded bar (physical screen px).
+/// The horizontal span of the dock bar (physical screen px).
 fn dock_span_px(dock: IntRect) -> (i32, i32) {
     (dock.x, dock.x + dock.width)
 }
@@ -494,12 +411,12 @@ fn overlap_loop() {
             if !found_window {
                 hwnd = HWND(std::ptr::null_mut());
             }
-            // Overlap uses the expanded bar; hit-testing uses DOCK_RECT.
+            // The bar where it shows, even while an auto-hiding dock is tucked away.
             let overlap_span = DOCK_OVERLAP_RECT
                 .lock()
                 .ok()
                 .and_then(|r| *r)
-                .map(dock_span_px);
+                .map(|r| (dock_span_px(r), r.y));
 
             let mut should_overlap = false;
             let mut should_notch_overlap = false;
@@ -599,15 +516,11 @@ fn overlap_loop() {
                             // taskbar; true fullscreen windows should not.
                             should_maximized = is_maximized && !current_is_fs;
                         } else if on_kiri_monitor {
-                            if let Some(span) = overlap_span {
+                            if let Some((span, top)) = overlap_span {
                                 should_overlap = window_reaches_dock(
                                     span,
                                     (rect.left, rect.right, rect.bottom),
-                                    screen.bottom
-                                        - (crate::appbar::dock_reserved_height(
-                                            crate::settings::dock_icon_size(),
-                                        ) * cached_scale)
-                                            as i32,
+                                    top,
                                 );
                             }
                             if let Some(nr) = NOTCH_RECT.lock().ok().and_then(|r| *r) {

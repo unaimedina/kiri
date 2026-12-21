@@ -178,14 +178,14 @@ pub fn kiri_scale() -> f64 {
 
 /// `kiri-dock-icon-size`: the logical size (before `kiri-scale`) of an app icon in the dock.
 pub const DOCK_ICON_SIZE_KEY: &str = "kiri-dock-icon-size";
-/// The dock's original icon size (`.dock-icon img` in `src/Dock.css`: 34px in a 44px tile).
-pub const DOCK_ICON_SIZE_DEFAULT: f64 = 34.0;
-pub const DOCK_ICON_SIZE_MIN: f64 = 24.0;
-pub const DOCK_ICON_SIZE_MAX: f64 = 56.0;
+/// The dock's icon size: 28px icons in 48px cells (the bar is the icon plus 20px).
+pub const DOCK_ICON_SIZE_DEFAULT: f64 = 28.0;
+pub const DOCK_ICON_SIZE_MIN: f64 = 20.0;
+pub const DOCK_ICON_SIZE_MAX: f64 = 36.0;
 pub const DOCK_ICON_SIZE_STEP: f64 = 2.0;
 
-/// A stored `kiri-dock-icon-size` as a size on its 2px grid within 24–56; anything unreadable
-/// is the default.
+/// A stored `kiri-dock-icon-size` as a size on its 2px grid within 20–36 (larger values of
+/// older builds clamp to 36); anything unreadable is the default.
 pub fn parse_dock_icon_size(raw: Option<&str>) -> f64 {
     let Some(value) = raw
         .and_then(|s| s.trim().parse::<f64>().ok())
@@ -477,14 +477,17 @@ mod tests {
 
     #[test]
     fn dock_icon_sizes_snap_to_the_grid_and_range() {
-        assert_eq!(parse_dock_icon_size(None), 34.);
-        assert_eq!(parse_dock_icon_size(Some("abc")), 34.);
-        assert_eq!(parse_dock_icon_size(Some("NaN")), 34.);
-        assert_eq!(parse_dock_icon_size(Some("40")), 40.);
-        assert_eq!(parse_dock_icon_size(Some(" 41.2 ")), 42.);
-        assert_eq!(parse_dock_icon_size(Some("39")), 40.);
-        assert_eq!(parse_dock_icon_size(Some("8")), 24.);
-        assert_eq!(parse_dock_icon_size(Some("500")), 56.);
+        assert_eq!(parse_dock_icon_size(None), 28.);
+        assert_eq!(parse_dock_icon_size(Some("abc")), 28.);
+        assert_eq!(parse_dock_icon_size(Some("NaN")), 28.);
+        assert_eq!(parse_dock_icon_size(Some("30")), 30.);
+        assert_eq!(parse_dock_icon_size(Some(" 31.2 ")), 32.);
+        assert_eq!(parse_dock_icon_size(Some("29")), 30.);
+        assert_eq!(parse_dock_icon_size(Some("8")), 20.);
+        // Sizes of older builds (24–56) clamp into the new range.
+        assert_eq!(parse_dock_icon_size(Some("34")), 34.);
+        assert_eq!(parse_dock_icon_size(Some("56")), 36.);
+        assert_eq!(parse_dock_icon_size(Some("500")), 36.);
     }
 
     static TEST_SETTINGS_LOCK: Mutex<()> = Mutex::new(());

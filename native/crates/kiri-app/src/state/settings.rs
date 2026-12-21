@@ -16,12 +16,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("kiri-dock-show-background-apps", "true"),
     ("kiri-dock-show-hidden-icons", "false"),
     ("kiri-dock-hidden-background-paths", "[]"),
-    ("kiri-dock-icon-only", "false"),
-    ("kiri-dock-icon-size", "34"),
+    ("kiri-dock-icon-size", "28"),
+    ("kiri-dock-layout", "full"),
     ("kiri-dock-separator-enabled", "true"),
     ("kiri-start-icon", "default"),
     ("kiri-dock-task-view", "false"),
-    ("kiri-dock-adaptive", "false"),
     ("kiri-start-menu-enabled", "true"),
     ("kiri-start-all-view", "list"),
     ("kiri-start-folders", "true"),
@@ -151,6 +150,13 @@ pub enum ModuleMode {
     Off,
 }
 
+/// `kiri-dock-layout`: the apps start at the left of the full-width bar, or are centred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockLayout {
+    Full,
+    Centered,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockExtrasPosition {
     Off,
@@ -248,10 +254,8 @@ impl Settings {
         dock_preview_enabled => "kiri-dock-preview-enabled",
         dock_show_background_apps => "kiri-dock-show-background-apps",
         dock_show_hidden_icons => "kiri-dock-show-hidden-icons",
-        dock_icon_only => "kiri-dock-icon-only",
         dock_separator_enabled => "kiri-dock-separator-enabled",
         dock_task_view => "kiri-dock-task-view",
-        dock_adaptive => "kiri-dock-adaptive",
         start_menu_enabled => "kiri-start-menu-enabled",
         dock_win_number_enabled => "kiri-dock-win-number-enabled",
         dock_extras_drives => "kiri-dock-extras-drives",
@@ -333,6 +337,14 @@ impl Settings {
         }
     }
 
+    /// `kiri-dock-layout` (`full` unless `centered`).
+    pub fn dock_layout(&self) -> DockLayout {
+        match self.get("kiri-dock-layout") {
+            Some("centered") => DockLayout::Centered,
+            _ => DockLayout::Full,
+        }
+    }
+
     pub fn module_mode(&self, key: &str) -> ModuleMode {
         match self.get(key) {
             Some("true") => ModuleMode::On,
@@ -349,7 +361,8 @@ impl Settings {
         self.get("kiri-media-layout") == Some("compact")
     }
 
-    /// Logical size (before `kiri-scale`) of an app icon in the dock: 24–56 in 2px steps.
+    /// Logical size (before `kiri-scale`) of an app icon in the dock: 20–36 in 2px steps (larger
+    /// saved values clamp to 36).
     pub fn dock_icon_size(&self) -> f32 {
         platform::settings::parse_dock_icon_size(self.get(platform::settings::DOCK_ICON_SIZE_KEY))
             as f32
@@ -411,14 +424,24 @@ mod tests {
     fn defaults_apply_when_absent() {
         let s = with(&[]);
         assert!(s.dock_enabled());
-        assert!(!s.dock_icon_only());
+        assert_eq!(s.dock_layout(), DockLayout::Full);
+        assert_eq!(
+            with(&[("kiri-dock-layout", "centered")]).dock_layout(),
+            DockLayout::Centered
+        );
+        // The dropped icon-only / adaptive keys are simply ignored.
+        assert_eq!(
+            with(&[("kiri-dock-adaptive", "true")]).dock_layout(),
+            DockLayout::Full
+        );
         assert_eq!(s.dock_mode(), EdgeMode::Smart);
         assert_eq!(s.notch_mode(), EdgeMode::Fixed);
         assert_eq!(s.dock_edge_delay(), 200);
         assert_eq!(s.theme_opacity(), 0.8);
         assert_eq!(s.scale(), 1.0);
-        assert_eq!(s.dock_icon_size(), 34.);
-        assert_eq!(with(&[("kiri-dock-icon-size", "47")]).dock_icon_size(), 48.);
+        assert_eq!(s.dock_icon_size(), 28.);
+        assert_eq!(with(&[("kiri-dock-icon-size", "47")]).dock_icon_size(), 36.);
+        assert_eq!(with(&[("kiri-dock-icon-size", "25")]).dock_icon_size(), 26.);
         assert_eq!(s.language(), "system");
         assert!(s.notch_remember_panel());
         assert!(s.media_visualizer_enabled());

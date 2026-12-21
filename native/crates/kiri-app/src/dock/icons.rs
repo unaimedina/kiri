@@ -2,7 +2,7 @@
 //! and the Start button presets, decoded off the UI thread into small Rune [`Pixels`].
 //!
 //! An icon is decoded at the physical pixel size it is drawn at (icon size × `kiri-scale` ×
-//! display scale, [`super::layout::icon_pixels`]) so it is drawn pixel for pixel instead of
+//! display scale) so it is drawn pixel for pixel instead of
 //! resampled. Large icons are shrunk with a Lanczos filter on premultiplied colour (no dark
 //! fringes); small icons are never enlarged (the dock draws them at their own size). Rune
 //! frees an image's GPU copy once nothing draws it, so replaced images need no retiring.

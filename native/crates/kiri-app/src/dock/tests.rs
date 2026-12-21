@@ -1,0 +1,469 @@
+//! Headless checks of the bar's input: what a press, release, drag, right-click and hover do.
+//! Activations are recorded instead of run (`actions::activate`), and `read_only()` keeps
+//! tests from writing pins or settings.
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use kiri_logic::dock_apps::AppInfo;
+use kiri_logic::dock_menu::{self, Action, Row};
+use rune::{Env, PointerButton, Runtime};
+
+use super::popup::{self, Kind, Target};
+use super::{bar, data, item_of, items, Item};
+use crate::platform::bus::Event;
+use crate::platform::monitor::Monitor;
+use crate::platform::types::IntRect;
+use crate::state::{Settings, Shell};
+
+thread_local! {
+    static ACTIVATED: RefCell<Vec<(Item, bool)>> = const { RefCell::new(Vec::new()) };
+    static CURSOR: RefCell<Option<(i32, i32)>> = const { RefCell::new(None) };
+}
+
+/// The screen cursor the dock sees in tests (`super::cursor`).
+pub(super) fn cursor() -> Option<(i32, i32)> {
+    CURSOR.with(|c| *c.borrow())
+}
+
+fn set_cursor(at: Option<(i32, i32)>) {
+    CURSOR.with(|c| *c.borrow_mut() = at);
+}
+
+/// Called by `actions::activate` in tests: records the click and stops it there.
+pub(super) fn record_activation(item: &Item, new_instance: bool) -> bool {
+    ACTIVATED.with(|a| a.borrow_mut().push((item.clone(), new_instance)));
+    true
+}
+
+fn activated() -> Vec<(Item, bool)> {
+    ACTIVATED.with(|a| a.borrow_mut().drain(..).collect())
+}
+
+const W: f32 = 1200.;
+const H: f32 = 48.;
+
+fn pin(name: &str) -> AppInfo {
+    AppInfo {
+        is_pinned: Some(true),
+        ..AppInfo::new(name, format!("C:\\Apps\\{name}.exe"))
+    }
+}
+
+fn running(name: &str, hwnd: i64) -> AppInfo {
+    AppInfo {
+        is_running: true,
+        hwnd: Some(hwnd),
+        all_hwnds: Some(vec![(hwnd, name.to_owned())]),
+        ..AppInfo::new(name, format!("C:\\Apps\\{name}.exe"))
+    }
+}
+
+fn shell() -> Shell {
+    let mut map = BTreeMap::new();
+    map.insert("kiri-language".to_string(), "en".to_string());
+    let mut s = Shell::new(Settings::from_map(map), None);
+    s.dock.pins = vec![pin("Alpha"), pin("Beta"), pin("Gamma")];
+    set_running(&mut s, &[running("Delta", 101)]);
+    data::refresh_items(&mut s, true);
+    let rect = IntRect::new(0, 0, W as i32, 1000);
+    s.dock.monitor = Some(Monitor {
+        handle: 0,
+        rect,
+        work_area: rect,
+        scale_factor: 1.,
+        is_primary: true,
+    });
+    s.dock.bar_rect = IntRect::new(0, 1000 - H as i32, W as i32, H as i32);
+    s
+}
+
+fn set_running(s: &mut Shell, apps: &[AppInfo]) {
+    s.dock.active = apps.to_vec();
+    s.dock.active_order = kiri_logic::dock_items::merge_active_order(&s.dock.active_order, apps);
+}
+
+fn runtime() -> Runtime<Shell> {
+    activated();
+    let mut rt = Runtime::new(shell(), super::view, (W, H), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+fn key_of(_: &Shell, name: &str) -> String {
+    items::item_key(&pin(name))
+}
+
+/// The centre of `item`'s slot on the bar.
+fn centre(rt: &Runtime<Shell>, item: &Item) -> (f32, f32) {
+    let l = bar::layout(&rt.state);
+    let placed = l
+        .slots
+        .iter()
+        .find(|p| item_of(&rt.state, p.slot).as_ref() == Some(item))
+        .unwrap_or_else(|| panic!("{item:?} not on the bar"));
+    (placed.center(), H / 2.)
+}
+
+fn frame(rt: &mut Runtime<Shell>) {
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn the_bar_lays_out_at_its_window_width() {
+    let rt = runtime();
+    assert_eq!(rt.state.dock.view_w, W);
+    let l = bar::layout(&rt.state);
+    // Start, three pins, one running app; every slot is the bar's full height.
+    assert_eq!(l.slots.len(), 5);
+    assert_eq!(l.height, H);
+}
+
+#[test]
+fn a_click_acts_once_on_release() {
+    let mut rt = runtime();
+    let beta = Item::Pin(key_of(&rt.state, "Beta"));
+    let (x, y) = centre(&rt, &beta);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    frame(&mut rt);
+    assert!(activated().is_empty(), "nothing happens on the press");
+    rt.pointer_up(x, y);
+    frame(&mut rt);
+    assert_eq!(activated(), vec![(beta, false)]);
+    assert!(rt.state.dock.press.is_none());
+}
+
+#[test]
+fn every_zone_acts_on_release() {
+    let mut s = shell();
+    for (k, v) in [
+        ("kiri-dock-task-view", "true"),
+        ("kiri-dock-show-hidden-icons", "true"),
+        ("kiri-dock-extras-position", "right"),
+    ] {
+        s.settings.apply(k, Some(v));
+    }
+    s.dock.extras = vec![super::Extra {
+        id: "drive:C".into(),
+        kind: "drive".into(),
+        name: "Local Disk (C:)".into(),
+        path: "C:\\".into(),
+        removable: false,
+        image: None,
+    }];
+    s.dock.clock = crate::platform::clock::LocalClock {
+        time: "15:15".into(),
+        date: "21/12/2026".into(),
+        long_date: "Monday, 21 December 2026".into(),
+        second: 0,
+    };
+    activated();
+    let mut rt = Runtime::new(s, super::view, (W, H), Env::new(true, 1.0));
+    rt.frame(0.0);
+    frame(&mut rt);
+    let delta = Item::Running(rt.state.dock.running.shown()[0].clone());
+    for item in [
+        Item::Start,
+        Item::TaskView,
+        Item::Pin(key_of(&rt.state, "Gamma")),
+        delta,
+        Item::Extra("drive:C".into()),
+        Item::Chevron,
+        Item::Clock,
+    ] {
+        let (x, y) = centre(&rt, &item);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        frame(&mut rt);
+        assert_eq!(activated(), vec![(item, false)]);
+    }
+}
+
+#[test]
+fn the_edge_pixels_belong_to_the_slots() {
+    let mut rt = runtime();
+    // The bar's first column and bottom row are Start's.
+    rt.pointer_move(0., H - 1.);
+    rt.pointer_down(0., H - 1.);
+    rt.pointer_up(0., H - 1.);
+    frame(&mut rt);
+    assert_eq!(activated(), vec![(Item::Start, false)]);
+}
+
+#[test]
+fn a_release_on_another_slot_does_nothing() {
+    let mut rt = runtime();
+    let (x, y) = centre(&rt, &Item::Start);
+    let (x2, _) = centre(&rt, &Item::Pin(key_of(&rt.state, "Alpha")));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x2, y);
+    rt.pointer_up(x2, y);
+    frame(&mut rt);
+    assert!(activated().is_empty());
+}
+
+#[test]
+fn dragging_a_pin_reorders_without_clicking() {
+    let mut rt = runtime();
+    let alpha = key_of(&rt.state, "Alpha");
+    let (x, y) = centre(&rt, &Item::Pin(alpha.clone()));
+    let (x3, _) = centre(&rt, &Item::Pin(key_of(&rt.state, "Gamma")));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x + (x3 - x) * step as f32 / 10., y);
+        frame(&mut rt);
+    }
+    assert!(rt.state.dock.drag.is_some());
+    rt.pointer_up(x3, y);
+    frame(&mut rt);
+    assert!(activated().is_empty(), "a drag is not a click");
+    assert!(rt.state.dock.drag.is_none());
+    let names: Vec<&str> = rt.state.dock.pins.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Beta", "Gamma", "Alpha"]);
+}
+
+#[test]
+fn middle_click_opens_a_new_instance_on_release() {
+    let mut rt = runtime();
+    let beta = Item::Pin(key_of(&rt.state, "Beta"));
+    let (x, y) = centre(&rt, &beta);
+    rt.pointer_move(x, y);
+    rt.button_down(x, y, PointerButton::Middle);
+    frame(&mut rt);
+    assert!(activated().is_empty());
+    rt.button_up(x, y, PointerButton::Middle);
+    frame(&mut rt);
+    assert_eq!(activated(), vec![(beta, true)]);
+}
+
+#[test]
+fn right_click_opens_the_menu_on_release_and_a_row_runs_once() {
+    let mut rt = runtime();
+    let alpha = Item::Pin(key_of(&rt.state, "Alpha"));
+    let (x, y) = centre(&rt, &alpha);
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    frame(&mut rt);
+    assert!(rt.state.dock.popup.is_none(), "no menu on the press");
+    rt.secondary_up(x, y);
+    frame(&mut rt);
+    let rows = match rt.state.dock.popup.as_ref().map(|p| &p.kind) {
+        Some(Kind::Menu { target, anchor, .. }) => {
+            assert_eq!(anchor.as_ref(), Some(&alpha));
+            let Target::App(app) = target.as_ref() else {
+                panic!("the menu is not the app's");
+            };
+            assert_eq!(app.name, "Alpha");
+            dock_menu::rows(dock_menu::Target::App(app), &Default::default())
+        }
+        _ => panic!("no menu"),
+    };
+    assert!(activated().is_empty(), "a right-click is not a click");
+
+    // The menu, in the popup window: "Unpin" unpins Alpha and closes the menu.
+    let unpin = rows
+        .iter()
+        .position(|r| {
+            matches!(
+                r,
+                Row::Item {
+                    action: Action::TogglePin,
+                    ..
+                }
+            )
+        })
+        .expect("an unpin row");
+    let state = std::mem::replace(&mut rt.state, shell());
+    let size = state.dock.popup.as_ref().map(|p| p.size()).unwrap();
+    let mut prt = Runtime::new(state, popup::view, size, Env::new(true, 1.0));
+    prt.frame(0.0);
+    let (rx, ry) = prt
+        .find(&format!("dock-popup/menu/{unpin}"))
+        .expect("the unpin row is drawn");
+    prt.pointer_move(rx, ry);
+    prt.pointer_down(rx, ry);
+    frame(&mut prt);
+    assert!(prt.state.dock.popup.is_some(), "rows act on release");
+    prt.pointer_up(rx, ry);
+    frame(&mut prt);
+    assert!(prt.state.dock.popup.is_none());
+    let names: Vec<&str> = prt
+        .state
+        .dock
+        .pins
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["Beta", "Gamma"]);
+}
+
+#[test]
+fn hovering_tracks_the_slot_and_running_apps_wait_until_the_pointer_leaves() {
+    let mut rt = runtime();
+    let gamma = Item::Pin(key_of(&rt.state, "Gamma"));
+    let (x, y) = centre(&rt, &gamma);
+    rt.pointer_move(x, y);
+    frame(&mut rt);
+    assert_eq!(rt.state.dock.hovered, Some(gamma));
+    let before = rt.state.dock.running.shown().to_vec();
+
+    // A window opens and another closes while the pointer is on the bar: nothing moves.
+    set_running(&mut rt.state, &[running("Echo", 102)]);
+    data::refresh_items(&mut rt.state, false);
+    assert_eq!(rt.state.dock.running.shown(), before.as_slice());
+
+    // The pointer leaves: the bar catches up.
+    rt.pointer_leave();
+    frame(&mut rt);
+    assert!(rt.state.dock.hovered.is_none());
+    data::refresh_items(&mut rt.state, false);
+    assert_ne!(rt.state.dock.running.shown(), before.as_slice());
+}
+
+// ---- auto-hide ----------------------------------------------------------------------------------
+
+fn runtime_with(settings: &[(&str, &str)]) -> Runtime<Shell> {
+    let mut s = shell();
+    for (k, v) in settings {
+        s.settings.apply(k, Some(v));
+    }
+    activated();
+    set_cursor(None);
+    let mut rt = Runtime::new(s, super::view, (W, H), Env::new(true, 1.0));
+    rt.frame(0.0);
+    frame(&mut rt);
+    rt
+}
+
+const AWAY: (i32, i32) = (600, 500);
+/// In the strip a tucked bar leaves on the bottom edge (`bar_rect` is y 952..1000).
+const IN_STRIP: (i32, i32) = (600, 999);
+const ON_BAR: (i32, i32) = (600, 970);
+
+fn visibility(rt: &mut Runtime<Shell>) {
+    rt.update(super::update_visibility);
+}
+
+fn poll(rt: &mut Runtime<Shell>) {
+    rt.update(|s, tx| {
+        super::poll(s, 0., tx);
+    });
+}
+
+fn long_ago() -> Option<Instant> {
+    Instant::now().checked_sub(Duration::from_secs(2))
+}
+
+/// Away from the bar long enough: tucks it.
+fn tuck(rt: &mut Runtime<Shell>) {
+    set_cursor(Some(AWAY));
+    visibility(rt);
+    assert!(!rt.state.dock.tucked, "the bar waits before tucking");
+    rt.state.dock.outside_since = long_ago();
+    visibility(rt);
+    assert!(rt.state.dock.tucked);
+}
+
+#[test]
+fn peek_tucks_into_the_strip_and_a_rest_there_reveals_the_whole_bar() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "peek")]);
+    tuck(&mut rt);
+    frame(&mut rt);
+    assert!(rt.find("dock/strip").is_some());
+    assert!(rt.find("dock/bar").is_none());
+
+    // The pointer arrives in the strip and rests: the dwell starts, then reveals.
+    set_cursor(Some(IN_STRIP));
+    rt.pointer_move(600., H - 1.);
+    frame(&mut rt);
+    assert!(rt.state.dock.dwell_since.is_some());
+    poll(&mut rt);
+    assert!(rt.state.dock.tucked, "not before the edge delay");
+    rt.state.dock.dwell_since = long_ago();
+    poll(&mut rt);
+    assert!(!rt.state.dock.tucked);
+    frame(&mut rt);
+    assert!(rt.find("dock/bar").is_some());
+
+    // On the bar it stays; once the pointer left, it tucks again after a while.
+    set_cursor(Some(ON_BAR));
+    visibility(&mut rt);
+    assert!(rt.state.dock.outside_since.is_none());
+    tuck(&mut rt);
+}
+
+#[test]
+fn passing_through_the_strip_does_not_reveal() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "peek")]);
+    tuck(&mut rt);
+    set_cursor(Some(IN_STRIP));
+    rt.pointer_move(600., H - 1.);
+    frame(&mut rt);
+    rt.state.dock.dwell_since = long_ago();
+    // The pointer is gone by the time the delay passed.
+    set_cursor(Some(AWAY));
+    poll(&mut rt);
+    assert!(rt.state.dock.tucked);
+    assert!(rt.state.dock.dwell_since.is_none());
+}
+
+#[test]
+fn a_press_or_a_popup_keeps_the_bar_up() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "peek")]);
+    set_cursor(Some(ON_BAR));
+    let (x, y) = centre(&rt, &Item::Start);
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    frame(&mut rt);
+    assert!(rt.state.dock.popup.is_some());
+    // The pointer went to the menu's app (not over the popup window in this test).
+    set_cursor(Some(AWAY));
+    rt.state.dock.outside_since = long_ago();
+    visibility(&mut rt);
+    assert!(!rt.state.dock.tucked);
+}
+
+#[test]
+fn smart_mode_tucks_only_while_a_window_overlaps_the_bar() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "smart")]);
+    set_cursor(Some(AWAY));
+    rt.state.dock.outside_since = long_ago();
+    visibility(&mut rt);
+    assert!(!rt.state.dock.tucked, "nothing overlaps it");
+    rt.update(|s, tx| super::on_event(s, &Event::DockOverlap(true), tx));
+    rt.state.dock.outside_since = long_ago();
+    visibility(&mut rt);
+    assert!(rt.state.dock.tucked);
+    rt.update(|s, tx| super::on_event(s, &Event::DockOverlap(false), tx));
+    assert!(!rt.state.dock.tucked, "back at once when the window goes");
+}
+
+#[test]
+fn a_fixed_dock_never_tucks() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "fixed")]);
+    rt.update(|s, tx| super::on_event(s, &Event::DockOverlap(true), tx));
+    set_cursor(Some(AWAY));
+    rt.state.dock.outside_since = long_ago();
+    visibility(&mut rt);
+    poll(&mut rt);
+    assert!(!rt.state.dock.tucked);
+}
+
+#[test]
+fn a_disabled_dock_stays_hidden_after_a_fullscreen_app() {
+    let mut rt = runtime_with(&[("kiri-dock-enabled", "false")]);
+    visibility(&mut rt);
+    assert!(rt.state.dock.window_hidden);
+    rt.update(|s, tx| super::on_event(s, &Event::VisibilityChange(false), tx));
+    rt.update(|s, tx| super::on_event(s, &Event::VisibilityChange(true), tx));
+    assert!(rt.state.dock.window_hidden);
+    rt.state.settings.apply("kiri-dock-enabled", Some("true"));
+    visibility(&mut rt);
+    assert!(!rt.state.dock.window_hidden);
+}
