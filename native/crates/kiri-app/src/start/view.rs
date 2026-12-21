@@ -205,8 +205,8 @@ fn small_button(p: &Palette, key: &str, icon: IconName, tip: String) -> El {
         .child(ui::icon(icon, 16., p.text_muted.color()))
 }
 
-/// The open pinned folder's header: back to the pinned grid, its name (a field while
-/// renaming) and a rename button.
+/// The open pinned folder's header: back to the pinned grid, its name (double-click to
+/// rename; a field while renaming) and a rename button.
 fn folder_header(st: &StartState, p: &Palette, folder: usize) -> Option<El> {
     let Some(PinEntry::Folder(info)) = st.pins.get(folder) else {
         return None;
@@ -251,8 +251,10 @@ fn folder_header(st: &StartState, p: &Palette, folder: usize) -> Option<El> {
                     .grow(1.)
                     .shrink()
                     .min_w(0.)
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press(move |s: &mut Shell, tx: &mut Tx| super::start_rename(s, tx, folder)),
+                    // A double click renames (a single click on the name does nothing).
+                    .on_double_press(move |s: &mut Shell, tx: &mut Tx| {
+                        super::start_rename(s, tx, folder)
+                    }),
             )
             .child(
                 small_button(
@@ -865,6 +867,40 @@ mod tests {
             mods: Mods::default(),
         });
         rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn folder_name_renames_on_double_click_only() {
+        let mut s = shell();
+        s.start.set_pins(
+            vec![PinEntry::Folder(kiri_logic::start_menu::PinFolder {
+                name: "Tools".into(),
+                apps: vec![
+                    s.start.installed.0[0].clone(),
+                    s.start.installed.0[1].clone(),
+                ],
+            })],
+            None,
+        );
+        s.start.open_pinned_folder(0);
+        let mut rt = Runtime::new(s, view, (600., 660.), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, y) = rt
+            .find("start/folder-name-label")
+            .expect("folder name drawn");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0);
+        assert!(
+            !rt.state.start.renaming,
+            "one click must not start renaming"
+        );
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.start.renaming, "a double click starts renaming");
     }
 
     #[test]
