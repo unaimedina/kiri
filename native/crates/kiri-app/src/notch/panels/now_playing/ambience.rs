@@ -72,15 +72,11 @@ pub fn render(art: &DynamicImage) -> RgbaImage {
     out
 }
 
-/// PNG bytes of the glow for encoded album art (`None` if it doesn't decode).
-pub fn render_png(bytes: &[u8]) -> Option<Vec<u8>> {
+/// The glow for encoded album art as Rune pixels (`None` if it doesn't decode).
+pub fn render_pixels(bytes: &[u8]) -> Option<rune::Pixels> {
     let art = image::load_from_memory(bytes).ok()?;
     let glow = render(&art);
-    let mut png = Vec::new();
-    DynamicImage::ImageRgba8(glow)
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .ok()?;
-    Some(png)
+    Some(rune::Pixels::from_rgba(WIDTH, HEIGHT, glow.into_raw()))
 }
 
 #[cfg(test)]
