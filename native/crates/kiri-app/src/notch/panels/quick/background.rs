@@ -1,24 +1,24 @@
-//! "Background apps" (the Command Center's tray button, [`PanelId::Tray`]): every running
-//! app with a notification-area icon, as a grid of app icons. A left click activates the
-//! app's tray icon and a right click opens its native tray menu, like the dock's
-//! hidden-tray popup. The list is read (`platform::tray::get_tray_apps`) only while the
-//! panel shows, every few seconds.
-use std::time::Duration;
+//! "Background apps" (the Command Center's tray button, `PanelId::Tray`): every running app
+//! with a notification-area icon, as a grid of app icons. A left click activates the app's
+//! tray icon and a right click opens its native tray menu, like the dock's hidden-tray popup.
+//! The list is read (`platform::tray::get_tray_apps`) only while the panel shows, every few
+//! seconds.
+use crate::notch::NotchPress;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
-use gpui::{
-    div, img, prelude::*, rems, App, ClickEvent, Context, FontWeight, ImageSource, MouseButton,
-    MouseDownEvent, SharedString, Task, WeakEntity, Window,
-};
 use kiri_logic::dock_apps::{tray_icon_label, tray_interaction_ids, TrayApp};
+use rune::{col, el, row, text, Align, Cx, El, Pixels, PointerPress, Tx};
 
-use super::{style, watch_shown};
-use crate::notch::panels::{self, PanelId};
+use super::{request, style};
+use crate::app;
+use crate::notch::mode::PanelId;
+use crate::notch::NotchRequest;
 use crate::platform;
-use crate::start::icons::IconCache;
 use crate::state::theme::{ColorExt, Palette};
-use crate::state::Theme;
+use crate::state::Shell;
 use crate::t;
-use crate::ui::IconName;
+use crate::ui::{self, kiri, IconName};
 
 /// How often the list refreshes while the panel shows.
 const REFRESH: Duration = Duration::from_secs(3);
@@ -64,16 +64,6 @@ fn from_platform(t: &platform::tray::TrayApp) -> TrayApp {
     }
 }
 
-pub struct BackgroundPanel {
-    entries: Vec<Entry>,
-    loaded: bool,
-    error: Option<String>,
-    icons: IconCache,
-    ticker: Option<Task<()>>,
-    /// A tray click or menu is in progress (Windows handles one at a time).
-    busy: bool,
-}
-
 /// Tries `action` on each id in turn: `None` once one works, else the last error.
 pub fn first_success(
     ids: &[String],
@@ -89,249 +79,279 @@ pub fn first_success(
     last
 }
 
-impl BackgroundPanel {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        watch_shown(cx, PanelId::Tray, |this, shown, cx| {
-            this.error = None;
-            this.ticker = shown.then(|| {
-                cx.spawn(async move |this, cx| loop {
-                    let apps = cx
-                        .background_executor()
-                        .spawn(async { platform::tray::get_tray_apps() })
-                        .await;
-                    let list = entries(&apps.iter().map(from_platform).collect::<Vec<_>>());
-                    if this
-                        .update(cx, |this, cx| {
-                            for entry in &list {
-                                this.icons.request(&entry.path);
-                            }
-                            this.loaded = true;
-                            if this.entries != list {
-                                this.entries = list;
-                            }
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    cx.background_executor().timer(REFRESH).await;
-                })
-            });
-        });
-        let icons = IconCache::default();
-        let results = icons.results();
-        cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            while let Ok((path, icon)) = results.recv().await {
-                let alive = this.update(cx, |view, cx| {
-                    view.icons.insert(path, icon);
-                    cx.notify();
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        Self {
-            entries: Vec::new(),
-            loaded: false,
-            error: None,
-            icons,
-            ticker: None,
-            busy: false,
-        }
-    }
+/// The Background apps panel's state.
+#[derive(Default)]
+pub struct Background {
+    shown: bool,
+    pub(super) entries: Vec<Entry>,
+    pub(super) loaded: bool,
+    pub(super) error: Option<String>,
+    /// App icons by path (`None`: it has none, don't ask again).
+    icons: HashMap<String, Option<Pixels>>,
+    pending_icons: HashSet<String>,
+    next: Option<Instant>,
+    reading: bool,
+    /// A tray click or menu is in progress (Windows handles one at a time).
+    busy: bool,
+}
 
-    /// Clicks the app's tray icon (the next id when a registry entry is stale; the app's
-    /// own window, or starting it, when no icon can be clicked). The notch
-    /// stays pinned while Windows exposes the icon and the app comes forward (the hidden
-    /// taskbar's tray and the app's window can take the pointer's hover meanwhile), and
-    /// closes only once the app was activated, so it never collapses ahead of the app.
-    fn activate(&mut self, ids: Vec<String>, path: String, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.error = None;
-        panels::set_pinned(cx, true);
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { platform::tray::open_tray_app(&ids, &path).err() });
-        cx.spawn(async move |this, cx| {
-            let error = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                let done = error.is_none();
-                this.error = error;
-                panels::set_pinned(cx, false);
-                if done {
-                    panels::close(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
+fn st(s: &mut Shell) -> &mut Background {
+    &mut s.notch.panels.quick.background
+}
 
-    /// Opens the app's native tray menu; the notch stays open while it shows.
-    fn open_menu(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.error = None;
-        panels::set_pinned(cx, true);
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { first_success(&ids, platform::tray::show_tray_context_menu) });
-        cx.spawn(async move |this, cx| {
-            let error = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                panels::set_pinned(cx, false);
-                this.error = error;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn render_tile(
-        &self,
-        index: usize,
-        entry: &Entry,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let hover_bg = p.group_bg.hsla();
-        let icon: gpui::AnyElement = match self.icons.get(&entry.path) {
-            Some(Some(image)) => img(ImageSource::Render(image.clone()))
-                .size(rems(26.))
-                .into_any_element(),
-            _ => div()
-                .text_size(rems(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.text_muted.hsla())
-                .child(SharedString::from(
-                    entry
-                        .name
-                        .chars()
-                        .next()
-                        .map(|c| c.to_uppercase().collect::<String>())
-                        .unwrap_or_default(),
-                ))
-                .into_any_element(),
-        };
-        let click_path = entry.path.clone();
-        let (click_ids, menu_ids) = (entry.ids.clone(), entry.ids.clone());
-        div()
-            .id(("bg-app", index))
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(rems(4.))
-            .pt(rems(6.))
-            .pb(rems(5.))
-            .px(rems(2.))
-            .rounded(rems(crate::ui::kiri::R_INSET))
-            .cursor_pointer()
-            .when(self.busy, |d| d.opacity(0.6))
-            .hover(move |s| s.bg(hover_bg))
-            .tooltip(crate::ui::tooltip(entry.tooltip.clone()))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                this.activate(click_ids.clone(), click_path.clone(), cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.open_menu(menu_ids.clone(), cx);
-                }),
-            )
-            .child(
-                div()
-                    .size(rems(36.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(rems(crate::ui::kiri::R_INSET))
-                    .bg(p.group_bg.hsla())
-                    .child(icon),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .text_size(rems(9.5))
-                    .line_height(rems(12.))
-                    .truncate()
-                    .child(SharedString::from(entry.name.clone())),
-            )
+pub(super) fn set_shown(s: &mut Shell, shown: bool, tx: &mut Tx) {
+    let b = st(s);
+    b.shown = shown;
+    b.error = None;
+    if shown {
+        b.next = Some(Instant::now());
+        tx.wake_after(Duration::ZERO);
+    } else {
+        b.next = None;
     }
 }
 
-impl Render for BackgroundPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        let muted = p.text_muted.hsla();
-        let body: gpui::AnyElement = if self.entries.is_empty() {
-            style::empty(&p)
-                .child(style::icon(IconName::LayoutGrid, 18., muted))
-                .child(if self.loaded {
+pub(super) fn poll(s: &mut Shell, now: Instant, _: &mut Tx) -> bool {
+    let b = st(s);
+    if !b.shown || b.reading || !super::due(&mut b.next, now) {
+        return false;
+    }
+    b.reading = true;
+    app::spawn(
+        "tray-apps",
+        || {
+            let apps = platform::tray::get_tray_apps();
+            entries(&apps.iter().map(from_platform).collect::<Vec<_>>())
+        },
+        |s, list, tx| {
+            let b = st(s);
+            b.reading = false;
+            b.loaded = true;
+            if b.entries != list {
+                b.entries = list;
+            }
+            request_icons(s);
+            let b = st(s);
+            if b.shown {
+                super::arm(&mut b.next, REFRESH, tx);
+            }
+        },
+    );
+    false
+}
+
+/// Reads the icons of new entries, one thread each.
+fn request_icons(s: &mut Shell) {
+    let b = st(s);
+    let missing: Vec<String> = b
+        .entries
+        .iter()
+        .map(|e| e.path.clone())
+        .filter(|p| !b.icons.contains_key(p) && !b.pending_icons.contains(p))
+        .collect();
+    for path in missing {
+        b.pending_icons.insert(path.clone());
+        let key = path.clone();
+        app::spawn(
+            "tray-icon",
+            move || {
+                platform::apps::get_app_icon(&path, None, None)
+                    .ok()
+                    .flatten()
+                    .and_then(|png| ui::decode_pixels(&png))
+            },
+            move |s, icon, _| {
+                let b = st(s);
+                b.pending_icons.remove(&key);
+                b.icons.insert(key, icon);
+            },
+        );
+    }
+}
+
+/// Clicks the app's tray icon (the next id when a registry entry is stale; the app's own
+/// window, or starting it, when no icon can be clicked). The notch stays pinned while Windows
+/// exposes the icon and the app comes forward (the hidden taskbar's tray and the app's
+/// window can take the pointer's hover meanwhile), and closes only once the app was
+/// activated, so it never collapses ahead of the app.
+fn activate(s: &mut Shell, ids: Vec<String>, path: String, tx: &mut Tx) {
+    if st(s).busy {
+        return;
+    }
+    st(s).busy = true;
+    st(s).error = None;
+    request(s, NotchRequest::SetPinned(true), tx);
+    app::spawn(
+        "tray-activate",
+        move || platform::tray::open_tray_app(&ids, &path).err(),
+        |s, error, tx| {
+            st(s).busy = false;
+            let done = error.is_none();
+            st(s).error = error;
+            request(s, NotchRequest::SetPinned(false), tx);
+            if done {
+                request(s, NotchRequest::Close, tx);
+            }
+        },
+    );
+}
+
+/// Opens the app's native tray menu; the notch stays open while it shows.
+fn open_menu(s: &mut Shell, ids: Vec<String>, tx: &mut Tx) {
+    if st(s).busy {
+        return;
+    }
+    st(s).busy = true;
+    st(s).error = None;
+    request(s, NotchRequest::SetPinned(true), tx);
+    app::spawn(
+        "tray-menu",
+        move || first_success(&ids, platform::tray::show_tray_context_menu),
+        |s, error, tx| {
+            st(s).busy = false;
+            st(s).error = error;
+            request(s, NotchRequest::SetPinned(false), tx);
+        },
+    );
+}
+
+fn initial(name: &str) -> String {
+    name.chars()
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default()
+}
+
+fn tile(b: &Background, entry: &Entry, p: &Palette) -> El {
+    let icon = match b.icons.get(&entry.path) {
+        Some(Some(image)) => el().size(26., 26.).pixels(image),
+        _ => text(initial(&entry.name))
+            .font(style::medium(13.))
+            .color(p.text_muted.color()),
+    };
+    let (click_ids, menu_ids, path) = (entry.ids.clone(), entry.ids.clone(), entry.path.clone());
+    let e = col()
+        .key(crate::notch::stable_key("bg-app", &entry.path))
+        .role("button")
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .w(0.)
+        .items_center()
+        .gap(4.)
+        .pt(6.)
+        .pb(5.)
+        .px(2.)
+        .radius(kiri::R_INSET)
+        .cursor(rune::Cursor::Pointer)
+        .hover_fill(p.group_bg.color())
+        .help(entry.tooltip.clone())
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| {
+            activate(s, click_ids.clone(), path.clone(), tx)
+        })
+        .on_secondary_press(move |s: &mut Shell, _: PointerPress, tx: &mut Tx| {
+            open_menu(s, menu_ids.clone(), tx)
+        })
+        .child(
+            el().size(36., 36.)
+                .center()
+                .radius(kiri::R_INSET)
+                .fill(p.group_bg.color())
+                .child(icon),
+        )
+        .child(
+            text(entry.name.clone())
+                .font(style::regular(9.5).lh(12.))
+                .color(p.text.color())
+                .align(Align::Center)
+                .truncate()
+                .w_full(),
+        );
+    if b.busy {
+        e.opacity(0.6)
+    } else {
+        e
+    }
+}
+
+pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
+    let p = s.palette();
+    let muted = p.text_muted.color();
+    let b = &s.notch.panels.quick.background;
+    let body = if b.entries.is_empty() {
+        style::empty()
+            .child(style::icon(IconName::LayoutGrid, 18., muted))
+            .child(style::empty_text(
+                p,
+                if b.loaded {
                     t!("notch.backgroundApps.empty")
                 } else {
                     t!("notch.backgroundApps.loading")
-                })
-                .into_any_element()
-        } else {
-            let rows: Vec<gpui::Div> = self
-                .entries
-                .chunks(COLUMNS)
-                .enumerate()
-                .map(|(row, chunk)| {
-                    let mut line = div().flex().gap(rems(4.));
-                    for (col, entry) in chunk.iter().enumerate() {
-                        line = line.child(self.render_tile(row * COLUMNS + col, entry, &p, cx));
-                    }
-                    for _ in chunk.len()..COLUMNS {
-                        line = line.child(div().flex_1().min_w_0());
-                    }
-                    line
-                })
-                .collect();
-            style::list("bg-apps-list")
-                .children(rows)
-                .into_any_element()
-        };
-        style::panel(&p)
-            .child(
-                style::header()
-                    .child(style::icon_button(
-                        "bg-apps-back",
-                        &p,
-                        style::icon(IconName::ChevronLeft, 14., muted),
-                        false,
-                        |_, _, cx: &mut App| panels::show(cx, PanelId::CommandCenter),
-                    ))
-                    .child(style::title(t!("notch.backgroundApps.title"))),
-            )
-            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
-            .when_some(self.error.clone(), |d, e| {
-                d.child(style::note(&p).text_color(gpui::rgb(style::ERROR)).child(e))
-            })
+                },
+            ))
+    } else {
+        let rows = b.entries.chunks(COLUMNS).map(|chunk| {
+            let mut line = row().gap(4.);
+            for entry in chunk {
+                line = line.child(tile(b, entry, p));
+            }
+            for _ in chunk.len()..COLUMNS {
+                line = line.child(el().grow(1.).shrink().min_w(0.).w(0.));
+            }
+            line
+        });
+        style::list("bg-apps-list").children(rows)
+    };
+    let mut panel = style::panel()
+        .child(
+            style::header()
+                .child(style::icon_button(
+                    "bg-apps-back",
+                    p,
+                    style::icon(IconName::ChevronLeft, 14., muted),
+                    false,
+                    |s, tx| request(s, NotchRequest::Show(PanelId::CommandCenter), tx),
+                ))
+                .child(style::title(p, t!("notch.backgroundApps.title"))),
+        )
+        .child(style::body(body));
+    if let Some(e) = &b.error {
+        panel = panel.child(
+            text(e.clone())
+                .font(style::regular(10.))
+                .color(style::error_color())
+                .wrap(),
+        );
+    }
+    panel
+}
+
+/// Sample apps (development harness; no icons, so the initials show).
+#[cfg(any(test, debug_assertions))]
+pub(super) fn mock(b: &mut Background) {
+    let entry = |name: &str, tip: &str| Entry {
+        name: name.into(),
+        tooltip: tip.into(),
+        path: format!("C:\\Apps\\{name}.exe"),
+        ids: vec![name.to_lowercase()],
+    };
+    b.loaded = true;
+    b.entries = vec![
+        entry("Discord", "Discord"),
+        entry("OneDrive", "OneDrive - Up to date"),
+        entry("Steam", "Steam - Online"),
+        entry("Spotify", "Spotify"),
+        entry("Windows Security", "Windows Security"),
+    ];
+    for e in &b.entries {
+        b.icons.insert(e.path.clone(), None);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notch::panels::quick::test_util::{runtime, shell};
 
     fn app(name: &str, ids: &[&str], names: &[&str]) -> TrayApp {
         TrayApp {
@@ -375,5 +395,31 @@ mod tests {
         let all_fail = first_success(&ids, |id| Err(format!("{id} failed")));
         assert_eq!(all_fail.as_deref(), Some("never failed"));
         assert_eq!(first_success(&[], |_| Ok(())), None);
+    }
+
+    fn panel_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+        view(s, cx)
+    }
+
+    #[test]
+    fn the_grid_has_one_tile_per_app_and_back_asks_for_the_command_center() {
+        let mut s = shell();
+        mock(&mut s.notch.panels.quick.background);
+        let mut rt = runtime(s, panel_view, (340., 264.));
+        let entries = rt.state.notch.panels.quick.background.entries.clone();
+        assert_eq!(entries.len(), 5);
+        for e in &entries {
+            let key = crate::notch::stable_key("bg-app", &e.path);
+            assert!(rt.find(&key).is_some(), "tile {}", e.name);
+        }
+        assert!(rt
+            .find(&crate::notch::stable_key("bg-app", "C:\\Apps\\None.exe"))
+            .is_none());
+        rt.click("bg-apps-back");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.notch.requests,
+            vec![NotchRequest::Show(PanelId::CommandCenter)]
+        );
     }
 }

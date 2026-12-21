@@ -2,114 +2,95 @@
 //! onto the notch are stashed in a row of tiles, opened with a click and dragged back out to
 //! Explorer or any other app.
 //!
-//! Drops come from `platform::shelf`'s OLE drop target, which replaces GPUI's own target on
-//! the notch window (GPUI only accepts files; the shelf also takes text). Its
+//! Drops come from `platform::shelf`'s OLE drop target, which replaces Rune's own target on
+//! the notch window (Rune's `on_drop_files` takes files only; the shelf also takes text). Its
 //! `ShelfDragEnter`/`ShelfDragLeave`/`ShelfDrop` events open the shelf panel while a drag
-//! hovers the notch and restore the previous view when it leaves. Items persist across
-//! restarts when `kiri-shelf-persist` is on (a development instance keeps them in a temp
-//! file instead of the user's config folder).
+//! hovers the notch and restore the previous view when it leaves. Dragging a file tile out
+//! uses Rune's `drag_out` (the shell's data object, a snapshot of the tile as the drag
+//! image). Items persist across restarts when `kiri-shelf-persist` is on (a development
+//! instance keeps them in a temp file instead of the user's config folder).
+//!
+//! Shape for the panel slots in `notch/panels.rs`: [`State`] at `shell.notch.panels.shelf`, [`view`],
+//! [`preferred_size`], [`on_open`]/[`on_close`], [`on_event`], [`poll`], and the collapsed
+//! pill's [`bubble`] ([`bubble_width`] wide).
 pub mod model;
 
+use crate::notch::NotchPress;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    div, img, prelude::*, rems, AnyElement, App, ClipboardItem, Context, Entity, FontWeight,
-    Global, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
-    Point, ScrollDelta, ScrollEvent, Window,
+use rune::{
+    col, el, row, text, Cx, Drag, DragItem, DragOutcome, El, Phase, Pixels, SurfaceFit, Transition,
+    Tx, WheelEvent,
 };
 
 use self::model::{row_width, type_icon, AddNotice, ItemType, Shelf, ShelfItem, ROW_WIDTH};
-use super::{Bubble, BubbleSide, KiriMode, NotchSlots, PanelId};
-use crate::anim::FrameClock;
-use crate::platform::{self, bus::Event, types::DragPayload, windows::Role};
-use crate::state::theme::{ColorExt, Palette};
-use crate::state::{self, Settings, Theme};
+use crate::app;
+use crate::notch::mode::{KiriMode, PanelId};
+use crate::notch::NotchRequest;
+use crate::platform::{self, bus::Event, types::DragPayload};
+use crate::state::theme::{rgba, ColorExt};
+use crate::state::Shell;
 use crate::t;
-use crate::ui::{glass, Icon, IconName};
+use crate::ui::{self, kiri, IconName};
 
-/// The bubble's id in `NotchSlots::bubbles`.
+/// The bubble's key (`notch::Bubble::key`).
 pub const BUBBLE_ID: &str = "shelf";
 /// After a drop the shelf closes itself so the notch does not stay expanded.
 const COLLAPSE_DELAY: Duration = Duration::from_millis(1800);
 const NOTICE_DURATION: Duration = Duration::from_millis(2600);
-/// New tiles fade in; thumbnails fade in when they arrive.
-const TILE_ENTRANCE: Duration = Duration::from_millis(220);
-const THUMB_FADE: Duration = Duration::from_millis(220);
-/// A press that moves this far (CSS px) picks a file up.
-const DRAG_THRESHOLD: f32 = 6.;
+/// New tiles and arriving thumbnails fade in while this young (they mount within a frame or
+/// two; later mounts, such as the shelf opening again, just show).
+const FRESH: Duration = Duration::from_millis(500);
+/// The drop target is registered once the notch window has drawn (Rune installs its own then).
+const TARGET_DELAY: Duration = Duration::from_millis(1000);
+const TARGET_RETRY: Duration = Duration::from_millis(200);
+const TARGET_TRIES: u32 = 50;
+/// The bubble's content: 9 px padding each side, a 12 px icon, a 4 px gap and the count.
+const BUBBLE_PADDING: f32 = 18.;
 
 /// A file's preview from `platform::shelf_preview`.
 struct Preview {
-    thumb: Option<Arc<Image>>,
+    /// When it arrived (a thumbnail fades in only then, not each time the shelf opens).
+    loaded: Instant,
+    thumb: Option<Pixels>,
     text: Option<String>,
     folder: bool,
-    loaded: Instant,
 }
 
-/// A press on a file tile that may become a drag-out.
-struct Pointer {
-    id: String,
-    at: Point<Pixels>,
-    dragging: bool,
-}
-
-pub struct ShelfPanel {
+/// `shell.notch.panels.shelf`.
+#[derive(Default)]
+pub struct State {
+    started: bool,
     shelf: Shelf,
     persist: bool,
     previews: HashMap<String, Preview>,
-    pending: HashSet<String>,
-    /// Tiles that were just added, with when they appeared (entrance fade).
+    /// Tiles that were just added, with when (their entrance fade).
     fresh: HashMap<String, Instant>,
+    pending: HashSet<String>,
     notice: Option<(String, Instant)>,
-    /// Bumped to cancel a pending auto-collapse.
-    collapse_gen: u64,
-    pointer: Option<Pointer>,
+    /// The post-drop auto-close.
+    collapse_at: Option<Instant>,
     /// Our own drag-out is running: its drag-enter over the notch is ignored.
     self_drag: bool,
+    /// When our own drag-out started.
+    drag_started: Option<Instant>,
     /// The last drop onto the notch (a drop during our own drag means it came back).
     self_drop_at: Option<Instant>,
     /// The drag opened the shelf, and what to restore when it leaves.
-    drag_restore: Option<(Option<KiriMode>, bool)>,
+    drag_restore: Option<(KiriMode, bool)>,
+    /// How far the row of tiles is scrolled (CSS px).
     scroll: f32,
-    scroll_target: Option<f32>,
-    /// Scrollbar thumb drag: pointer x and scroll offset at the press.
-    thumb_drag: Option<(f32, f32)>,
-    frame: FrameClock,
-    bubble: Entity<ShelfBubble>,
+    /// The OLE drop target: the notch window it is on, attempts so far, next attempt.
+    target_hwnd: Option<isize>,
+    target_tries: u32,
+    target_at: Option<Instant>,
 }
 
-/// The collapsed shelf's bubble: an inbox icon and the item count.
-pub struct ShelfBubble {
-    count: usize,
+fn st(s: &mut Shell) -> &mut State {
+    &mut s.notch.panels.shelf
 }
-
-impl Render for ShelfBubble {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        let scale = Settings::global(cx).scale();
-        div()
-            .flex()
-            .items_center()
-            .gap(rems(4.))
-            .text_size(rems(11.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.text.hsla())
-            .child(
-                Icon::new(IconName::Inbox)
-                    .size(12. * scale)
-                    .color(p.text.hsla()),
-            )
-            .child(self.count.to_string())
-    }
-}
-
-/// Holds the shelf for the app's lifetime.
-struct ShelfGlobal(#[allow(dead_code)] Entity<ShelfPanel>);
-impl Global for ShelfGlobal {}
 
 fn store_path() -> PathBuf {
     // A development instance never writes into the installed Kiri's config folder.
@@ -125,60 +106,65 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// Creates the shelf, registers its panel and the notch's drop target. Idempotent.
-pub fn init(cx: &mut App) {
-    if cx.has_global::<ShelfGlobal>() {
+fn request(s: &mut Shell, r: NotchRequest, tx: &mut Tx) {
+    s.notch.requests.push(r);
+    tx.wake_after(Duration::ZERO);
+}
+
+fn arm(slot: &mut Option<Instant>, d: Duration, tx: &mut Tx) {
+    *slot = Some(Instant::now() + d);
+    tx.wake_after(d);
+}
+
+/// Loads the items, prunes missing files, registers the notch's drop target (once). Runs
+/// from the first poll or event; idempotent.
+pub fn init(s: &mut Shell, tx: &mut Tx) {
+    if st(s).started {
         return;
     }
-    let entity = cx.new(ShelfPanel::new);
-    cx.set_global(ShelfGlobal(entity.clone()));
-    let size_entity = entity.clone();
-    super::register_panel(
-        cx,
-        PanelId::Shelf,
-        entity.clone(),
-        Some(Rc::new(move |cx: &App| {
-            size_entity.read(cx).shelf.panel_size()
-        })),
-    );
-    let weak = entity.downgrade();
-    state::on_event(cx, move |ev, cx| {
-        let _ = weak.update(cx, |s, cx| s.on_event(ev, cx));
-    });
-    entity.update(cx, |s, cx| {
-        s.sync_bubble(cx);
-        s.prune_missing(cx);
-    });
-    register_drop_target(cx);
+    let persist = s.settings.shelf_persist();
+    let sh = st(s);
+    sh.started = true;
+    sh.persist = persist;
+    if persist && !cfg!(test) {
+        sh.shelf = std::fs::read_to_string(store_path())
+            .map(|t| Shelf::from_json(&t))
+            .unwrap_or_default();
+    }
+    if !cfg!(test) {
+        arm(&mut sh.target_at, TARGET_DELAY, tx);
+    }
+    prune_missing(s);
     if crate::app::dev_instance().is_some() {
-        demo(cx);
+        demo();
     }
 }
 
-/// Replaces GPUI's drop target on the notch window with the shelf's (files and text), once
-/// the window exists. Runs on the UI thread, which owns the window.
-fn register_drop_target(cx: &mut App) {
-    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-        for _ in 0..50 {
-            if let Some(hwnd) = platform::windows::hwnd(Role::Notch) {
-                if let Err(e) = platform::shelf::register_drop_target(hwnd) {
-                    eprintln!("kiri: shelf drop target: {e}");
-                }
-                return;
+/// Replaces Rune's drop target on the notch window with the shelf's (files and text), once
+/// the window has drawn. UI thread, which owns the window.
+fn register_drop_target(s: &mut Shell, tx: &mut Tx) {
+    let sh = st(s);
+    let key = crate::notch::KEY;
+    match crate::win::hwnd(key) {
+        Some(hwnd) => {
+            sh.target_hwnd = Some(hwnd.0 as isize);
+            sh.target_tries = 0;
+            if let Err(e) = platform::shelf::register_drop_target(hwnd.0 as isize) {
+                eprintln!("kiri: shelf drop target: {e}");
             }
-            cx.background_executor()
-                .timer(Duration::from_millis(200))
-                .await;
         }
-        eprintln!("kiri: shelf drop target: no notch window");
-    })
-    .detach();
+        None if sh.target_tries < TARGET_TRIES => {
+            sh.target_tries += 1;
+            arm(&mut sh.target_at, TARGET_RETRY, tx);
+        }
+        None => eprintln!("kiri: shelf drop target: no {key} window"),
+    }
 }
 
 /// Development only (`KIRI_SHELF_DEMO=<path>|<path>…` in a `KIRI_INSTANCE`): replays a
-/// drag-enter and a drop of those paths (or of the text after `text:`) through the bus,
-/// as the OLE target would.
-fn demo(cx: &mut App) {
+/// drag-enter and a drop of those paths (or of the text after `text:`) through the bus, as
+/// the OLE target would.
+fn demo() {
     let Ok(spec) = std::env::var("KIRI_SHELF_DEMO") else {
         return;
     };
@@ -186,848 +172,843 @@ fn demo(cx: &mut App) {
         Some(text) => DragPayload::Text(text.to_string()),
         None => DragPayload::Paths(spec.split('|').map(str::to_string).collect()),
     };
-    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-        cx.background_executor().timer(Duration::from_secs(3)).await;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
         platform::bus::emit(Event::ShelfDragEnter {
             payload: payload.clone(),
             x: 0,
             y: 0,
         });
-        cx.background_executor()
-            .timer(Duration::from_millis(1200))
-            .await;
+        std::thread::sleep(Duration::from_millis(1200));
         platform::bus::emit(Event::ShelfDrop(payload));
         // After the auto-collapse, show the pill (and its bubble) in peek mode.
-        cx.background_executor().timer(Duration::from_secs(3)).await;
-        cx.update(|cx| super::peek(cx, 8000));
-    })
-    .detach();
+        std::thread::sleep(Duration::from_secs(3));
+        app::update(|s, tx| request(s, NotchRequest::Peek(8000), tx));
+    });
 }
 
-impl ShelfPanel {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let persist = Settings::global(cx).shelf_persist();
-        let shelf = if persist {
-            std::fs::read_to_string(store_path())
-                .map(|t| Shelf::from_json(&t))
-                .unwrap_or_default()
-        } else {
-            Shelf::default()
-        };
-        cx.observe_global::<Settings>(|s, cx| s.on_settings(cx))
-            .detach();
-        cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
-        let bubble = cx.new(|_| ShelfBubble { count: shelf.len() });
-        Self {
-            shelf,
-            persist,
-            previews: HashMap::new(),
-            pending: HashSet::new(),
-            fresh: HashMap::new(),
-            notice: None,
-            collapse_gen: 0,
-            pointer: None,
-            self_drag: false,
-            self_drop_at: None,
-            drag_restore: None,
-            scroll: 0.,
-            scroll_target: None,
-            thumb_drag: None,
-            frame: FrameClock::new(),
-            bubble,
-        }
+// ---- state ------------------------------------------------------------------------------
+
+/// Writes the items when persistence is on, otherwise removes the saved copy.
+fn save(sh: &State) {
+    if cfg!(test) {
+        return;
     }
-
-    // ---- state ---------------------------------------------------------------------------
-
-    fn on_settings(&mut self, cx: &mut Context<Self>) {
-        let persist = Settings::global(cx).shelf_persist();
-        if persist != self.persist {
-            self.persist = persist;
-            self.save();
+    let path = store_path();
+    let result = if sh.persist {
+        std::fs::write(&path, sh.shelf.to_json())
+    } else {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            r => r,
         }
+    };
+    if let Err(e) = result {
+        eprintln!("kiri: saving the shelf failed: {e}");
     }
+}
 
-    /// Writes the items when persistence is on, otherwise removes the saved copy.
-    fn save(&self) {
-        let path = store_path();
-        let result = if self.persist {
-            std::fs::write(&path, self.shelf.to_json())
-        } else {
-            match std::fs::remove_file(&path) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                r => r,
-            }
-        };
-        if let Err(e) = result {
-            eprintln!("kiri: saving the shelf failed: {e}");
+/// The items changed: persist, fetch previews, keep the scroll in range.
+fn changed(s: &mut Shell) {
+    let sh = st(s);
+    save(sh);
+    let paths: HashSet<String> = sh.shelf.file_paths().into_iter().collect();
+    sh.previews.retain(|p, _| paths.contains(p));
+    let ids: HashSet<&str> = sh.shelf.items.iter().map(|i| i.id.as_str()).collect();
+    sh.fresh.retain(|id, _| ids.contains(id.as_str()));
+    let max = (row_width(sh.shelf.len()) - ROW_WIDTH).max(0.);
+    sh.scroll = sh.scroll.min(max);
+    load_previews(s);
+}
+
+/// Drops file references whose files are gone, once at startup.
+fn prune_missing(s: &mut Shell) {
+    let paths = st(s).shelf.file_paths();
+    if paths.is_empty() || cfg!(test) {
+        return;
+    }
+    app::spawn(
+        "shelf-prune",
+        move || platform::shelf_preview::prune(paths),
+        |s, alive, _| {
+            st(s).shelf.retain_alive(&alive);
+            changed(s);
+        },
+    );
+}
+
+fn load_previews(s: &mut Shell) {
+    if cfg!(test) {
+        return;
+    }
+    let sh = st(s);
+    for path in sh.shelf.file_paths() {
+        if sh.previews.contains_key(&path) || !sh.pending.insert(path.clone()) {
+            continue;
         }
-    }
-
-    /// The items changed: persist, fetch previews, update the bubble and the notch size.
-    fn changed(&mut self, cx: &mut Context<Self>) {
-        self.save();
-        let paths: HashSet<String> = self.shelf.file_paths().into_iter().collect();
-        self.previews.retain(|p, _| paths.contains(p));
-        self.fresh
-            .retain(|id, _| self.shelf.items.iter().any(|i| &i.id == id));
-        let max = (row_width(self.shelf.len()) - ROW_WIDTH).max(0.);
-        self.scroll = self.scroll.min(max);
-        self.scroll_target = self.scroll_target.map(|t| t.min(max));
-        self.load_previews(cx);
-        self.sync_bubble(cx);
-        super::refresh(cx);
-        cx.notify();
-    }
-
-    fn sync_bubble(&mut self, cx: &mut Context<Self>) {
-        let count = self.shelf.len();
-        if count == 0 {
-            if NotchSlots::global(cx)
-                .bubbles
-                .iter()
-                .any(|b| b.id == BUBBLE_ID)
-            {
-                super::remove_bubble(cx, BUBBLE_ID);
-            }
-            return;
-        }
-        self.bubble.update(cx, |b, cx| {
-            b.count = count;
-            cx.notify();
-        });
-        // `.shelf-bubble`: 9px padding, a 12px icon, a 4px gap and the count.
-        let width = 18. + 12. + 4. + 6.5 * count.to_string().len() as f32;
-        super::set_bubble(
-            cx,
-            Bubble {
-                id: BUBBLE_ID,
-                side: BubbleSide::Left,
-                width,
-                view: self.bubble.clone().into(),
-                on_click: Some(Rc::new(|cx: &mut App| super::open(cx, PanelId::Shelf))),
+        let key = path.clone();
+        app::spawn(
+            "shelf-preview",
+            move || {
+                let preview = platform::shelf_preview::preview(&path);
+                Preview {
+                    thumb: preview.thumb.and_then(|png| ui::decode_pixels(&png)),
+                    text: preview.text,
+                    folder: preview.folder,
+                    loaded: Instant::now(),
+                }
+            },
+            move |s, preview, _| {
+                let sh = st(s);
+                sh.pending.remove(&key);
+                // The item may have left the shelf meanwhile.
+                if sh.shelf.file_paths().contains(&key) {
+                    sh.previews.insert(key, preview);
+                }
             },
         );
-        // The shelf sits nearest the pill; other left bubbles (agents) go past it.
-        cx.update_global::<NotchSlots, _>(|s, _| s.bubbles.sort_by_key(|b| b.id != BUBBLE_ID));
     }
+}
 
-    /// Drops file references whose files are gone, once at startup.
-    fn prune_missing(&mut self, cx: &mut Context<Self>) {
-        let paths = self.shelf.file_paths();
-        if paths.is_empty() {
-            self.load_previews(cx);
-            return;
+fn show_notice(s: &mut Shell, message: String, tx: &mut Tx) {
+    st(s).notice = Some((message, Instant::now() + NOTICE_DURATION));
+    tx.wake_after(NOTICE_DURATION);
+}
+
+fn notice_for(s: &mut Shell, notice: Option<AddNotice>, tx: &mut Tx) {
+    let message = match notice {
+        None => return,
+        Some(AddNotice::Full) => t!(
+            "ui.app.shelfIsFullShelfMaxItemsRemoveAnItemFirst",
+            SHELF_MAX_ITEMS = model::MAX_ITEMS
+        ),
+        Some(AddNotice::Partial { room, wanted }) => t!(
+            "ui.app.shelfIsFullAddedRoomOfValue2Items",
+            room = room,
+            value2 = wanted
+        ),
+    };
+    show_notice(s, message, tx);
+}
+
+fn mark_fresh(sh: &mut State, ids: Vec<String>) {
+    let now = Instant::now();
+    sh.fresh.retain(|_, t| now < *t + FRESH);
+    for id in ids {
+        sh.fresh.insert(id, now);
+    }
+}
+
+/// Whether something that appeared at `at` still gets its entrance fade.
+fn fresh(at: Option<Instant>) -> bool {
+    at.is_some_and(|t| t.elapsed() < FRESH)
+}
+
+fn add(s: &mut Shell, payload: &DragPayload, tx: &mut Tx) {
+    let now = now_ms();
+    let (added, notice) = match payload {
+        DragPayload::Paths(paths) => {
+            let (ids, notice) = st(s).shelf.add_paths(paths, now);
+            let added = !ids.is_empty();
+            mark_fresh(st(s), ids);
+            (added, notice)
         }
-        cx.spawn(async move |this, cx| {
-            let alive = cx
-                .background_executor()
-                .spawn(async move { platform::shelf_preview::prune(paths) })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                s.shelf.retain_alive(&alive);
-                s.changed(cx);
-            });
-        })
-        .detach();
-    }
-
-    fn load_previews(&mut self, cx: &mut Context<Self>) {
-        for path in self.shelf.file_paths() {
-            if self.previews.contains_key(&path) || !self.pending.insert(path.clone()) {
-                continue;
-            }
-            cx.spawn(async move |this, cx| {
-                let preview = {
-                    let path = path.clone();
-                    cx.background_executor()
-                        .spawn(async move { platform::shelf_preview::preview(&path) })
-                        .await
-                };
-                let _ = this.update(cx, |s, cx| {
-                    s.pending.remove(&path);
-                    // The item may have left the shelf meanwhile.
-                    if !s.shelf.file_paths().contains(&path) {
-                        return;
-                    }
-                    let thumb = preview
-                        .thumb
-                        .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
-                    s.previews.insert(
-                        path,
-                        Preview {
-                            thumb,
-                            text: preview.text,
-                            folder: preview.folder,
-                            loaded: Instant::now(),
-                        },
-                    );
-                    cx.notify();
-                });
-            })
-            .detach();
+        DragPayload::Text(text) => {
+            let (id, notice) = st(s).shelf.add_text(text, now);
+            let added = id.is_some();
+            mark_fresh(st(s), id.into_iter().collect());
+            (added, notice)
         }
+    };
+    notice_for(s, notice, tx);
+    if added {
+        // The newest tile is first: show it.
+        st(s).scroll = 0.;
+        changed(s);
     }
+}
 
-    fn show_notice(&mut self, message: String, cx: &mut Context<Self>) {
-        let until = Instant::now() + NOTICE_DURATION;
-        self.notice = Some((message, until));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_DURATION).await;
-            let _ = this.update(cx, |s, cx| {
-                if s.notice.as_ref().is_some_and(|(_, u)| *u == until) {
-                    s.notice = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
+fn remove(s: &mut Shell, id: &str, tx: &mut Tx) {
+    if !st(s).shelf.remove(id) {
+        return;
     }
-
-    fn notice_for(&mut self, notice: Option<AddNotice>, cx: &mut Context<Self>) {
-        let message = match notice {
-            None => return,
-            Some(AddNotice::Full) => t!(
-                "ui.app.shelfIsFullShelfMaxItemsRemoveAnItemFirst",
-                SHELF_MAX_ITEMS = model::MAX_ITEMS
-            ),
-            Some(AddNotice::Partial { room, wanted }) => t!(
-                "ui.app.shelfIsFullAddedRoomOfValue2Items",
-                room = room,
-                value2 = wanted
-            ),
-        };
-        self.show_notice(message, cx);
-    }
-
-    fn mark_fresh(&mut self, ids: Vec<String>) {
-        let now = Instant::now();
-        for id in ids {
-            self.fresh.insert(id, now);
+    changed(s);
+    if st(s).shelf.is_empty() && crate::notch::mode(s) == KiriMode::Shelf {
+        // Nothing left to show: an open notch moves to the remembered panel, a closed one to
+        // its resting view, instead of an empty shelf.
+        st(s).collapse_at = None;
+        if crate::notch::is_open(s) {
+            let panel = crate::notch::opening_panel(s);
+            request(s, NotchRequest::Show(panel), tx);
+        } else {
+            request(s, NotchRequest::Close, tx);
         }
     }
+}
 
-    fn add(&mut self, payload: &DragPayload, cx: &mut Context<Self>) {
-        let now = now_ms();
-        match payload {
-            DragPayload::Paths(paths) => {
-                let (ids, notice) = self.shelf.add_paths(paths, now);
-                self.notice_for(notice, cx);
-                if !ids.is_empty() {
-                    self.mark_fresh(ids);
-                    self.changed(cx);
-                }
-            }
-            DragPayload::Text(text) => {
-                let (id, notice) = self.shelf.add_text(text, now);
-                self.notice_for(notice, cx);
-                if let Some(id) = id {
-                    self.mark_fresh(vec![id]);
-                    self.changed(cx);
-                }
+/// Files open in their default app; text is copied to the clipboard. A file that no longer
+/// exists is reported and leaves the shelf.
+fn open_item(s: &mut Shell, id: &str, tx: &mut Tx) {
+    let Some(item) = st(s).shelf.items.iter().find(|i| i.id == id).cloned() else {
+        return;
+    };
+    match item.kind {
+        ItemType::Text => {
+            if let Some(text) = item.text {
+                tx.copy(text);
+                show_notice(s, t!("ui.app.copiedToClipboard"), tx);
             }
         }
-    }
-
-    fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.shelf.remove(id) {
-            return;
-        }
-        self.changed(cx);
-        if self.shelf.is_empty() && super::mode(cx) == Some(KiriMode::Shelf) {
-            // Nothing left to show: an open notch moves to the remembered panel, a closed
-            // one to its resting view, instead of an empty shelf.
-            self.collapse_gen += 1;
-            if super::is_open(cx) {
-                let panel = super::opening_panel(cx);
-                super::show(cx, panel);
-            } else {
-                super::close(cx);
-            }
-        }
-    }
-
-    /// Files open in their default app; text is copied to the clipboard. A file that no
-    /// longer exists is reported and leaves the shelf.
-    fn open_item(&mut self, item: &ShelfItem, cx: &mut Context<Self>) {
-        match item.kind {
-            ItemType::Text => {
-                if let Some(text) = &item.text {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                    self.show_notice(t!("ui.app.copiedToClipboard"), cx);
-                }
-            }
-            ItemType::File => {
-                let Some(path) = item.path.clone() else {
-                    return;
-                };
-                let id = item.id.clone();
-                cx.spawn(async move |this, cx| {
-                    let p = path.clone();
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move {
-                            match platform::shelf_preview::open(&p) {
-                                Ok(()) => None,
-                                Err(e) => {
-                                    eprintln!("kiri: shelf: opening {p} failed: {e}");
-                                    // Only a confirmed-missing file leaves the shelf.
-                                    Some(platform::shelf_preview::prune(vec![p]).is_empty())
-                                }
-                            }
-                        })
-                        .await;
-                    let _ = this.update(cx, |s, cx| match result {
-                        None => {}
-                        Some(true) => {
-                            s.show_notice(t!("ui.app.fileNoLongerExistsRemovedFromShelf"), cx);
-                            s.remove(&id, cx);
-                        }
-                        Some(false) => s.show_notice(t!("ui.app.couldnTOpenTheFile"), cx),
-                    });
-                })
-                .detach();
-            }
-        }
-    }
-
-    fn collapse_soon(&mut self, cx: &mut Context<Self>) {
-        self.collapse_gen += 1;
-        let gen = self.collapse_gen;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COLLAPSE_DELAY).await;
-            let _ = this.update(cx, |s, cx| {
-                if s.collapse_gen == gen && super::mode(cx) == Some(KiriMode::Shelf) {
-                    super::release_hover(cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    // ---- drag and drop --------------------------------------------------------------------
-
-    fn on_event(&mut self, ev: &Event, cx: &mut Context<Self>) {
-        match ev {
-            Event::ShelfDragEnter { .. } => self.on_drag_enter(cx),
-            Event::ShelfDragLeave => self.on_drag_leave(cx),
-            Event::ShelfDrop(payload) => self.on_drop(payload, cx),
-            _ => {}
-        }
-    }
-
-    /// A drag over the notch switches to the shelf (remembering the view to restore).
-    fn on_drag_enter(&mut self, cx: &mut Context<Self>) {
-        // Our own drag-out starts over the notch; ignore the enter it causes.
-        if self.self_drag {
-            return;
-        }
-        super::set_drag_outline(cx, true);
-        let mode = super::mode(cx);
-        if matches!(mode, Some(KiriMode::Shelf)) || mode.is_some_and(KiriMode::is_card) {
-            return;
-        }
-        self.drag_restore = Some((mode, super::is_open(cx)));
-        super::open(cx, PanelId::Shelf);
-    }
-
-    fn on_drag_leave(&mut self, cx: &mut Context<Self>) {
-        super::set_drag_outline(cx, false);
-        let Some((mode, was_open)) = self.drag_restore.take() else {
-            return;
-        };
-        if super::mode(cx) != Some(KiriMode::Shelf) {
-            return;
-        }
-        match mode.and_then(KiriMode::panel).filter(|_| was_open) {
-            Some(panel) => super::show(cx, panel),
-            None => super::release_hover(cx),
-        }
-    }
-
-    fn on_drop(&mut self, payload: &DragPayload, cx: &mut Context<Self>) {
-        super::set_drag_outline(cx, false);
-        self.drag_restore = None;
-        self.self_drop_at = Some(Instant::now());
-        let empty = match payload {
-            DragPayload::Paths(p) => p.is_empty(),
-            DragPayload::Text(t) => t.is_empty(),
-        };
-        if empty {
-            return;
-        }
-        self.add(payload, cx);
-        if !super::mode(cx).is_some_and(KiriMode::is_card) {
-            super::open(cx, PanelId::Shelf);
-        }
-        self.collapse_soon(cx);
-    }
-
-    fn on_tile_down(&mut self, item: &ShelfItem, ev: &MouseDownEvent) {
-        // Text items have no native drag-out; a click copies them.
-        if item.file_path().is_some() {
-            self.pointer = Some(Pointer {
-                id: item.id.clone(),
-                at: ev.position,
-                dragging: false,
-            });
-        }
-    }
-
-    /// Picking a file up: past a small threshold the OS takes over the drag.
-    fn on_mouse_move(&mut self, ev: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
-        if let Some((x0, s0)) = self.thumb_drag {
-            if ev.pressed_button != Some(MouseButton::Left) {
-                self.thumb_drag = None;
+        ItemType::File => {
+            let Some(path) = item.path else {
                 return;
-            }
-            let rem = f32::from(window.rem_size());
-            let n = self.shelf.len();
-            let content = row_width(n);
-            let max = (content - ROW_WIDTH).max(0.);
-            let thumb = (ROW_WIDTH * ROW_WIDTH / content).max(20.);
-            let travel = (ROW_WIDTH - thumb).max(1.);
-            let dx = (f32::from(ev.position.x) - x0) / rem;
-            self.scroll = (s0 + dx * max / travel).clamp(0., max);
-            self.scroll_target = None;
-            cx.notify();
-            return;
+            };
+            let id = item.id;
+            app::spawn(
+                "shelf-open",
+                move || match platform::shelf_preview::open(&path) {
+                    Ok(()) => None,
+                    Err(e) => {
+                        eprintln!("kiri: shelf: opening {path} failed: {e}");
+                        // Only a confirmed-missing file leaves the shelf.
+                        Some(platform::shelf_preview::prune(vec![path]).is_empty())
+                    }
+                },
+                move |s, result, tx| match result {
+                    None => {}
+                    Some(true) => {
+                        show_notice(s, t!("ui.app.fileNoLongerExistsRemovedFromShelf"), tx);
+                        remove(s, &id, tx);
+                    }
+                    Some(false) => show_notice(s, t!("ui.app.couldnTOpenTheFile"), tx),
+                },
+            );
         }
-        let Some(pointer) = &mut self.pointer else {
-            return;
-        };
-        if ev.pressed_button != Some(MouseButton::Left) {
-            self.pointer = None;
-            return;
-        }
-        if pointer.dragging {
-            return;
-        }
-        let rem = f32::from(window.rem_size()).max(0.1);
-        let d = ev.position - pointer.at;
-        let dist = (f32::from(d.x).powi(2) + f32::from(d.y).powi(2)).sqrt() / rem;
-        if dist < DRAG_THRESHOLD {
-            return;
-        }
-        let Some(path) = self
-            .shelf
-            .items
-            .iter()
-            .find(|i| i.id == pointer.id)
-            .and_then(|i| i.file_path().map(str::to_string))
-        else {
-            return;
-        };
-        pointer.dragging = true;
-        // Picking an item up is deliberate; don't auto-close mid-drag.
-        self.collapse_gen += 1;
-        self.self_drag = true;
-        let started = Instant::now();
-        // SHDoDragDrop runs a modal loop: start it from a task, outside any entity update,
-        // so GPUI keeps handling the messages it pumps.
-        cx.spawn(async move |this, cx| {
-            if let Err(e) = platform::shelf::start_file_drag(std::slice::from_ref(&path)) {
-                eprintln!("kiri: shelf: dragging {path} out failed: {e}");
-            }
-            let _ = this.update(cx, |s, cx| {
-                s.self_drag = false;
-                // A drop recorded during this drag landed back on the notch, so the
-                // pointer is still over it. Otherwise the native drag owned the pointer
-                // and the notch never saw it leave: release the hover.
-                let dropped_on_self = s.self_drop_at.is_some_and(|t| t >= started);
-                if !dropped_on_self {
-                    super::release_hover(cx);
-                }
-            });
-        })
-        .detach();
     }
+}
 
-    fn on_tile_click(&mut self, id: &str, cx: &mut Context<Self>) {
-        let pointer = self.pointer.take();
-        // Only this tile's own drag suppresses the click.
-        if pointer.is_some_and(|p| p.id == id && p.dragging) {
-            return;
-        }
-        if let Some(item) = self.shelf.items.iter().find(|i| i.id == id).cloned() {
-            self.open_item(&item, cx);
-        }
-    }
+// ---- drag and drop ----------------------------------------------------------------------
 
-    /// The wheel scrolls the row from anywhere over the shelf, easing towards a target.
-    fn on_wheel(&mut self, ev: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
-        let max = (row_width(self.shelf.len()) - ROW_WIDTH).max(0.);
-        if max <= 0. {
-            return;
-        }
-        // DOM deltas: positive scrolls right. GPUI's are the other way round.
-        let delta = match ev.delta {
-            ScrollDelta::Lines(l) => -(l.x + l.y) * 40.,
-            ScrollDelta::Pixels(p) => {
-                -(f32::from(p.x) + f32::from(p.y)) / f32::from(window.rem_size()).max(0.1)
+/// Bus events: drags over the notch, drops and the persistence setting.
+pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    init(s, tx);
+    match ev {
+        Event::ShelfDragEnter { .. } => on_drag_enter(s, tx),
+        Event::ShelfDragLeave => on_drag_leave(s, tx),
+        Event::ShelfDrop(payload) => on_drop(s, payload, tx),
+        Event::SettingChanged { key, .. } if key == "kiri-shelf-persist" => {
+            let persist = s.settings.shelf_persist();
+            if persist != st(s).persist {
+                st(s).persist = persist;
+                save(st(s));
             }
-        };
-        let base = self.scroll_target.unwrap_or(self.scroll);
-        self.scroll_target = Some((base + delta).clamp(0., max));
-        cx.notify();
-    }
-
-    fn step_scroll(&mut self, dt: f32) -> bool {
-        let Some(target) = self.scroll_target else {
-            return false;
-        };
-        let diff = target - self.scroll;
-        if diff.abs() < 0.5 {
-            self.scroll = target;
-            self.scroll_target = None;
-            return false;
         }
-        // 0.22 of the way per 60 Hz frame.
-        let k = 1. - (1f32 - 0.22).powf(dt * 60.);
-        self.scroll += diff * k.clamp(0., 1.);
-        true
+        _ => {}
     }
+}
+
+/// The dashed drag-hover outline around the pill (`.kiri.drag-hover`).
+fn set_outline(s: &mut Shell, on: bool, tx: &mut Tx) {
+    if s.notch.drag_outline != on {
+        s.notch.drag_outline = on;
+        tx.wake_after(Duration::ZERO);
+    }
+}
+
+/// A drag over the notch switches to the shelf (remembering the view to restore).
+fn on_drag_enter(s: &mut Shell, tx: &mut Tx) {
+    // Our own drag-out starts over the notch; ignore the enter it causes.
+    if st(s).self_drag {
+        return;
+    }
+    set_outline(s, true, tx);
+    let mode = crate::notch::mode(s);
+    if mode == KiriMode::Shelf || mode.is_card() {
+        return;
+    }
+    st(s).drag_restore = Some((mode, crate::notch::is_open(s)));
+    request(s, NotchRequest::Open(PanelId::Shelf), tx);
+}
+
+fn on_drag_leave(s: &mut Shell, tx: &mut Tx) {
+    set_outline(s, false, tx);
+    let Some((mode, was_open)) = st(s).drag_restore.take() else {
+        return;
+    };
+    if crate::notch::mode(s) != KiriMode::Shelf {
+        return;
+    }
+    match mode.panel().filter(|_| was_open) {
+        Some(panel) => request(s, NotchRequest::Show(panel), tx),
+        None => request(s, NotchRequest::ReleaseHover, tx),
+    }
+}
+
+fn on_drop(s: &mut Shell, payload: &DragPayload, tx: &mut Tx) {
+    set_outline(s, false, tx);
+    st(s).drag_restore = None;
+    st(s).self_drop_at = Some(Instant::now());
+    let empty = match payload {
+        DragPayload::Paths(p) => p.is_empty(),
+        DragPayload::Text(t) => t.is_empty(),
+    };
+    if empty {
+        return;
+    }
+    add(s, payload, tx);
+    if !crate::notch::mode(s).is_card() {
+        request(s, NotchRequest::Open(PanelId::Shelf), tx);
+    }
+    arm(&mut st(s).collapse_at, COLLAPSE_DELAY, tx);
+}
+
+/// Picking a file up is deliberate: no auto-close mid-drag, and the drag's own enter over the
+/// notch is ignored.
+fn on_drag_out_start(s: &mut Shell) {
+    let sh = st(s);
+    sh.collapse_at = None;
+    sh.self_drag = true;
+    sh.drag_started = Some(Instant::now());
+}
+
+fn on_drag_out_end(s: &mut Shell, tx: &mut Tx) {
+    let sh = st(s);
+    sh.self_drag = false;
+    // A drop recorded during this drag landed back on the notch, so the pointer is still over
+    // it. Otherwise the native drag owned the pointer and the notch never saw it leave:
+    // release the hover.
+    let started = sh.drag_started.take();
+    let dropped_on_self = sh
+        .self_drop_at
+        .zip(started)
+        .is_some_and(|(drop, start)| drop >= start);
+    if !dropped_on_self {
+        request(s, NotchRequest::ReleaseHover, tx);
+    }
+}
+
+/// The wheel scrolls the row from anywhere over the shelf (the notch's tab cycling never sees
+/// it here).
+fn on_wheel(s: &mut Shell, ev: &WheelEvent) -> bool {
+    let sh = st(s);
+    let max = (row_width(sh.shelf.len()) - ROW_WIDTH).max(0.);
+    if max <= 0. {
+        return true;
+    }
+    // Rune's deltas move the content (down/right positive); a wheel turned down scrolls the
+    // row to the right.
+    sh.scroll = (sh.scroll - (ev.dx + ev.dy)).clamp(0., max);
+    true
+}
+
+/// The scrollbar's thumb follows the pointer (`d.data` keeps the scroll at the press).
+fn on_thumb_drag(s: &mut Shell, d: &mut Drag, tx: &mut Tx) {
+    let sh = st(s);
+    if matches!(d.phase, Phase::Down) {
+        d.data = sh.scroll;
+    }
+    let n = sh.shelf.len();
+    let content = row_width(n);
+    let max = (content - ROW_WIDTH).max(0.);
+    let thumb = (ROW_WIDTH * ROW_WIDTH / content).max(20.);
+    let travel = (ROW_WIDTH - thumb).max(1.);
+    sh.scroll = (d.data + d.dx * max / travel).clamp(0., max);
+    tx.instant();
+}
+
+// ---- notch hooks ------------------------------------------------------------------------
+
+/// The open shelf's size (CSS px, before `kiri-scale`).
+/// How many items the shelf holds (the Command Center's shelf entry).
+pub fn item_count(s: &Shell) -> usize {
+    s.notch.panels.shelf.shelf.len()
+}
+
+pub fn preferred_size(s: &Shell, _: PanelId) -> (f32, f32) {
+    s.notch.panels.shelf.shelf.panel_size()
+}
+
+/// The shelf started showing.
+pub fn on_open(s: &mut Shell, _: PanelId, tx: &mut Tx) {
+    init(s, tx);
+}
+
+/// The shelf stopped showing: a pending auto-close has nothing left to do.
+pub fn on_close(s: &mut Shell, _: PanelId, _: &mut Tx) {
+    st(s).collapse_at = None;
+}
+
+/// Timers: the drop target registration, the post-drop auto-close, the notice.
+pub fn poll(s: &mut Shell, _now: f64, tx: &mut Tx) -> bool {
+    init(s, tx);
+    let now = Instant::now();
+    let mut changed = false;
+    if super::quick::due(&mut st(s).target_at, now) {
+        register_drop_target(s, tx);
+    } else if let Some(registered) = st(s).target_hwnd {
+        // The notch window was opened again (the notch switched off and on): its new window
+        // gets the shelf's target too, once Rune has installed its own.
+        let current = crate::win::hwnd(crate::notch::KEY).map(|h| h.0 as isize);
+        if current.is_some_and(|h| h != registered) && st(s).target_at.is_none() {
+            st(s).target_hwnd = None;
+            arm(&mut st(s).target_at, TARGET_DELAY, tx);
+        }
+    }
+    if super::quick::due(&mut st(s).collapse_at, now) && crate::notch::mode(s) == KiriMode::Shelf {
+        request(s, NotchRequest::ReleaseHover, tx);
+    }
+    if st(s)
+        .notice
+        .as_ref()
+        .is_some_and(|(_, until)| now >= *until)
+    {
+        st(s).notice = None;
+        changed = true;
+    }
+    changed
+}
+
+/// The number of items (the bubble shows when there are any).
+pub fn count(s: &Shell) -> usize {
+    s.notch.panels.shelf.shelf.len()
+}
+
+/// The collapsed pill's shelf bubble: its total width (min 30), for the notch's layout,
+/// without a `Cx` (the notch's window region): `Some` exactly when [`bubble`] is.
+pub fn bubble_width(s: &Shell) -> Option<f32> {
+    let n = count(s);
+    (n > 0).then(|| (BUBBLE_PADDING + 12. + 4. + 6.5 * n.to_string().len() as f32).max(30.))
+}
+
+/// The collapsed pill's shelf bubble (an inbox icon and the item count); the notch draws the
+/// rounded square around it, nearest the pill on its left. A press opens the shelf.
+pub fn bubble(s: &Shell, _: &mut Cx<Shell>) -> Option<El> {
+    let n = count(s);
+    if n == 0 {
+        return None;
+    }
+    let p = s.palette();
+    let content = row()
+        .key("shelf-bubble")
+        .role("button")
+        .items_center()
+        .gap(4.)
+        .cursor(rune::Cursor::Pointer)
+        .child(ui::icon(IconName::Inbox, 12., p.text.color()))
+        .child(
+            text(n.to_string())
+                .font(kiri::font(11., kiri::W_MEDIUM))
+                .color(p.text.color()),
+        )
+        .notch_press(|s: &mut Shell, tx: &mut Tx| {
+            request(s, NotchRequest::Open(PanelId::Shelf), tx)
+        });
+    Some(content)
 }
 
 // ---- rendering ----------------------------------------------------------------------------
 
-fn white(a: f32) -> gpui::Hsla {
-    glass::rgba(255, 255, 255, a)
+fn white(a: f32) -> rune::Color {
+    rgba(255, 255, 255, a)
 }
 
-impl ShelfPanel {
-    fn tile(
-        &self,
-        item: &ShelfItem,
-        now: Instant,
-        p: &Palette,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let preview = item.path.as_ref().and_then(|path| self.previews.get(path));
-        let thumb = preview.and_then(|pr| pr.thumb.clone());
-        let preview_text = preview
-            .and_then(|pr| pr.text.clone())
-            .filter(|_| thumb.is_none());
-        let is_text = item.kind == ItemType::Text || preview_text.is_some();
-        let entrance = self
-            .fresh
-            .get(&item.id)
-            .map_or(1., |t| {
-                (now - *t).as_secs_f32() / TILE_ENTRANCE.as_secs_f32()
-            })
-            .clamp(0., 1.);
-        let text_color = p.text.hsla();
-
-        let text_view = |icon: IconName, body: String| {
-            div()
-                .size_full()
-                .pt(rems(7.))
-                .px(rems(8.))
-                .pb(rems(6.))
-                .flex()
-                .flex_col()
-                .gap(rems(4.))
-                .child(
-                    div()
-                        .opacity(0.4)
-                        .child(Icon::new(icon).size(11. * scale).color(text_color)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_hidden()
-                        .text_size(rems(10.))
-                        .line_height(rems(14.5))
-                        .opacity(0.9)
-                        .child(body),
-                )
-        };
-
-        let content: AnyElement = match (&item.kind, preview_text) {
-            (ItemType::Text, _) => {
-                text_view(IconName::Type, item.text.clone().unwrap_or_default()).into_any_element()
-            }
-            (ItemType::File, Some(body)) => {
-                text_view(type_icon(&item.name, false), body).into_any_element()
-            }
-            (ItemType::File, None) => {
-                let placeholder = preview.filter(|_| thumb.is_none()).map(|pr| {
-                    Icon::new(type_icon(&item.name, pr.folder))
-                        .size(26. * scale)
-                        .color(text_color)
-                });
-                let fade = preview.map_or(1., |pr| {
-                    ((now - pr.loaded).as_secs_f32() / THUMB_FADE.as_secs_f32()).clamp(0., 1.)
-                });
-                div()
-                    .size_full()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(placeholder)
-                    .children(thumb.map(|t| {
-                        img(t)
-                            .absolute()
-                            .inset_0()
-                            .size_full()
-                            .object_fit(ObjectFit::Cover)
-                            .opacity(fade)
-                    }))
-                    .into_any_element()
-            }
-        };
-
-        let name = match item.kind {
-            ItemType::Text => t!(
-                "ui.app.textValue1Chars",
-                value1 = item.text.as_ref().map_or(0, |t| t.chars().count())
-            ),
-            ItemType::File => item.name.clone(),
-        };
-        let group: gpui::SharedString = format!("shelf-tile-{}", item.id).into();
-        let id_down = item.clone();
-        let id_click = item.id.clone();
-        let id_remove = item.id.clone();
-        div()
-            .id(gpui::SharedString::from(format!("shelf-{}", item.id)))
-            .group(group.clone())
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(rems(4.))
-            .p(rems(6.))
-            .w(rems(model::TILE_WIDTH))
-            .rounded(rems(crate::ui::kiri::R_INSET))
-            .bg(white(0.06))
-            .hover(|s| s.bg(white(0.12)))
-            .cursor_pointer()
-            .opacity(entrance)
-            .child(
-                div()
-                    .relative()
-                    .h(rems(84.))
-                    .w_full()
-                    .rounded(rems(crate::ui::kiri::R_INSET))
-                    .overflow_hidden()
-                    .bg(white(if is_text { 0.075 } else { 0.05 }))
-                    .opacity(0.85)
-                    .child(content)
-                    .when(is_text, |d| {
-                        // `box-shadow: inset 2px 0 0` marks text.
-                        d.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .bottom_0()
-                                .w(rems(2.))
-                                .bg(white(0.16)),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .text_size(rems(11.))
-                    .opacity(0.85)
-                    .truncate()
-                    .child(name),
-            )
-            .child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "shelf-remove-{}",
-                        item.id
-                    )))
-                    .absolute()
-                    .top(rems(4.))
-                    .right(rems(4.))
-                    .size(rems(18.))
-                    .rounded(rems(crate::ui::kiri::R_TAB))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(glass::rgba(0, 0, 0, 0.55))
-                    .opacity(0.)
-                    .group_hover(group, |s| s.opacity(1.))
-                    .cursor_pointer()
-                    .child(Icon::new(IconName::X).size(11. * scale).color(white(1.)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        cx.stop_propagation();
-                        s.remove(&id_remove, cx);
-                    })),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |s, ev: &MouseDownEvent, _, _| s.on_tile_down(&id_down, ev)),
-            )
-            .on_click(cx.listener(move |s, _, _, cx| {
-                cx.stop_propagation();
-                s.on_tile_click(&id_click, cx);
-            }))
-            .into_any_element()
-    }
+fn text_view(s: &Shell, icon: IconName, body: String) -> El {
+    let p = s.palette();
+    col()
+        .w_full()
+        .h_full()
+        .pt(7.)
+        .px(8.)
+        .pb(6.)
+        .gap(4.)
+        .child(ui::icon(icon, 11., p.text.color()).opacity(0.4))
+        .child(
+            text(body)
+                .font(kiri::font(10., kiri::W_REGULAR).lh(14.5))
+                .color(p.text.color())
+                .wrap()
+                .max_lines(4)
+                .opacity(0.9)
+                .grow(1.)
+                .shrink()
+                .min_h(0.),
+        )
 }
 
-impl Render for ShelfPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
-        let p = Theme::global(cx).palette;
-        let scale = Settings::global(cx).scale();
-        let dt = self.frame.tick();
-        let mut animating = self.step_scroll(dt);
-        animating |= self
-            .fresh
-            .values()
-            .any(|t| now < *t + TILE_ENTRANCE + Duration::from_millis(30));
-        animating |= self
-            .previews
-            .values()
-            .any(|pr| now < pr.loaded + THUMB_FADE + Duration::from_millis(30));
-        if animating {
-            window.request_animation_frame();
-        } else {
-            self.frame.idle();
-        }
-
-        let n = self.shelf.len();
-        let overflowing = self.shelf.overflowing();
-        let notice = self
-            .notice
-            .as_ref()
-            .filter(|(_, until)| now < *until)
-            .map(|(m, _)| m.clone());
-
-        let body: AnyElement = if n == 0 {
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(rems(12.))
-                .rounded(rems(crate::ui::kiri::R_INSET))
-                .border(rems(1.))
-                .border_dashed()
-                .border_color(white(0.25))
-                .child(
-                    div()
-                        .opacity(0.55)
-                        .child(t!("ui.app.dropFilesOrSelectedTextHere")),
-                )
-                .into_any_element()
-        } else {
-            let tiles: Vec<AnyElement> = self
-                .shelf
-                .items
-                .clone()
-                .iter()
-                .map(|item| self.tile(item, now, &p, scale, cx))
-                .collect();
-            let content = row_width(n);
-            let scrollbar = overflowing.then(|| {
-                let max = (content - ROW_WIDTH).max(1.);
-                let thumb = (ROW_WIDTH * ROW_WIDTH / content).max(20.);
-                let x = self.scroll / max * (ROW_WIDTH - thumb);
-                div()
-                    .id("shelf-scrollbar")
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(rems(5.))
-                    .rounded(rems(3.))
-                    .bg(p.text.with_alpha(0.08).hsla())
-                    .child(
-                        div()
-                            .id("shelf-scroll-thumb")
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(rems(x))
-                            .w(rems(thumb))
-                            .rounded(rems(3.))
-                            .bg(p.text.with_alpha(0.35).hsla())
-                            .hover(|s| s.bg(p.text.with_alpha(0.55).hsla()))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|s, ev: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    s.thumb_drag = Some((f32::from(ev.position.x), s.scroll));
-                                }),
-                            ),
-                    )
-            });
-            div()
-                .flex_1()
-                .relative()
-                .min_h_0()
-                .overflow_hidden()
-                .when(overflowing, |d| d.pb(rems(10.)))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(rems(-self.scroll))
-                        .flex()
-                        .gap(rems(model::TILE_GAP))
-                        .children(tiles),
-                )
-                .children(scrollbar)
-                .into_any_element()
-        };
-
-        div()
-            .id("shelf-content")
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .py(rems(12.))
-            .px(rems(14.))
-            .text_color(p.text.hsla())
-            .child(body)
-            .children(notice.map(|m| {
-                div()
-                    .absolute()
-                    .bottom(rems(10.))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .px(rems(12.))
-                            .py(rems(4.))
-                            .rounded(rems(crate::ui::kiri::R_TAB))
-                            .bg(glass::rgba(0, 0, 0, 0.75))
-                            .text_color(white(1.))
-                            .text_size(rems(11.))
-                            .whitespace_nowrap()
-                            .child(m),
-                    )
-            }))
-            .on_hover(cx.listener(|s, hovered: &bool, _, _| {
-                // Hovering the shelf cancels its post-drop auto-close.
-                if *hovered {
-                    s.collapse_gen += 1;
+fn tile(s: &Shell, item: &ShelfItem) -> El {
+    let p = s.palette();
+    let sh = &s.notch.panels.shelf;
+    let preview = item.path.as_ref().and_then(|path| sh.previews.get(path));
+    let thumb = preview.and_then(|pr| pr.thumb.as_ref());
+    let preview_text = preview
+        .and_then(|pr| pr.text.clone())
+        .filter(|_| thumb.is_none());
+    let is_text = item.kind == ItemType::Text || preview_text.is_some();
+    let content = match (&item.kind, preview_text) {
+        (ItemType::Text, _) => text_view(s, IconName::Type, item.text.clone().unwrap_or_default()),
+        (ItemType::File, Some(body)) => text_view(s, type_icon(&item.name, false), body),
+        (ItemType::File, None) => {
+            let mut c = el().w_full().h_full().center();
+            if let Some(t) = thumb {
+                let mut img = el()
+                    .key("thumb")
+                    .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .pixels_fit(t, SurfaceFit::Fill);
+                // A thumbnail fades in when it arrives.
+                if fresh(preview.map(|pr| pr.loaded)) {
+                    img = img.transition(Transition::opacity());
                 }
-            }))
-            .on_mouse_move(
-                cx.listener(|s, ev: &MouseMoveEvent, window, cx| s.on_mouse_move(ev, window, cx)),
+                c = c.child(img);
+            } else if let Some(pr) = preview {
+                c = c.child(ui::icon(
+                    type_icon(&item.name, pr.folder),
+                    26.,
+                    p.text.color(),
+                ));
+            }
+            c
+        }
+    };
+    let name = match item.kind {
+        ItemType::Text => t!(
+            "ui.app.textValue1Chars",
+            value1 = item.text.as_ref().map_or(0, |t| t.chars().count())
+        ),
+        ItemType::File => item.name.clone(),
+    };
+    let mut frame = el()
+        .h(84.)
+        .w_full()
+        .radius(kiri::R_INSET)
+        .clip_rounded(kiri::R_INSET)
+        .fill(white(if is_text { 0.075 } else { 0.05 }))
+        .opacity(0.85)
+        .child(content);
+    if is_text {
+        // `box-shadow: inset 2px 0 0` marks text.
+        frame = frame.child(
+            el().pin(Some(0.), Some(0.), None, Some(0.))
+                .w(2.)
+                .fill(white(0.16)),
+        );
+    }
+    let id_open = item.id.clone();
+    let id_remove = item.id.clone();
+    let path = item.file_path().map(PathBuf::from);
+    let mut e = col()
+        .key(format!("shelf-{}", item.id))
+        .role("button")
+        .gap(4.)
+        .padding(6.)
+        .w(model::TILE_WIDTH)
+        .radius(kiri::R_INSET)
+        .fill(white(0.06))
+        .hover_fill(white(0.12))
+        .hover_group()
+        .cursor(rune::Cursor::Pointer)
+        .help_when_truncated(name.clone())
+        .child(frame)
+        .child(
+            text(name)
+                .font(kiri::font(11., kiri::W_REGULAR))
+                .color(p.text.color())
+                .opacity(0.85)
+                .truncate(),
+        )
+        .child(
+            el().key(format!("shelf-remove-{}", item.id))
+                .role("button")
+                .label(t!("common.remove"))
+                .pin(None, Some(4.), Some(4.), None)
+                .size(18., 18.)
+                .radius(kiri::R_TAB)
+                .center()
+                .fill(rgba(0, 0, 0, 0.55))
+                .group_opacity(0., 1.)
+                .cursor(rune::Cursor::Pointer)
+                .child(ui::icon(IconName::X, 11., white(1.)))
+                .notch_press(move |s: &mut Shell, tx: &mut Tx| remove(s, &id_remove, tx)),
+        )
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| open_item(s, &id_open, tx));
+    // A tile that was just added fades in.
+    if fresh(sh.fresh.get(&item.id).copied()) {
+        e = e.transition(Transition::opacity());
+    }
+    // Text items have no native drag-out; a click copies them.
+    if let Some(path) = path {
+        e = e
+            .drag_out(move |_: &Shell| Some(DragItem::new().file(&path)))
+            .on_drag_start(|s: &mut Shell, _: &mut Tx| on_drag_out_start(s))
+            .on_drag_end(|s: &mut Shell, _: DragOutcome, tx: &mut Tx| on_drag_out_end(s, tx));
+    }
+    e
+}
+
+/// The open shelf, filling the notch below its edge.
+pub fn view(s: &Shell, cx: &mut Cx<Shell>, _: PanelId, _size: (f32, f32)) -> El {
+    let _ = cx;
+    let p = s.palette();
+    let sh = &s.notch.panels.shelf;
+    let n = sh.shelf.len();
+    let overflowing = sh.shelf.overflowing();
+    let now = Instant::now();
+    let notice = sh
+        .notice
+        .as_ref()
+        .filter(|(_, until)| now < *until)
+        .map(|(m, _)| m.clone());
+
+    let body = if n == 0 {
+        el().key("shelf-empty")
+            .grow(1.)
+            .shrink()
+            .min_h(0.)
+            .center()
+            .radius(kiri::R_INSET)
+            .border(1., white(0.25))
+            .border_dash(4., 3.)
+            .child(
+                text(t!("ui.app.dropFilesOrSelectedTextHere"))
+                    .font(kiri::font(12., kiri::W_REGULAR))
+                    .color(p.text.color())
+                    .opacity(0.55),
             )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|s, _, _, _| s.thumb_drag = None),
-            )
-            .on_scroll(cx.listener(|s, ev: &ScrollEvent, window, cx| {
-                // The row scrolls; the notch's tab cycling never sees the wheel here.
-                cx.stop_propagation();
-                s.on_wheel(ev, window, cx);
-            }))
+    } else {
+        let tiles = row()
+            .key("shelf-row")
+            .absolute(0., 0.)
+            .gap(model::TILE_GAP)
+            .offset(-sh.scroll, 0.)
+            .offset_motion(crate::anim::motion::SETTLE_FAST)
+            .children(sh.shelf.items.iter().map(|item| tile(s, item)));
+        let mut area = el()
+            .key("shelf-tiles")
+            .grow(1.)
+            .shrink()
+            .min_h(0.)
+            .clip_rounded(0.)
+            .child(tiles);
+        if overflowing {
+            let content = row_width(n);
+            let max = (content - ROW_WIDTH).max(1.);
+            let thumb = (ROW_WIDTH * ROW_WIDTH / content).max(20.);
+            let x = sh.scroll / max * (ROW_WIDTH - thumb);
+            area = area.pb(10.).child(
+                el().key("shelf-scrollbar")
+                    .pin(Some(0.), None, Some(0.), Some(0.))
+                    .h(5.)
+                    .radius(3.)
+                    .fill(p.text.with_alpha(0.08).color())
+                    .child(
+                        el().key("shelf-scroll-thumb")
+                            .absolute(x, 0.)
+                            .w(thumb)
+                            .h_full()
+                            .radius(3.)
+                            .fill(p.text.with_alpha(0.35).color())
+                            .hover_fill(p.text.with_alpha(0.55).color())
+                            .on_drag(on_thumb_drag),
+                    ),
+            );
+        }
+        area
+    };
+
+    let mut root = col()
+        .key("shelf")
+        .w_full()
+        .h_full()
+        .py(12.)
+        .px(14.)
+        .child(body)
+        .on_hover_change(|s: &mut Shell, hovered: bool, _: &mut Tx| {
+            // Hovering the shelf cancels its post-drop auto-close.
+            if hovered {
+                st(s).collapse_at = None;
+            }
+        })
+        .on_wheel(|s: &mut Shell, ev: WheelEvent, _: &mut Tx| on_wheel(s, &ev));
+    if let Some(m) = notice {
+        root = root.child(
+            row()
+                .key("shelf-notice")
+                .pin(Some(0.), None, Some(0.), Some(10.))
+                .justify_center()
+                .child(
+                    el().px(12.)
+                        .py(4.)
+                        .radius(kiri::R_TAB)
+                        .fill(rgba(0, 0, 0, 0.75))
+                        .child(
+                            text(m)
+                                .font(kiri::font(11., kiri::W_REGULAR))
+                                .color(white(1.)),
+                        ),
+                ),
+        );
+    }
+    root
+}
+
+/// The preview harness (`notch/panels/preview.rs`): sample items (a note and real files when
+/// they exist), previews read synchronously, nothing saved, no drop target. `empty` leaves the
+/// shelf empty (the drop hint).
+#[cfg(debug_assertions)]
+pub fn preview_setup(s: &mut Shell, empty: bool) {
+    let now = now_ms();
+    let sh = st(s);
+    sh.started = true;
+    if !empty {
+        sh.shelf.add_text(
+            "Meeting notes: ship the Rune port of the notch panels, then review the shelf.",
+            now,
+        );
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        let candidates = [
+            format!("{windir}\\win.ini"),
+            format!("{windir}\\Web\\Wallpaper\\Windows\\img0.jpg"),
+            format!("{windir}\\System32"),
+            format!("{windir}\\explorer.exe"),
+        ];
+        let paths: Vec<String> = candidates
+            .into_iter()
+            .filter(|p| std::path::Path::new(p).exists())
+            .collect();
+        sh.shelf.add_paths(&paths, now);
+        for path in sh.shelf.file_paths() {
+            let preview = platform::shelf_preview::preview(&path);
+            sh.previews.insert(
+                path,
+                Preview {
+                    thumb: preview.thumb.and_then(|png| ui::decode_pixels(&png)),
+                    text: preview.text,
+                    folder: preview.folder,
+                    loaded: Instant::now(),
+                },
+            );
+        }
+    }
+    s.notch.panels.shown = Some(PanelId::Shelf);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notch::panels::quick::test_util::{runtime, settle, shell};
+
+    fn shelf_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+        view(s, cx, PanelId::Shelf, (380., 130.))
+    }
+
+    fn with_items(n: usize) -> Shell {
+        let mut s = shell();
+        s.notch.panels.shelf.started = true;
+        for i in 0..n {
+            s.notch
+                .panels
+                .shelf
+                .shelf
+                .add_text(&format!("note {i}"), i as i64);
+        }
+        s
+    }
+
+    #[test]
+    fn empty_shelf_shows_the_drop_hint_and_no_bubble() {
+        let rt = runtime(with_items(0), shelf_view, (380., 130.));
+        assert!(rt.find("shelf-empty").is_some());
+        assert_eq!(count(&rt.state), 0);
+        assert_eq!(preferred_size(&rt.state, PanelId::Shelf), (380., 130.));
+    }
+
+    #[test]
+    fn text_tiles_copy_and_remove() {
+        let mut rt = runtime(with_items(2), shelf_view, (380., 176.));
+        let ids: Vec<String> = rt
+            .state
+            .notch
+            .panels
+            .shelf
+            .shelf
+            .items
+            .iter()
+            .map(|i| i.id.clone())
+            .collect();
+        rt.click(&format!("shelf-{}", ids[0]));
+        settle(&mut rt);
+        assert!(
+            rt.state.notch.panels.shelf.notice.is_some(),
+            "copying shows a notice"
+        );
+        rt.click(&format!("shelf-remove-{}", ids[1]));
+        settle(&mut rt);
+        assert_eq!(
+            count(&rt.state),
+            1,
+            "the remove button removes only its tile"
+        );
+    }
+
+    #[test]
+    fn the_wheel_scrolls_an_overflowing_row() {
+        let mut rt = runtime(with_items(6), shelf_view, (380., 190.));
+        assert!(rt.state.notch.panels.shelf.shelf.overflowing());
+        assert!(rt.find("shelf-scrollbar").is_some());
+        let (x, y) = rt.find("shelf-tiles").unwrap();
+        rt.wheel_xy(x, y, 0., -120.);
+        settle(&mut rt);
+        let max = row_width(6) - ROW_WIDTH;
+        let scroll = rt.state.notch.panels.shelf.scroll;
+        assert!(scroll > 0. && scroll <= max, "scrolled to {scroll}");
+        rt.wheel_xy(x, y, 0., 5000.);
+        settle(&mut rt);
+        assert_eq!(rt.state.notch.panels.shelf.scroll, 0.);
+    }
+
+    #[test]
+    fn a_drop_adds_opens_the_shelf_and_outlines_the_drag() {
+        let mut rt = runtime(with_items(0), shelf_view, (380., 130.));
+        rt.update(|s: &mut Shell, tx: &mut Tx| {
+            on_event(
+                s,
+                &Event::ShelfDragEnter {
+                    payload: DragPayload::Text("hi".into()),
+                    x: 0,
+                    y: 0,
+                },
+                tx,
+            );
+        });
+        assert!(
+            rt.state.notch.drag_outline,
+            "a drag over the notch outlines the pill"
+        );
+        rt.update(|s: &mut Shell, tx: &mut Tx| {
+            on_event(s, &Event::ShelfDrop(DragPayload::Text("hi".into())), tx);
+        });
+        settle(&mut rt);
+        assert_eq!(count(&rt.state), 1);
+        assert!(!rt.state.notch.drag_outline);
+        assert!(rt
+            .state
+            .notch
+            .requests
+            .contains(&NotchRequest::Open(PanelId::Shelf)));
+        assert!(rt.state.notch.panels.shelf.collapse_at.is_some());
+    }
+
+    #[test]
+    fn the_bubble_counts_and_opens_the_shelf() {
+        fn bubble_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+            bubble(s, cx).unwrap_or_else(rune::el)
+        }
+        let mut rt = runtime(with_items(3), bubble_view, (60., 30.));
+        assert!(bubble_width(&rt.state).is_some_and(|w| w >= 30.));
+        rt.click("shelf-bubble");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.notch.requests,
+            vec![NotchRequest::Open(PanelId::Shelf)]
+        );
     }
 }

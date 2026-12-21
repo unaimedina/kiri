@@ -3,16 +3,14 @@
 //! it reflects. This is the one rich moment of the window: the wallpaper takes a dim tone of
 //! the accent, app tiles keep their own colours, the chrome around it stays neutral. The
 //! animated scenes of the web UI (device alert, music player, peek reveal) are not ported.
-use gpui::{div, prelude::*, px, AnyElement, Context, Hsla};
+use rune::{col, el, row, text, Color, El, Tx};
 
 use super::model::Tab;
-use super::SettingsWindow;
 use crate::state::settings::EdgeMode;
-use crate::state::theme::ColorExt;
-use crate::state::{Palette, Settings, Theme};
+use crate::state::theme::{rgba, ColorExt};
+use crate::state::{Palette, Settings, Shell};
 use crate::t;
-use crate::ui::kiri;
-use crate::ui::{glass, tooltip, Icon, IconName, Segmented};
+use crate::ui::{self, glass, kiri, IconName};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Feature {
@@ -113,7 +111,7 @@ fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> Str
         Feature::Battery => t!("preview.battery", threshold = s.low_battery_threshold()),
         Feature::Theme => t!(
             "preview.theme",
-            theme = t!(&format!("preview.themes.{}", s.string("kiri-theme-mode"))),
+            theme = t!(&format!("preview.themes.{}", s.theme_mode().as_str())),
             opacity = (s.theme_opacity() * 100.0).round() as i64,
             scale = (s.scale() * 100.0).round() as i64,
             corners = flag(s.corners_enabled())
@@ -180,19 +178,6 @@ fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> Str
     }
 }
 
-/// The collapsed notch pill with the clock (and the widgets' icons).
-fn notch_mock(p: &Palette, content: AnyElement) -> AnyElement {
-    glass::edge_surface(p, true, kiri::R_SCREEN)
-        .h(px(32.))
-        .px(px(16.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .child(content)
-        .into_any_element()
-}
-
 fn clock_text(s: &Settings) -> &'static str {
     if s.time_format_24h() {
         "14:30"
@@ -201,273 +186,256 @@ fn clock_text(s: &Settings) -> &'static str {
     }
 }
 
-fn dock_mock(p: &Palette, s: &Settings) -> AnyElement {
+/// The collapsed notch pill with the clock (and an icon before it).
+fn notch_mock(p: &Palette, s: &Settings, extra: Option<(IconName, Color)>) -> El {
+    let mut content = row().items_center().gap(8.);
+    if let Some((icon, color)) = extra {
+        content = content.child(ui::icon(icon, 14., color));
+    }
+    content = content.child(
+        text(clock_text(s))
+            .font(kiri::font(kiri::TEXT_CAPTION, kiri::W_MEDIUM))
+            .color(p.text.color()),
+    );
+    glass::edge_surface(
+        row()
+            .key("preview/notch")
+            .h(32.)
+            .px(16.)
+            .items_center()
+            .justify_center()
+            .child(content),
+        p,
+        true,
+        kiri::R_SCREEN,
+    )
+}
+
+fn hex(c: u32) -> Color {
+    rgba((c >> 16) as u8, (c >> 8) as u8, c as u8, 1.0)
+}
+
+fn dock_mock(p: &Palette, s: &Settings) -> El {
     // Stand-ins for app icons: content, so they keep their own (muted) colours. They follow
     // `kiri-dock-icon-size` (28px stand for the default 34px icons).
     let colors: [u32; 5] = [0x3b82c4, 0x3f9d6a, 0xd08a2e, 0x8a6cc2, 0xc4566a];
     let k = s.dock_icon_size() / crate::platform::settings::DOCK_ICON_SIZE_DEFAULT as f32;
     let icon = 28. * k;
-    let tile = |c: u32| {
-        div()
-            .size(px(icon))
-            .rounded(px(kiri::R_INSET))
-            .bg(
-                crate::state::theme::Rgba::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 1.0)
-                    .hsla(),
-            )
+    let tile = |i: usize, c: u32| {
+        el().key(format!("preview/tile-{i}"))
+            .size(icon, icon)
+            .radius(kiri::R_INSET)
+            .fill(hex(c))
     };
-    glass::edge_surface(p, false, kiri::R_SCREEN)
-        .h(px(icon + 16.))
-        .px(px(8.))
-        .flex()
+    let mut bar = row()
+        .key("preview/dock")
+        .h(icon + 16.)
+        .px(8.)
         .items_center()
-        .gap(px(8.))
+        .gap(8.)
         .child(
-            div()
-                .size(px(icon))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::LayoutGrid)
-                        .size(16.)
-                        .color(p.text.hsla()),
-                ),
+            el().key("preview/start")
+                .size(icon, icon)
+                .center()
+                .child(ui::mark(16., p.text.color())),
         )
-        .children(colors.into_iter().map(tile))
-        .when(s.dock_separator_enabled(), |d| {
-            d.child(
-                div()
-                    .w(px(1.))
-                    .h(px(icon - 4.))
-                    .bg(glass::text_mix(p, 0.16)),
-            )
-        })
-        .child(tile(0x8a8a8a))
-        .into_any_element()
+        .children(colors.into_iter().enumerate().map(|(i, c)| tile(i, c)));
+    if s.dock_separator_enabled() {
+        bar = bar.child(
+            el().key("preview/separator")
+                .w(1.)
+                .h(icon - 4.)
+                .fill(glass::text_mix(p, 0.16)),
+        );
+    }
+    bar = bar.child(tile(9, 0x8a8a8a));
+    glass::edge_surface(bar, p, false, kiri::R_SCREEN)
 }
 
-fn hud_mock(p: &Palette, icon: IconName, level: f32) -> AnyElement {
-    glass::panel(p, kiri::R_SCREEN)
-        .w(px(44.))
-        .h(px(128.))
-        .p(px(8.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(8.))
-        .child(
-            div()
-                .flex_1()
-                .w(px(4.))
-                .rounded(px(2.))
-                .overflow_hidden()
-                .bg(glass::text_mix(p, 0.12))
-                .flex()
-                .flex_col()
-                .justify_end()
-                .child(div().h(gpui::relative(level)).w_full().bg(p.accent.hsla())),
-        )
-        .child(Icon::new(icon).size(16.).color(p.text.hsla()))
-        .into_any_element()
+fn hud_mock(p: &Palette, icon: IconName, level: f32) -> El {
+    let track_h = 128. - 16. - 16. - 8.;
+    glass::panel(
+        col()
+            .key("preview/hud")
+            .w(44.)
+            .h(128.)
+            .padding(8.)
+            .items_center()
+            .gap(8.)
+            .child(
+                el().key("preview/hud-track")
+                    .w(4.)
+                    .h(track_h)
+                    .radius(2.)
+                    .clip_rounded(2.)
+                    .fill(glass::text_mix(p, 0.12))
+                    .child(
+                        el().absolute(0., track_h * (1. - level))
+                            .w(4.)
+                            .h(track_h * level)
+                            .fill(p.accent.color()),
+                    ),
+            )
+            .child(ui::icon(icon, 16., p.text.color())),
+        p,
+        kiri::R_SCREEN,
+    )
 }
 
 /// The miniature desktop's wallpaper: a dim tone of the accent shifting slightly darker
 /// toward the bottom (one hue, two lightness steps), so the theme's surfaces read on it.
-fn wallpaper(p: &Palette) -> (Hsla, Hsla) {
-    let accent = p.accent.hsla();
-    let tone = |s: f32, l: f32| Hsla {
-        h: accent.h,
-        s: accent.s * s,
-        l,
-        a: 1.0,
+fn wallpaper(p: &Palette) -> (Color, Color) {
+    let hsl = kiri_logic::theme::hex_to_hsl(&p.accent.to_hex());
+    let tone = |sat: f64, l: f64| {
+        let (r, g, b) = kiri_logic::theme::hsl_to_rgb(hsl.h, hsl.s * sat, l);
+        rgba(r, g, b, 1.0)
     };
     if p.is_light {
-        (tone(0.32, 0.86), tone(0.28, 0.78))
+        (tone(0.32, 86.), tone(0.28, 78.))
     } else {
-        (tone(0.30, 0.20), tone(0.26, 0.12))
+        (tone(0.30, 20.), tone(0.26, 12.))
     }
 }
 
-impl SettingsWindow {
-    pub(super) fn preview(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let choices = features(self.tab);
-        if choices.is_empty() {
-            return None;
-        }
-        let p = Theme::global(cx).palette;
-        let s = Settings::global(cx).clone();
-        let index = self.preview_feature.min(choices.len() - 1);
-        let (feature, _, fallback) = choices[index];
-        let open = self.preview_open;
-
-        let this = cx.entity().downgrade();
-        let switcher = (open && choices.len() > 1).then(|| {
-            Segmented::new(
-                "preview-choice",
-                choices.iter().map(|(_, label, _)| t!(label)),
-                index,
-            )
-            .on_select(move |i, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.preview_feature = i;
-                    cx.notify();
-                });
-            })
-        });
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .h(px(28.))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(p.text_muted.hsla())
-                    .child(t!("ui.featurePreview.preview")),
-            )
-            .children(switcher)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id("preview-toggle")
-                    .size(px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(kiri::R_CONTROL))
-                    .cursor_pointer()
-                    .hover(move |st| st.bg(glass::text_mix(&p, 0.08)))
-                    .tooltip(tooltip(if open {
-                        t!("ui.featurePreview.hidePreview")
-                    } else {
-                        t!("ui.featurePreview.showPreview")
-                    }))
-                    .child(
-                        Icon::new(if open {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .size(16.)
-                        .color(p.text_muted.hsla()),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.preview_open = !this.preview_open;
-                        cx.notify();
-                    })),
-            );
-
-        let card = div()
-            .p(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .rounded(px(kiri::R_INSET))
-            .border_1()
-            .border_color(glass::text_mix(&p, 0.07))
-            .bg(glass::text_mix(&p, 0.035))
-            .child(header);
-        if !open {
-            return Some(card.into_any_element());
-        }
-
-        let notch_content = |extra: Option<AnyElement>| -> AnyElement {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(p.text.hsla())
-                .children(extra)
-                .child(clock_text(&s))
-                .into_any_element()
-        };
-        let stage_child: AnyElement = match feature {
-            Feature::Clock | Feature::Resting | Feature::Theme => notch_mock(
-                &p,
-                notch_content(s.weather_enabled().then(|| {
-                    Icon::new(IconName::CloudSun)
-                        .size(14.)
-                        .color(p.text.hsla())
-                        .into_any_element()
-                })),
-            ),
-            Feature::Battery => notch_mock(
-                &p,
-                notch_content(Some(
-                    Icon::new(IconName::BatteryExclamationPoint)
-                        .size(14.)
-                        .color(glass::danger(&p))
-                        .into_any_element(),
-                )),
-            ),
-            Feature::Device => notch_mock(
-                &p,
-                notch_content(Some(
-                    Icon::new(IconName::Headphones)
-                        .size(14.)
-                        .color(p.text.hsla())
-                        .into_any_element(),
-                )),
-            ),
-            Feature::Music => notch_mock(
-                &p,
-                notch_content(Some(
-                    Icon::new(IconName::EighthNote)
-                        .size(14.)
-                        .color(p.accent.hsla())
-                        .into_any_element(),
-                )),
-            ),
-            Feature::Dock => dock_mock(&p, &s),
-            Feature::Volume => hud_mock(&p, IconName::Volume2, 0.6),
-            Feature::Brightness => hud_mock(&p, IconName::Sun, 0.4),
-        };
-        // Where the mock sits on the fake desktop: top (notch), bottom (dock), left/right (HUDs).
-        let (top, side) = match feature {
-            Feature::Dock => (false, None),
-            Feature::Volume => (false, Some(true)),
-            Feature::Brightness => (false, Some(false)),
-            _ => (true, None),
-        };
-        let (wall_top, wall_bottom) = wallpaper(&p);
-        let mut stage = div()
-            .h(px(168.))
-            .rounded(px(kiri::R_CONTROL))
-            .overflow_hidden()
-            .border_1()
-            .border_color(glass::text_mix(&p, 0.06))
-            .bg(glass::vgradient(wall_top, wall_bottom))
-            .flex()
-            .flex_col();
-        stage = match side {
-            Some(left) => stage
-                .justify_center()
-                .px(px(16.))
-                .when(left, |d| d.items_start())
-                .when(!left, |d| d.items_end())
-                .child(stage_child),
-            None if top => stage.items_center().justify_start().child(stage_child),
-            None => stage.items_center().justify_end().child(stage_child),
-        };
-        if self.tab == Tab::Appearance {
-            stage = stage.child(div().flex_1()).child(dock_mock(&p, &s));
-        }
-        let text = description(feature, &s, self.autostart, &t!(fallback));
-        Some(
-            card.child(stage)
-                .child(
-                    div()
-                        .px(px(4.))
-                        .text_size(px(12.))
-                        .line_height(px(16.))
-                        .text_color(p.text_muted.hsla())
-                        .child(text),
-                )
-                .into_any_element(),
-        )
+/// The preview card for the current tab (`None` on tabs without one).
+pub fn view(s: &Shell) -> Option<El> {
+    let w = &s.settings_win;
+    let choices = features(w.tab);
+    if choices.is_empty() {
+        return None;
     }
+    let p = s.palette();
+    let settings = &s.settings;
+    let index = w.preview_feature.min(choices.len() - 1);
+    let (feature, _, fallback) = choices[index];
+    let open = w.preview_open;
+
+    let mut header = row()
+        .key("preview/header")
+        .w_full()
+        .items_center()
+        .gap(12.)
+        .h(28.)
+        .child(
+            text(t!("ui.featurePreview.preview"))
+                .font(kiri::font(kiri::TEXT_CAPTION, kiri::W_MEDIUM))
+                .color(p.text_muted.color()),
+        );
+    if open && choices.len() > 1 {
+        let labels: Vec<String> = choices.iter().map(|(_, label, _)| t!(label)).collect();
+        header = header.child(
+            ui::segmented(
+                p,
+                "preview/choice",
+                &labels,
+                index,
+                |s: &mut Shell, i, _: &mut Tx| s.settings_win.preview_feature = i,
+            )
+            .key("preview/choice"),
+        );
+    }
+    let toggle_label = if open {
+        t!("ui.featurePreview.hidePreview")
+    } else {
+        t!("ui.featurePreview.showPreview")
+    };
+    header = header.child(el().grow(1.)).child(
+        el().key("preview/toggle")
+            .role("button")
+            .label(toggle_label.clone())
+            .help(toggle_label)
+            .size(28., 28.)
+            .center()
+            .radius(kiri::R_CONTROL)
+            .cursor(rune::Cursor::Pointer)
+            .hover_fill(glass::text_mix(p, 0.08))
+            .child(ui::icon(
+                if open {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                },
+                16.,
+                p.text_muted.color(),
+            ))
+            .on_press(|s: &mut Shell, _: &mut Tx| {
+                s.settings_win.preview_open = !s.settings_win.preview_open
+            }),
+    );
+
+    let card = col()
+        .w_full()
+        .padding(12.)
+        .gap(12.)
+        .mb(8.)
+        .radius(kiri::R_INSET)
+        .border(1., glass::text_mix(p, 0.07))
+        .fill(glass::text_mix(p, 0.035))
+        .child(header);
+    if !open {
+        return Some(card);
+    }
+
+    let stage_child = match feature {
+        Feature::Clock | Feature::Resting | Feature::Theme => notch_mock(
+            p,
+            settings,
+            settings
+                .weather_enabled()
+                .then(|| (IconName::CloudSun, p.text.color())),
+        ),
+        Feature::Battery => notch_mock(
+            p,
+            settings,
+            Some((IconName::BatteryExclamationPoint, glass::danger(p))),
+        ),
+        Feature::Device => notch_mock(p, settings, Some((IconName::Headphones, p.text.color()))),
+        Feature::Music => notch_mock(p, settings, Some((IconName::EighthNote, p.accent.color()))),
+        Feature::Dock => dock_mock(p, settings),
+        Feature::Volume => hud_mock(p, IconName::Volume2, 0.6),
+        Feature::Brightness => hud_mock(p, IconName::Sun, 0.4),
+    };
+    let (wall_top, wall_bottom) = wallpaper(p);
+    let mut stage = glass::vgradient(
+        col()
+            .key("preview/stage")
+            .w_full()
+            .h(168.)
+            .radius(kiri::R_CONTROL)
+            .clip_rounded(kiri::R_CONTROL)
+            .border(1., glass::text_mix(p, 0.06)),
+        wall_top,
+        wall_bottom,
+    );
+    // Where the mock sits on the fake desktop: top (notch), bottom (dock), left/right (HUDs).
+    stage = match feature {
+        Feature::Volume => stage
+            .justify_center()
+            .px(16.)
+            .items_start()
+            .child(stage_child),
+        Feature::Brightness => stage
+            .justify_center()
+            .px(16.)
+            .items_end()
+            .child(stage_child),
+        Feature::Dock => stage.items_center().justify_end().child(stage_child),
+        _ => stage.items_center().justify_start().child(stage_child),
+    };
+    if w.tab == Tab::Appearance {
+        stage = stage
+            .child(el().key("preview/spacer").grow(1.))
+            .child(dock_mock(p, settings));
+    }
+    let summary = description(feature, settings, w.autostart, &t!(fallback));
+    Some(
+        card.child(stage).child(
+            text(summary)
+                .key("preview/summary")
+                .wrap()
+                .font(kiri::CAPTION.lh(16.))
+                .color(p.text_muted.color())
+                .px(4.),
+        ),
+    )
 }

@@ -1,33 +1,67 @@
-//! The Command Center (`command-center` panel of src/App.tsx): network, dock-mode,
-//! Bluetooth and notch-mode tiles, the circular action row and the volume and brightness
-//! sliders, styled as in App.css (`.cc-*` and "Liquid Glass controls").
+//! The Command Center (`command-center` panel of src/App.tsx), laid out as a grid of rounded
+//! modules in the manner of iOS's Control Center ([`view`]): a connectivity module (Wi-Fi,
+//! Bluetooth, dock mode, notch mode), tall volume and brightness sliders, the media module
+//! while a player has a session, entries to the quick panels (background apps, devices,
+//! system, shelf) and the round action buttons. This file holds the state and the actions.
 pub mod levels;
-pub mod track;
+mod view;
+
+pub use view::{preferred_size, view};
 
 use std::time::{Duration, Instant};
 
-use gpui::{
-    div, prelude::*, relative, rems, App, Context, Entity, FontWeight, Hsla, MouseButton,
-    SharedString, Task, Window,
-};
+use rune::Tx;
 
-use self::levels::Levels;
-use self::track::DragState;
 use super::PanelId;
-use crate::notch::may_write_settings;
+use crate::notch::{may_write_settings, NotchRequest};
 use crate::platform::{self, bus::Event, types::WifiStatus};
 use crate::state::settings::EdgeMode;
-use crate::state::theme::{ColorExt, Palette};
-use crate::state::{self, Settings, Theme};
+use crate::state::{Settings, Shell};
 use crate::t;
-use crate::ui::glass::{self, GlassState};
-use crate::ui::glyphs::{Glyph, GlyphName};
-use crate::ui::{Icon, IconName};
+use crate::ui::IconName;
 
-/// Registers the panel (called once the notch exists).
-pub fn register(cx: &mut App) {
-    let view = cx.new(CommandCenter::new);
-    super::register_panel(cx, PanelId::CommandCenter, view, None);
+/// Wi-Fi changes made outside Kiri are polled this often while the panel is shown.
+const WIFI_POLL: Duration = Duration::from_secs(5);
+
+/// The Command Center's state (`s.notch.panels.controls`).
+pub struct State {
+    wifi: Option<WifiStatus>,
+    bluetooth: bool,
+    bt_names: Vec<String>,
+    saver: bool,
+    /// A development instance never writes settings; its tiles cycle locally.
+    dock_override: Option<EdgeMode>,
+    notch_override: Option<EdgeMode>,
+    /// The preview harness and tests: whether the brightness and battery modules are on
+    /// (instead of asking the hardware).
+    pub(crate) hw_override: Option<Hardware>,
+    last_poll: Option<Instant>,
+    /// Debounced re-reads (`WifiChanged`, `BluetoothChanged`, after a toggle).
+    wifi_due: Option<Instant>,
+    bt_due: Option<Instant>,
+    /// A failed status read retries while the WLAN service is still starting.
+    wifi_retry: Option<(Instant, u32)>,
+    /// Whether the media module showed when a press began (the layout holds while pressed).
+    media_held: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            wifi: None,
+            bluetooth: true,
+            bt_names: Vec::new(),
+            saver: false,
+            dock_override: None,
+            notch_override: None,
+            hw_override: None,
+            last_poll: None,
+            wifi_due: None,
+            bt_due: None,
+            wifi_retry: None,
+            media_held: false,
+        }
+    }
 }
 
 /// The next mode of a tile cycling fixed → smart → peek.
@@ -53,6 +87,22 @@ fn mode_label(m: EdgeMode) -> String {
         EdgeMode::Smart => "common.behavior.smart",
         EdgeMode::Peek => "common.behavior.peek",
     })
+}
+
+/// Whether the media module shows: while a player has a session, except that a press held on
+/// the notch keeps the layout it began on (a player appearing would push the controls below it
+/// away from the pointer).
+pub fn has_media(s: &Shell) -> bool {
+    if s.notch.pressing {
+        s.notch.panels.controls.media_held
+    } else {
+        s.notch.media.info.has_media
+    }
+}
+
+/// A press began: the media module keeps its place until it ends.
+pub fn hold_layout(s: &mut Shell) {
+    s.notch.panels.controls.media_held = s.notch.media.info.has_media;
 }
 
 /// `CommandVolumeIcon`.
@@ -104,929 +154,373 @@ pub fn bluetooth_status_text(enabled: bool, names: &[String]) -> String {
     }
 }
 
-pub struct CommandCenter {
-    wifi: Option<WifiStatus>,
-    bluetooth: bool,
-    bt_names: Vec<String>,
-    saver: bool,
-    levels: Entity<Levels>,
-    /// A development instance never writes settings; its tiles cycle locally.
-    dock_override: Option<EdgeMode>,
-    notch_override: Option<EdgeMode>,
-    volume_drag: DragState,
-    brightness_drag: DragState,
-    hovered_row: Option<u8>,
-    was_shown: bool,
-    last_poll: Option<Instant>,
-    wifi_debounce: Option<Task<()>>,
-    bt_debounce: Option<Task<()>>,
-    _poll: Task<()>,
+/// The optional hardware modules the layout depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hardware {
+    pub brightness: bool,
+    pub battery: bool,
 }
 
-impl CommandCenter {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let weak = cx.entity().downgrade();
-        state::on_event(cx, move |ev, cx| {
-            let _ = weak.update(cx, |this, cx| this.on_event(ev, cx));
-        });
-        cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
-        // Wi-Fi changes made outside Kiri are polled every 5 s while the panel is shown
-        // (`refreshWifiStatus` interval), and once whenever it opens.
-        let poll = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            let Ok(()) = this.update(cx, |this, cx| this.tick(cx)) else {
-                break;
-            };
-        });
-        let levels = levels::levels(cx);
-        cx.observe(&levels, |_, _, cx| cx.notify()).detach();
-        let mut this = Self {
-            wifi: None,
-            bluetooth: true,
-            bt_names: Vec::new(),
-            saver: false,
-            levels,
-            dock_override: None,
-            notch_override: None,
-            volume_drag: DragState::default(),
-            brightness_drag: DragState::default(),
-            hovered_row: None,
-            was_shown: false,
-            last_poll: None,
-            wifi_debounce: None,
-            bt_debounce: None,
-            _poll: poll,
-        };
-        this.load(cx);
-        this.refresh_wifi(3, cx);
-        this
-    }
-
-    /// Seeds the Bluetooth radio (`get_bluetooth_state` on mount).
-    fn load(&mut self, cx: &mut Context<Self>) {
-        let task = cx
-            .background_executor()
-            .spawn(async move { platform::bluetooth::radio_enabled().ok() });
-        cx.spawn(async move |this, cx| {
-            let bt = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(bt) = bt {
-                    this.bluetooth = bt;
-                }
-                this.refresh_bt_names(cx);
-                cx.notify();
-            });
+fn hardware(s: &Shell) -> Hardware {
+    s.notch
+        .panels
+        .controls
+        .hw_override
+        .unwrap_or_else(|| Hardware {
+            brightness: platform::modules::brightness_enabled(),
+            battery: platform::modules::battery_enabled(),
         })
-        .detach();
-    }
+}
 
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        let shown = super::is_shown(cx, PanelId::CommandCenter);
-        let now = Instant::now();
-        let due = self
-            .last_poll
-            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5));
-        if shown && (!self.was_shown || due) {
-            self.last_poll = Some(now);
-            self.refresh_wifi(0, cx);
-            self.refresh_saver(cx);
-        }
-        self.was_shown = shown;
-    }
+/// Whether platform calls may run (never in tests or the preview window).
+fn live() -> bool {
+    !cfg!(test) && crate::app::handle().is_some()
+}
 
-    /// `refreshWifiStatus`, retried `retries` times (1 s, 2 s, …) while the WLAN service
-    /// is still starting.
-    fn refresh_wifi(&mut self, retries: u32, cx: &mut Context<Self>) {
-        let task = cx
-            .background_executor()
-            .spawn(async move { platform::wifi::status() });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let failed = result.is_err();
-            let _ = this.update(cx, |this, cx| {
-                if let Ok(status) = result {
-                    if this.wifi.as_ref() != Some(&status) {
-                        this.wifi = Some(status);
-                        cx.notify();
-                    }
-                }
-            });
-            if failed && retries > 0 {
-                cx.background_executor()
-                    .timer(Duration::from_secs(u64::from(4 - retries.min(3))))
-                    .await;
-                let _ = this.update(cx, |this, cx| this.refresh_wifi(retries - 1, cx));
+// ---- lifecycle -------------------------------------------------------------------------------
+
+/// Seeds the Bluetooth radio and the Wi-Fi status (`get_bluetooth_state` on mount).
+pub fn init(_: &mut Shell, _: &mut Tx) {
+    if !live() {
+        return;
+    }
+    crate::app::spawn(
+        "cc-bluetooth",
+        || platform::bluetooth::radio_enabled().ok(),
+        |s, bt, _| {
+            if let Some(bt) = bt {
+                s.notch.panels.controls.bluetooth = bt;
             }
-        })
-        .detach();
-    }
+            refresh_bt_names(s);
+        },
+    );
+    refresh_wifi(3);
+}
 
-    fn refresh_saver(&mut self, cx: &mut Context<Self>) {
-        if !platform::modules::battery_enabled() {
-            self.saver = false;
-            return;
+pub fn on_open(s: &mut Shell, tx: &mut Tx) {
+    s.notch.panels.controls.last_poll = Some(Instant::now());
+    refresh_wifi(0);
+    refresh_saver(s);
+    tx.wake_after(WIFI_POLL);
+}
+
+pub fn on_close(_: &mut Shell, _: &mut Tx) {}
+
+pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    let c = &mut s.notch.panels.controls;
+    match ev {
+        Event::WifiChanged => {
+            c.wifi_due = Some(Instant::now() + Duration::from_millis(300));
+            tx.wake_after(Duration::from_millis(300));
         }
-        let task = cx
-            .background_executor()
-            .spawn(async move { platform::devices::battery::saver_enabled().unwrap_or(false) });
-        cx.spawn(async move |this, cx| {
-            let saver = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.saver != saver {
-                    this.saver = saver;
-                    cx.notify();
+        Event::BluetoothChanged => {
+            c.bt_due = Some(Instant::now() + Duration::from_millis(400));
+            tx.wake_after(Duration::from_millis(400));
+        }
+        _ => {}
+    }
+}
+
+/// Debounced re-reads and the 5 s Wi-Fi poll while shown.
+pub fn poll(s: &mut Shell, tx: &mut Tx) -> bool {
+    let now = Instant::now();
+    let shown = super::is_shown(s, PanelId::CommandCenter);
+    let c = &mut s.notch.panels.controls;
+    let mut wifi = None;
+    if c.wifi_due.is_some_and(|t| now >= t) {
+        c.wifi_due = None;
+        wifi = Some(0);
+    }
+    if let Some((t, retries)) = c.wifi_retry {
+        if now >= t {
+            c.wifi_retry = None;
+            wifi = Some(retries);
+        } else {
+            tx.wake_after(t - now);
+        }
+    }
+    let bt = c.bt_due.is_some_and(|t| now >= t);
+    if bt {
+        c.bt_due = None;
+    }
+    let mut saver = false;
+    if shown {
+        let due = c
+            .last_poll
+            .is_none_or(|t| now.duration_since(t) >= WIFI_POLL);
+        if due {
+            c.last_poll = Some(now);
+            wifi = Some(wifi.unwrap_or(0));
+            saver = true;
+        }
+        tx.wake_after(WIFI_POLL);
+    }
+    if let Some(retries) = wifi {
+        refresh_wifi(retries);
+    }
+    if saver {
+        refresh_saver(s);
+    }
+    if bt && live() {
+        crate::app::spawn(
+            "cc-bluetooth",
+            || platform::bluetooth::radio_enabled().ok(),
+            |s, enabled, _| {
+                if let Some(on) = enabled {
+                    s.notch.panels.controls.bluetooth = on;
                 }
-            });
-        })
-        .detach();
+                refresh_bt_names(s);
+            },
+        );
     }
+    false
+}
 
-    fn refresh_bt_names(&mut self, cx: &mut Context<Self>) {
-        if !self.bluetooth {
-            self.bt_names.clear();
-            return;
-        }
-        let task = cx.background_executor().spawn(async move {
+/// `refreshWifiStatus`, retried `retries` times (1 s, 2 s, …) while the WLAN service is
+/// still starting.
+fn refresh_wifi(retries: u32) {
+    if !live() {
+        return;
+    }
+    crate::app::spawn(
+        "cc-wifi",
+        platform::wifi::status,
+        move |s, result, tx| match result {
+            Ok(status) => s.notch.panels.controls.wifi = Some(status),
+            Err(_) if retries > 0 => {
+                let wait = Duration::from_secs(u64::from(4 - retries.min(3)));
+                s.notch.panels.controls.wifi_retry = Some((Instant::now() + wait, retries - 1));
+                tx.wake_after(wait);
+            }
+            Err(_) => {}
+        },
+    );
+}
+
+fn refresh_saver(s: &mut Shell) {
+    if !hardware(s).battery {
+        s.notch.panels.controls.saver = false;
+        return;
+    }
+    if !live() {
+        return;
+    }
+    crate::app::spawn(
+        "cc-saver",
+        || platform::devices::battery::saver_enabled().unwrap_or(false),
+        |s, saver, _| s.notch.panels.controls.saver = saver,
+    );
+}
+
+fn refresh_bt_names(s: &mut Shell) {
+    if !s.notch.panels.controls.bluetooth {
+        s.notch.panels.controls.bt_names.clear();
+        return;
+    }
+    if !live() {
+        return;
+    }
+    crate::app::spawn(
+        "cc-bt-names",
+        || {
             platform::bluetooth::list_devices().map(|list| {
                 list.into_iter()
                     .filter(|d| d.connected)
                     .map(|d| d.name)
                     .collect::<Vec<_>>()
             })
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(names) = task.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.bt_names = names;
-                    cx.notify();
-                });
+        },
+        |s, names, _| {
+            if let Ok(names) = names {
+                s.notch.panels.controls.bt_names = names;
             }
-        })
-        .detach();
-    }
-
-    fn on_event(&mut self, ev: &Event, cx: &mut Context<Self>) {
-        match ev {
-            Event::WifiChanged => {
-                self.wifi_debounce = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(300))
-                        .await;
-                    let _ = this.update(cx, |this, cx| this.refresh_wifi(0, cx));
-                }));
-            }
-            Event::BluetoothChanged => {
-                self.bt_debounce = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(400))
-                        .await;
-                    let task = cx
-                        .background_executor()
-                        .spawn(async move { platform::bluetooth::radio_enabled().ok() });
-                    let enabled = task.await;
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(on) = enabled {
-                            this.bluetooth = on;
-                        }
-                        this.refresh_bt_names(cx);
-                        cx.notify();
-                    });
-                }));
-            }
-            _ => {}
-        }
-    }
-
-    // ---- actions -------------------------------------------------------------------------
-
-    /// `toggleWifi`: optimistic, rolled back on failure, re-read after 800 ms.
-    fn toggle_wifi(&mut self, cx: &mut Context<Self>) {
-        let previous = self.wifi.clone();
-        let on = !previous.as_ref().is_some_and(|s| s.enabled);
-        self.wifi = Some(WifiStatus {
-            enabled: on,
-            connected: on && previous.as_ref().is_some_and(|s| s.connected),
-            ssid: if on {
-                previous.as_ref().and_then(|s| s.ssid.clone())
-            } else {
-                None
-            },
-            available: previous.as_ref().is_none_or(|s| s.available),
-            ethernet: previous.as_ref().is_some_and(|s| s.ethernet),
-        });
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { platform::wifi::set_enabled(on) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            if result.is_err() {
-                let _ = this.update(cx, |this, cx| {
-                    this.wifi = previous;
-                    cx.notify();
-                });
-                return;
-            }
-            cx.background_executor()
-                .timer(Duration::from_millis(800))
-                .await;
-            let _ = this.update(cx, |this, cx| this.refresh_wifi(0, cx));
-        })
-        .detach();
-    }
-
-    fn toggle_bluetooth(&mut self, cx: &mut Context<Self>) {
-        let on = !self.bluetooth;
-        self.bluetooth = on;
-        if !on {
-            self.bt_names.clear();
-        }
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { platform::bluetooth::set_radio_enabled(on) });
-        cx.spawn(async move |this, cx| {
-            let ok = task.await.is_ok();
-            let _ = this.update(cx, |this, cx| {
-                if ok {
-                    this.refresh_bt_names(cx);
-                } else {
-                    this.bluetooth = !on;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn dock_mode(&self, cx: &App) -> EdgeMode {
-        self.dock_override
-            .unwrap_or_else(|| Settings::global(cx).dock_mode())
-    }
-
-    fn notch_mode(&self, cx: &App) -> EdgeMode {
-        self.notch_override
-            .unwrap_or_else(|| Settings::global(cx).notch_mode())
-    }
-
-    /// `toggleDockModeSetting` / `toggleNotchModeSetting`: the dock and notch apply the
-    /// saved value themselves (`SettingChanged`).
-    fn cycle(&mut self, notch: bool, cx: &mut Context<Self>) {
-        let next = next_mode(if notch {
-            self.notch_mode(cx)
-        } else {
-            self.dock_mode(cx)
-        });
-        let key = if notch {
-            "kiri-notch-mode"
-        } else {
-            "kiri-dock-mode"
-        };
-        if may_write_settings() {
-            if let Err(e) = Settings::set(key, Some(mode_value(next))) {
-                eprintln!("kiri: saving {key} failed: {e}");
-            }
-        } else if notch {
-            self.notch_override = Some(next);
-        } else {
-            self.dock_override = Some(next);
-        }
-        cx.notify();
-    }
-
-    fn open_uri(uri: &'static str) {
-        std::thread::spawn(move || {
-            let _ = platform::util::open_path(uri);
-        });
-    }
+        },
+    );
 }
 
-// ---- rendering ---------------------------------------------------------------------------
+// ---- actions -------------------------------------------------------------------------------
 
-fn scale(cx: &App) -> f32 {
-    Settings::global(cx).scale()
-}
-
-/// The `›` button of a tile: its label and action.
-type MoreFn = Box<dyn Fn(&mut App)>;
-
-/// `.cc-pill-tile` with its icon wrapper, title, status and optional `›` button.
-#[allow(clippy::too_many_arguments)]
-fn pill(
-    id: &'static str,
-    p: &Palette,
-    s: f32,
-    active: bool,
-    icon: GlyphName,
-    icon_opacity: f32,
-    title: String,
-    status: String,
-    more: Option<(String, MoreFn)>,
-) -> gpui::Stateful<gpui::Div> {
-    let fg = if active {
-        glass::control_fg(p, GlassState::Active)
-    } else {
-        p.text.hsla()
-    };
-    let status_color: Hsla = if active {
-        fg.opacity(0.8)
-    } else {
-        p.text_muted.hsla()
-    };
-    let wrapper = div()
-        .size(rems(20.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .opacity(icon_opacity)
-                .child(Glyph::new(icon).size(16. * s).color(fg)),
-        );
-    let base = div()
-        .id(id)
-        .h(rems(36.))
-        .flex()
-        .items_center()
-        .gap(rems(8.))
-        .pl(rems(8.))
-        .pr(rems(8.))
-        .py(rems(4.))
-        .rounded(rems(crate::ui::kiri::R_INSET))
-        .cursor_pointer()
-        .min_w_0();
-    let state = if active {
-        GlassState::Active
-    } else {
-        GlassState::Rest
-    };
-    let p2 = *p;
-    let base = glass::control(base, p, state).when(!active, |d| {
-        d.hover(move |st| glass::control(st, &p2, GlassState::Hover))
+/// `toggleWifi`: optimistic, rolled back on failure, re-read after 800 ms.
+fn toggle_wifi(s: &mut Shell) {
+    let c = &mut s.notch.panels.controls;
+    let previous = c.wifi.clone();
+    let on = !previous.as_ref().is_some_and(|s| s.enabled);
+    c.wifi = Some(WifiStatus {
+        enabled: on,
+        connected: on && previous.as_ref().is_some_and(|s| s.connected),
+        ssid: if on {
+            previous.as_ref().and_then(|s| s.ssid.clone())
+        } else {
+            None
+        },
+        available: previous.as_ref().is_none_or(|s| s.available),
+        ethernet: previous.as_ref().is_some_and(|s| s.ethernet),
     });
-    base.child(wrapper)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .flex_1()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .text_size(rems(11.))
-                        .line_height(rems(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(fg)
-                        .whitespace_nowrap()
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(rems(10.))
-                        .line_height(rems(12.))
-                        .text_color(status_color)
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(status),
-                ),
-        )
-        .when_some(more, |d, (label, on_more)| {
-            let hover_bg = p.group_bg.hsla();
-            d.child(
-                div()
-                    .id(SharedString::from(format!("{id}-more")))
-                    .ml_auto()
-                    .size(rems(20.))
-                    .flex_none()
-                    .rounded(rems(crate::ui::kiri::R_TAB))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(0.55)
-                    .hover(move |st| st.opacity(1.).bg(hover_bg))
-                    .tooltip(crate::ui::tooltip(label))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        on_more(cx);
-                    })
-                    .child(Icon::new(IconName::ChevronRight).size(12. * s).color(fg)),
-            )
-        })
+    if !live() {
+        return;
+    }
+    crate::app::spawn(
+        "cc-wifi-toggle",
+        move || platform::wifi::set_enabled(on),
+        move |s, result, tx| {
+            let c = &mut s.notch.panels.controls;
+            if result.is_err() {
+                c.wifi = previous;
+            } else {
+                c.wifi_due = Some(Instant::now() + Duration::from_millis(800));
+                tx.wake_after(Duration::from_millis(800));
+            }
+        },
+    );
 }
 
-/// `.cc-circular-btn`.
-#[allow(clippy::too_many_arguments)]
-fn round_button(
-    id: &'static str,
-    p: &Palette,
-    s: f32,
-    icon: GlyphName,
-    icon_size: f32,
-    active: bool,
-    title: String,
-    on_click: impl Fn(&mut App) + 'static,
-) -> impl IntoElement {
-    let state = if active {
-        GlassState::Active
-    } else {
-        GlassState::Rest
-    };
-    let fg = if active {
-        glass::control_fg(p, GlassState::Active)
-    } else {
-        p.text_muted.hsla()
-    };
-    let p2 = *p;
-    let text = p.text.hsla();
-    glass::control(
-        div()
-            .id(id)
-            .size(rems(32.))
-            .flex_none()
-            .rounded(rems(crate::ui::kiri::R_CONTROL))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer(),
-        p,
-        state,
-    )
-    .when(!active, |d| {
-        d.hover(move |st| glass::control(st, &p2, GlassState::Hover).text_color(text))
-    })
-    .tooltip(crate::ui::tooltip(title))
-    .on_click(move |_, _, cx| {
-        cx.stop_propagation();
-        on_click(cx);
-    })
-    .child(Glyph::new(icon).height(icon_size * s).color(fg))
+fn toggle_bluetooth(s: &mut Shell) {
+    let c = &mut s.notch.panels.controls;
+    let on = !c.bluetooth;
+    c.bluetooth = on;
+    if !on {
+        c.bt_names.clear();
+    }
+    if !live() {
+        return;
+    }
+    crate::app::spawn(
+        "cc-bt-toggle",
+        move || platform::bluetooth::set_radio_enabled(on).is_ok(),
+        move |s, ok, _| {
+            if ok {
+                refresh_bt_names(s);
+            } else {
+                s.notch.panels.controls.bluetooth = !on;
+            }
+        },
+    );
 }
 
-impl CommandCenter {
-    #[allow(clippy::too_many_arguments)]
-    fn slider_row(
-        &self,
-        row: u8,
-        p: &Palette,
-        s: f32,
-        icon: IconName,
-        label: String,
-        toggle_title: String,
-        value: f32,
-        percent: u32,
-        drag: &DragState,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let hovered = self.hovered_row == Some(row);
-        let fill = div()
-            .absolute()
-            .left_0()
-            .top_0()
-            .h_full()
-            .w(relative(value.clamp(0., 1.)))
-            .rounded(rems(2.))
-            .bg(p.accent.hsla());
-        let entity = cx.entity().downgrade();
-        let hit = track::hit_area(("cc-slider-hit", row as usize), drag, move |v, _, _, cx| {
-            let _ = entity.update(cx, |this, cx| {
-                this.levels.update(cx, |l, cx| {
-                    if row == 0 {
-                        l.set_volume(v, cx);
-                    } else {
-                        l.set_brightness((v * 100.).round() as u32, cx);
-                    }
-                });
-            });
-        });
-        let muted = p.text_muted.hsla();
-        let text = p.text.hsla();
-        let pressed = value <= 0.;
-        let hover_bg = glass::text_mix(p, 0.12);
-        div()
-            .id(("cc-slider-row", row as usize))
-            .w_full()
-            .h(rems(20.))
-            .flex()
-            .items_center()
-            .gap(rems(10.))
-            .on_hover(cx.listener(move |this, h: &bool, _, cx| {
-                let next = if *h { Some(row) } else { None };
-                if *h || this.hovered_row == Some(row) {
-                    this.hovered_row = next;
-                    cx.notify();
-                }
-            }))
-            .child(
-                div()
-                    .w(rems(86.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(rems(6.))
-                    .text_size(rems(11.))
-                    .text_color(muted)
-                    .child(
-                        div()
-                            .id(("cc-level-toggle", row as usize))
-                            .size(rems(22.))
-                            .flex_none()
-                            .rounded(rems(crate::ui::kiri::R_TAB))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .when(pressed, |d| d.bg(hover_bg))
-                            .hover(move |st| st.bg(hover_bg))
-                            .tooltip(crate::ui::tooltip(toggle_title))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.levels.update(cx, |l, cx| {
-                                    if row == 0 {
-                                        l.toggle_volume(cx);
-                                    } else {
-                                        l.toggle_brightness(cx);
-                                    }
-                                });
-                            }))
-                            .child(
-                                div()
-                                    .opacity(0.7)
-                                    .child(Icon::new(icon).size(12. * s).color(text)),
-                            ),
-                    )
-                    .child(label),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .h(rems(4.))
-                    .rounded(rems(2.))
-                    .bg(if hovered {
-                        glass::text_mix(p, 0.16)
-                    } else {
-                        glass::text_mix(p, 0.12)
-                    })
-                    .child(fill)
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w_full()
-                            .top(rems(-7.))
-                            .h(rems(18.))
-                            .child(hit),
-                    ),
-            )
-            .child(
-                div()
-                    .w(rems(28.))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .text_size(rems(11.))
-                    .text_color(if hovered { text } else { muted })
-                    .child(format!("{percent}%")),
-            )
+fn dock_mode(s: &Shell) -> EdgeMode {
+    s.notch
+        .panels
+        .controls
+        .dock_override
+        .unwrap_or_else(|| s.settings.dock_mode())
+}
+
+fn notch_mode(s: &Shell) -> EdgeMode {
+    s.notch
+        .panels
+        .controls
+        .notch_override
+        .unwrap_or_else(|| s.settings.notch_mode())
+}
+
+/// `toggleDockModeSetting` / `toggleNotchModeSetting`: the dock and notch apply the saved
+/// value themselves (`SettingChanged`).
+fn cycle(s: &mut Shell, notch: bool) {
+    let next = next_mode(if notch { notch_mode(s) } else { dock_mode(s) });
+    let key = if notch {
+        "kiri-notch-mode"
+    } else {
+        "kiri-dock-mode"
+    };
+    if may_write_settings() && live() {
+        if let Err(e) = Settings::set(key, Some(mode_value(next))) {
+            eprintln!("kiri: saving {key} failed: {e}");
+        }
+    } else if notch {
+        s.notch.panels.controls.notch_override = Some(next);
+    } else {
+        s.notch.panels.controls.dock_override = Some(next);
     }
 }
 
-impl Render for CommandCenter {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p: Palette = Theme::global(cx).palette;
-        let s = scale(cx);
-        let wifi = self.wifi.clone();
-        let ethernet = wifi.as_ref().is_some_and(|w| w.ethernet);
-        let wifi_on = wifi.as_ref().is_some_and(|w| w.enabled);
-        let wifi_connected = wifi.as_ref().is_some_and(|w| w.connected);
-        let wifi_available = wifi.as_ref().is_none_or(|w| w.available);
+/// Whether an action that leaves Kiri (a Settings page, the notification center) may run:
+/// never in tests or the preview, where it is only recorded ([`take_launched`]).
+fn launch(what: &'static str) -> bool {
+    #[cfg(test)]
+    LAUNCHED.with(|l| l.borrow_mut().push(what));
+    let _ = what;
+    live()
+}
 
-        let network = if ethernet {
-            let title = if wifi_connected {
-                t!("notch.commandCenter.ethernetAndWifi")
-            } else {
-                t!("notch.commandCenter.ethernet")
-            };
-            let status = if wifi_connected {
-                wifi.as_ref()
-                    .and_then(|w| w.ssid.clone())
-                    .unwrap_or_else(|| t!("notch.commandCenter.connected"))
-            } else {
-                t!("notch.commandCenter.connected")
-            };
-            pill(
-                "cc-network",
-                &p,
-                s,
-                true,
-                GlyphName::Ethernet,
-                1.,
-                title,
-                status,
-                wifi_available.then(|| {
-                    (
-                        t!("ui.app.wiFiNetworks"),
-                        Box::new(|cx: &mut App| super::show(cx, PanelId::Wifi)) as MoreFn,
-                    )
-                }),
-            )
-            .tooltip(crate::ui::tooltip(t!(
-                "notch.commandCenter.openEthernetSettings"
-            )))
-            .on_click(|_, _, cx| {
-                cx.stop_propagation();
-                Self::open_uri("ms-settings:network-ethernet");
-            })
-            .when(wifi_available, |d| {
-                d.on_mouse_down(MouseButton::Right, |_, _, cx| {
-                    cx.stop_propagation();
-                    super::show(cx, PanelId::Wifi);
-                })
-            })
-        } else {
-            let opacity = if !wifi_on {
-                0.4
-            } else if wifi_connected {
-                1.
-            } else {
-                0.7
-            };
-            pill(
-                "cc-network",
-                &p,
-                s,
-                wifi_on,
-                GlyphName::Wifi,
-                opacity,
-                t!("notch.commandCenter.wifi"),
-                wifi_status_text(wifi.as_ref()),
-                Some((
-                    t!("ui.app.wiFiNetworks"),
-                    Box::new(|cx: &mut App| super::show(cx, PanelId::Wifi)),
-                )),
-            )
-            .tooltip(crate::ui::tooltip(t!(
-                "ui.app.leftClickToToggleRightClickForNetworks"
-            )))
-            .on_click(cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_wifi(cx);
-            }))
-            .on_mouse_down(MouseButton::Right, |_, _, cx| {
-                cx.stop_propagation();
-                super::show(cx, PanelId::Wifi);
-            })
-        };
+#[cfg(test)]
+thread_local! {
+    static LAUNCHED: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
-        let fixed = t!("common.behavior.fixed");
-        let smart = t!("common.behavior.smart");
-        let peek = t!("common.behavior.peek");
-        let dock_mode = self.dock_mode(cx);
-        let dock = pill(
-            "cc-dock",
-            &p,
-            s,
-            dock_mode == EdgeMode::Fixed,
-            GlyphName::Dock,
-            1.,
-            t!("notch.commandCenter.dockMode"),
-            mode_label(dock_mode),
-            None,
-        )
-        .tooltip(crate::ui::tooltip(t!(
-            "notch.commandCenter.cycleDockMode",
-            fixed = fixed.clone(),
-            smart = smart.clone(),
-            peek = peek.clone()
-        )))
-        .on_click(cx.listener(|this, _, _, cx| {
-            cx.stop_propagation();
-            this.cycle(false, cx);
-        }));
+/// Tests: the dock and notch modes as the tiles show them.
+#[cfg(test)]
+pub(crate) fn modes_for_test(s: &Shell) -> (EdgeMode, EdgeMode) {
+    (dock_mode(s), notch_mode(s))
+}
 
-        let bluetooth = pill(
-            "cc-bluetooth",
-            &p,
-            s,
-            self.bluetooth,
-            GlyphName::Bluetooth,
-            1.,
-            t!("notch.commandCenter.bluetooth"),
-            bluetooth_status_text(self.bluetooth, &self.bt_names),
-            Some((
-                t!("ui.app.bluetoothDevices"),
-                Box::new(|cx: &mut App| super::show(cx, PanelId::Bluetooth)),
-            )),
-        )
-        .tooltip(crate::ui::tooltip(t!(
-            "ui.app.leftClickToToggleRightClickForDevices"
-        )))
-        .on_click(cx.listener(|this, _, _, cx| {
-            cx.stop_propagation();
-            this.toggle_bluetooth(cx);
-        }))
-        .on_mouse_down(MouseButton::Right, |_, _, cx| {
-            cx.stop_propagation();
-            super::show(cx, PanelId::Bluetooth);
-        });
+/// Tests: whether the Wi-Fi tile shows the radio on.
+#[cfg(test)]
+pub(crate) fn wifi_on_for_test(s: &Shell) -> bool {
+    s.notch
+        .panels
+        .controls
+        .wifi
+        .as_ref()
+        .is_some_and(|w| w.enabled)
+}
 
-        let notch_mode = self.notch_mode(cx);
-        let notch = pill(
-            "cc-notch",
-            &p,
-            s,
-            notch_mode == EdgeMode::Fixed,
-            GlyphName::Notch,
-            1.,
-            t!("notch.commandCenter.notchMode"),
-            mode_label(notch_mode),
-            None,
-        )
-        .tooltip(crate::ui::tooltip(t!(
-            "notch.commandCenter.cycleNotchMode",
-            fixed = fixed,
-            smart = smart,
-            peek = peek
-        )))
-        .on_click(cx.listener(|this, _, _, cx| {
-            cx.stop_propagation();
-            this.cycle(true, cx);
-        }));
+/// Tests: whether the Bluetooth tile shows the radio on.
+#[cfg(test)]
+pub(crate) fn bluetooth_on_for_test(s: &Shell) -> bool {
+    s.notch.panels.controls.bluetooth
+}
 
-        let grid = div()
-            .w_full()
-            .h(rems(82.))
-            .flex()
-            .flex_col()
-            .gap(rems(10.))
-            .child(
-                div()
-                    .flex()
-                    .gap(rems(10.))
-                    .child(div().flex_1().min_w_0().child(network))
-                    .child(div().flex_1().min_w_0().child(dock)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(rems(10.))
-                    .child(div().flex_1().min_w_0().child(bluetooth))
-                    .child(div().flex_1().min_w_0().child(notch)),
-            );
+/// Tests: the actions [`launch`] was asked for since the last call.
+#[cfg(test)]
+pub(crate) fn take_launched() -> Vec<&'static str> {
+    LAUNCHED.with(|l| std::mem::take(&mut *l.borrow_mut()))
+}
 
-        let battery_module = platform::modules::battery_enabled();
-        let saver_state = if self.saver {
-            t!("notch.commandCenter.on")
-        } else {
-            t!("notch.commandCenter.off")
-        };
-        let actions = div()
-            .w_full()
-            .px(rems(4.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(round_button(
-                "cc-dnd",
-                &p,
-                s,
-                GlyphName::Moon,
-                16.,
-                false,
-                t!("ui.app.doNotDisturbOpenWindowsNotificationSettings"),
-                |_| Self::open_uri("ms-settings:notifications"),
-            ))
-            .when(battery_module, |d| {
-                d.child(round_button(
-                    "cc-saver",
-                    &p,
-                    s,
-                    GlyphName::BatterySaver,
-                    16.,
-                    self.saver,
-                    t!("notch.commandCenter.energySaver", state = saver_state),
-                    |_| {
-                        std::thread::spawn(|| {
-                            let _ = platform::devices::battery::open_saver_settings();
-                        });
-                    },
-                ))
-            })
-            .child(round_button(
-                "cc-tray",
-                &p,
-                s,
-                GlyphName::Tray,
-                16.,
-                false,
-                t!("notch.backgroundApps.title"),
-                |cx| super::show(cx, PanelId::Tray),
-            ))
-            .child(round_button(
-                "cc-notifications",
-                &p,
-                s,
-                GlyphName::Bell,
-                16.,
-                false,
-                t!("notch.commandCenter.notificationCenter"),
-                |_| {
-                    std::thread::spawn(platform::system::open_notification_center);
-                },
-            ))
-            .child(round_button(
-                "cc-settings",
-                &p,
-                s,
-                GlyphName::Settings,
-                16.,
-                false,
-                t!("notch.commandCenter.appSettings"),
-                |_| platform::bus::emit(Event::OpenSettings),
-            ))
-            .child(round_button(
-                "cc-restart",
-                &p,
-                s,
-                GlyphName::Reload,
-                16.,
-                false,
-                t!("notch.commandCenter.restartApp"),
-                |_| platform::bus::emit(Event::RestartRequested),
-            ));
-
-        let levels = self.levels.read(cx);
-        let (volume, brightness) = (levels.display_volume(), levels.brightness);
-        let volume_toggle = if volume > 0. {
-            t!("ui.app.muteVolume")
-        } else {
-            t!("ui.app.restoreVolume")
-        };
-        let volume_drag = self.volume_drag.clone();
-        let volume_row = self.slider_row(
-            0,
-            &p,
-            s,
-            volume_icon(volume),
-            t!("notch.music.volume"),
-            volume_toggle,
-            volume,
-            (volume * 100.).round() as u32,
-            &volume_drag,
-            cx,
-        );
-        let sliders = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(rems(10.))
-            .child(volume_row)
-            .when(platform::modules::brightness_enabled(), |d| {
-                let b = brightness;
-                let title = if b > 0 {
-                    t!("ui.app.minimizeBrightness")
-                } else {
-                    t!("ui.app.restoreBrightness")
-                };
-                let drag = self.brightness_drag.clone();
-                d.child(self.slider_row(
-                    1,
-                    &p,
-                    s,
-                    brightness_icon(b),
-                    t!("notch.commandCenter.brightness"),
-                    title,
-                    b as f32 / 100.,
-                    b,
-                    &drag,
-                    cx,
-                ))
-            });
-        div()
-            .id("command-center")
-            .size_full()
-            .pt(rems(14.))
-            .px(rems(20.))
-            .pb(rems(18.))
-            .flex()
-            .flex_col()
-            .justify_between()
-            .items_center()
-            .text_color(p.text.hsla())
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(grid)
-            .child(actions)
-            .child(sliders)
+fn open_uri(uri: &'static str) {
+    if !launch(uri) {
+        return;
     }
+    crate::app::system_thread(move || {
+        let _ = platform::util::open_path(uri);
+    });
+}
+
+fn show(s: &mut Shell, tx: &mut Tx, panel: PanelId) {
+    super::request(s, tx, NotchRequest::Show(panel));
+}
+
+/// The preview harness: sample radio states, both hardware modules on (`full`) or off, and
+/// the demo track when `media` is set, as if the panel were open.
+#[cfg(debug_assertions)]
+pub fn preview_setup(s: &mut Shell, media: bool, full: bool) {
+    if media {
+        super::now_playing::load_demo(s);
+    }
+    let c = &mut s.notch.panels.controls;
+    c.wifi = Some(WifiStatus {
+        enabled: true,
+        connected: true,
+        ssid: Some("Kiri Studio 5G".into()),
+        available: true,
+        ethernet: false,
+    });
+    c.bluetooth = true;
+    c.bt_names = vec!["WH-1000XM5".into()];
+    c.hw_override = Some(Hardware {
+        brightness: full,
+        battery: full,
+    });
+    c.saver = full;
+    s.notch.panels.levels.brightness = 70;
+    s.notch.panels.shown = Some(PanelId::CommandCenter);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notch::panels::test_support::{shell, shell_with};
+    use crate::notch::panels::ROW_HEIGHT;
+    use rune::{Cx, El, Env, Runtime};
 
     #[test]
     fn modes_cycle_fixed_smart_peek() {
@@ -1048,6 +542,7 @@ mod tests {
 
     #[test]
     fn tile_status_lines() {
+        crate::i18n::apply_language_setting(Some("en"));
         assert_eq!(wifi_status_text(None), "…");
         let mut s = WifiStatus {
             enabled: true,
@@ -1068,5 +563,192 @@ mod tests {
             bluetooth_status_text(true, &["A".into(), "B".into()]),
             "2 connected"
         );
+    }
+
+    fn test_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+        let (w, h) = preferred_size(s);
+        view(s, cx, (w, h - ROW_HEIGHT))
+    }
+
+    /// The panel as the notch shows it: its preferred size below the header row, with the
+    /// hardware modules as given.
+    fn runtime(mut s: Shell, brightness: bool, battery: bool) -> Runtime<Shell> {
+        s.notch.panels.controls.hw_override = Some(Hardware {
+            brightness,
+            battery,
+        });
+        let (w, h) = preferred_size(&s);
+        let mut rt = Runtime::new(s, test_view, (w, h - ROW_HEIGHT), Env::default());
+        rt.frame(0.0);
+        rt
+    }
+
+    fn last_request(rt: &Runtime<Shell>) -> Option<&NotchRequest> {
+        rt.state.notch.requests.last()
+    }
+
+    #[test]
+    fn connectivity_toggles_cycle_and_open_their_panels() {
+        let mut rt = runtime(shell(), true, true);
+        // The dev/test instance cycles the dock and notch modes locally.
+        let before = dock_mode(&rt.state);
+        rt.click("cc/dock");
+        rt.frame(0.1);
+        assert_eq!(dock_mode(&rt.state), next_mode(before));
+        let before = notch_mode(&rt.state);
+        rt.click("cc/notch-more");
+        rt.frame(0.15);
+        assert_eq!(notch_mode(&rt.state), next_mode(before));
+        // Bluetooth toggles optimistically.
+        assert!(rt.state.notch.panels.controls.bluetooth);
+        rt.click("cc/bluetooth");
+        rt.frame(0.2);
+        assert!(!rt.state.notch.panels.controls.bluetooth);
+        // The caption asks the notch for the devices panel, without toggling.
+        rt.click("cc/bluetooth-more");
+        rt.frame(0.3);
+        assert!(!rt.state.notch.panels.controls.bluetooth);
+        assert_eq!(
+            last_request(&rt),
+            Some(&NotchRequest::Show(PanelId::Bluetooth))
+        );
+        // Wi-Fi: the toggle switches the radio, the caption opens the networks.
+        rt.click("cc/network");
+        rt.frame(0.4);
+        assert!(rt
+            .state
+            .notch
+            .panels
+            .controls
+            .wifi
+            .as_ref()
+            .is_some_and(|w| w.enabled));
+        rt.click("cc/network-more");
+        rt.frame(0.5);
+        assert_eq!(last_request(&rt), Some(&NotchRequest::Show(PanelId::Wifi)));
+    }
+
+    #[test]
+    fn entries_open_the_quick_panels() {
+        let mut rt = runtime(shell(), false, false);
+        for (key, panel) in [
+            ("cc/tray", PanelId::Tray),
+            ("cc/devices", PanelId::Devices),
+            ("cc/system", PanelId::System),
+            ("cc/shelf", PanelId::Shelf),
+        ] {
+            assert!(rt.find(key).is_some(), "{key}");
+            rt.click(key);
+            rt.frame(0.1);
+            assert_eq!(last_request(&rt), Some(&NotchRequest::Show(panel)), "{key}");
+        }
+    }
+
+    #[test]
+    fn entries_stay_while_their_tabs_are_switched_off() {
+        let s = shell_with(&[
+            ("kiri-notch-devices-enabled", "false"),
+            ("kiri-notch-system-enabled", "false"),
+        ]);
+        let rt = runtime(s, false, false);
+        for key in ["cc/tray", "cc/devices", "cc/system", "cc/shelf"] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn round_actions_follow_the_battery_module() {
+        let rt = runtime(shell(), false, false);
+        for key in ["cc/dnd", "cc/notifications", "cc/settings", "cc/restart"] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        assert!(rt.find("cc/saver").is_none());
+        let rt = runtime(shell(), true, true);
+        assert!(rt.find("cc/saver").is_some());
+    }
+
+    #[test]
+    fn the_volume_slider_drags_from_the_bottom_and_mutes() {
+        let mut rt = runtime(shell(), false, false);
+        assert!(rt.find("cc/slider-1").is_none());
+        let ([x, y, w, h], _) = rt.presented("cc/slider-0").expect("volume slider");
+        // A quarter down from the top is three quarters full.
+        rt.pointer_down(x + w / 2., y + h * 0.25);
+        rt.pointer_up(x + w / 2., y + h * 0.25);
+        rt.frame(0.1);
+        let v = rt.state.notch.panels.levels.volume;
+        assert!((v - 0.75).abs() < 0.03, "{v}");
+        // The icon mutes and restores without moving the level.
+        rt.click("cc/level-toggle-0");
+        rt.frame(0.2);
+        assert_eq!(rt.state.notch.panels.levels.display_volume(), 0.);
+        rt.click("cc/level-toggle-0");
+        rt.frame(0.3);
+        assert!((rt.state.notch.panels.levels.volume - v).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_brightness_slider_sets_the_level() {
+        let mut rt = runtime(shell(), true, false);
+        let ([x, y, w, h], _) = rt.presented("cc/slider-1").expect("brightness slider");
+        rt.pointer_down(x + w / 2., y + h * 0.6);
+        rt.pointer_up(x + w / 2., y + h * 0.6);
+        rt.frame(0.1);
+        let b = rt.state.notch.panels.levels.brightness;
+        assert!((38..=42).contains(&b), "{b}");
+    }
+
+    #[test]
+    fn the_media_module_shows_with_a_session_and_drives_the_player() {
+        let rt = runtime(shell(), false, false);
+        assert!(rt.find("cc/media").is_none());
+        let without = preferred_size(&rt.state).1;
+
+        let mut s = shell();
+        crate::notch::panels::now_playing::load_demo(&mut s);
+        assert_eq!(preferred_size(&s).1, without + 74.);
+        let mut rt = runtime(s, false, false);
+        assert!(rt.find("cc/media").is_some());
+        let playing = crate::notch::panels::now_playing::playing(&rt.state);
+        rt.click("cc/media-play");
+        rt.frame(0.1);
+        assert_eq!(
+            crate::notch::panels::now_playing::playing(&rt.state),
+            !playing
+        );
+        rt.click("cc/media-art");
+        rt.frame(0.2);
+        assert_eq!(last_request(&rt), Some(&NotchRequest::Show(PanelId::Music)));
+        rt.state.notch.requests.clear();
+        rt.click("cc/media-info");
+        rt.frame(0.3);
+        assert_eq!(last_request(&rt), Some(&NotchRequest::Show(PanelId::Music)));
+    }
+
+    #[test]
+    fn every_layout_fits_its_preferred_size() {
+        for (brightness, battery, media) in [
+            (false, false, false),
+            (true, true, false),
+            (true, true, true),
+            (false, true, true),
+        ] {
+            let mut s = shell();
+            if media {
+                crate::notch::panels::now_playing::load_demo(&mut s);
+            }
+            let rt = runtime(s, brightness, battery);
+            let (w, h) = preferred_size(&rt.state);
+            let body = h - ROW_HEIGHT;
+            let ([x, y, aw, ah], _) = rt.presented("cc/actions").expect("actions");
+            assert!(
+                (y + ah - (body - 14.)).abs() < 0.5,
+                "{brightness} {battery} {media}: actions end at {} of {body}",
+                y + ah
+            );
+            assert!(x >= 13.5 && x + aw <= w - 13.5);
+            let ([cx, _, cw, ch], _) = rt.presented("cc/connectivity").expect("connectivity");
+            assert!(cx >= 13.5 && cw > 150. && (ch - 172.).abs() < 0.5);
+        }
     }
 }

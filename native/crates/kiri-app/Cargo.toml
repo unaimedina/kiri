@@ -1,6 +1,6 @@
 [package]
 name = "kiri-app"
-description = "Kiri's native GPUI shell."
+description = "Kiri's native shell (Rune UI)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,12 +12,10 @@ path = "src/main.rs"
 [dependencies]
 kiri-logic = { path = "../kiri-logic" }
 kiri-platform = { path = "../kiri-platform" }
-gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "windows-manifest"] }
-gpui_platform = "0.3.0"
+# Rune, pinned (pre-1.0, expect API churn on bumps). Default features: the full runtime, SVG,
+# PNG/JPEG/WebP decoding, text editing, virtual lists and the Windows media bridge are all used.
+rune = { git = "https://github.com/anomalyco/rune", rev = "4d5785f0607c00647135c5f840460b290db25739" }
 raw-window-handle = "0.6"
-async-channel = "2"
-anyhow = "1"
-unicode-segmentation = "1"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 base64 = "0.22"
@@ -26,8 +24,7 @@ rfd = { version = "0.18", default-features = false, features = ["common-controls
 # 3.6 switched the default rustls provider to aws-lc-rs (needs cmake/NASM); 3.5 uses ring.
 # Default rustls stays on for the notch's requests; native-tls is used by the settings window.
 ureq = { version = "=3.5.0", features = ["native-tls"] }
-# Multi-colour SVGs (device drawings, agent logos); GPUI's svg() draws one colour. Same version as gpui's.
-resvg = { version = "0.49", default-features = false }
+# Multi-colour SVGs with exact control (device drawings, agent logos) rasterised to pixels.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 windows = { version = "0.62", features = [
   "Win32_Foundation",

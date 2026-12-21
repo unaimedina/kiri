@@ -1,20 +1,24 @@
 //! Wi-Fi networks (`src/components/WifiPanel.tsx`), opened from the Command Center's Wi-Fi
 //! tile: the radio switch, a scan button, the networks with their signal, and per network
 //! connect (with a password field for personal networks), disconnect and forget.
-use std::time::Duration;
+use crate::notch::NotchPress;
+use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, rems, App, Context, Entity, Focusable, SharedString, Task, Window};
+use rune::{secret_input, Cx, El, Key, KeyEvent, SecretInput, Tx};
 
-use super::style;
-use super::watch_shown;
-use crate::notch::panels::{self, PanelId};
+use super::{arm, due, request, style};
+use crate::app;
+use crate::notch::mode::PanelId;
+use crate::notch::NotchRequest;
 use crate::platform::bus::Event;
 use crate::platform::wifi::{self, WifiNetwork, WifiNetworkList};
 use crate::state::theme::ColorExt;
-use crate::state::{self, Theme};
+use crate::state::Shell;
 use crate::t;
-use crate::ui::{IconName, TextInput, TextInputEvent};
-use crate::win;
+use crate::ui::IconName;
+
+/// The password field's key.
+pub const PASSWORD_KEY: &str = "wifi-password";
 
 /// Personal networks take a typed password; anything else that isn't open (work networks
 /// with sign-in, WEP) is handed to Windows Settings.
@@ -65,566 +69,490 @@ pub fn actions_for(n: &WifiNetwork, ask_password: bool) -> Actions {
     }
 }
 
-pub struct WifiPanel {
+/// The Wi-Fi panel's state.
+#[derive(Default)]
+pub struct Wifi {
     shown: bool,
     /// The radio is on (`None` until the first read).
-    enabled: Option<bool>,
-    list: Option<WifiNetworkList>,
+    pub(super) enabled: Option<bool>,
+    pub(super) list: Option<WifiNetworkList>,
     scanning: bool,
-    selected: Option<String>,
+    pub(super) selected: Option<String>,
     /// A saved network whose stored password stopped working also gets a field.
     ask_password: Option<String>,
     busy: Option<String>,
-    error: Option<(String, String)>,
-    password: Entity<TextInput>,
+    pub(super) error: Option<(String, String)>,
+    password: SecretInput,
     pinned: bool,
-    scan_fallback: Option<Task<()>>,
-    debounce: Option<Task<()>>,
+    scan_fallback: Option<Instant>,
+    debounce: Option<Instant>,
 }
 
-impl WifiPanel {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let password = cx.new(|cx| {
-            let mut input = TextInput::new(t!("ui.wifiPanel.password"), cx);
-            input.set_masked(true, cx);
-            input.set_text_size(rems(11.), rems(16.), cx);
-            input
-        });
-        cx.subscribe(&password, |this, _, ev: &TextInputEvent, cx| match ev {
-            TextInputEvent::Submit(text) if !text.is_empty() => {
-                if let Some(n) = this.selected_network() {
-                    this.connect(n, true, cx);
-                }
-            }
-            TextInputEvent::Cancel => this.collapse(cx),
-            _ => cx.notify(),
-        })
-        .detach();
-        let weak = cx.entity().downgrade();
-        state::on_event(cx, move |ev, cx| {
-            if matches!(ev, Event::WifiChanged) {
-                let _ = weak.update(cx, |this, cx| this.on_changed(cx));
-            }
-        });
-        watch_shown(cx, PanelId::Wifi, |this, shown, cx| {
-            this.set_shown(shown, cx)
-        });
-        Self {
-            shown: false,
-            enabled: None,
-            list: None,
-            scanning: false,
-            selected: None,
-            ask_password: None,
-            busy: None,
-            error: None,
-            password,
-            pinned: false,
-            scan_fallback: None,
-            debounce: None,
-        }
-    }
+fn st(s: &mut Shell) -> &mut Wifi {
+    &mut s.notch.panels.quick.wifi
+}
 
-    fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
-        self.shown = shown;
-        if shown && super::dev_mock() {
-            self.mock(cx);
-        } else if shown {
-            self.refresh_status(cx);
-            self.refresh(cx);
-            self.scan(cx);
-        } else {
-            // Unmounting the web view reset its state.
-            self.collapse(cx);
-            self.scanning = false;
-            self.scan_fallback = None;
-            self.debounce = None;
-        }
+pub(super) fn set_shown(s: &mut Shell, shown: bool, tx: &mut Tx) {
+    st(s).shown = shown;
+    if shown && super::dev_mock() {
+        mock(st(s));
+    } else if shown {
+        refresh_status(s);
+        refresh(s);
+        scan(s, tx);
+    } else {
+        // Unmounting the web view reset its state.
+        collapse(s, tx);
+        let w = st(s);
+        w.scanning = false;
+        w.scan_fallback = None;
+        w.debounce = None;
     }
+}
 
-    fn mock(&mut self, cx: &mut Context<Self>) {
-        let net = |ssid: &str, signal, security, connected, saved| WifiNetwork {
-            ssid: ssid.into(),
-            signal,
-            security,
-            connected,
-            saved,
-        };
-        self.enabled = Some(true);
-        self.list = Some(WifiNetworkList {
-            networks: vec![
-                net("Home", 90, "wpa2", true, true),
-                net("Cafe Guest", 60, "open", false, false),
-                net("Neighbour 5G", 40, "wpa3", false, false),
-                net("Office", 20, "enterprise", false, false),
-            ],
-            location_denied: false,
-        });
-        self.selected = Some("Neighbour 5G".into());
-        self.error = Some(("Neighbour 5G".into(), error_text("wrong-password")));
-        cx.notify();
+/// Sample networks (development).
+pub(super) fn mock(w: &mut Wifi) {
+    let net = |ssid: &str, signal, security, connected, saved| WifiNetwork {
+        ssid: ssid.into(),
+        signal,
+        security,
+        connected,
+        saved,
+    };
+    w.enabled = Some(true);
+    w.list = Some(WifiNetworkList {
+        networks: vec![
+            net("Home", 90, "wpa2", true, true),
+            net("Cafe Guest", 60, "open", false, false),
+            net("Neighbour 5G", 40, "wpa3", false, false),
+            net("Office", 20, "enterprise", false, false),
+        ],
+        location_denied: false,
+    });
+    w.selected = Some("Neighbour 5G".into());
+    w.error = Some(("Neighbour 5G".into(), error_text("wrong-password")));
+}
+
+pub(super) fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    if matches!(ev, Event::WifiChanged) && st(s).shown {
+        arm(&mut st(s).debounce, Duration::from_millis(250), tx);
     }
+}
 
-    fn on_changed(&mut self, cx: &mut Context<Self>) {
-        if !self.shown {
-            return;
-        }
-        self.debounce = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(250))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.scanning = false;
-                this.refresh(cx);
-                this.refresh_status(cx);
-            });
-        }));
+pub(super) fn poll(s: &mut Shell, now: Instant, _: &mut Tx) -> bool {
+    let mut changed = false;
+    if due(&mut st(s).debounce, now) {
+        st(s).scanning = false;
+        refresh(s);
+        refresh_status(s);
+        changed = true;
     }
-
-    fn refresh_status(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let status = cx
-                .background_executor()
-                .spawn(async { wifi::status() })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if let Ok(s) = status {
-                    this.enabled = Some(s.enabled);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let list = cx
-                .background_executor()
-                .spawn(async { wifi::list_networks() })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.list = Some(list.unwrap_or_else(|e| {
-                    eprintln!("kiri: wifi list failed: {e}");
-                    WifiNetworkList {
-                        networks: Vec::new(),
-                        location_denied: false,
-                    }
-                }));
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn scan(&mut self, cx: &mut Context<Self>) {
-        self.scanning = true;
+    if due(&mut st(s).scan_fallback, now) {
         // Results arrive as a WifiChanged event; stop the spinner regardless.
-        self.scan_fallback = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(8)).await;
-            let _ = this.update(cx, |this, cx| {
-                this.scanning = false;
-                cx.notify();
-            });
+        st(s).scanning = false;
+        changed = true;
+    }
+    changed
+}
+
+fn refresh_status(_: &mut Shell) {
+    app::spawn("wifi-status", wifi::status, |s, status, _| {
+        if let Ok(status) = status {
+            st(s).enabled = Some(status.enabled);
+        }
+    });
+}
+
+fn refresh(_: &mut Shell) {
+    app::spawn("wifi-list", wifi::list_networks, |s, list, _| {
+        st(s).list = Some(list.unwrap_or_else(|e| {
+            eprintln!("kiri: wifi list failed: {e}");
+            WifiNetworkList {
+                networks: Vec::new(),
+                location_denied: false,
+            }
         }));
-        cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async { wifi::scan() }).await;
-            if let Err(e) = result {
-                eprintln!("kiri: wifi scan failed: {e}");
-                let _ = this.update(cx, |this, cx| {
-                    this.scanning = false;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-        cx.notify();
-    }
+    });
+}
 
-    fn toggle_radio(&mut self, cx: &mut Context<Self>) {
-        let Some(previous) = self.enabled else {
-            return;
-        };
-        let next = !previous;
-        self.enabled = Some(next);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { wifi::set_enabled(next) })
-                .await;
-            if let Err(e) = result {
+fn scan(s: &mut Shell, tx: &mut Tx) {
+    st(s).scanning = true;
+    arm(&mut st(s).scan_fallback, Duration::from_secs(8), tx);
+    app::spawn("wifi-scan", wifi::scan, |s, result, _| {
+        if let Err(e) = result {
+            eprintln!("kiri: wifi scan failed: {e}");
+            st(s).scanning = false;
+        }
+    });
+}
+
+fn toggle_radio(s: &mut Shell) {
+    let Some(previous) = st(s).enabled else {
+        return;
+    };
+    let next = !previous;
+    st(s).enabled = Some(next);
+    app::spawn(
+        "wifi-radio",
+        move || {
+            let result = wifi::set_enabled(next);
+            if result.is_ok() {
+                // The radio and association take a moment to settle.
+                std::thread::sleep(Duration::from_millis(800));
+            }
+            result
+        },
+        move |s, result, tx| match result {
+            Err(e) => {
                 eprintln!("kiri: wifi toggle failed: {e}");
-                let _ = this.update(cx, |this, cx| {
-                    this.enabled = Some(previous);
-                    cx.notify();
-                });
-                return;
+                st(s).enabled = Some(previous);
             }
-            // The radio and association take a moment to settle.
-            cx.background_executor()
-                .timer(Duration::from_millis(800))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.refresh_status(cx);
-                if next {
-                    this.refresh(cx);
-                    this.scan(cx);
+            Ok(()) => {
+                refresh_status(s);
+                if next && st(s).shown {
+                    refresh(s);
+                    scan(s, tx);
                 }
-            });
-        })
-        .detach();
-    }
+            }
+        },
+    );
+}
 
-    fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
-        if self.pinned != pinned {
-            self.pinned = pinned;
-            panels::set_pinned(cx, pinned);
+fn set_pinned(s: &mut Shell, pinned: bool, tx: &mut Tx) {
+    if st(s).pinned != pinned {
+        st(s).pinned = pinned;
+        request(s, NotchRequest::SetPinned(pinned), tx);
+    }
+}
+
+fn collapse(s: &mut Shell, tx: &mut Tx) {
+    let w = st(s);
+    w.selected = None;
+    w.ask_password = None;
+    w.error = None;
+    w.password.clear();
+    set_pinned(s, false, tx);
+}
+
+fn selected_network(w: &Wifi) -> Option<WifiNetwork> {
+    let ssid = w.selected.as_ref()?;
+    w.list
+        .as_ref()?
+        .networks
+        .iter()
+        .find(|n| &n.ssid == ssid)
+        .cloned()
+}
+
+fn toggle_row(s: &mut Shell, ssid: &str, tx: &mut Tx) {
+    if st(s).selected.as_deref() == Some(ssid) {
+        collapse(s, tx);
+        return;
+    }
+    collapse(s, tx);
+    st(s).selected = Some(ssid.to_owned());
+    if let Some(n) = selected_network(st(s)) {
+        if let Actions::Connect { password: true } = actions_for(&n, false) {
+            focus_password(s, tx);
         }
     }
+}
 
-    fn collapse(&mut self, cx: &mut Context<Self>) {
-        self.selected = None;
-        self.ask_password = None;
-        self.error = None;
-        self.password.update(cx, |input, cx| input.set_text("", cx));
-        self.set_pinned(false, cx);
-        cx.notify();
+/// Takes the keyboard for the password field (the notch never activates on its own) and
+/// keeps the notch open while typing.
+fn focus_password(s: &mut Shell, tx: &mut Tx) {
+    crate::win::focus(crate::notch::KEY);
+    tx.focus_when_shown(PASSWORD_KEY, false);
+    set_pinned(s, true, tx);
+}
+
+fn connect(s: &mut Shell, n: WifiNetwork, with_password: bool, _: &mut Tx) {
+    if st(s).busy.is_some() {
+        return;
     }
-
-    fn selected_network(&self) -> Option<WifiNetwork> {
-        let ssid = self.selected.as_ref()?;
-        self.list
-            .as_ref()?
-            .networks
-            .iter()
-            .find(|n| &n.ssid == ssid)
-            .cloned()
-    }
-
-    fn toggle_row(&mut self, n: &WifiNetwork, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.as_deref() == Some(&n.ssid) {
-            self.collapse(cx);
-            return;
-        }
-        self.collapse(cx);
-        self.selected = Some(n.ssid.clone());
-        if let Actions::Connect { password: true } = actions_for(n, false) {
-            self.focus_password(window, cx);
-        }
-    }
-
-    /// Takes the keyboard for the password field (the notch never activates on its own)
-    /// and keeps the notch open while typing.
-    fn focus_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        win::focus(win::hwnd_of(window));
-        let handle = self.password.focus_handle(cx);
-        window.focus(&handle, cx);
-        self.set_pinned(true, cx);
-    }
-
-    fn connect(&mut self, n: WifiNetwork, with_password: bool, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
-            return;
-        }
-        let password = with_password.then(|| self.password.read(cx).text().to_string());
-        self.busy = Some(n.ssid.clone());
-        self.error = None;
-        cx.notify();
-        let ssid = n.ssid.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { wifi::connect(ssid, password) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = None;
-                match result {
-                    Ok(()) => this.collapse(cx),
-                    Err(code) => {
-                        if n.saved && personal(n.security) && !with_password {
-                            this.ask_password = Some(n.ssid.clone());
-                            this.set_pinned(true, cx);
-                        }
-                        this.error = Some((n.ssid.clone(), error_text(&code)));
+    let password = with_password.then(|| st(s).password.expose_secret(str::to_owned));
+    st(s).busy = Some(n.ssid.clone());
+    st(s).error = None;
+    let ssid = n.ssid.clone();
+    app::spawn(
+        "wifi-connect",
+        move || wifi::connect(ssid, password),
+        move |s, result, tx| {
+            st(s).busy = None;
+            match result {
+                Ok(()) => collapse(s, tx),
+                Err(code) => {
+                    if n.saved && personal(n.security) && !with_password {
+                        st(s).ask_password = Some(n.ssid.clone());
+                        set_pinned(s, true, tx);
                     }
+                    st(s).error = Some((n.ssid.clone(), error_text(&code)));
                 }
-                this.refresh(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn disconnect(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async { wifi::disconnect() })
-                .await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(()) => this.collapse(cx),
-                Err(e) => eprintln!("kiri: wifi disconnect failed: {e}"),
-            });
-        })
-        .detach();
-    }
-
-    fn forget(&mut self, n: WifiNetwork, cx: &mut Context<Self>) {
-        let ssid = n.ssid.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { wifi::forget(ssid) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => this.collapse(cx),
-                    Err(code) => this.error = Some((n.ssid.clone(), error_text(&code))),
-                }
-                this.refresh(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn status_text(&self, n: &WifiNetwork) -> String {
-        if self.busy.as_deref() == Some(&n.ssid) {
-            t!("ui.bluetoothPanel.connecting")
-        } else if n.connected {
-            t!("notch.commandCenter.connected")
-        } else if n.saved {
-            t!("ui.wifiPanel.saved")
-        } else if n.security == "open" {
-            t!("ui.dock.open")
-        } else {
-            t!("ui.wifiPanel.secured")
-        }
-    }
-
-    fn render_actions(
-        &self,
-        n: &WifiNetwork,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let p = Theme::global(cx).palette;
-        let busy = self.busy.as_deref() == Some(&n.ssid);
-        let ask = self.ask_password.as_deref() == Some(&n.ssid);
-        match actions_for(n, ask) {
-            Actions::Windows => style::row_actions()
-                .child(
-                    style::note(&p).child(t!("ui.wifiPanel.thisNetworkNeedsASignInWindowsHandles")),
-                )
-                .child(style::button_row().child(style::button(
-                    "wifi-windows",
-                    &p,
-                    t!("dock.options.openSettings"),
-                    false,
-                    false,
-                    |_, _, _| open_page("wifi"),
-                ))),
-            Actions::Connect { password } => {
-                let typed = !self.password.read(cx).text().is_empty();
-                let focused = self.password.focus_handle(cx).is_focused(window);
-                let connect = {
-                    let n = n.clone();
-                    cx.listener(move |this, _, _, cx| this.connect(n.clone(), password, cx))
-                };
-                let primary: gpui::AnyElement = if busy {
-                    style::spinner("wifi-busy", 13., crate::ui::kiri::on_accent(&p))
-                        .into_any_element()
-                } else {
-                    t!("ui.bluetoothPanel.connect").into_any_element()
-                };
-                style::row_actions()
-                    .when(password, |d| {
-                        d.child(
-                            style::input_box(&p, self.password.clone(), focused)
-                                .when(busy, |d| d.opacity(0.6)),
-                        )
-                    })
-                    .child(
-                        style::button_row()
-                            .child(if n.connected {
-                                style::button(
-                                    "wifi-disconnect",
-                                    &p,
-                                    t!("ui.bluetoothPanel.disconnect"),
-                                    false,
-                                    false,
-                                    cx.listener(|this, _, _, cx| this.disconnect(cx)),
-                                )
-                            } else {
-                                style::button(
-                                    "wifi-connect",
-                                    &p,
-                                    primary,
-                                    true,
-                                    busy || (password && !typed),
-                                    connect,
-                                )
-                            })
-                            .when(n.saved, |d| {
-                                let n = n.clone();
-                                d.child(style::button(
-                                    "wifi-forget",
-                                    &p,
-                                    t!("ui.wifiPanel.forget"),
-                                    false,
-                                    busy,
-                                    cx.listener(move |this, _, _, cx| this.forget(n.clone(), cx)),
-                                ))
-                            }),
-                    )
             }
-        }
-    }
+            refresh(s);
+        },
+    );
+}
 
-    fn render_body(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let p = Theme::global(cx).palette;
-        let muted = p.text_muted.hsla();
-        if self.enabled == Some(false) {
-            return style::empty(&p)
-                .child(t!("ui.wifiPanel.wiFiIsOff"))
-                .into_any_element();
-        }
-        let Some(list) = &self.list else {
-            return style::empty(&p)
-                .child(style::spinner("wifi-loading", 18., muted))
-                .into_any_element();
-        };
-        if list.location_denied {
-            return style::empty(&p)
-                .child(style::icon(IconName::MapPin, 18., muted))
-                .child(t!(
-                    "ui.wifiPanel.windowsOnlyListsWiFiNetworksForAppsWithLocation"
-                ))
-                .child(style::button(
-                    "wifi-location",
-                    &p,
-                    t!("ui.wifiPanel.locationSettings"),
-                    false,
-                    false,
-                    |_, _, _| open_page("location"),
-                ))
-                .into_any_element();
-        }
-        if list.networks.is_empty() {
-            return style::empty(&p)
-                .child(if self.scanning {
-                    t!("ui.wifiPanel.lookingForNetworks")
-                } else {
-                    t!("ui.wifiPanel.noNetworksFound")
-                })
-                .into_any_element();
-        }
-        let mut rows = Vec::with_capacity(list.networks.len());
-        for (i, n) in list.networks.iter().enumerate() {
-            let expanded = self.selected.as_deref() == Some(&n.ssid);
-            let main = {
-                let n2 = n.clone();
-                style::row_main(("wifi-row-main", i), &p, expanded, true)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.toggle_row(&n2, window, cx)
-                    }))
-                    .child(style::row_icon(&p, signal_icon(n.signal), n.connected))
-                    .child(style::row_text(
-                        &p,
-                        SharedString::from(n.ssid.clone()),
-                        self.status_text(n),
-                    ))
-                    .when(n.security != "open", |d| {
-                        d.child(style::icon(
-                            IconName::Lock,
-                            11.,
-                            p.text_muted.with_alpha(0.45).hsla(),
-                        ))
-                    })
-            };
-            let error = self
-                .error
-                .as_ref()
-                .filter(|(ssid, _)| ssid == &n.ssid)
-                .map(|(_, text)| style::error(text.clone()));
-            rows.push(
-                style::row(("wifi-row", i), &p, expanded)
-                    .child(main)
-                    .when(expanded, |d| d.child(self.render_actions(n, window, cx)))
-                    .children(error),
-            );
-        }
-        style::list("wifi-list").children(rows).into_any_element()
-    }
+fn disconnect() {
+    app::spawn(
+        "wifi-disconnect",
+        wifi::disconnect,
+        |s, result, tx| match result {
+            Ok(()) => collapse(s, tx),
+            Err(e) => eprintln!("kiri: wifi disconnect failed: {e}"),
+        },
+    );
+}
+
+fn forget(n: WifiNetwork) {
+    let ssid = n.ssid.clone();
+    app::spawn(
+        "wifi-forget",
+        move || wifi::forget(ssid),
+        move |s, result, tx| {
+            match result {
+                Ok(()) => collapse(s, tx),
+                Err(code) => st(s).error = Some((n.ssid.clone(), error_text(&code))),
+            }
+            refresh(s);
+        },
+    );
 }
 
 fn open_page(page: &'static str) {
-    std::thread::spawn(move || {
+    crate::app::system_thread(move || {
         if let Err(e) = wifi::open_settings_page(page.to_owned()) {
             eprintln!("kiri: opening Wi-Fi settings failed: {e}");
         }
     });
 }
 
-impl Render for WifiPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        let muted = p.text_muted.hsla();
-        let enabled = self.enabled.unwrap_or(false);
-        let can_scan = enabled && !self.scanning;
-        let refresh_icon: gpui::AnyElement = if self.scanning {
-            style::spinner_icon("wifi-scan-spin", IconName::RefreshCw, 14., muted)
-                .into_any_element()
-        } else {
-            style::icon(IconName::RefreshCw, 14., muted).into_any_element()
-        };
-        style::panel(&p)
-            .child(
-                style::header()
-                    .child(style::icon_button(
-                        "wifi-back",
-                        &p,
-                        style::icon(IconName::ChevronLeft, 14., muted),
-                        false,
-                        |_, _, cx: &mut App| panels::show(cx, PanelId::CommandCenter),
-                    ))
-                    .child(style::title(t!("notch.commandCenter.wifi")))
-                    .child(style::icon_button(
-                        "wifi-scan",
-                        &p,
-                        refresh_icon,
-                        !can_scan,
-                        cx.listener(|this, _, _, cx| this.scan(cx)),
-                    ))
-                    .child(style::switch(
-                        "wifi-switch",
-                        &p,
-                        enabled,
-                        cx.listener(|this, _, _, cx| this.toggle_radio(cx)),
-                    )),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_body(window, cx)),
-            )
-            .child(style::footer(
-                "wifi-more",
-                &p,
-                t!("ui.wifiPanel.moreWiFiSettings"),
-                |_, _, _| open_page("wifi"),
-            ))
+fn status_text(w: &Wifi, n: &WifiNetwork) -> String {
+    if w.busy.as_deref() == Some(&n.ssid) {
+        t!("ui.bluetoothPanel.connecting")
+    } else if n.connected {
+        t!("notch.commandCenter.connected")
+    } else if n.saved {
+        t!("ui.wifiPanel.saved")
+    } else if n.security == "open" {
+        t!("ui.dock.open")
+    } else {
+        t!("ui.wifiPanel.secured")
     }
+}
+
+fn password_field(s: &Shell, connect_with: WifiNetwork, busy: bool) -> El {
+    let p = s.palette();
+    let w = &s.notch.panels.quick.wifi;
+    let field = secret_input(&w.password, style::input_font())
+        .key(PASSWORD_KEY)
+        .grow(1.)
+        .shrink()
+        .color(p.text.color())
+        .placeholder(t!("ui.wifiPanel.password"), p.text_muted.color())
+        .on_secret_edit(|s: &mut Shell| &mut st(s).password)
+        .on_submit(move |s: &mut Shell, tx: &mut Tx| {
+            if !st(s).password.is_empty() {
+                connect(s, connect_with.clone(), true, tx);
+            }
+        })
+        .on_key(|s: &mut Shell, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == Key::Escape {
+                collapse(s, tx);
+                return true;
+            }
+            false
+        });
+    let b = style::input_box(p, field, w.password.is_focused());
+    if busy {
+        b.opacity(0.6)
+    } else {
+        b
+    }
+}
+
+fn actions(s: &Shell, n: &WifiNetwork) -> El {
+    let p = s.palette();
+    let w = &s.notch.panels.quick.wifi;
+    let busy = w.busy.as_deref() == Some(&n.ssid);
+    let ask = w.ask_password.as_deref() == Some(&n.ssid);
+    match actions_for(n, ask) {
+        Actions::Windows => style::row_actions()
+            .child(style::note(
+                p,
+                t!("ui.wifiPanel.thisNetworkNeedsASignInWindowsHandles"),
+            ))
+            .child(style::button_row().child(style::button(
+                "wifi-windows",
+                p,
+                t!("dock.options.openSettings"),
+                false,
+                false,
+                |_, _| open_page("wifi"),
+            ))),
+        Actions::Connect { password } => {
+            let typed = !w.password.is_empty();
+            let mut col = style::row_actions();
+            if password {
+                col = col.child(password_field(s, n.clone(), busy));
+            }
+            let primary = if n.connected {
+                style::button(
+                    "wifi-disconnect",
+                    p,
+                    t!("ui.bluetoothPanel.disconnect"),
+                    false,
+                    false,
+                    |_, _| disconnect(),
+                )
+            } else {
+                let label = if busy {
+                    style::Label::Busy
+                } else {
+                    style::Label::Text(t!("ui.bluetoothPanel.connect"))
+                };
+                let target = n.clone();
+                style::button(
+                    "wifi-connect",
+                    p,
+                    label,
+                    true,
+                    busy || (password && !typed),
+                    move |s, tx| connect(s, target.clone(), password, tx),
+                )
+            };
+            let mut buttons = style::button_row().child(primary);
+            if n.saved {
+                let target = n.clone();
+                buttons = buttons.child(style::button(
+                    "wifi-forget",
+                    p,
+                    t!("ui.wifiPanel.forget"),
+                    false,
+                    busy,
+                    move |_, _| forget(target.clone()),
+                ));
+            }
+            col.child(buttons)
+        }
+    }
+}
+
+fn body(s: &Shell) -> El {
+    let p = s.palette();
+    let muted = p.text_muted.color();
+    let w = &s.notch.panels.quick.wifi;
+    if w.enabled == Some(false) {
+        return style::empty().child(style::empty_text(p, t!("ui.wifiPanel.wiFiIsOff")));
+    }
+    let Some(list) = &w.list else {
+        return style::empty().child(style::spinner(18., muted));
+    };
+    if list.location_denied {
+        return style::empty()
+            .child(style::icon(IconName::MapPin, 18., muted))
+            .child(style::empty_text(
+                p,
+                t!("ui.wifiPanel.windowsOnlyListsWiFiNetworksForAppsWithLocation"),
+            ))
+            .child(style::button(
+                "wifi-location",
+                p,
+                t!("ui.wifiPanel.locationSettings"),
+                false,
+                false,
+                |_, _| open_page("location"),
+            ));
+    }
+    if list.networks.is_empty() {
+        return style::empty().child(style::empty_text(
+            p,
+            if w.scanning {
+                t!("ui.wifiPanel.lookingForNetworks")
+            } else {
+                t!("ui.wifiPanel.noNetworksFound")
+            },
+        ));
+    }
+    let rows = list.networks.iter().map(|n| {
+        let expanded = w.selected.as_deref() == Some(&n.ssid);
+        let ssid = n.ssid.clone();
+        let mut main = style::row_main(
+            &crate::notch::stable_key("wifi-main", &n.ssid),
+            p,
+            expanded,
+            true,
+        )
+        .notch_press(move |s: &mut Shell, tx: &mut Tx| toggle_row(s, &ssid, tx))
+        .child(style::row_icon(p, signal_icon(n.signal), n.connected))
+        .child(style::row_text(p, n.ssid.clone(), status_text(w, n)));
+        if n.security != "open" {
+            main = main.child(style::icon(
+                IconName::Lock,
+                11.,
+                p.text_muted.with_alpha(0.45).color(),
+            ));
+        }
+        let mut r =
+            style::row_box(&crate::notch::stable_key("wifi-row", &n.ssid), p, expanded).child(main);
+        if expanded {
+            r = r.child(actions(s, n));
+        }
+        if let Some((_, text)) = w.error.as_ref().filter(|(ssid, _)| ssid == &n.ssid) {
+            r = r.child(style::error(text.clone()));
+        }
+        r
+    });
+    style::list("wifi-list").children(rows)
+}
+
+pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
+    let p = s.palette();
+    let muted = p.text_muted.color();
+    let w = &s.notch.panels.quick.wifi;
+    let enabled = w.enabled.unwrap_or(false);
+    let can_scan = enabled && !w.scanning;
+    let refresh_icon = if w.scanning {
+        style::spinner_icon(IconName::RefreshCw, 14., muted)
+    } else {
+        style::icon(IconName::RefreshCw, 14., muted)
+    };
+    style::panel()
+        .child(
+            style::header()
+                .child(style::icon_button(
+                    "wifi-back",
+                    p,
+                    style::icon(IconName::ChevronLeft, 14., muted),
+                    false,
+                    |s, tx| request(s, NotchRequest::Show(PanelId::CommandCenter), tx),
+                ))
+                .child(style::title(p, t!("notch.commandCenter.wifi")))
+                .child(style::icon_button(
+                    "wifi-scan",
+                    p,
+                    refresh_icon,
+                    !can_scan,
+                    scan,
+                ))
+                .child(style::switch("wifi-switch", p, enabled, |s, _| {
+                    toggle_radio(s)
+                })),
+        )
+        .child(style::body(body(s)))
+        .child(style::footer(
+            "wifi-more",
+            p,
+            t!("ui.wifiPanel.moreWiFiSettings"),
+            |_, _| open_page("wifi"),
+        ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notch::panels::quick::test_util::{runtime, settle, shell};
 
     fn net(security: &'static str, saved: bool, connected: bool) -> WifiNetwork {
         WifiNetwork {
@@ -679,5 +607,64 @@ mod tests {
     #[test]
     fn unknown_error_codes_pass_through() {
         assert_eq!(error_text("weird"), "weird");
+    }
+
+    fn mocked() -> Shell {
+        let mut s = shell();
+        mock(&mut s.notch.panels.quick.wifi);
+        s.notch.panels.quick.wifi.selected = None;
+        s.notch.panels.quick.wifi.error = None;
+        s
+    }
+
+    fn panel_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+        view(s, cx)
+    }
+
+    #[test]
+    fn a_row_expands_on_press_and_the_back_button_asks_for_the_command_center() {
+        let mut rt = runtime(mocked(), panel_view, (300., 264.));
+        let cafe = crate::notch::stable_key("wifi-main", "Cafe Guest");
+        assert!(rt.find(&cafe).is_some(), "the networks are listed");
+        rt.click(&cafe);
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.notch.panels.quick.wifi.selected.as_deref(),
+            Some("Cafe Guest")
+        );
+        assert!(
+            rt.find("wifi-connect").is_some(),
+            "an open network can connect"
+        );
+        assert!(rt.find(PASSWORD_KEY).is_none(), "and needs no password");
+        rt.click(&cafe);
+        settle(&mut rt);
+        assert_eq!(rt.state.notch.panels.quick.wifi.selected, None);
+        rt.click("wifi-back");
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.notch.requests,
+            vec![NotchRequest::Show(PanelId::CommandCenter)]
+        );
+    }
+
+    #[test]
+    fn a_personal_network_asks_for_a_password_and_pins_the_notch() {
+        let mut rt = runtime(mocked(), panel_view, (300., 264.));
+        rt.click(&crate::notch::stable_key("wifi-main", "Neighbour 5G"));
+        settle(&mut rt);
+        assert!(rt.find(PASSWORD_KEY).is_some());
+        assert!(rt
+            .state
+            .notch
+            .requests
+            .contains(&NotchRequest::SetPinned(true)));
+        // Escape-free collapse: pressing the row again unpins.
+        rt.click(&crate::notch::stable_key("wifi-main", "Neighbour 5G"));
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.notch.requests.last(),
+            Some(&NotchRequest::SetPinned(false))
+        );
     }
 }

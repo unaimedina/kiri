@@ -1,6 +1,6 @@
 //! Whether a hover release may collapse the notch.
 //!
-//! Several sources report that the pointer left the notch: GPUI's hover listener (which also
+//! Several sources report that the pointer left the notch: the UI's hover listener (which also
 //! fires on a mouse move while a button is held, on `WM_MOUSELEAVE` when the window region
 //! changes or a native menu takes the pointer, and when the pill's hitbox animates away from a
 //! stationary cursor), the mouse hook (hit-testing against a rect that lags the morph), and

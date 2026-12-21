@@ -1,10 +1,8 @@
 //! Typed view of Kiri's flat `kiri-*` string settings with today's defaults
 //! (SETTINGS.md, src/settings/useSettings.ts). Values come from `platform::settings`; writes go
-//! through [`Settings::set`] and come back as `Event::SettingChanged`, which updates the
-//! global and notifies observers (`cx.observe_global::<Settings>`).
+//! through [`Settings::set`] and come back as `Event::SettingChanged`, which `state::dispatch`
+//! applies to `Shell::settings` before the features' `on_event` run.
 use std::collections::BTreeMap;
-
-use gpui::{App, Global};
 
 use crate::platform;
 
@@ -162,13 +160,11 @@ pub enum DockExtrasPosition {
 
 pub use kiri_logic::theme::ThemeMode;
 
-/// GPUI global holding the current settings snapshot.
+/// The current settings snapshot (`Shell::settings`).
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     values: BTreeMap<String, String>,
 }
-
-impl Global for Settings {}
 
 macro_rules! bool_getters {
     ($($name:ident => $key:literal),* $(,)?) => {
@@ -187,10 +183,6 @@ impl Settings {
 
     pub fn from_map(values: BTreeMap<String, String>) -> Self {
         Self { values }
-    }
-
-    pub fn global(cx: &App) -> &Self {
-        cx.global::<Self>()
     }
 
     /// Raw stored value (no default).
@@ -244,7 +236,7 @@ impl Settings {
         }
     }
 
-    /// Persists through the platform; the global updates when SettingChanged arrives.
+    /// Persists through the platform; `Shell::settings` updates when `SettingChanged` arrives.
     pub fn set(key: &str, value: Option<&str>) -> Result<(), String> {
         platform::settings::set(key, value)
     }
@@ -420,6 +412,7 @@ mod tests {
         let s = with(&[]);
         assert!(s.dock_enabled());
         assert!(!s.dock_icon_only());
+        assert!(!s.dock_adaptive());
         assert_eq!(s.dock_mode(), EdgeMode::Smart);
         assert_eq!(s.notch_mode(), EdgeMode::Fixed);
         assert_eq!(s.dock_edge_delay(), 200);

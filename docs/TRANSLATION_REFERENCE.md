@@ -360,6 +360,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.menu.quitApp` | Quit {{name}} |
 | `dock.menu.closeWindow` | Close window |
 | `dock.menu.closeAllWindows` | Close all windows |
+| `dock.menu.back` | Back |
 
 ## Dock → Options
 

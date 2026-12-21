@@ -10,7 +10,6 @@
 use crate::types::IntRect;
 use ::windows::Win32::Foundation::HWND;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -29,9 +28,6 @@ pub fn register(role: Role, hwnd: isize) {
     if let Ok(mut guard) = REGISTRY.lock() {
         guard.get_or_insert_with(HashMap::new).insert(role, hwnd);
     }
-    if role == Role::Dock {
-        crate::state::DOCK_HWND.store(hwnd, Ordering::Relaxed);
-    }
 }
 
 pub fn unregister(role: Role) {
@@ -39,9 +35,6 @@ pub fn unregister(role: Role) {
         if let Some(map) = guard.as_mut() {
             map.remove(&role);
         }
-    }
-    if role == Role::Dock {
-        crate::state::DOCK_HWND.store(0, Ordering::Relaxed);
     }
 }
 
@@ -156,6 +149,19 @@ pub fn update_window_ex_style(hwnd: HWND, update: impl FnOnce(u32) -> u32) -> bo
     true
 }
 
+/// Sets or clears `WS_EX_NOACTIVATE`: a click on a no-activate window leaves the foreground
+/// window where it is (the dock's preview popup), an activatable one takes focus (its menus).
+pub fn set_no_activate(hwnd: HWND, on: bool) -> bool {
+    use ::windows::Win32::UI::WindowsAndMessaging::WS_EX_NOACTIVATE;
+    update_window_ex_style(hwnd, |ex| {
+        if on {
+            ex | WS_EX_NOACTIVATE.0
+        } else {
+            ex & !WS_EX_NOACTIVATE.0
+        }
+    })
+}
+
 /// Makes a window click-through or not by its `WS_EX_TRANSPARENT` bit alone,
 /// keeping `WS_EX_LAYERED` set in both states (a window with a region that
 /// isn't layered paints its clear pixels opaque). Writes only when the style
@@ -183,8 +189,8 @@ pub(crate) fn click_through_style(style: u32, ignore: bool) -> u32 {
 }
 
 /// Re-asserts `HWND_TOPMOST` without activating the window, and re-stamps
-/// `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (the shell can reset them). The dock
-/// stays activatable while its Add App popup owns keyboard focus.
+/// `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (the shell can reset them). Only for windows
+/// that never take focus (notch, dock, overlays).
 pub fn re_assert_topmost(hwnd: HWND) {
     use ::windows::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE,
@@ -201,15 +207,7 @@ pub fn re_assert_topmost(hwnd: HWND) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
         );
     }
-    let dock_focused = crate::state::DOCK_KEYBOARD_FOCUS.load(Ordering::Relaxed)
-        && crate::state::DOCK_HWND.load(Ordering::Relaxed) == hwnd.0 as isize;
-    update_window_ex_style(hwnd, |ex| {
-        let mut new_ex = ex | WS_EX_TOOLWINDOW.0;
-        if !dock_focused {
-            new_ex |= WS_EX_NOACTIVATE.0;
-        }
-        new_ex
-    });
+    update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
 }
 
 // ---- Window regions ----------------------------------------------------

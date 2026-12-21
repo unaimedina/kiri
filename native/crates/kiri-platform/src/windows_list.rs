@@ -241,129 +241,108 @@ fn restore_rect_on_monitor(
     shift_rect(on_screen_restore_rect(on_screen, target.rcWork), (-dx, -dy))
 }
 
-/// The window outside Kiri that most recently became the foreground window.
-fn last_focused_window() -> Option<HWND> {
-    let map = crate::state::FOCUS_TIMESTAMPS.get()?.lock().ok()?;
-    let (&last, _) = map.iter().max_by_key(|(_, &at)| at)?;
-    let last = HWND(last as *mut _);
-    unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(last)) }
-        .as_bool()
-        .then_some(last)
+/// The current foreground window (0 when none). The dock reads it when a
+/// press starts, before its own window can take the foreground, so a click
+/// on an app's button can tell whether that app was in front.
+pub fn foreground_window() -> isize {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
+}
+
+/// Whether `foreground` is `hwnd` or a popup/dialog it owns (a WinUI flyout,
+/// a Save dialog), which counts as the window itself, as on the taskbar.
+unsafe fn is_in_front(hwnd: HWND, foreground: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOTOWNER};
+    !foreground.is_invalid()
+        && (foreground == hwnd || GetAncestor(foreground, GA_ROOTOWNER) == hwnd)
+}
+
+/// Shows a window, restores it on screen if minimized and brings it to the
+/// foreground. Returns whether it ended up in front.
+unsafe fn raise(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, FlashWindow, GetForegroundWindow, IsIconic, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+    };
+    if !IsWindowVisible(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+    }
+    if IsIconic(hwnd).as_bool() {
+        bring_restore_position_on_screen(hwnd);
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+    if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+        return true;
+    }
+    // Foreground activation is restricted by Windows. Uncover the window,
+    // retry once, then request attention instead of silently claiming focus.
+    let _ = BringWindowToTop(hwnd);
+    if GetForegroundWindow() == hwnd
+        || (SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd)
+    {
+        return true;
+    }
+    let _ = FlashWindow(hwnd, true);
+    false
 }
 
 /// Brings a window forward (restoring it on screen if minimized), or
-/// minimizes it when it already is the foreground window, like a taskbar
+/// minimizes it when it was the foreground window when the click started
+/// (`foreground`, from [`foreground_window`] at the press), like a taskbar
 /// button. Returns whether the window ended up in the foreground (or
 /// minimized by the toggle). Blocking.
-pub fn focus_window(hwnd: isize) -> bool {
-    let dock = crate::windows::hwnd(Role::Dock);
+pub fn focus_window(hwnd: isize, foreground: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindow, IsWindowVisible, ShowWindow, SW_MINIMIZE,
+    };
+    let hwnd = HWND(hwnd as *mut _);
     unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            BringWindowToTop, FlashWindow, GetAncestor, GetForegroundWindow, IsIconic, IsWindow,
-            IsWindowVisible, SetForegroundWindow, ShowWindow, GA_ROOTOWNER, SW_MINIMIZE,
-            SW_RESTORE, SW_SHOW,
-        };
-        let hwnd = HWND(hwnd as *mut _);
         if !IsWindow(Some(hwnd)).as_bool() {
             return false;
         }
-
-        // A second click toggles only this exact foreground window. Another
-        // window from the same process (or a recently focused target) is not
-        // grounds to minimize it. A popup or dialog the window owns (a WinUI
-        // flyout, a Save dialog) counts as the window itself, as on the taskbar.
-        let mut foreground = GetForegroundWindow();
-        // Clicking the dock can make it the foreground window for a moment.
-        // The window in front is then the one focused last before the click.
-        if dock == Some(foreground.0 as isize) {
-            if let Some(last) = last_focused_window() {
-                foreground = last;
-            }
-        }
-        if (foreground == hwnd || GetAncestor(foreground, GA_ROOTOWNER) == hwnd)
+        if is_in_front(hwnd, HWND(foreground as *mut _))
             && IsWindowVisible(hwnd).as_bool()
             && !IsIconic(hwnd).as_bool()
         {
             let _ = ShowWindow(hwnd, SW_MINIMIZE);
             return IsIconic(hwnd).as_bool();
         }
-
-        if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-        }
-        if IsIconic(hwnd).as_bool() {
-            bring_restore_position_on_screen(hwnd);
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-
-        if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
-            return true;
-        }
-        // Foreground activation is restricted by Windows. Uncover the window,
-        // retry once, then request attention instead of silently claiming focus.
-        let _ = BringWindowToTop(hwnd);
-        if GetForegroundWindow() == hwnd
-            || (SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd)
-        {
-            return true;
-        }
-        let _ = FlashWindow(hwnd, true);
-        false
+        raise(hwnd)
     }
 }
 
+/// Brings a window forward without the minimize toggle (a preview card, a
+/// Win+number press that picks the next window). Blocking.
+pub fn activate_window(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+    let hwnd = HWND(hwnd as *mut _);
+    unsafe { IsWindow(Some(hwnd)).as_bool() && raise(hwnd) }
+}
+
+/// Which of an app's windows (`hwnds`, most recently focused first) was in
+/// front when the click started, if any.
+pub fn front_window_of(hwnds: &[isize], foreground: isize) -> Option<isize> {
+    let foreground = HWND(foreground as *mut _);
+    hwnds
+        .iter()
+        .copied()
+        .find(|&h| unsafe { is_in_front(HWND(h as *mut _), foreground) })
+}
+
 /// Brings one window of a multi-window dock item forward, like the taskbar's
-/// Win+number button. `hwnds` comes most-recently-focused first: when none of
-/// them is in front, that one is activated.
-///
-/// When one of the app's windows *is* in front the click minimizes it, as the
-/// taskbar's button does, so a multi-window app keeps the same hide/show toggle
-/// a single-window app has. Popups and dialogs the window owns count as the
-/// window itself, like `focus_window`.
-pub fn focus_app_windows(hwnds: &[isize]) {
-    let dock = crate::windows::hwnd(Role::Dock);
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetAncestor, GetForegroundWindow, IsIconic, IsWindow, IsWindowVisible,
-            SetForegroundWindow, ShowWindow, GA_ROOTOWNER, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-        };
-        let Some(&most_recent) = hwnds.first() else {
-            return;
-        };
-
-        let mut foreground = GetForegroundWindow();
-        // Clicking the dock can make it the foreground window for a moment.
-        // The window in front is then the one focused last before the click.
-        if dock == Some(foreground.0 as isize) {
-            if let Some(last) = last_focused_window() {
-                foreground = last;
+/// button. `hwnds` comes most-recently-focused first: when none of them was
+/// in front at the press (`foreground`), the most recent one is activated;
+/// when one was, it is minimized, so a multi-window app keeps the same
+/// hide/show toggle a single-window app has. Blocking.
+pub fn focus_app_windows(hwnds: &[isize], foreground: isize) {
+    match front_window_of(hwnds, foreground) {
+        Some(active) => {
+            focus_window(active, foreground);
+        }
+        None => {
+            if let Some(&most_recent) = hwnds.first() {
+                activate_window(most_recent);
             }
         }
-
-        let active = hwnds
-            .iter()
-            .map(|&h| HWND(h as *mut _))
-            .find(|h| foreground == *h || GetAncestor(foreground, GA_ROOTOWNER) == *h);
-
-        if let Some(active) = active {
-            if IsWindow(Some(active)).as_bool()
-                && IsWindowVisible(active).as_bool()
-                && !IsIconic(active).as_bool()
-            {
-                let _ = ShowWindow(active, SW_MINIMIZE);
-            }
-            return;
-        }
-
-        let hwnd = HWND(most_recent as *mut _);
-        if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-        }
-        if IsIconic(hwnd).as_bool() {
-            bring_restore_position_on_screen(hwnd);
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-        let _ = SetForegroundWindow(hwnd);
     }
 }
 

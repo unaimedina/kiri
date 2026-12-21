@@ -36,7 +36,7 @@ impl Rgba {
         )
     }
 
-    /// Packed `0xRRGGBBAA`, as GPUI's `rgba()` takes it.
+    /// Packed `0xRRGGBBAA`, as the UI's `rgba()` takes it.
     pub fn to_u32(self) -> u32 {
         let a = (self.a.clamp(0.0, 1.0) * 255.0).round() as u32;
         (u32::from(self.r) << 24) | (u32::from(self.g) << 16) | (u32::from(self.b) << 8) | a

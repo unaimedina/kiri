@@ -882,11 +882,11 @@ fn is_same_app_family(process_path: &str, app_path: &str) -> bool {
         && process_path.to_lowercase().starts_with(&directory)
 }
 
-/// Top of the dock bar in physical screen pixels (`DOCK_RECT` is reported in
-/// screen coordinates by the app).
+/// Top of the dock bar in physical screen pixels (reported by the app,
+/// `shell::set_dock_bar_rect`).
 fn dock_bar_top() -> Option<i32> {
     crate::windows::hwnd(crate::windows::Role::Dock)?;
-    let bar = (*crate::state::DOCK_RECT.lock().ok()?)?;
+    let bar = (*crate::state::DOCK_OVERLAP_RECT.lock().ok()?)?;
     Some(bar.y)
 }
 

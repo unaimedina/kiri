@@ -17,7 +17,7 @@ A desktop shell for Windows that replaces the taskbar with a dock, a notch and a
 
 Kiri (霧, "mist") runs alongside Explorer and takes over the bottom and top edges of the screen. While it runs, the Windows taskbar is hidden: the dock holds your apps, the notch at the top holds media, status and quick controls, and the Win key opens Kiri's own Start menu. Quitting Kiri brings the taskbar back.
 
-Kiri is being rebuilt as a native Rust app on GPUI, Zed's UI framework, in [`native/`](native/). The original Tauri and React app is still in the repository while the port is finished.
+Kiri is being rebuilt as a native Rust app on the [Rune](https://github.com/anomalyco/rune) UI framework, in [`native/`](native/). The original Tauri and React app is still in the repository while the port is finished.
 
 ## Features
 
@@ -121,7 +121,7 @@ You need [rustup](https://rustup.rs/) and the Visual Studio C++ build tools. The
 
 | Path | Rust |
 | --- | --- |
-| `native/rust-toolchain.toml` | 1.100.0 (the native app; GPUI requires it) |
+| `native/rust-toolchain.toml` | 1.100.0 (the native app) |
 | `rust-toolchain.toml` | 1.95.0 (the legacy Tauri app in `src-tauri/`) |
 
 On Windows on ARM, also install the Visual Studio C++ ARM64 build tools and the Clang component, and put Clang on `PATH` (the `ring` crate needs it).
@@ -159,9 +159,9 @@ Kiri is available in English, Spanish, French, Italian, Russian, and Brazilian a
 
 | Path | Contents |
 | --- | --- |
-| `native/crates/kiri-app` | The GPUI app: dock, notch, Start menu, overlays, Settings, onboarding |
+| `native/crates/kiri-app` | The Rune app: dock, notch, Start menu, overlays, Settings, onboarding |
 | `native/crates/kiri-platform` | Windows services: hooks, media, audio, AppBars, taskbar, settings file |
-| `native/crates/kiri-logic` | Pure logic shared by the app, with no Win32 or GPUI |
+| `native/crates/kiri-logic` | Pure logic shared by the app, with no Win32 or UI framework |
 | `src/` | The legacy React and TypeScript frontend, and the translation catalogs both apps use |
 | `src-tauri/` | The legacy Tauri backend |
 | `public/` | Logo and app images |

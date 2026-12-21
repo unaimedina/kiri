@@ -1,16 +1,16 @@
 //! The collapsed pill's status pieces: the clock text, the battery glyph, the update arrow
 //! and the status widgets' contents and tooltips (src/App.tsx `renderStatusWidget`,
 //! `BatteryIcon`, `GreenDownArrowIcon`, src/batteryTooltip.ts).
-use gpui::{canvas, div, point, prelude::*, px, rems, Hsla, PathBuilder};
 use kiri_logic::battery_tooltip::{battery_tooltip, BatteryDetails};
+use rune::{el, row, text, El, Path, Shape};
 
-use super::alerts::{GREEN, RED};
 use super::mode::format_bytes;
 use super::weather::{self, WeatherData};
+use crate::platform::clock;
 use crate::platform::devices::battery::BatteryDetails as PlatformBatteryDetails;
-use crate::state::theme::{ColorExt, Palette};
+use crate::state::theme::{rgba, ColorExt, Palette};
 use crate::t;
-use crate::ui::{glass, Icon, IconName};
+use crate::ui::{glass, icon, kiri, IconName};
 
 /// The clock like `toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })`:
 /// `14:05` or `02:05 PM` (AM/PM localized by Windows).
@@ -21,55 +21,31 @@ pub fn clock_text(h24: bool) -> String {
 
 /// `(hour, minute, second)` local time.
 pub fn local_time() -> (u16, u16, u16) {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    (t.wHour, t.wMinute, t.wSecond)
+    let t = clock::local_time();
+    (t.hour, t.minute, t.second)
 }
 
 /// `(year, month)` local date.
 pub fn local_month() -> (i32, u32) {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    (t.wYear as i32, t.wMonth as u32)
+    let t = clock::local_time();
+    (t.year as i32, t.month as u32)
 }
 
 /// `hour:minute` as `HH:mm` or `hh:mm tt`, with the AM/PM designators of the app's
 /// language (then the user's Windows locale); plain `HH:mm` if Windows formats neither.
 pub fn format_clock(hour: u16, minute: u16, h24: bool) -> String {
-    let st = windows::Win32::Foundation::SYSTEMTIME {
-        wYear: 2000,
-        wMonth: 1,
-        wDay: 1,
-        wHour: hour,
-        wMinute: minute,
-        ..Default::default()
+    let t = clock::LocalTime {
+        year: 2000,
+        month: 1,
+        day: 1,
+        hour,
+        minute,
+        second: 0,
     };
-    let format = if h24 { "HH':'mm" } else { "hh':'mm tt" };
-    time_format(Some(crate::i18n::locale()), &st, format)
-        .or_else(|| time_format(None, &st, format))
-        .unwrap_or_else(|| format!("{hour:02}:{minute:02}"))
-}
-
-/// `GetTimeFormatEx` for `locale` (`None`: the user's default locale).
-fn time_format(
-    locale: Option<&str>,
-    st: &windows::Win32::Foundation::SYSTEMTIME,
-    format: &str,
-) -> Option<String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::Globalization::GetTimeFormatEx;
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let name = locale.map(wide);
-    let format = wide(format);
-    let mut buf = [0u16; 64];
-    let n = unsafe {
-        GetTimeFormatEx(
-            name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())),
-            Default::default(),
-            Some(st),
-            PCWSTR(format.as_ptr()),
-            Some(&mut buf),
-        )
-    };
-    (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
+    let picture = clock::clock_picture(h24);
+    clock::format_time(Some(crate::i18n::locale()), &t, picture)
+        .or_else(|| clock::format_time(None, &t, picture))
+        .unwrap_or_else(|| clock::plain_clock(hour, minute))
 }
 
 /// Battery reading for the pill.
@@ -79,109 +55,75 @@ pub struct Battery {
     pub charging: bool,
 }
 
-/// `BatteryIcon`: a 20×10 cell, its tip, the level fill (green charging, red at or below
-/// the threshold), and a bolt while charging.
-pub fn battery_icon(b: Battery, threshold: u32, p: &Palette) -> gpui::Div {
+/// `BatteryIcon`: a 20×14 cell with the battery's outline, its tip, the level fill (green
+/// charging, red at or below the threshold), and a bolt while charging.
+pub fn battery_icon(b: Battery, threshold: u32, p: &Palette) -> El {
     let level = b.level.min(100) as f32;
-    let fill: Hsla = if b.charging {
-        gpui::rgb(GREEN).into()
+    let fill = if b.charging {
+        kiri::semantic(kiri::POSITIVE)
     } else if level <= threshold as f32 {
-        gpui::rgb(RED).into()
+        kiri::semantic(kiri::NEGATIVE)
     } else {
-        p.text.hsla()
+        p.text.color()
     };
     let outline = glass::text_mix(p, 0.35);
-    div()
-        .relative()
-        .w(rems(20.))
-        .h(rems(14.))
-        .flex_none()
+    let mut cell = el()
+        .size(20., 14.)
         .child(
-            div()
-                .absolute()
-                .left(rems(2.))
-                .top(rems(2.75))
-                .w(rems(14.))
-                .h(rems(8.5))
-                .rounded(rems(2.4))
-                .border(rems(1.1))
-                .border_color(outline),
+            el().absolute(2., 2.75)
+                .size(14., 8.5)
+                .radius(2.4)
+                .border(1.1, outline),
         )
         .child(
-            div()
-                .absolute()
-                .left(rems(16.9))
-                .top(rems(5.5))
-                .w(rems(1.2))
-                .h(rems(3.))
-                .rounded(rems(0.6))
-                .bg(outline),
+            el().absolute(16.9, 5.5)
+                .size(1.2, 3.)
+                .radius(0.6)
+                .fill(outline),
         )
         .child(
-            div()
-                .absolute()
-                .left(rems(3.8))
-                .top(rems(4.5))
-                .w(rems((level / 100. * 10.4).max(0.5)))
-                .h(rems(5.))
-                .rounded(rems(1.))
-                .bg(fill),
-        )
-        .when(b.charging, |d| {
-            d.child(
-                canvas(
-                    |_, _, _| {},
-                    |bounds, _, window, _| {
-                        // `M4.5 0L0 7H3.5L2.5 12L8 5H4.5L5.5 0H4.5Z` (8×12) as 7×10,
-                        // centred on the cell (x = 9 of 20).
-                        let s = f32::from(bounds.size.width) / 20.;
-                        let (ox, oy) = (
-                            f32::from(bounds.origin.x) + (9. - 3.5) * s,
-                            f32::from(bounds.origin.y) + 2. * s,
-                        );
-                        let (kx, ky) = (7. / 8. * s, 10. / 12. * s);
-                        let pts = [
-                            (4.5, 0.),
-                            (0., 7.),
-                            (3.5, 7.),
-                            (2.5, 12.),
-                            (8., 5.),
-                            (4.5, 5.),
-                            (5.5, 0.),
-                        ];
-                        let mut b = PathBuilder::fill();
-                        for (i, (x, y)) in pts.iter().enumerate() {
-                            let pt = point(px(ox + x * kx), px(oy + y * ky));
-                            if i == 0 {
-                                b.move_to(pt);
-                            } else {
-                                b.line_to(pt);
-                            }
-                        }
-                        b.close();
-                        if let Ok(path) = b.build() {
-                            window.paint_path(path, gpui::white());
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
-        })
+            el().absolute(3.8, 4.5)
+                .size((level / 100. * 10.4).max(0.5), 5.)
+                .radius(1.)
+                .fill(fill),
+        );
+    if b.charging {
+        // `M4.5 0L0 7H3.5L2.5 12L8 5H4.5L5.5 0H4.5Z` (8×12) as 7×10, centred on the cell.
+        let (ox, oy, kx, ky) = (9. - 3.5, 2., 7. / 8., 10. / 12.);
+        let pts = [
+            (4.5, 0.),
+            (0., 7.),
+            (3.5, 7.),
+            (2.5, 12.),
+            (8., 5.),
+            (4.5, 5.),
+            (5.5, 0.),
+        ];
+        let path = Path::new().polygon(
+            pts.iter()
+                .map(|(x, y)| [ox + x * kx, oy + y * ky])
+                .collect::<Vec<_>>(),
+        );
+        cell = cell.child(
+            el().absolute(0., 0.)
+                .size(20., 14.)
+                .shape(Shape::new().fill_path(&path, rgba(255, 255, 255, 1.))),
+        );
+    }
+    cell
 }
 
 /// `GreenDownArrowIcon`: an 18px tile with a download arrow in the positive colour.
-pub fn update_arrow() -> gpui::Div {
-    let green: Hsla = gpui::rgb(GREEN).into();
-    div()
-        .size(rems(18.))
-        .flex_none()
-        .rounded(rems(crate::ui::kiri::R_TAB))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(green.opacity(0.16))
-        .child(Icon::new(IconName::Download).size(12.).color(green))
+pub fn update_arrow() -> El {
+    el().size(18., 18.)
+        .radius(kiri::R_TAB)
+        .center()
+        .fill(kiri::semantic(kiri::POSITIVE).alpha(0.16))
+        .child(icon(
+            IconName::Download,
+            12.,
+            kiri::semantic(kiri::POSITIVE),
+        ))
 }
 
 /// Live numbers for the status widgets.
@@ -253,21 +195,18 @@ pub struct WidgetInput<'a> {
 }
 
 /// The content of widget `id` (`.passive-feature`: 12px icon, 11px label at 85%).
-pub fn widget_content(id: &str, i: &WidgetInput, p: &Palette) -> Option<gpui::Div> {
-    let label = |text: String| {
-        div()
-            .text_size(rems(11.))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .opacity(0.85)
-            .child(text)
+pub fn widget_content(id: &str, i: &WidgetInput, p: &Palette) -> Option<El> {
+    let label = |s: String| {
+        text(s)
+            .font(kiri::font(11., kiri::W_MEDIUM))
+            .color(p.text.with_alpha(p.text.a as f32 * 0.85).color())
     };
-    let icon_row = |icon: IconName, text: String| {
-        div()
-            .flex()
+    let icon_row = |name: IconName, s: String| {
+        row()
             .items_center()
-            .gap(rems(5.))
-            .child(Icon::new(icon).size(12.).color(p.text.hsla()))
-            .child(label(text))
+            .gap(5.)
+            .child(icon(name, 12., p.text.color()))
+            .child(label(s))
     };
     Some(match id {
         "weather" => {
@@ -276,10 +215,9 @@ pub fn widget_content(id: &str, i: &WidgetInput, p: &Palette) -> Option<gpui::Di
         }
         "battery" => {
             let b = i.battery?;
-            div()
-                .flex()
+            row()
                 .items_center()
-                .gap(rems(5.))
+                .gap(5.)
                 .child(battery_icon(b, i.battery_threshold, p))
                 .child(label(format!("{}%", b.level)))
         }

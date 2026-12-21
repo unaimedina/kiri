@@ -1,15 +1,16 @@
 //! The notch's edge surface: a tab hanging from the screen's top edge, like the island in the
 //! Kiri mark. It meets the edge square (no flares into the edge) and rounds only its free
 //! corners; the material is the palette's neutral with a hairline along the free sides
-//! (`kiri-edge-shine-enabled`), never a gradient or sheen.
-use gpui::{
-    canvas, fill, point, px, Bounds, Corners, Edges, Hsla, IntoElement, PathBuilder, Pixels, Styled,
-};
+//! (`kiri-edge-shine-enabled`), never a gradient or sheen. Plus the black rounded screen
+//! corners (`kiri-corners-enabled`).
+//!
+//! Units: CSS px of the notch window (the view runs with `Cx::zoom(kiri-scale)`).
+use rune::{el, Anim, Color, El, Path, Shape};
 
-use crate::state::theme::{ColorExt, Palette, Rgba};
+use crate::state::theme::{rgba, ColorExt, Palette, Rgba};
 use crate::ui::kiri;
 
-/// One frame of the surface, in window logical px.
+/// One frame of the surface, in the notch window's CSS px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceFrame {
     /// Tab box.
@@ -43,85 +44,58 @@ pub fn surface_color(p: &Palette, expanded_mix: f32) -> Rgba {
     mix(p.bg, p.bg_expanded, expanded_mix)
 }
 
-fn hsla_a(c: Rgba, alpha: f32) -> Hsla {
-    c.with_alpha((c.a as f32 * alpha).clamp(0., 1.)).hsla()
+/// The tab, absolutely placed at its frame. Its geometry is driven by the notch's own springs
+/// every frame, so Rune must not animate it again (`frame_motion(Anim::INSTANT)`).
+pub fn surface(f: SurfaceFrame, p: &Palette) -> El {
+    let bg = surface_color(p, f.expanded_mix);
+    let r = f.radius.min(f.h).min(f.w / 2.).max(0.);
+    let mut tab = el()
+        .key("notch/surface")
+        .absolute(f.x, f.y)
+        .size(f.w.max(0.), f.h.max(0.))
+        .corners([0., 0., r, r])
+        .fill(bg.color())
+        .opacity(f.opacity.clamp(0., 1.))
+        .frame_motion(Anim::INSTANT)
+        .opacity_motion(Anim::INSTANT);
+    if f.hairline {
+        tab = tab.border_sides([0., 1., 1., 1.], p.text.with_alpha(kiri::HAIRLINE).color());
+    }
+    tab
 }
 
-/// The surface as an absolutely positioned canvas covering the whole window.
-pub fn surface(frame: SurfaceFrame, p: Palette) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |_bounds: Bounds<Pixels>, _, window, _| {
-            let f = frame;
-            if f.w <= 1. || f.h <= 1. || f.opacity <= 0.001 {
-                return;
-            }
-            let bg = surface_color(&p, f.expanded_mix);
-            let body = hsla_a(Rgba { a: 1., ..bg }, bg.a as f32 * f.opacity);
-            let r = px(f.radius.min(f.h).min(f.w / 2.));
-            let tab = Bounds::new(point(px(f.x), px(f.y)), gpui::size(px(f.w), px(f.h)));
-            let radii = Corners {
-                top_left: px(0.),
-                top_right: px(0.),
-                bottom_left: r,
-                bottom_right: r,
-            };
-            let mut quad = fill(tab, body).corner_radii(radii);
-            if f.hairline {
-                quad = quad
-                    .border_widths(Edges {
-                        top: px(0.),
-                        right: px(1.),
-                        bottom: px(1.),
-                        left: px(1.),
-                    })
-                    .border_color(hsla_a(p.text, kiri::HAIRLINE * f.opacity));
-            }
-            window.paint_quad(quad);
-        },
-    )
-    .absolute()
-    .size_full()
-}
+/// Side of the screen corner pieces (`.screen-corner`).
+pub const CORNER: f32 = 38.;
 
-/// The black rounded screen corners (`.screen-corner`), 38×38 at the window's top corners.
-pub fn screen_corners(window_width: f32, opacity: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |_, _, window, _| {
-            if opacity <= 0.001 {
-                return;
-            }
-            let black = Rgba::new(0, 0, 0, opacity as f64).hsla();
-            let mut left = PathBuilder::fill();
-            left.move_to(point(px(0.), px(0.)));
-            left.line_to(point(px(36.), px(0.)));
-            left.cubic_bezier_to(
-                point(px(0.), px(36.)),
-                point(px(18.), px(0.)),
-                point(px(0.), px(18.)),
-            );
-            left.close();
-            if let Ok(path) = left.build() {
-                window.paint_path(path, black);
-            }
-            let x = window_width - 38.;
-            let mut right = PathBuilder::fill();
-            right.move_to(point(px(x + 38.), px(0.)));
-            right.line_to(point(px(x + 2.), px(0.)));
-            right.cubic_bezier_to(
-                point(px(x + 38.), px(36.)),
-                point(px(x + 20.), px(0.)),
-                point(px(x + 38.), px(18.)),
-            );
-            right.close();
-            if let Ok(path) = right.build() {
-                window.paint_path(path, black);
-            }
-        },
-    )
-    .absolute()
-    .size_full()
+/// The black rounded screen corners, 38×38 at the window's top corners.
+pub fn screen_corners(window_width: f32, opacity: f32) -> El {
+    let black: Color = rgba(0, 0, 0, opacity.clamp(0., 1.));
+    let left = Path::new()
+        .move_to([0., 0.])
+        .line_to([36., 0.])
+        .cubic_to([18., 0.], [0., 18.], [0., 36.])
+        .close();
+    let right = Path::new()
+        .move_to([CORNER, 0.])
+        .line_to([2., 0.])
+        .cubic_to([20., 0.], [CORNER, 18.], [CORNER, 36.])
+        .close();
+    let piece = |key: &str, x: f32, path: Path| {
+        el().key(key)
+            .absolute(x, 0.)
+            .size(CORNER, CORNER)
+            .shape(Shape::new().fill_path(&path, black))
+            .frame_motion(Anim::INSTANT)
+    };
+    el().key("notch/corners")
+        .absolute(0., 0.)
+        .size(window_width.max(0.), CORNER)
+        .child(piece("notch/corner-l", 0., left))
+        .child(piece(
+            "notch/corner-r",
+            (window_width - CORNER).max(0.),
+            right,
+        ))
 }
 
 #[cfg(test)]

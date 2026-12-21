@@ -3,12 +3,7 @@
 //! glyphs are filled (as Windows' media controls are); the dock and notch toggles depict a
 //! screen with the dock rising from its bottom edge or the island hanging from its top edge.
 //! Where lucide has the icon, its file is reused.
-//! `ui::Assets` serves them under `kiri-glyphs/<name>.svg`; draw them with [`Glyph`] (tinted
-//! like [`super::Icon`]).
-use gpui::{prelude::*, px, svg, App, Hsla, Window};
-
-use crate::state::theme::ColorExt;
-use crate::state::Theme;
+//! Draw them with `ui::icon(GlyphName::Play, 16., color)`, tinted like lucide icons.
 
 /// A lucide icon from `assets/icons`.
 macro_rules! lucide {
@@ -168,64 +163,27 @@ impl GlyphName {
     pub fn path(self) -> String {
         format!("{PREFIX}{}.svg", self.entry().1)
     }
+
+    /// The glyph's name (`play`, `speaker-high`, …).
+    pub fn name(self) -> &'static str {
+        self.entry().1
+    }
+
+    /// The SVG document.
+    pub fn svg(self) -> &'static [u8] {
+        self.entry().2
+    }
+
+    /// Every glyph.
+    pub fn all() -> impl Iterator<Item = GlyphName> {
+        TABLE.iter().map(|e| e.0)
+    }
 }
 
-/// The SVG bytes for an asset path, for `ui::Assets`.
+/// The SVG bytes for an asset path (`kiri-glyphs/<name>.svg`).
 pub fn lookup(path: &str) -> Option<&'static [u8]> {
     let name = path.strip_prefix(PREFIX)?.strip_suffix(".svg")?;
     TABLE.iter().find(|e| e.1 == name).map(|e| e.2)
-}
-
-/// A tinted square [`GlyphName`], `size` px (default 16).
-#[derive(IntoElement)]
-pub struct Glyph {
-    name: GlyphName,
-    size: f32,
-    color: Option<Hsla>,
-}
-
-impl Glyph {
-    pub fn new(name: GlyphName) -> Self {
-        Self {
-            name,
-            size: 16.,
-            color: None,
-        }
-    }
-
-    /// Square size in px.
-    pub fn size(mut self, size: f32) -> Self {
-        self.size = size;
-        self
-    }
-
-    /// Same as [`Glyph::size`] (glyphs are square).
-    pub fn height(self, h: f32) -> Self {
-        self.size(h)
-    }
-
-    /// Same as [`Glyph::size`] (glyphs are square).
-    pub fn width(self, w: f32) -> Self {
-        self.size(w)
-    }
-
-    pub fn color(mut self, color: Hsla) -> Self {
-        self.color = Some(color);
-        self
-    }
-}
-
-impl RenderOnce for Glyph {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let color = self
-            .color
-            .unwrap_or_else(|| Theme::global(cx).palette.text.hsla());
-        svg()
-            .path(self.name.path())
-            .size(px(self.size))
-            .flex_none()
-            .text_color(color)
-    }
 }
 
 #[cfg(test)]

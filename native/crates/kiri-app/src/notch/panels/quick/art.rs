@@ -1,21 +1,20 @@
 //! Device drawings rasterized in colour (`src/devices/DeviceArt.tsx` with `still`).
 //!
 //! `kiri_logic::devices::device_art_document` gives a full SVG per drawing (gradients,
-//! patterns, clips; the earbud cases drawn open). GPUI's `svg()` paints a one-colour mask,
-//! so these go through resvg into a BGRA [`RenderImage`], cached per drawing, palette and
-//! physical pixel size. A style sheet puts every element where the connect animation ends
-//! (`.device-art.still`): the status light glows, screens are on, waves and pulses are gone.
-//! The CSS motions themselves (arrive, lid swing, pops, waves) are not played.
+//! patterns, clips; the earbud cases drawn open). Rune's icons are one-colour masks, so these
+//! go through Rune's SVG rasterizer (`rune::image::svg_rgba`) into [`Pixels`], cached per
+//! drawing, palette and pixel size. A style sheet puts every element where the connect
+//! animation ends (`.device-art.still`): the status light glows, screens are on, waves and
+//! pulses are gone. The CSS motions themselves (arrive, lid swing, pops, waves) are not played.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
-use gpui::RenderImage;
 use kiri_logic::devices::{
     device_art_document, DeviceArtKey, DeviceArtTokens, DEVICE_ART_GRAPHITE, DEVICE_ART_LIGHT,
 };
-use resvg::{tiny_skia, usvg};
+use rune::Pixels;
 
-/// The end state of every `.play` animation in `devices.css`, as CSS usvg understands.
+/// The end state of every `.play` animation in `devices.css`.
 fn still_style(tokens: &DeviceArtTokens) -> String {
     format!(
         ".accent-glow{{opacity:.85}}.screen-on{{opacity:1}}.wave,.pulse,.wake{{opacity:0}}\
@@ -39,38 +38,15 @@ pub fn still_document(key: DeviceArtKey, graphite: bool) -> String {
     )
 }
 
-/// Rasterizes `svg` (a 100×100 viewBox) to `px`×`px` straight-alpha BGRA.
-pub fn rasterize(svg: &str, px: u32) -> Option<RenderImage> {
-    let px = px.clamp(1, 1024);
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
-    let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
-    let size = tree.size();
-    let scale = px as f32 / size.width().max(size.height());
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale),
-        &mut pixmap.as_mut(),
-    );
-    let mut data = pixmap.take();
-    for p in data.as_chunks_mut::<4>().0 {
-        // Premultiplied RGBA -> straight BGRA, as GPUI's own SVG images.
-        p.swap(0, 2);
-        let a = p[3];
-        if a > 0 && a < 255 {
-            let f = 255. / a as f32;
-            for c in &mut p[..3] {
-                *c = (*c as f32 * f).round().min(255.) as u8;
-            }
-        }
-    }
-    let buffer = image::RgbaImage::from_raw(px, px, data)?;
-    Some(RenderImage::new(vec![image::Frame::new(buffer)]))
+/// Rasterizes `svg` (a 100×100 viewBox) to about `px`×`px` straight-alpha RGBA.
+pub fn rasterize(svg: &str, px: u32) -> Option<(u32, u32, Vec<u8>)> {
+    rune::image::svg_rgba(svg.as_bytes(), px.clamp(1, 1024)).ok()
 }
 
-type Cache = Mutex<HashMap<(DeviceArtKey, bool, u32), Arc<RenderImage>>>;
+type Cache = Mutex<HashMap<(DeviceArtKey, bool, u32), Pixels>>;
 
-/// A still drawing `px` physical pixels square, rasterized once and kept.
-pub fn device_art(key: DeviceArtKey, graphite: bool, px: u32) -> Option<Arc<RenderImage>> {
+/// A still drawing `px` pixels square, rasterized once and kept.
+pub fn device_art(key: DeviceArtKey, graphite: bool, px: u32) -> Option<Pixels> {
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(image) = cache
@@ -80,7 +56,8 @@ pub fn device_art(key: DeviceArtKey, graphite: bool, px: u32) -> Option<Arc<Rend
     {
         return Some(image.clone());
     }
-    let image = Arc::new(rasterize(&still_document(key, graphite), px)?);
+    let (w, h, rgba) = rasterize(&still_document(key, graphite), px)?;
+    let image = Pixels::from_rgba(w, h, rgba);
     cache
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -92,37 +69,31 @@ pub fn device_art(key: DeviceArtKey, graphite: bool, px: u32) -> Option<Arc<Rend
 mod tests {
     use super::*;
 
+    fn opaque(rgba: &[u8]) -> usize {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 200)
+            .count()
+    }
+
     #[test]
     fn every_drawing_rasterizes_with_paint() {
         for key in DeviceArtKey::ALL {
-            let image = rasterize(&still_document(key, false), 48)
+            let (w, h, rgba) = rasterize(&still_document(key, false), 48)
                 .unwrap_or_else(|| panic!("{key:?} failed"));
-            let bytes = image.as_bytes(0).unwrap();
-            assert_eq!(bytes.len(), 48 * 48 * 4);
-            let opaque = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|p| p[3] > 200)
-                .count();
-            assert!(opaque > 48 * 48 / 20, "{key:?} is nearly empty ({opaque})");
+            assert_eq!(rgba.len(), (w * h * 4) as usize);
+            assert!(w.max(h) == 48, "{key:?} is {w}x{h}");
+            let n = opaque(&rgba);
+            assert!(n > 48 * 48 / 20, "{key:?} is nearly empty ({n})");
         }
     }
 
     #[test]
     fn earbud_cases_are_drawn() {
         for key in [DeviceArtKey::StemBuds, DeviceArtKey::RoundBuds] {
-            let image = rasterize(&still_document(key, true), 64).unwrap();
-            let bytes = image.as_bytes(0).unwrap();
-            assert!(
-                bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .filter(|p| p[3] > 200)
-                    .count()
-                    > 400
-            );
+            let (_, _, rgba) = rasterize(&still_document(key, true), 64).unwrap();
+            assert!(opaque(&rgba) > 400);
         }
     }
 
@@ -130,5 +101,12 @@ mod tests {
     fn still_style_hides_waves() {
         let doc = still_document(DeviceArtKey::Speaker, false);
         assert!(doc.contains("<style>") && doc.contains(".wave"));
+    }
+
+    #[test]
+    fn cached_drawings_are_reused() {
+        let a = device_art(DeviceArtKey::Speaker, false, 30).unwrap();
+        let b = device_art(DeviceArtKey::Speaker, false, 30).unwrap();
+        assert_eq!(a.size(), b.size());
     }
 }

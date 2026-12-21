@@ -2,43 +2,40 @@
 //! mixer (left edge), the brightness HUD (right edge), the startup splash, the auto-update
 //! splash, and when first-run setup opens.
 //!
-//! Instead of one full-screen transparent window, every surface is a small window sized to
-//! its content: the two HUD windows are created once (hidden) and shown on demand; the
-//! splashes are opened for their run and closed afterwards.
+//! Every surface is a small `win::Surface::overlay` sized to its content: the two HUD windows
+//! are created once (hidden) and shown on demand; the splashes are opened for their run and
+//! closed afterwards. None of them holds `Role::Overlay` (the platform uses that role for
+//! setup focus and click-through).
 //!
-//! `overlay::open(cx)` installs the controller. Other ports can observe [`SplashDone`]
-//! (replaces the `splash-done` event the notch and dock waited for).
+//! [`OverlayState::splash_done`] turns true once the startup splash no longer covers the
+//! screen (or none played); the notch and dock wait for it.
+//!
+//! Timers run on Rune's shared timer thread ([`after`]) and come back through
+//! `app::update`; a generation counter drops stale ones.
 pub mod brightness;
 pub mod hud;
+#[cfg(debug_assertions)]
+pub mod preview;
 pub mod splash;
 pub mod volume;
 
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
-use gpui::{prelude::*, App, AsyncApp, Context, Entity, Global, Task, WindowHandle};
+use rune::Tx;
 
 use crate::platform::{self, bus::Edge, bus::Event, types::AutoUpdateStatus, windows::Role};
-use crate::state::{self, Settings};
-use crate::win::{self, SurfaceOptions};
-use brightness::BrightnessHud;
-use splash::{Splash, UpdateSplash};
-use volume::VolumeHud;
+use crate::state::Shell;
 
-/// GPUI global: true once the startup splash no longer covers the screen (or none played).
-/// Replaces the web overlay's `splash-done` event; observe with `cx.observe_global`.
+/// What the overlay shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SplashDone(pub bool);
-
-impl Global for SplashDone {}
-
-/// `Overlay.tsx` `Mode`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    #[default]
     Idle,
     Volume,
     Brightness,
     Splash,
-    Updating,
+    Update,
     Onboarding,
 }
 
@@ -48,27 +45,34 @@ const HIDE_AFTER: Duration = Duration::from_millis(2000);
 const EDGE_LEAVE: Duration = Duration::from_millis(1500);
 const EDGE_LEAVE_MIXER: Duration = Duration::from_millis(700);
 
-/// The overlay controller (one per app).
-pub struct Overlay {
-    volume: Option<WindowHandle<VolumeHud>>,
-    brightness: Option<WindowHandle<BrightnessHud>>,
-    splash: Option<WindowHandle<Splash>>,
-    update: Option<WindowHandle<UpdateSplash>>,
-    mode: Mode,
+/// `Shell::overlay`.
+#[derive(Default)]
+pub struct OverlayState {
+    pub mode: Mode,
+    /// The startup splash finished (or was skipped).
+    pub splash_done: bool,
+    /// [`init`] ran.
+    initialized: bool,
     /// `splashActiveRef`: a splash, update or setup owns the screen; HUD events are ignored.
     splash_active: bool,
     onboarding_active: bool,
     onboarding_pending: bool,
-    mixer_expanded: bool,
-    hide_timer: Option<Task<()>>,
-    last_volume: (f32, bool),
-    last_brightness: f32,
+    /// The pending hide timer (bumped to cancel it).
+    hide_generation: u64,
+    pub(crate) volume: volume::VolumeHud,
+    pub(crate) brightness: brightness::BrightnessHud,
+    pub(crate) splash: splash::SplashState,
+    pub(crate) update: splash::UpdateState,
 }
 
-#[derive(Clone)]
-struct Controller(Entity<Overlay>);
-
-impl Global for Controller {}
+/// Runs `f` on the UI thread after `delay` (Rune's shared timer thread, then `app::update`).
+pub(crate) fn after(delay: Duration, f: impl FnOnce(&mut Shell, &mut Tx) + Send + 'static) {
+    let spawned =
+        rune::task::spawn_after("kiri-overlay-timer", delay, move || crate::app::update(f));
+    if let Err(e) = spawned {
+        eprintln!("kiri: overlay timer failed: {e}");
+    }
+}
 
 fn dev() -> bool {
     crate::app::dev_instance().is_some()
@@ -82,29 +86,9 @@ fn hide_native_osd() {
     }
 }
 
-/// Opens a small overlay surface. `win::open_surface` registers every window under its
-/// role; the overlay windows other than setup must not hold `Role::Overlay` (the platform
-/// uses it for setup focus and click-through), so the registration is dropped again.
-fn open_overlay_surface<V: Render + 'static>(
-    cx: &mut App,
-    opts: SurfaceOptions,
-    click_through: bool,
-    build: impl FnOnce(&mut gpui::Window, &mut App) -> Entity<V> + 'static,
-) -> Task<anyhow::Result<WindowHandle<V>>> {
-    let task = win::open_surface(cx, opts, build);
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        let handle = task.await?;
-        cx.update(|cx| {
-            handle.update(cx, |_, window, _| {
-                let h = win::hwnd_of(window);
-                release_overlay_role(h.0 as isize);
-                if click_through {
-                    platform::windows::set_click_through(h, true);
-                }
-            })
-        })?;
-        Ok(handle)
-    })
+fn set_in_splash(s: &mut Shell, on: bool) {
+    s.overlay.splash_active = on;
+    platform::state::OVERLAY_IN_SPLASH.store(on, Relaxed);
 }
 
 /// Unregisters `Role::Overlay` if it still maps to `hwnd`.
@@ -114,529 +98,355 @@ pub fn release_overlay_role(hwnd: isize) {
     }
 }
 
-/// Installs the overlay: creates the hidden HUD windows, wires bus events, and plays the
-/// startup splash / first-run setup.
-pub fn open(cx: &mut App) {
-    cx.set_global(SplashDone(false));
-    let overlay = cx.new(|_| Overlay {
-        volume: None,
-        brightness: None,
-        splash: None,
-        update: None,
-        mode: Mode::Idle,
-        splash_active: false,
-        onboarding_active: false,
-        onboarding_pending: false,
-        mixer_expanded: false,
-        hide_timer: None,
-        last_volume: (0.5, false),
-        last_brightness: platform::brightness::get() as f32,
-    });
-    cx.set_global(Controller(overlay.clone()));
-
-    let o = overlay.clone();
-    state::on_event(cx, move |ev, cx| o.update(cx, |o, cx| o.on_event(ev, cx)));
-    let o = overlay.clone();
-    cx.observe_global::<Settings>(move |cx| o.update(cx, |o, cx| o.settings_changed(cx)))
-        .detach();
-
-    // HUD windows: created shown (GPUI keeps a stale viewport for windows created hidden),
-    // fully clipped by an empty region, then hidden until needed.
-    let weak = overlay.downgrade();
-    let Some(m) = platform::monitor::active_monitor() else {
-        eprintln!("kiri: overlay: no monitor");
+/// Installs the overlays (hidden HUD windows, the startup splash and first-run setup).
+/// Once, at startup.
+pub fn init(s: &mut Shell, tx: &mut Tx) {
+    if s.overlay.initialized {
         return;
-    };
-    let s = Settings::global(cx).scale();
-    let vol_rect = hud::window_rect(&m, hud::volume_window_w() * s, hud::WINDOW_H * s, false);
-    let bri_rect = hud::window_rect(&m, hud::brightness_window_w() * s, hud::WINDOW_H * s, true);
-    let w1 = weak.clone();
-    let vol = open_overlay_surface(
-        cx,
-        SurfaceOptions::overlay(Role::Overlay, vol_rect),
-        false,
-        move |_, cx| cx.new(|cx| VolumeHud::new(w1, cx)),
-    );
-    let w2 = weak.clone();
-    let bri = open_overlay_surface(
-        cx,
-        SurfaceOptions::overlay(Role::Overlay, bri_rect),
-        false,
-        move |_, cx| cx.new(|cx| BrightnessHud::new(w2, cx)),
-    );
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        let vol = vol.await;
-        let bri = bri.await;
-        cx.update(|cx| {
-            if let Ok(h) = &vol {
-                hide_initially(h, cx);
-            }
-            if let Ok(h) = &bri {
-                hide_initially(h, cx);
-            }
-            overlay.update(cx, |o, cx| {
-                o.volume = vol
-                    .map_err(|e| eprintln!("kiri: volume HUD failed: {e:#}"))
-                    .ok();
-                o.brightness = bri
-                    .map_err(|e| eprintln!("kiri: brightness HUD failed: {e:#}"))
-                    .ok();
-                o.seed_volume(cx);
-                o.start(cx);
-                demo(cx);
-            });
-        });
-    })
-    .detach();
-}
-
-fn hide_initially<V: 'static>(handle: &WindowHandle<V>, cx: &mut App) {
-    let _ = handle.update(cx, |_, window, _| {
-        let h = win::hwnd_of(window);
-        win::set_region(h, &[], window.scale_factor());
-        win::show(h, false, false);
-    });
-}
-
-impl Overlay {
-    /// Seeds the HUD with the live system volume (the worker only emits on changes).
-    fn seed_volume(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let state = cx
-                .background_spawn(async { platform::audio::volume_state() })
-                .await;
-            if let Ok(state) = state {
-                let _ = this.update(cx, |o, cx| {
-                    o.last_volume = (state.volume, state.muted);
-                    o.with_volume(cx, |v, _, cx| v.set_volume(state.volume, state.muted, cx));
-                });
-            }
-        })
-        .detach();
     }
+    s.overlay.initialized = true;
+    s.overlay.splash_done = false;
+    volume::open(s);
+    brightness::open(s);
+    volume::seed(s);
+    brightness::seed(s);
+    start(s, tx);
+    demo(s);
+}
 
-    /// Splash detection at startup (`Overlay.tsx` "Splash Detection").
-    fn start(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let completed = cx
-                .background_spawn(async {
-                    platform::onboarding::completed().unwrap_or_else(|e| {
-                        eprintln!("kiri: could not read onboarding state: {e}");
-                        true
-                    })
-                })
-                .await;
-            let record = splash::load_record();
+/// What the overlay shows now (`None` before [`init`]).
+pub fn mode(s: &Shell) -> Option<Mode> {
+    s.overlay.initialized.then_some(s.overlay.mode)
+}
+
+/// Splash detection at startup (`Overlay.tsx` "Splash Detection").
+fn start(_: &mut Shell, _: &mut Tx) {
+    crate::app::spawn(
+        "overlay-start",
+        || {
+            let completed = platform::onboarding::completed().unwrap_or_else(|e| {
+                eprintln!("kiri: could not read onboarding state: {e}");
+                true
+            });
+            (completed, splash::load_record())
+        },
+        |s, (completed, record), tx| {
+            if s.overlay.onboarding_active {
+                return;
+            }
+            s.overlay.onboarding_pending = !completed;
             let version = env!("CARGO_PKG_VERSION");
-            let _ = this.update(cx, |o, cx| {
-                if o.onboarding_active {
-                    return;
+            if splash::should_play(&record, version) {
+                splash::save_record(&splash::Record {
+                    app_version: Some(version.to_string()),
+                    ..record
+                });
+                play_splash(s, tx);
+            } else {
+                s.overlay.splash_done = true;
+                if !completed {
+                    s.overlay.onboarding_pending = false;
+                    begin_onboarding(s, tx);
                 }
-                o.onboarding_pending = !completed;
-                if splash::should_play(&record, version) {
-                    splash::save_record(&splash::Record {
-                        app_version: Some(version.to_string()),
-                        ..record.clone()
-                    });
-                    o.play_splash(cx);
-                } else {
-                    cx.set_global(SplashDone(true));
-                    if !completed {
-                        o.onboarding_pending = false;
-                        o.begin_onboarding(cx);
-                    }
-                }
-            });
-        })
-        .detach();
-    }
+            }
+        },
+    );
+}
 
-    fn play_splash(&mut self, cx: &mut Context<Self>) {
-        let Some(m) = platform::monitor::active_monitor() else {
-            cx.set_global(SplashDone(true));
-            return;
-        };
-        self.splash_active = true;
-        platform::state::OVERLAY_IN_SPLASH.store(true, std::sync::atomic::Ordering::Relaxed);
-        self.set_mode(Mode::Splash, cx);
-        let s = Settings::global(cx).scale();
-        let rect = win::center(&m, splash::WINDOW.0 * s, splash::WINDOW.1 * s);
-        let open = open_overlay_surface(
-            cx,
-            SurfaceOptions::overlay(Role::Overlay, rect),
-            true,
-            |_, cx| cx.new(|_| Splash::new()),
-        );
-        cx.spawn(async move |this, cx| {
-            let handle = open
-                .await
-                .map_err(|e| eprintln!("kiri: splash failed: {e:#}"))
-                .ok();
-            let _ = this.update(cx, |o, _| o.splash = handle);
-            cx.background_executor().timer(splash::DONE_AFTER).await;
-            cx.update(|cx| cx.set_global(SplashDone(true)));
-            cx.background_executor()
-                .timer(splash::DURATION - splash::DONE_AFTER + splash::CLOSE_DELAY)
-                .await;
-            let _ = this.update(cx, |o, cx| o.splash_complete(cx));
-        })
-        .detach();
+fn play_splash(s: &mut Shell, tx: &mut Tx) {
+    if !splash::open_splash(s) {
+        s.overlay.splash_done = true;
+        return;
     }
+    set_in_splash(s, true);
+    set_mode(s, Mode::Splash, tx);
+    after(splash::DONE_AFTER, |s, _| s.overlay.splash_done = true);
+    after(splash::DURATION + splash::CLOSE_DELAY, splash_complete);
+}
 
-    /// `onSplashComplete`: marks the first run done, closes the splash and opens setup if it
-    /// is still pending.
-    fn splash_complete(&mut self, cx: &mut Context<Self>) {
+/// `onSplashComplete`: marks the first run done, closes the splash and opens setup if it is
+/// still pending.
+fn splash_complete(s: &mut Shell, tx: &mut Tx) {
+    s.overlay.splash_done = true;
+    std::thread::spawn(|| {
         let mut record = splash::load_record();
         record.first_run_done = true;
         splash::save_record(&record);
-        if let Some(h) = self.splash.take() {
-            let _ = h.update(cx, |_, window, _| {
-                release_overlay_role(win::hwnd_of(window).0 as isize);
-                window.remove_window();
-            });
-        }
-        self.splash_active = false;
-        platform::state::OVERLAY_IN_SPLASH.store(false, std::sync::atomic::Ordering::Relaxed);
-        if self.onboarding_pending {
-            self.onboarding_pending = false;
-            self.begin_onboarding(cx);
-        } else if self.mode == Mode::Splash {
-            self.set_mode(Mode::Idle, cx);
-        }
+    });
+    splash::close_splash(s);
+    set_in_splash(s, false);
+    if s.overlay.onboarding_pending {
+        s.overlay.onboarding_pending = false;
+        begin_onboarding(s, tx);
+    } else if s.overlay.mode == Mode::Splash {
+        set_mode(s, Mode::Idle, tx);
     }
+}
 
-    // ---- setup ------------------------------------------------------------------------------
+// ---- setup ----------------------------------------------------------------------------------
 
-    fn begin_onboarding(&mut self, cx: &mut Context<Self>) {
-        if self.onboarding_active {
-            return;
-        }
-        self.onboarding_active = true;
-        self.splash_active = true;
-        self.hide_timer = None;
-        self.set_mode(Mode::Onboarding, cx);
-        let this = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            crate::onboarding::open(cx, move |cx| {
-                let _ = this.update(cx, |o, cx| o.finish_onboarding(cx));
-            });
-        });
+fn begin_onboarding(s: &mut Shell, tx: &mut Tx) {
+    if s.overlay.onboarding_active {
+        return;
     }
+    s.overlay.onboarding_active = true;
+    s.overlay.splash_active = true;
+    s.overlay.hide_generation += 1;
+    set_mode(s, Mode::Onboarding, tx);
+    crate::onboarding::open(s, tx, finish_onboarding);
+}
 
-    fn finish_onboarding(&mut self, cx: &mut Context<Self>) {
-        self.onboarding_active = false;
-        self.splash_active = false;
-        if self.mode == Mode::Onboarding {
-            self.set_mode(Mode::Idle, cx);
-        }
+fn finish_onboarding(s: &mut Shell, tx: &mut Tx) {
+    s.overlay.onboarding_active = false;
+    s.overlay.splash_active = false;
+    if s.overlay.mode == Mode::Onboarding {
+        set_mode(s, Mode::Idle, tx);
     }
+}
 
-    // ---- events -------------------------------------------------------------------------------
+// ---- events ---------------------------------------------------------------------------------
 
-    fn on_event(&mut self, ev: &Event, cx: &mut Context<Self>) {
-        match ev {
-            Event::VolumeChange { volume, muted } => {
-                self.last_volume = (*volume, *muted);
-                let (v, m) = (*volume, *muted);
-                // Keep the HUD's value current even while hidden, without showing it.
-                self.with_volume(cx, |h, _, cx| h.set_volume(v, m, cx));
-                if self.splash_active || !Settings::global(cx).volume_overlay_enabled() {
-                    return;
-                }
-                hide_native_osd();
-                self.set_mode(Mode::Volume, cx);
-                self.reset_hide(cx);
+/// Bus events.
+pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    if !s.overlay.initialized {
+        return;
+    }
+    match ev {
+        Event::VolumeChange { volume, muted } => {
+            // Keep the HUD's value current even while hidden, without showing it.
+            volume::set_volume(s, *volume, *muted, tx);
+            if s.overlay.splash_active || !s.settings.volume_overlay_enabled() {
+                return;
             }
-            Event::BrightnessChange(b) => {
-                self.last_brightness = *b;
-                let b = *b;
-                self.with_brightness(cx, |h, _, cx| h.set_brightness(b, cx));
-                if self.splash_active || !Settings::global(cx).brightness_overlay_enabled() {
-                    return;
-                }
-                hide_native_osd();
-                self.set_mode(Mode::Brightness, cx);
-                self.reset_hide(cx);
+            hide_native_osd();
+            set_mode(s, Mode::Volume, tx);
+            reset_hide(s, tx);
+        }
+        Event::BrightnessChange(b) => {
+            brightness::set_brightness(s, *b);
+            if s.overlay.splash_active || !s.settings.brightness_overlay_enabled() {
+                return;
             }
-            Event::EdgeHover {
-                edge: Edge::Volume,
-                hovered,
-            } => {
-                let s = Settings::global(cx);
-                if self.splash_active || !s.volume_overlay_enabled() || !s.volume_edge_enabled() {
-                    return;
-                }
-                if *hovered {
-                    self.hide_timer = None;
-                    self.set_mode(Mode::Volume, cx);
-                } else {
-                    let after = if self.mixer_expanded {
-                        EDGE_LEAVE_MIXER
-                    } else {
-                        EDGE_LEAVE
-                    };
-                    self.hide_after(after, false, cx);
-                }
-            }
-            Event::EdgeHover {
-                edge: Edge::Brightness,
-                hovered,
-            } => {
-                let s = Settings::global(cx);
-                if self.splash_active
-                    || !s.brightness_overlay_enabled()
-                    || !s.brightness_edge_enabled()
-                {
-                    return;
-                }
-                if *hovered {
-                    self.hide_timer = None;
-                    self.set_mode(Mode::Brightness, cx);
-                } else {
-                    self.hide_after(EDGE_LEAVE, false, cx);
-                }
-            }
-            Event::SettingChanged { key, .. }
-                if key == "kiri-volume-overlay-enabled"
-                    || key == "kiri-brightness-overlay-enabled" =>
+            hide_native_osd();
+            set_mode(s, Mode::Brightness, tx);
+            reset_hide(s, tx);
+        }
+        Event::EdgeHover {
+            edge: Edge::Volume,
+            hovered,
+        } => {
+            let st = &s.settings;
+            if s.overlay.splash_active || !st.volume_overlay_enabled() || !st.volume_edge_enabled()
             {
+                return;
+            }
+            if *hovered {
+                s.overlay.hide_generation += 1;
+                set_mode(s, Mode::Volume, tx);
+            } else {
+                let delay = if s.overlay.volume.expanded() {
+                    EDGE_LEAVE_MIXER
+                } else {
+                    EDGE_LEAVE
+                };
+                hide_after(s, delay, false);
+            }
+        }
+        Event::EdgeHover {
+            edge: Edge::Brightness,
+            hovered,
+        } => {
+            let st = &s.settings;
+            if s.overlay.splash_active
+                || !st.brightness_overlay_enabled()
+                || !st.brightness_edge_enabled()
+            {
+                return;
+            }
+            if *hovered {
+                s.overlay.hide_generation += 1;
+                set_mode(s, Mode::Brightness, tx);
+            } else {
+                hide_after(s, EDGE_LEAVE, false);
+            }
+        }
+        Event::SettingChanged { key, .. } => {
+            if key == "kiri-volume-overlay-enabled" || key == "kiri-brightness-overlay-enabled" {
                 // Give the native flyout back (or take it) right away, not at the next
                 // periodic `osd::sync`.
                 if !dev() {
-                    cx.background_spawn(async { platform::osd::sync() })
-                        .detach();
+                    std::thread::spawn(platform::osd::sync);
                 }
             }
-            Event::AutoUpdateStatus(status) => self.on_update_status(status.clone(), cx),
-            Event::OpenOnboarding => self.begin_onboarding(cx),
-            Event::DisplayChanged | Event::ActiveMonitorChanged { .. } => {
-                // HUDs are placed on the active monitor each time they appear; drop a
-                // visible one so it reappears in the right place on the next change.
-                if matches!(self.mode, Mode::Volume | Mode::Brightness) {
-                    self.set_mode(Mode::Idle, cx);
-                }
+            if key == "kiri-scale" {
+                volume::replace(s);
+                brightness::replace(s);
             }
-            _ => {}
+            settings_changed(s, tx);
         }
-    }
-
-    fn on_update_status(&mut self, status: AutoUpdateStatus, cx: &mut Context<Self>) {
-        if self.onboarding_active {
-            return;
-        }
-        match status {
-            AutoUpdateStatus::Checking
-            | AutoUpdateStatus::Downloading(_)
-            | AutoUpdateStatus::Installing => {
-                self.splash_active = true;
-                platform::state::OVERLAY_IN_SPLASH
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                self.set_mode(Mode::Updating, cx);
-                if let Some(h) = &self.update {
-                    let _ = h.update(cx, |v, _, cx| v.set_status(status, cx));
-                } else if let Some(m) = platform::monitor::active_monitor() {
-                    let rect = win::center(&m, splash::UPDATE_WINDOW.0, splash::UPDATE_WINDOW.1);
-                    let open = open_overlay_surface(
-                        cx,
-                        SurfaceOptions::overlay(Role::Overlay, rect),
-                        true,
-                        move |_, cx| cx.new(|_| UpdateSplash::new(status)),
-                    );
-                    cx.spawn(async move |this, cx| {
-                        if let Ok(h) = open.await {
-                            let _ = this.update(cx, |o, cx| {
-                                if o.mode == Mode::Updating {
-                                    o.update = Some(h);
-                                } else {
-                                    close_window(h, cx);
-                                }
-                            });
-                        }
-                    })
-                    .detach();
-                }
-            }
-            AutoUpdateStatus::Done => {
-                self.splash_active = false;
-                platform::state::OVERLAY_IN_SPLASH
-                    .store(false, std::sync::atomic::Ordering::Relaxed);
-                self.set_mode(Mode::Idle, cx);
-                if let Some(h) = self.update.take() {
-                    let _ = h.update(cx, |v, _, cx| v.fade_out(cx));
-                    cx.spawn(async move |_, cx| {
-                        cx.background_executor()
-                            .timer(UpdateSplash::fade_duration())
-                            .await;
-                        cx.update(|cx| close_window(h, cx));
-                    })
-                    .detach();
-                }
+        Event::AutoUpdateStatus(status) => on_update_status(s, status.clone(), tx),
+        Event::OpenOnboarding => begin_onboarding(s, tx),
+        Event::DisplayChanged | Event::ActiveMonitorChanged { .. } => {
+            // HUDs are placed on the active monitor each time they appear; drop a visible one
+            // so it reappears in the right place on the next change.
+            if matches!(s.overlay.mode, Mode::Volume | Mode::Brightness) {
+                set_mode(s, Mode::Idle, tx);
             }
         }
+        _ => {}
     }
+}
 
-    fn settings_changed(&mut self, cx: &mut Context<Self>) {
-        if self.splash_active {
-            return;
+fn on_update_status(s: &mut Shell, status: AutoUpdateStatus, tx: &mut Tx) {
+    if s.overlay.onboarding_active {
+        return;
+    }
+    match status {
+        AutoUpdateStatus::Checking
+        | AutoUpdateStatus::Downloading(_)
+        | AutoUpdateStatus::Installing => {
+            set_in_splash(s, true);
+            set_mode(s, Mode::Update, tx);
+            splash::show_update(s, status);
         }
-        let s = Settings::global(cx);
-        if (!s.volume_overlay_enabled() && self.mode == Mode::Volume)
-            || (!s.brightness_overlay_enabled() && self.mode == Mode::Brightness)
-        {
-            self.set_mode(Mode::Idle, cx);
-        }
-    }
-
-    // ---- callbacks from the HUD views ---------------------------------------------------------
-
-    pub(crate) fn user_touched_volume(&mut self, cx: &mut Context<Self>) {
-        self.set_mode(Mode::Volume, cx);
-        self.reset_hide(cx);
-    }
-
-    pub(crate) fn user_touched_brightness(&mut self, cx: &mut Context<Self>) {
-        self.set_mode(Mode::Brightness, cx);
-        self.reset_hide(cx);
-    }
-
-    pub(crate) fn mixer_expanded_changed(&mut self, expanded: bool, cx: &mut Context<Self>) {
-        self.mixer_expanded = expanded;
-        if expanded {
-            // Cancel a hide scheduled before the mixer opened so the click cannot close it.
-            self.hide_timer = None;
-        } else if self.mode == Mode::Volume {
-            self.reset_hide(cx);
-        }
-    }
-
-    // ---- mode / timers ------------------------------------------------------------------------
-
-    /// `resetHideTimeout`: hide after 2 s, unless the mixer is open (it closes on leave).
-    fn reset_hide(&mut self, cx: &mut Context<Self>) {
-        if self.mixer_expanded {
-            return;
-        }
-        self.hide_after(HIDE_AFTER, true, cx);
-    }
-
-    fn hide_after(&mut self, after: Duration, respect_splash: bool, cx: &mut Context<Self>) {
-        self.hide_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(after).await;
-            let _ = this.update(cx, |o, cx| {
-                o.hide_timer = None;
-                if respect_splash && o.splash_active {
-                    return;
-                }
-                if matches!(o.mode, Mode::Volume | Mode::Brightness) {
-                    o.set_mode(Mode::Idle, cx);
-                }
-            });
-        }));
-    }
-
-    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        self.mode = mode;
-        let show_volume = mode == Mode::Volume;
-        let show_brightness = mode == Mode::Brightness;
-        let takeover = matches!(mode, Mode::Splash | Mode::Updating | Mode::Onboarding);
-        self.with_volume(cx, |v, window, cx| {
-            if takeover {
-                v.collapse_now(cx);
-            }
-            v.set_visible(show_volume, window, cx);
-        });
-        if takeover {
-            self.mixer_expanded = false;
-        }
-        self.with_brightness(cx, |v, window, cx| {
-            v.set_visible(show_brightness, window, cx)
-        });
-    }
-
-    fn with_volume(
-        &self,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut VolumeHud, &mut gpui::Window, &mut Context<VolumeHud>),
-    ) {
-        if let Some(h) = self.volume {
-            let _ = h.update(cx, f);
-        }
-    }
-
-    fn with_brightness(
-        &self,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut BrightnessHud, &mut gpui::Window, &mut Context<BrightnessHud>),
-    ) {
-        if let Some(h) = self.brightness {
-            let _ = h.update(cx, f);
+        AutoUpdateStatus::Done => {
+            set_in_splash(s, false);
+            set_mode(s, Mode::Idle, tx);
+            splash::fade_out_update(s);
         }
     }
 }
 
-/// Development aid (`KIRI_INSTANCE` only): `KIRI_OVERLAY_DEMO=key|volume|mixer|brightness|update|onboarding`
-/// replays bus events so the surfaces can be exercised without the platform services.
-fn demo(cx: &mut Context<Overlay>) {
+fn settings_changed(s: &mut Shell, tx: &mut Tx) {
+    if s.overlay.splash_active {
+        return;
+    }
+    let st = &s.settings;
+    if (!st.volume_overlay_enabled() && s.overlay.mode == Mode::Volume)
+        || (!st.brightness_overlay_enabled() && s.overlay.mode == Mode::Brightness)
+    {
+        set_mode(s, Mode::Idle, tx);
+    }
+}
+
+// ---- callbacks from the HUD views -----------------------------------------------------------
+
+pub(crate) fn user_touched_volume(s: &mut Shell, tx: &mut Tx) {
+    set_mode(s, Mode::Volume, tx);
+    reset_hide(s, tx);
+}
+
+pub(crate) fn user_touched_brightness(s: &mut Shell, tx: &mut Tx) {
+    set_mode(s, Mode::Brightness, tx);
+    reset_hide(s, tx);
+}
+
+pub(crate) fn mixer_expanded_changed(s: &mut Shell, expanded: bool, tx: &mut Tx) {
+    if expanded {
+        // Cancel a hide scheduled before the mixer opened so the click cannot close it.
+        s.overlay.hide_generation += 1;
+    } else if s.overlay.mode == Mode::Volume {
+        reset_hide(s, tx);
+    }
+}
+
+// ---- mode / timers --------------------------------------------------------------------------
+
+/// `resetHideTimeout`: hide after 2 s, unless the mixer is open (it closes on leave).
+fn reset_hide(s: &mut Shell, _: &mut Tx) {
+    if s.overlay.volume.expanded() {
+        return;
+    }
+    hide_after(s, HIDE_AFTER, true);
+}
+
+fn hide_after(s: &mut Shell, delay: Duration, respect_splash: bool) {
+    s.overlay.hide_generation += 1;
+    let generation = s.overlay.hide_generation;
+    after(delay, move |s, tx| {
+        if s.overlay.hide_generation != generation {
+            return;
+        }
+        if respect_splash && s.overlay.splash_active {
+            return;
+        }
+        if matches!(s.overlay.mode, Mode::Volume | Mode::Brightness) {
+            set_mode(s, Mode::Idle, tx);
+        }
+    });
+}
+
+fn set_mode(s: &mut Shell, mode: Mode, tx: &mut Tx) {
+    s.overlay.mode = mode;
+    if matches!(mode, Mode::Splash | Mode::Update | Mode::Onboarding) {
+        volume::collapse_now(s, tx);
+    }
+    volume::set_visible(s, mode == Mode::Volume, tx);
+    brightness::set_visible(s, mode == Mode::Brightness);
+}
+
+/// Development aid (`KIRI_INSTANCE` only):
+/// `KIRI_OVERLAY_DEMO=key|volume|mixer|brightness|update|onboarding|splash` replays bus
+/// events so the surfaces can be exercised without the platform services; `audio` starts
+/// the real volume worker instead (media keys and the system mixer then drive the HUD).
+fn demo(_: &mut Shell) {
     let Some(kind) = crate::app::dev_instance()
         .and_then(|_| std::env::var("KIRI_OVERLAY_DEMO").ok())
         .filter(|k| !k.is_empty())
     else {
         return;
     };
-    cx.spawn(async move |this, cx| {
-        let wait = |ms| cx.background_executor().timer(Duration::from_millis(ms));
-        wait(4000).await;
-        let emit = platform::bus::emit;
-        match kind.as_str() {
-            "volume" | "mixer" | "key" => {
-                emit(Event::VolumeChange {
-                    volume: 0.62,
-                    muted: false,
-                });
-                if kind != "key" {
-                    emit(Event::EdgeHover {
-                        edge: Edge::Volume,
-                        hovered: true,
+    if kind == "audio" {
+        // The real volume worker, so media keys and the system mixer drive the HUD.
+        platform::audio::start();
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("kiri-overlay-demo".into())
+        .spawn(move || {
+            let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+            let emit = platform::bus::emit;
+            wait(4000);
+            match kind.as_str() {
+                "volume" | "mixer" | "key" => {
+                    emit(Event::VolumeChange {
+                        volume: 0.62,
+                        muted: false,
+                    });
+                    if kind != "key" {
+                        emit(Event::EdgeHover {
+                            edge: Edge::Volume,
+                            hovered: true,
+                        });
+                    }
+                    if kind == "mixer" {
+                        wait(600);
+                        crate::app::update(|s, tx| volume::set_expanded(s, true, tx));
+                    }
+                }
+                "brightness" => {
+                    // Shown directly: the brightness overlay may be off on a desktop monitor.
+                    crate::app::update(|s, tx| {
+                        brightness::set_brightness(s, 70.);
+                        set_mode(s, Mode::Brightness, tx);
                     });
                 }
-                if kind == "mixer" {
-                    wait(600).await;
-                    let _ = this.update(cx, |o, cx| {
-                        o.with_volume(cx, |v, _, cx| v.set_mixer_expanded(true, cx));
-                    });
+                "onboarding" => emit(Event::OpenOnboarding),
+                "splash" => crate::app::update(play_splash),
+                "update" => {
+                    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Checking));
+                    for p in [10u8, 45, 80, 100] {
+                        wait(700);
+                        emit(Event::AutoUpdateStatus(AutoUpdateStatus::Downloading(p)));
+                    }
+                    wait(700);
+                    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Installing));
+                    wait(1500);
+                    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Done));
                 }
+                _ => {}
             }
-            "brightness" => {
-                // Shown directly: the brightness overlay may be off on a desktop monitor.
-                let _ = this.update(cx, |o, cx| {
-                    o.with_brightness(cx, |v, _, cx| v.set_brightness(70., cx));
-                    o.set_mode(Mode::Brightness, cx);
-                });
-            }
-            "onboarding" => emit(Event::OpenOnboarding),
-            "update" => {
-                emit(Event::AutoUpdateStatus(AutoUpdateStatus::Checking));
-                for p in [10u8, 45, 80, 100] {
-                    wait(700).await;
-                    emit(Event::AutoUpdateStatus(AutoUpdateStatus::Downloading(p)));
-                }
-            }
-            _ => {}
-        }
-    })
-    .detach();
-}
-
-fn close_window<V: 'static>(handle: WindowHandle<V>, cx: &mut App) {
-    let _ = handle.update(cx, |_, window, _| {
-        release_overlay_role(win::hwnd_of(window).0 as isize);
-        window.remove_window();
-    });
-}
-
-/// The current overlay mode (for diagnostics and tests of other ports).
-pub fn mode(cx: &App) -> Option<Mode> {
-    cx.try_global::<Controller>().map(|c| c.0.read(cx).mode)
+        });
 }
 
 #[cfg(test)]
@@ -647,5 +457,11 @@ mod tests {
     fn edge_leave_is_shorter_with_the_mixer_open() {
         assert!(EDGE_LEAVE_MIXER < EDGE_LEAVE);
         assert_eq!(HIDE_AFTER, Duration::from_secs(2));
+    }
+
+    #[test]
+    fn mode_is_unknown_before_init() {
+        let s = Shell::new(crate::state::Settings::default(), None);
+        assert_eq!(mode(&s), None);
     }
 }

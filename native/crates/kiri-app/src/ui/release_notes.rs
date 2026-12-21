@@ -2,10 +2,8 @@
 //! About tab show them: version headings in the body size, section headings as quiet captions,
 //! bullets with a muted dot, `**bold**` scope prefixes in medium weight and `code` on a faint
 //! fill. Sizes are CSS px times `unit` (the notch's scale, 1 in Settings).
-use std::ops::Range;
-
-use gpui::{div, prelude::*, px, FontWeight, HighlightStyle, SharedString, StyledText};
 use kiri_logic::release_notes::{Block, Inline};
+use rune::{col, rich, row, text, El, Span};
 
 use crate::state::theme::{ColorExt, Palette};
 use crate::ui::{glass, kiri};
@@ -14,88 +12,88 @@ use crate::ui::{glass, kiri};
 pub const LINE: f32 = 17.;
 
 /// The notes as a column of blocks.
-pub fn view(blocks: &[Block], p: &Palette, unit: f32) -> gpui::Div {
-    let u = |n: f32| px(n * unit);
-    let text = p.text.hsla();
-    let muted = p.text_muted.hsla();
-    div()
-        .flex()
-        .flex_col()
+pub fn view(blocks: &[Block], p: &Palette, unit: f32) -> El {
+    let u = |n: f32| n * unit;
+    let fg = p.text.color();
+    let muted = p.text_muted.color();
+    let caption = kiri::font(u(kiri::TEXT_CAPTION), kiri::W_REGULAR).lh(u(LINE));
+    col()
         .gap(u(4.))
-        .text_size(u(kiri::TEXT_CAPTION))
-        .line_height(u(LINE))
         .children(blocks.iter().enumerate().map(|(i, block)| {
+            let top = |m: f32| if i > 0 { u(m) } else { 0. };
             match block {
-                Block::Version(title) => div()
-                    .when(i > 0, |d| d.mt(u(8.)))
-                    .text_size(u(kiri::TEXT_BODY))
-                    .line_height(u(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(text)
-                    .child(title.clone())
-                    .into_any_element(),
-                Block::Heading(title) => div()
-                    .when(i > 0, |d| d.mt(u(2.)))
-                    .line_height(u(18.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(muted)
-                    .child(title.clone())
-                    .into_any_element(),
-                Block::Bullet(inlines) => div()
-                    .flex()
+                Block::Version(title) => text(title.clone())
+                    .mt(top(8.))
+                    .font(kiri::font(u(kiri::TEXT_BODY), kiri::W_TITLE).lh(u(22.)))
+                    .color(fg),
+                Block::Heading(title) => text(title.clone())
+                    .mt(top(2.))
+                    .font(kiri::font(u(kiri::TEXT_CAPTION), kiri::W_MEDIUM).lh(u(18.)))
+                    .color(muted),
+                Block::Bullet(inlines) => row()
                     .items_start()
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(u(14.))
-                            .text_color(muted)
-                            .child("\u{2022}"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(text)
-                            .child(styled(inlines, p)),
-                    )
-                    .into_any_element(),
-                Block::Paragraph(inlines) => div()
-                    .text_color(text)
-                    .child(styled(inlines, p))
-                    .into_any_element(),
+                    .child(text("\u{2022}").w(u(14.)).font(caption).color(muted))
+                    .child(styled(inlines, p).grow(1.).shrink().font(caption).color(fg)),
+                Block::Paragraph(inlines) => styled(inlines, p).font(caption).color(fg),
             }
         }))
 }
 
-/// One line of inline runs as wrapped styled text.
-fn styled(inlines: &[Inline], p: &Palette) -> StyledText {
-    let mut text = String::new();
-    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+/// The text and spans of one line of inline runs.
+pub fn spans(inlines: &[Inline], p: &Palette) -> (String, Vec<Span>) {
+    let mut out = String::new();
+    let mut spans = Vec::new();
     for inline in inlines {
-        let start = text.len();
+        let start = out.len();
         match inline {
-            Inline::Text(t) => text.push_str(t),
+            Inline::Text(t) => out.push_str(t),
             Inline::Bold(t) => {
-                text.push_str(t);
-                highlights.push((
-                    start..text.len(),
-                    HighlightStyle {
-                        font_weight: Some(FontWeight::SEMIBOLD),
-                        ..Default::default()
-                    },
-                ));
+                out.push_str(t);
+                spans.push(Span::new(start, out.len()).weight(kiri::W_TITLE));
             }
             Inline::Code(t) => {
-                text.push_str(t);
-                highlights.push((
-                    start..text.len(),
-                    HighlightStyle {
-                        background_color: Some(glass::text_mix(p, kiri::FILL_HOVER)),
-                        ..Default::default()
-                    },
-                ));
+                out.push_str(t);
+                let mut s = Span::new(start, out.len());
+                s.bg = Some(glass::text_mix(p, kiri::FILL_HOVER));
+                s.bg_pad = 2.;
+                spans.push(s);
             }
         }
     }
-    StyledText::new(SharedString::from(text)).with_highlights(highlights)
+    (out, spans)
+}
+
+/// One line of inline runs as wrapped rich text.
+fn styled(inlines: &[Inline], p: &Palette) -> El {
+    let (content, spans) = spans(inlines, p);
+    rich(content, spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_runs_become_spans() {
+        let p = kiri_logic::theme::palette(
+            kiri_logic::theme::ThemeMode::Dark,
+            "#0078d4",
+            None,
+            0.8,
+            0.5,
+            0.15,
+        );
+        let (s, spans) = spans(
+            &[
+                Inline::Bold("dock:".into()),
+                Inline::Text(" fix ".into()),
+                Inline::Code("x".into()),
+            ],
+            &p,
+        );
+        assert_eq!(s, "dock: fix x");
+        assert_eq!((spans[0].start, spans[0].end), (0, 5));
+        assert_eq!((spans[1].start, spans[1].end), (10, 11));
+        assert!(spans[1].bg.is_some());
+    }
 }

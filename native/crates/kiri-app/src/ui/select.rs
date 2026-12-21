@@ -1,33 +1,30 @@
-//! `.settings-select`: a compact dropdown. The open/closed state lives in GPUI element state
-//! (`window.use_keyed_state`), so the builder stays stateless for its owner:
+//! `.settings-select`: a compact dropdown button. The option list is Windows' native popup
+//! menu (`Tx::popup_menu`), so it can leave its window and needs no open state in the shell:
 //!
 //! ```ignore
-//! Select::new("theme-mode", vec![SelectOption::new("dark", t!("…")), …], "dark")
-//!     .on_change(|value, _, _| { let _ = Settings::set("kiri-theme-mode", Some(value)); })
+//! ui::select(p, "theme-mode", &options, s.settings.theme_mode().as_str(), 80., false,
+//!     |_s: &mut Shell, value: &str, _tx: &mut Tx| { let _ = Settings::set("kiri-theme-mode", Some(value)); })
 //! ```
-//! The option list is a deferred, anchored glass menu inside the owning window (it cannot
-//! extend past the window, like `ui::popover`). Clicking outside closes it.
 use std::rc::Rc;
 
-use gpui::{anchored, deferred, div, prelude::*, px, Anchor, App, ElementId, SharedString, Window};
+use rune::{row, text, El, PopupItem, PopupMenu, Tx};
 
+use super::icon_names::IconName;
+use super::icons::icon;
 use super::{glass, kiri};
-use super::{Icon, IconName};
-use crate::state::theme::ColorExt;
-use crate::state::Theme;
+use crate::state::theme::{ColorExt, Palette};
+use crate::state::Shell;
 
-type ChangeHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
-
-/// One entry of a [`Select`].
-#[derive(Clone, Debug)]
+/// One entry of a [`select`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectOption {
-    pub value: SharedString,
-    pub label: SharedString,
+    pub value: String,
+    pub label: String,
     pub disabled: bool,
 }
 
 impl SelectOption {
-    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             value: value.into(),
             label: label.into(),
@@ -40,179 +37,75 @@ impl SelectOption {
     }
 }
 
-/// Element-local open state of a [`Select`].
-struct SelectState {
-    open: bool,
+/// The label shown for `selected` (the first option when nothing matches).
+pub fn selected_label(options: &[SelectOption], selected: &str) -> String {
+    options
+        .iter()
+        .find(|o| o.value == selected)
+        .or_else(|| options.first())
+        .map(|o| o.label.clone())
+        .unwrap_or_default()
 }
 
-/// A dropdown showing the selected option's label; `on_change(value)` fires on a new pick.
-#[derive(IntoElement)]
-pub struct Select {
-    id: ElementId,
-    options: Vec<SelectOption>,
-    selected: SharedString,
+/// The native menu for `options` with `selected` checked.
+pub fn popup(options: &[SelectOption], selected: &str) -> PopupMenu {
+    let items = options.iter().map(|o| {
+        PopupItem::new(o.value.clone(), o.label.clone())
+            .enabled(!o.disabled)
+            .checked(o.value == selected)
+    });
+    PopupMenu::new().items(items).selected(selected.to_string())
+}
+
+/// A dropdown showing the selected option's label, at least `min_width` px wide (80 in the
+/// old app). `on_change(shell, value, tx)` runs when a different option is picked.
+pub fn select(
+    p: &Palette,
+    key: &str,
+    options: &[SelectOption],
+    selected: &str,
     min_width: f32,
     disabled: bool,
-    on_change: Option<ChangeHandler>,
-}
-
-impl Select {
-    pub fn new(
-        id: impl Into<ElementId>,
-        options: Vec<SelectOption>,
-        selected: impl Into<SharedString>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            options,
-            selected: selected.into(),
-            min_width: 80.,
-            disabled: false,
-            on_change: None,
-        }
+    on_change: impl Fn(&mut Shell, &str, &mut Tx) + 'static,
+) -> El {
+    let label = selected_label(options, selected);
+    let e = row()
+        .key(key)
+        .role("combobox")
+        .min_w(min_width)
+        .h(28.)
+        .pl(10.)
+        .pr(8.)
+        .items_center()
+        .justify_between()
+        .gap(8.)
+        .radius(kiri::R_CONTROL)
+        .fill(glass::text_mix(p, 0.06))
+        .border(1., glass::text_mix(p, 0.10))
+        .child(text(label).font(kiri::CAPTION).color(p.text.color()))
+        .child(icon(IconName::ChevronDown, 12., p.text_muted.color()));
+    if disabled {
+        return e.opacity(0.5).disabled(true);
     }
-    pub fn min_width(mut self, w: f32) -> Self {
-        self.min_width = w;
-        self
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    pub fn on_change(mut self, f: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(f));
-        self
-    }
-
-    /// The label shown for `selected` (the first option when nothing matches).
-    pub fn selected_label(options: &[SelectOption], selected: &str) -> SharedString {
-        options
-            .iter()
-            .find(|o| o.value.as_ref() == selected)
-            .or_else(|| options.first())
-            .map(|o| o.label.clone())
-            .unwrap_or_default()
-    }
-}
-
-impl RenderOnce for Select {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| SelectState { open: false });
-        let open = state.read(cx).open && !self.disabled;
-        let label = Self::selected_label(&self.options, &self.selected);
-        let text = p.text.hsla();
-        let muted = p.text_muted.hsla();
-
-        let toggle_state = state.clone();
-        let button = div()
-            .id(self.id.clone())
-            .min_w(px(self.min_width))
-            .h(px(28.))
-            .pl(px(10.))
-            .pr(px(8.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .rounded(px(kiri::R_CONTROL))
-            .bg(glass::text_mix(&p, 0.06))
-            .border_1()
-            .border_color(glass::text_mix(&p, 0.10))
-            .text_size(px(12.))
-            .text_color(text)
-            .when(self.disabled, |d| d.opacity(0.5))
-            .when(!self.disabled, |d| {
-                d.cursor_pointer()
-                    .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
-                    .on_click(move |_, _, cx| {
-                        toggle_state.update(cx, |s, cx| {
-                            s.open = !s.open;
-                            cx.notify();
-                        })
-                    })
-            })
-            .child(label)
-            .child(Icon::new(IconName::ChevronDown).size(12.).color(muted));
-
-        let menu = open.then(|| {
-            let close_state = state.clone();
-            let id = self.id.clone();
-            let items = self.options.into_iter().enumerate().map(|(i, opt)| {
-                let active = opt.value == self.selected;
-                let cb = self.on_change.clone();
-                let st = state.clone();
-                let value = opt.value.clone();
-                div()
-                    .id(ElementId::NamedChild(
-                        std::sync::Arc::new(id.clone()),
-                        format!("opt-{i}").into(),
-                    ))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(kiri::R_TAB))
-                    .text_size(px(12.))
-                    .text_color(if opt.disabled { muted } else { text })
-                    .when(opt.disabled, |d| d.opacity(0.5))
-                    .when(active, |d| d.bg(glass::text_mix(&p, 0.08)))
-                    .child(div().flex_1().child(opt.label))
-                    .when(active, |d| {
-                        d.child(Icon::new(IconName::Check).size(12.).color(text))
-                    })
-                    .when(!opt.disabled, move |d| {
-                        d.cursor_pointer()
-                            .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
-                            .on_click(move |_, window, cx| {
-                                st.update(cx, |s, cx| {
-                                    s.open = false;
-                                    cx.notify();
-                                });
-                                if !active {
-                                    if let Some(cb) = &cb {
-                                        cb(&value, window, cx);
-                                    }
-                                }
-                            })
-                    })
-            });
-            deferred(
-                anchored().anchor(Anchor::TopRight).snap_to_window().child(
-                    div().pt(px(4.)).child(
-                        glass::panel(&p, kiri::R_INSET)
-                            .id(ElementId::NamedChild(
-                                std::sync::Arc::new(self.id.clone()),
-                                "menu".into(),
-                            ))
-                            .min_w(px(self.min_width.max(140.)))
-                            .p(px(4.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .occlude()
-                            .on_mouse_down_out(move |_, _, cx| {
-                                close_state.update(cx, |s, cx| {
-                                    s.open = false;
-                                    cx.notify();
-                                })
-                            })
-                            .children(items),
-                    ),
-                ),
-            )
-            .with_priority(2)
-        });
-
-        div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .flex_none()
-            .child(button)
-            .children(menu)
-    }
+    let menu = popup(options, selected);
+    let current = selected.to_string();
+    let anchor = key.to_string();
+    let on_change = Rc::new(on_change);
+    e.hover_fill(glass::text_mix(p, 0.10))
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |_: &mut Shell, tx: &mut Tx| {
+            let current = current.clone();
+            let on_change = on_change.clone();
+            tx.popup_menu(
+                menu.clone(),
+                anchor.as_str(),
+                move |s: &mut Shell, pick: Option<&str>, tx: &mut Tx| {
+                    if let Some(v) = pick.filter(|v| *v != current) {
+                        on_change(s, v, tx);
+                    }
+                },
+            );
+        })
 }
 
 #[cfg(test)]
@@ -222,8 +115,11 @@ mod tests {
     #[test]
     fn selected_label_falls_back_to_first() {
         let opts = vec![SelectOption::new("a", "A"), SelectOption::new("b", "B")];
-        assert_eq!(Select::selected_label(&opts, "b").as_ref(), "B");
-        assert_eq!(Select::selected_label(&opts, "zz").as_ref(), "A");
-        assert_eq!(Select::selected_label(&[], "zz").as_ref(), "");
+        assert_eq!(selected_label(&opts, "b"), "B");
+        assert_eq!(selected_label(&opts, "zz"), "A");
+        assert_eq!(selected_label(&[], "zz"), "");
+        let menu = popup(&opts, "b");
+        assert!(menu.find("b").unwrap().is_checked());
+        assert!(!menu.find("a").unwrap().is_checked());
     }
 }

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Windows-only desktop shell: replaces the native Windows taskbar (dock) and adds a notch/island UI and a Start menu. The real app is the GPUI Rust workspace in `native/` (crates `kiri-app`, `kiri-platform`, `kiri-logic`; see `native/ARCHITECTURE.md`). The legacy Tauri v2 app (`src-tauri/` + the React 19/TypeScript frontend in `src/` and the root `*.html`) is still in the repository; the native app embeds files from `src/i18n/locales/`, `public/`, `src-tauri/icons/32x32.png` and `integrations/`, so those stay even if the legacy app goes. Bun is the package manager. CI runs on `windows-latest`.
+Windows-only desktop shell: replaces the native Windows taskbar (dock) and adds a notch/island UI and a Start menu. The real app is the Rust workspace in `native/`, with its UI on Rune (crates `kiri-app`, `kiri-platform`, `kiri-logic`; see `native/ARCHITECTURE.md`). The legacy Tauri v2 app (`src-tauri/` + the React 19/TypeScript frontend in `src/` and the root `*.html`) is still in the repository; the native app embeds files from `src/i18n/locales/`, `public/`, `src-tauri/icons/32x32.png` and `integrations/`, so those stay even if the legacy app goes. Bun is the package manager. CI runs on `windows-latest`.
 
 ## Commands
 
@@ -62,7 +62,7 @@ Pick the cheapest model that can do the task well. Opus orchestrates: it splits 
 | --- | --- | --- |
 | Light | DeepSeek V4.1 Flash — `opencode-go/deepseek-v4.1-flash` (variant `low`/`high`) | Searching and reading code, summarizing files or logs, running the gates and reporting their output, mechanical edits (renames, formatting, moving code, adding `en.json` entries, updating docs such as `SETTINGS.md`), regenerating `docs/TRANSLATION_REFERENCE.md` |
 | Medium | Qwen3.8 Flash — `opencode-go/qwen3.8-flash` (variant `medium`, `xhigh` for harder ones) | Well-specified changes inside one area: a React/TypeScript component, a `kiri-logic` function with its unit tests, scripts in `scripts/`, CI workflow edits, writing tests for existing behavior, a first-pass code review |
-| Heavy | Opus — `claude-opus-5-5` | Orchestration and design across crates; Win32/`unsafe` code, AppBars, hiding/restoring the taskbar and any exit/restart path; GPUI architecture; the installer (`installer/kiri.wxs`), versioning and the release workflow; settings migration and `legacy.rs`; hard debugging; final review |
+| Heavy | Opus — `claude-opus-5-5` | Orchestration and design across crates; Win32/`unsafe` code, AppBars, hiding/restoring the taskbar and any exit/restart path; Rune/UI architecture; the installer (`installer/kiri.wxs`), versioning and the release workflow; settings migration and `legacy.rs`; hard debugging; final review |
 
 - A brief for a Light or Medium child names the exact files, the expected result and the gates it must pass; it never asks the child to decide architecture.
 - Escalate one tier when a child fails the same task twice, the change turns out to touch a Heavy area, or the diff grows beyond the files in the brief.

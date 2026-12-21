@@ -1,20 +1,18 @@
 //! Shortcuts tab (issue #13): the shortcuts in `shortcuts.json`, their hotkeys, and a way to
 //! run one, open the file or read it again. The file's format is `kiri_logic::shortcuts`;
 //! loading and running are `crate::shortcuts`.
-use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 use kiri_logic::shortcuts::{Hotkey, HotkeyError, Problem, ProblemKind, Shortcut};
+use rune::{col, row, text, El, Tx};
 
-use super::rows::{self, group, group_label, row};
-use super::SettingsWindow;
+use super::rows::{self, group, group_label, row_with, LABEL_X, ROW_X};
 use crate::shortcuts::{self, ShortcutsState};
 use crate::state::theme::ColorExt;
-use crate::state::{Palette, Theme};
+use crate::state::{Palette, Shell};
 use crate::t;
-use crate::ui::kiri;
-use crate::ui::IconName;
+use crate::ui::{kiri, IconName};
 
 /// The localized text of a problem found in the file.
-fn problem_text(kind: &ProblemKind) -> String {
+pub(super) fn problem_text(kind: &ProblemKind) -> String {
     match kind {
         ProblemKind::NewerVersion(v) => {
             t!("settings.shortcuts.problems.newerVersion", version = v)
@@ -50,45 +48,31 @@ fn hotkey_error_text(error: &HotkeyError) -> String {
 }
 
 /// A line of warning text under a row or above the list.
-fn warning(text: String) -> AnyElement {
-    div()
-        .text_size(px(kiri::TEXT_CAPTION))
-        .line_height(px(16.))
-        .text_color(gpui::rgb(kiri::CAUTION))
-        .child(text)
-        .into_any_element()
+fn warning(label: String) -> El {
+    text(label)
+        .wrap()
+        .font(kiri::CAPTION.lh(16.))
+        .color(kiri::semantic(kiri::CAUTION))
 }
 
 /// The hotkey as keycaps (the canonical spelling), or the raw text when it doesn't parse.
-fn hotkey_view(p: &Palette, text: &str) -> AnyElement {
-    match Hotkey::parse(text) {
-        Ok(hotkey) => div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .children(
-                hotkey
-                    .to_string()
-                    .split('+')
-                    .map(|part| kiri::keycap(p, part.to_owned()).into_any_element())
-                    .collect::<Vec<_>>(),
-            )
-            .into_any_element(),
-        Err(_) => div()
-            .text_size(px(kiri::TEXT_CAPTION))
-            .text_color(p.text_muted.hsla())
-            .child(text.to_owned())
-            .into_any_element(),
+fn hotkey_view(p: &Palette, raw: &str) -> El {
+    match Hotkey::parse(raw) {
+        Ok(hotkey) => row().items_center().gap(4.).children(
+            hotkey
+                .to_string()
+                .split('+')
+                .map(|part| kiri::keycap(p, part.to_owned()))
+                .collect::<Vec<_>>(),
+        ),
+        Err(_) => text(raw.to_owned())
+            .font(kiri::CAPTION)
+            .color(p.text_muted.color()),
     }
 }
 
 /// One shortcut: its row, with the warnings that belong to it underneath.
-fn shortcut_row(
-    p: &Palette,
-    state: &ShortcutsState,
-    index: usize,
-    shortcut: &Shortcut,
-) -> AnyElement {
+fn shortcut_row(p: &Palette, state: &ShortcutsState, index: usize, shortcut: &Shortcut) -> El {
     let steps = shortcut.steps.len() as i64;
     let caption = if shortcut.enabled {
         crate::i18n::t_count("settings.shortcuts.steps", steps, &[])
@@ -103,10 +87,9 @@ fn shortcut_row(
     let running = state.running.contains(&shortcut.id);
     let id = shortcut.id.clone();
 
-    let control = div()
-        .flex()
+    let control = row()
         .items_center()
-        .gap(px(12.))
+        .gap(12.)
         .children(
             shortcut
                 .hotkey
@@ -116,14 +99,14 @@ fn shortcut_row(
         )
         .child(rows::button(
             p,
-            gpui::SharedString::from(format!("shortcut-run-{index}")),
+            &format!("shortcut-run-{index}"),
             t!("settings.shortcuts.run"),
             // A disabled shortcut doesn't run from anywhere.
             shortcut.enabled && !running,
-            move |_, _, cx| shortcuts::run(cx, &id),
+            move |s: &mut Shell, tx: &mut Tx| shortcuts::run(s, tx, &id),
         ));
 
-    let mut warnings: Vec<AnyElement> = Vec::new();
+    let mut warnings: Vec<El> = Vec::new();
     if state.unavailable.iter().any(|(id, _)| *id == shortcut.id) {
         warnings.push(warning(t!("settings.shortcuts.hotkeyTaken")));
     }
@@ -135,160 +118,151 @@ fn shortcut_row(
             .map(|problem| warning(problem_text(&problem.kind))),
     );
 
-    div()
-        .flex()
-        .flex_col()
-        .child(row(
+    let mut e = col()
+        .key(format!("shortcut-{index}"))
+        .w_full()
+        .child(row_with(
             p,
-            gpui::SharedString::from(format!("shortcut-{index}")),
+            &format!("shortcut-{index}/row"),
             IconName::Zap,
             name,
             Some(caption),
             control,
-        ))
-        .when(!warnings.is_empty(), |d| {
-            d.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .pl(px(rows::LABEL_X))
-                    .pr(px(rows::ROW_X))
-                    .pb(px(12.))
-                    .children(warnings),
-            )
-        })
-        .into_any_element()
+        ));
+    if !warnings.is_empty() {
+        e = e.child(
+            col()
+                .w_full()
+                .gap(2.)
+                .pl(LABEL_X)
+                .pr(ROW_X)
+                .pb(12.)
+                .children(warnings),
+        );
+    }
+    e
 }
 
-impl SettingsWindow {
-    pub(super) fn shortcuts_tab(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let p = Theme::global(cx).palette;
-        let state = ShortcutsState::global(cx).clone();
-        let mut out: Vec<AnyElement> = Vec::new();
+pub fn view(s: &Shell) -> Vec<El> {
+    let p = s.palette();
+    let state = &s.shortcuts;
+    let mut out: Vec<El> = Vec::new();
 
-        // What shortcuts are, and the file they live in.
-        out.push(group_label(&p, t!("settings.shortcuts.title")));
+    // What shortcuts are, and the file they live in.
+    out.push(group_label(p, t!("settings.shortcuts.title")));
+    out.push(group(
+        p,
+        "shortcuts/intro",
+        vec![row_with(
+            p,
+            "shortcuts-intro",
+            IconName::Zap,
+            t!("settings.shortcuts.title"),
+            Some(t!("settings.shortcuts.description")),
+            row()
+                .items_center()
+                .gap(8.)
+                .child(rows::button(
+                    p,
+                    "shortcuts-open",
+                    t!("settings.shortcuts.open"),
+                    true,
+                    shortcuts::open_file,
+                ))
+                .child(rows::button(
+                    p,
+                    "shortcuts-reload",
+                    t!("settings.shortcuts.reload"),
+                    true,
+                    shortcuts::reload,
+                )),
+        )],
+    ));
+    out.push(
+        text(shortcuts::path().display().to_string())
+            .wrap()
+            .font(kiri::CAPTION.lh(16.))
+            .color(p.text_muted.color())
+            .px(4.)
+            .pt(8.),
+    );
+
+    // The file does not parse.
+    if let Some(message) = &state.error {
+        let danger = rows::danger_color(p);
+        out.push(
+            col()
+                .key("shortcuts/error")
+                .mt(16.)
+                .px(4.)
+                .gap(2.)
+                .child(
+                    text(t!("settings.shortcuts.fileError"))
+                        .wrap()
+                        .font(kiri::BODY.lh(20.))
+                        .color(danger),
+                )
+                .child(
+                    text(message.clone())
+                        .wrap()
+                        .font(kiri::CAPTION.lh(16.))
+                        .color(danger),
+                ),
+        );
+    }
+
+    // Problems with the file as a whole.
+    let file_problems: Vec<&Problem> = state
+        .problems
+        .iter()
+        .filter(|problem| problem.shortcut.is_none())
+        .collect();
+    if !file_problems.is_empty() {
+        out.push(
+            col()
+                .key("shortcuts/problems")
+                .mt(16.)
+                .px(4.)
+                .gap(2.)
+                .children(
+                    file_problems
+                        .into_iter()
+                        .map(|problem| warning(problem_text(&problem.kind))),
+                ),
+        );
+    }
+
+    if !state.file.shortcuts.is_empty() {
+        out.push(group_label(p, t!("settings.shortcuts.list")));
+        let rows: Vec<El> = state
+            .file
+            .shortcuts
+            .iter()
+            .enumerate()
+            .map(|(index, shortcut)| shortcut_row(p, state, index, shortcut))
+            .collect();
+        out.push(group(p, "shortcuts/list", rows));
+    } else if state.error.is_none() {
+        // Nothing yet: opening the file writes the example when there is none.
+        out.push(group_label(p, t!("settings.shortcuts.list")));
         out.push(group(
-            &p,
-            vec![row(
-                &p,
-                "shortcuts-intro",
+            p,
+            "shortcuts/list",
+            vec![row_with(
+                p,
+                "shortcuts-empty",
                 IconName::Zap,
-                t!("settings.shortcuts.title"),
-                Some(t!("settings.shortcuts.description")),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(rows::button(
-                        &p,
-                        "shortcuts-open",
-                        t!("settings.shortcuts.open"),
-                        true,
-                        |_, _, cx| shortcuts::open_file(cx),
-                    ))
-                    .child(rows::button(
-                        &p,
-                        "shortcuts-reload",
-                        t!("settings.shortcuts.reload"),
-                        true,
-                        |_, _, cx| shortcuts::reload(cx),
-                    )),
+                t!("settings.shortcuts.emptyTitle"),
+                Some(t!("settings.shortcuts.emptyDesc")),
+                rows::button(
+                    p,
+                    "shortcuts-example",
+                    t!("settings.shortcuts.createExample"),
+                    true,
+                    shortcuts::open_file,
+                ),
             )],
         ));
-        out.push(
-            div()
-                .px(px(4.))
-                .pt(px(8.))
-                .text_size(px(kiri::TEXT_CAPTION))
-                .line_height(px(16.))
-                .text_color(p.text_muted.hsla())
-                .child(shortcuts::path().display().to_string())
-                .into_any_element(),
-        );
-
-        // The file does not parse.
-        if let Some(message) = &state.error {
-            out.push(
-                div()
-                    .mt(px(16.))
-                    .px(px(4.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .text_size(px(kiri::TEXT_CAPTION))
-                    .line_height(px(16.))
-                    .text_color(rows::danger_color(&p))
-                    .child(
-                        div()
-                            .text_size(px(kiri::TEXT_BODY))
-                            .line_height(px(20.))
-                            .child(t!("settings.shortcuts.fileError")),
-                    )
-                    .child(message.clone())
-                    .into_any_element(),
-            );
-        }
-
-        // Problems with the file as a whole.
-        let file_problems: Vec<&Problem> = state
-            .problems
-            .iter()
-            .filter(|problem| problem.shortcut.is_none())
-            .collect();
-        if !file_problems.is_empty() {
-            out.push(
-                div()
-                    .mt(px(16.))
-                    .px(px(4.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .children(
-                        file_problems
-                            .into_iter()
-                            .map(|problem| warning(problem_text(&problem.kind))),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        if !state.file.shortcuts.is_empty() {
-            out.push(group_label(&p, t!("settings.shortcuts.list")));
-            let rows: Vec<AnyElement> = state
-                .file
-                .shortcuts
-                .iter()
-                .enumerate()
-                .map(|(index, shortcut)| shortcut_row(&p, &state, index, shortcut))
-                .collect();
-            out.push(group(&p, rows));
-        } else if state.error.is_none() {
-            // Nothing yet: opening the file writes the example when there is none.
-            out.push(group_label(&p, t!("settings.shortcuts.list")));
-            out.push(group(
-                &p,
-                vec![row(
-                    &p,
-                    "shortcuts-empty",
-                    IconName::Zap,
-                    t!("settings.shortcuts.emptyTitle"),
-                    Some(t!("settings.shortcuts.emptyDesc")),
-                    rows::button(
-                        &p,
-                        "shortcuts-example",
-                        t!("settings.shortcuts.createExample"),
-                        true,
-                        |_, _, cx| shortcuts::open_file(cx),
-                    ),
-                )],
-            ));
-        }
-        out
     }
+    out
 }

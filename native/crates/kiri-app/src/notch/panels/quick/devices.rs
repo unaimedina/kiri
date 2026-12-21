@@ -6,32 +6,28 @@
 //!
 //! Like the web hook, the snapshot stays alive while the panel is switched on in Settings
 //! (so a tab switch shows data at once): it refreshes on device events and every minute.
+use crate::notch::NotchPress;
 use std::collections::HashMap;
-use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui::{
-    div, img, prelude::*, relative, rems, App, Context, Entity, FontWeight, ImageSource,
-    SharedString, Task, Window,
-};
 use kiri_logic::devices::{
     device_art_for, group_devices, is_wired_audio, parse_device_looks, usb_art_for,
     usb_display_name, BudLevel as LogicBudLevel, BudsBattery as LogicBuds, DeviceArtKey,
     DeviceEntry, DeviceGroupKey, DeviceIdentity, UsbIdentity, DEVICE_LOOKS, WIRED_DEVICE_LOOKS,
 };
+use rune::{col, el, row, text, Cx, El, Tx};
 
-use super::{art, device_looks_raw, save_device_look, style, watch_shown};
-use crate::notch::alerts::{GREEN, RED};
-use crate::notch::panels::{self, PanelId, SizeFn};
+use super::{arm, art, device_looks_raw, due, save_device_look, style};
+use crate::app;
 use crate::platform::bluetooth;
 use crate::platform::bus::Event;
 use crate::platform::devices::battery::{self, BatteryDetails};
 use crate::platform::devices::{jack, usb};
-use crate::platform::types::{BtDevice, BudsBattery};
-use crate::state::theme::ColorExt;
-use crate::state::{self, Settings, Theme};
+use crate::platform::types::{BtDevice, BudsBattery, UsbConnection, WiredAudioConnection};
+use crate::state::theme::{rgba, ColorExt, Palette};
+use crate::state::Shell;
 use crate::t;
-use crate::ui::IconName;
+use crate::ui::{kiri, IconName};
 
 /// `DEVICES_MIN_HEIGHT` / `DEVICES_MAX_HEIGHT` in App.tsx.
 pub const MIN_HEIGHT: f32 = 150.;
@@ -43,13 +39,15 @@ const EMPTY_BODY_HEIGHT: f32 = 72.;
 const CHROME_ABOVE: f32 = 36. + 4. + 22. + 6.;
 const PADDING_BELOW: f32 = 8.;
 const ART: f32 = 30.;
+/// The snapshot refreshes this often while the tab is switched on.
+const TICK: Duration = Duration::from_secs(60);
 
 /// A USB or jack device.
 #[derive(Clone, Debug, PartialEq)]
-struct Wired {
-    id: String,
-    name: String,
-    class: &'static str,
+pub(super) struct Wired {
+    pub id: String,
+    pub name: String,
+    pub class: &'static str,
 }
 
 impl Wired {
@@ -111,52 +109,28 @@ fn logic_buds(b: &BudsBattery) -> LogicBuds {
     }
 }
 
-pub struct DevicesPanel {
+/// The Connected devices panel's state.
+pub struct Devices {
     enabled: bool,
     shown: bool,
-    devices: Option<Vec<BtDevice>>,
-    wired: Vec<Wired>,
-    pc: Option<BatteryDetails>,
-    buds: HashMap<String, BudsBattery>,
+    pub(super) devices: Option<Vec<BtDevice>>,
+    pub(super) wired: Vec<Wired>,
+    pub(super) pc: Option<BatteryDetails>,
+    pub(super) buds: HashMap<String, BudsBattery>,
     expanded: Option<String>,
     /// The notch height the content needs (CSS px), measured after layout.
     content_height: f32,
     refreshing: bool,
     refresh_again: bool,
-    debounce: Option<Task<()>>,
-    tick: Option<Task<()>>,
+    debounce: Option<Instant>,
+    tick: Option<Instant>,
+    /// Development only: sample data that a refresh must not replace.
+    mocked: bool,
 }
 
-/// The open notch's size: the list's height within 150–300 px.
-pub fn size_fn(panel: &Entity<DevicesPanel>) -> SizeFn {
-    let panel = panel.clone();
-    Rc::new(move |cx: &App| (WIDTH, panel.read(cx).height()))
-}
-
-impl DevicesPanel {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let weak = cx.entity().downgrade();
-        state::on_event(cx, move |ev, cx| {
-            let _ = weak.update(cx, |this, cx| this.on_event(ev, cx));
-        });
-        cx.observe_global::<Settings>(|this, cx| this.sync_enabled(cx))
-            .detach();
-        watch_shown(cx, PanelId::Devices, |this, shown, cx| {
-            this.shown = shown;
-            if shown {
-                // Earbuds' own levels go stale; read them again (the backend skips any
-                // read in the last minute and a half).
-                cx.background_executor()
-                    .spawn(async {
-                        let _ = bluetooth::refresh_buds();
-                    })
-                    .detach();
-            } else {
-                this.expanded = None;
-            }
-            cx.notify();
-        });
-        let mut this = Self {
+impl Default for Devices {
+    fn default() -> Self {
+        Self {
             enabled: false,
             shown: false,
             devices: None,
@@ -169,383 +143,292 @@ impl DevicesPanel {
             refresh_again: false,
             debounce: None,
             tick: None,
-        };
-        this.sync_enabled(cx);
-        this
-    }
-
-    pub fn height(&self) -> f32 {
-        self.content_height.clamp(MIN_HEIGHT, MAX_HEIGHT)
-    }
-
-    fn sync_enabled(&mut self, cx: &mut Context<Self>) {
-        let enabled = Settings::global(cx).devices_panel_enabled();
-        if enabled == self.enabled {
-            return;
-        }
-        self.enabled = enabled;
-        if enabled {
-            self.refresh(cx);
-            // Keep the PC's time remaining fresh even between visits.
-            self.tick = Some(cx.spawn(async move |this, cx| loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(60))
-                    .await;
-                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
-                    break;
-                }
-            }));
-        } else {
-            self.tick = None;
-            self.debounce = None;
+            mocked: false,
         }
     }
+}
 
-    fn on_event(&mut self, ev: &Event, cx: &mut Context<Self>) {
-        match ev {
-            // Each connected earbud's own levels, as last reported.
-            Event::BluetoothBuds(b) => {
-                self.buds.insert(b.id.clone(), b.battery.clone());
-                cx.notify();
+fn st(s: &mut Shell) -> &mut Devices {
+    &mut s.notch.panels.quick.devices
+}
+
+/// The open notch's height: the list's height within 150–300 px.
+pub(super) fn height(s: &Shell) -> f32 {
+    s.notch
+        .panels
+        .quick
+        .devices
+        .content_height
+        .clamp(MIN_HEIGHT, MAX_HEIGHT)
+}
+
+pub(super) fn set_shown(s: &mut Shell, shown: bool, _: &mut Tx) {
+    st(s).shown = shown;
+    if shown {
+        // Earbuds' own levels go stale; read them again (the backend skips any read in the
+        // last minute and a half).
+        crate::app::system_thread(|| {
+            let _ = bluetooth::refresh_buds();
+        });
+    } else {
+        st(s).expanded = None;
+    }
+}
+
+/// Follows the tab's switch in Settings: the snapshot lives while it is on.
+pub(super) fn sync_enabled(s: &mut Shell, tx: &mut Tx) {
+    let enabled = s.settings.devices_panel_enabled();
+    if enabled == st(s).enabled {
+        return;
+    }
+    st(s).enabled = enabled;
+    if enabled {
+        refresh(s);
+        // Keep the PC's time remaining fresh even between visits.
+        arm(&mut st(s).tick, TICK, tx);
+    } else {
+        st(s).tick = None;
+        st(s).debounce = None;
+    }
+}
+
+pub(super) fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    match ev {
+        // Each connected earbud's own levels, as last reported.
+        Event::BluetoothBuds(b) => {
+            st(s).buds.insert(b.id.clone(), b.battery.clone());
+        }
+        // A disconnected device's bud levels are out of date by its next connect.
+        Event::BluetoothConnection(c) if !c.connected => {
+            st(s).buds.remove(&c.id);
+        }
+        Event::SettingChanged { key, .. } if key == "kiri-notch-devices-enabled" => {
+            sync_enabled(s, tx);
+        }
+        _ => {}
+    }
+    if !st(s).enabled {
+        return;
+    }
+    if matches!(
+        ev,
+        Event::BluetoothChanged | Event::BluetoothBattery(_) | Event::Usb(_) | Event::WiredAudio(_)
+    ) {
+        arm(&mut st(s).debounce, Duration::from_millis(300), tx);
+    }
+}
+
+pub(super) fn poll(s: &mut Shell, now: Instant, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if due(&mut st(s).debounce, now) {
+        refresh(s);
+        changed = true;
+    }
+    if due(&mut st(s).tick, now) && st(s).enabled {
+        refresh(s);
+        arm(&mut st(s).tick, TICK, tx);
+        changed = true;
+    }
+    changed
+}
+
+/// What one refresh read.
+type Snapshot = (
+    Option<Vec<BtDevice>>,
+    Vec<UsbConnection>,
+    Vec<WiredAudioConnection>,
+    Option<BatteryDetails>,
+);
+
+fn refresh(s: &mut Shell) {
+    let d = st(s);
+    if d.mocked {
+        return;
+    }
+    if d.refreshing {
+        d.refresh_again = true;
+        return;
+    }
+    d.refreshing = true;
+    app::spawn(
+        "devices",
+        || -> Snapshot {
+            (
+                bluetooth::list_devices().ok(),
+                usb::list_devices(),
+                jack::list_devices(),
+                battery::details().ok(),
+            )
+        },
+        |s, (devices, usb, jack, pc), _| {
+            let d = st(s);
+            if d.mocked {
+                d.refreshing = false;
+                return;
             }
-            // A disconnected device's bud levels are out of date by its next connect.
-            Event::BluetoothConnection(c) if !c.connected && self.buds.remove(&c.id).is_some() => {
-                cx.notify();
-            }
-            _ => {}
-        }
-        if !self.enabled {
-            return;
-        }
-        if matches!(
-            ev,
-            Event::BluetoothChanged
-                | Event::BluetoothBattery(_)
-                | Event::Usb(_)
-                | Event::WiredAudio(_)
-        ) {
-            self.debounce = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(300))
-                    .await;
-                let _ = this.update(cx, |this, cx| this.refresh(cx));
-            }));
-        }
-    }
-
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.refreshing {
-            self.refresh_again = true;
-            return;
-        }
-        self.refreshing = true;
-        cx.spawn(async move |this, cx| {
-            let (devices, usb, jack, pc) = cx
-                .background_executor()
-                .spawn(async {
-                    (
-                        bluetooth::list_devices().ok(),
-                        usb::list_devices(),
-                        jack::list_devices(),
-                        battery::details().ok(),
-                    )
+            // Transient errors keep the last good data.
+            d.devices = devices.or(d.devices.take()).or(Some(Vec::new()));
+            d.wired = jack
+                .into_iter()
+                .map(|d| Wired {
+                    id: d.id.to_owned(),
+                    name: d.name.to_owned(),
+                    class: d.class,
                 })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                // Transient errors keep the last good data.
-                this.devices = devices.or(this.devices.take()).or(Some(Vec::new()));
-                this.wired = jack
-                    .into_iter()
-                    .map(|d| Wired {
-                        id: d.id.to_owned(),
-                        name: d.name.to_owned(),
-                        class: d.class,
-                    })
-                    .chain(usb.into_iter().map(|d| Wired {
-                        id: d.id,
-                        name: d.name,
-                        class: d.class,
-                    }))
-                    .collect();
-                if pc.is_some() {
-                    this.pc = pc;
-                }
-                this.refreshing = false;
-                if std::mem::take(&mut this.refresh_again) {
-                    this.refresh(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn guess_for(&self, entry: &DeviceEntry) -> Option<DeviceArtKey> {
-        if entry.wired {
-            let d = self.wired.iter().find(|d| d.id == entry.id)?;
-            return Some(usb_art_for(d.identity()));
-        }
-        let d = self.devices.as_ref()?.iter().find(|d| d.id == entry.id)?;
-        Some(device_art_for(DeviceIdentity {
-            kind: d.kind,
-            form: d.form,
-            name: &d.name,
-        }))
-    }
-
-    fn entries(&self, cx: &App) -> Vec<DeviceEntry> {
-        let looks = parse_device_looks(device_looks_raw(cx).as_deref());
-        let mut entries = Vec::new();
-        if let Some(pc) = &self.pc {
-            if let (true, Some(percent)) = (pc.present, pc.percent) {
-                entries.push(DeviceEntry {
-                    id: "pc".into(),
-                    name: t!("ui.connectedDevices.thisPc"),
-                    kind: "pc".into(),
-                    wired: false,
-                    art: None,
-                    level: Some(f64::from(percent)),
-                    charging: pc.charging,
-                    buds: None,
-                });
+                .chain(usb.into_iter().map(|d| Wired {
+                    id: d.id,
+                    name: d.name,
+                    class: d.class,
+                }))
+                .collect();
+            if pc.is_some() {
+                d.pc = pc;
             }
-        }
-        for d in self.devices.iter().flatten().filter(|d| d.connected) {
+            d.refreshing = false;
+            if std::mem::take(&mut d.refresh_again) {
+                refresh(s);
+            }
+        },
+    );
+}
+
+fn guess_for(d: &Devices, entry: &DeviceEntry) -> Option<DeviceArtKey> {
+    if entry.wired {
+        let w = d.wired.iter().find(|w| w.id == entry.id)?;
+        return Some(usb_art_for(w.identity()));
+    }
+    let b = d.devices.as_ref()?.iter().find(|b| b.id == entry.id)?;
+    Some(device_art_for(DeviceIdentity {
+        kind: b.kind,
+        form: b.form,
+        name: &b.name,
+    }))
+}
+
+fn entries(s: &Shell) -> Vec<DeviceEntry> {
+    let d = &s.notch.panels.quick.devices;
+    let looks = parse_device_looks(device_looks_raw(s).as_deref());
+    let mut entries = Vec::new();
+    if let Some(pc) = &d.pc {
+        if let (true, Some(percent)) = (pc.present, pc.percent) {
             entries.push(DeviceEntry {
-                id: d.id.clone(),
-                name: d.name.clone(),
-                kind: d.kind.into(),
+                id: "pc".into(),
+                name: t!("ui.connectedDevices.thisPc"),
+                kind: "pc".into(),
                 wired: false,
-                art: Some(looks.get(&d.name).copied().unwrap_or_else(|| {
-                    device_art_for(DeviceIdentity {
-                        kind: d.kind,
-                        form: d.form,
-                        name: &d.name,
-                    })
-                })),
-                level: d.battery.map(f64::from),
-                charging: false,
-                buds: self.buds.get(&d.id).map(logic_buds),
-            });
-        }
-        for d in &self.wired {
-            let name = usb_display_name(d.identity());
-            let audio = is_wired_audio(d.class);
-            let picked = audio.then(|| looks.get(&name).copied()).flatten();
-            entries.push(DeviceEntry {
-                id: d.id.clone(),
-                name,
-                kind: if audio { "audio" } else { "usb" }.into(),
-                wired: true,
-                art: Some(picked.unwrap_or_else(|| usb_art_for(d.identity()))),
-                level: None,
-                charging: false,
+                art: None,
+                level: Some(f64::from(percent)),
+                charging: pc.charging,
                 buds: None,
             });
         }
-        entries
     }
-
-    fn set_content_height(&mut self, height: f32, cx: &mut Context<Self>) {
-        if (height - self.content_height).abs() >= 0.5 {
-            self.content_height = height;
-            panels::refresh(cx);
-        }
-    }
-
-    /// From `render`: the notch is mid-render, so its refresh waits a beat.
-    fn defer_content_height(&self, height: f32, cx: &mut Context<Self>) {
-        if (height - self.content_height).abs() < 0.5 {
-            return;
-        }
-        let weak = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            let _ = weak.update(cx, |this, cx| this.set_content_height(height, cx));
+    for b in d.devices.iter().flatten().filter(|b| b.connected) {
+        entries.push(DeviceEntry {
+            id: b.id.clone(),
+            name: b.name.clone(),
+            kind: b.kind.into(),
+            wired: false,
+            art: Some(looks.get(&b.name).copied().unwrap_or_else(|| {
+                device_art_for(DeviceIdentity {
+                    kind: b.kind,
+                    form: b.form,
+                    name: &b.name,
+                })
+            })),
+            level: b.battery.map(f64::from),
+            charging: false,
+            buds: d.buds.get(&b.id).map(logic_buds),
         });
     }
-
-    fn sub_text(&self, entry: &DeviceEntry) -> String {
-        if entry.kind == "pc" {
-            if let Some(pc) = &self.pc {
-                return pc_status(pc);
-            }
-        }
-        if entry.wired {
-            return if entry.id == "jack" {
-                t!("ui.connectedDevicesPanel.headphoneJack")
-            } else {
-                t!("ui.connectedDevicesPanel.usb")
-            };
-        }
-        if entry.buds.is_some() {
-            return t!("ui.connectedDevicesPanel.eachBudAndTheCase");
-        }
-        t!("notch.commandCenter.connected")
+    for w in &d.wired {
+        let name = usb_display_name(w.identity());
+        let audio = is_wired_audio(w.class);
+        let picked = audio.then(|| looks.get(&name).copied()).flatten();
+        entries.push(DeviceEntry {
+            id: w.id.clone(),
+            name,
+            kind: if audio { "audio" } else { "usb" }.into(),
+            wired: true,
+            art: Some(picked.unwrap_or_else(|| usb_art_for(w.identity()))),
+            level: None,
+            charging: false,
+            buds: None,
+        });
     }
+    entries
+}
 
-    fn render_row(
-        &self,
-        index: usize,
-        entry: &DeviceEntry,
-        threshold: f64,
-        art_px: u32,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let p = Theme::global(cx).palette;
-        let lookable = entry.kind == "audio";
-        let open = lookable && self.expanded.as_deref() == Some(&entry.id);
-        let art: gpui::AnyElement = match entry.art.and_then(|a| art::device_art(a, false, art_px))
-        {
-            Some(image) => img(ImageSource::Render(image))
-                .size(rems(ART))
-                .into_any_element(),
-            None => style::icon(IconName::Laptop, 18., p.text.hsla()).into_any_element(),
-        };
-        let hover = p.group_bg.hsla();
-        let id = entry.id.clone();
-        let row = div()
-            .id(("dev-row", index))
-            .flex()
-            .items_center()
-            .gap(rems(9.))
-            .py(rems(4.))
-            .px(rems(8.))
-            .rounded(rems(crate::ui::kiri::R_INSET))
-            .when(!open, |d| d.hover(move |s| s.bg(hover)))
-            .child(
-                div()
-                    .size(rems(ART))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .child(art),
-            )
-            .child(style::row_text(
-                &p,
-                SharedString::from(entry.name.clone()),
-                self.sub_text(entry),
-            ))
-            .children(levels(entry, threshold, &p))
-            .when(lookable, |d| {
-                d.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.expanded = if this.expanded.as_deref() == Some(&id) {
-                            None
-                        } else {
-                            Some(id.clone())
-                        };
-                        cx.notify();
-                    }))
-            });
-        div()
-            .flex()
-            .flex_col()
-            .rounded(rems(crate::ui::kiri::R_INSET))
-            .when(open, |d| d.bg(p.group_bg.hsla()))
-            .child(row)
-            .when(open, |d| d.child(self.render_looks(entry, cx)))
-            .into_any_element()
+fn sub_text(d: &Devices, entry: &DeviceEntry) -> String {
+    if entry.kind == "pc" {
+        if let Some(pc) = &d.pc {
+            return pc_status(pc);
+        }
     }
-
-    /// The drawing an audio device's popup uses. Picking what Kiri would guess anyway
-    /// clears the pick, so a later, better guess still applies.
-    fn render_looks(&self, entry: &DeviceEntry, cx: &mut Context<Self>) -> gpui::Div {
-        let p = Theme::global(cx).palette;
-        let looks: &[_] = if entry.wired {
-            &WIRED_DEVICE_LOOKS
+    if entry.wired {
+        return if entry.id == "jack" {
+            t!("ui.connectedDevicesPanel.headphoneJack")
         } else {
-            &DEVICE_LOOKS
+            t!("ui.connectedDevicesPanel.usb")
         };
-        let guess = self.guess_for(entry);
-        style::chips()
-            .pl(rems(47.))
-            .pr(rems(8.))
-            .pb(rems(8.))
-            .child(style::note(&p).child(t!("ui.bluetoothPanel.looksLike")))
-            .children(looks.iter().enumerate().map(|(i, look)| {
-                let name = entry.name.clone();
-                let art = look.art;
-                style::chip(
-                    ("dev-look", i),
-                    &p,
-                    t!(look.label_key),
-                    entry.art == Some(art),
-                    cx.listener(move |_, _, _, cx| {
-                        save_device_look(cx, &name, (Some(art) != guess).then_some(art));
-                        cx.notify();
-                    }),
-                )
-            }))
     }
+    if entry.buds.is_some() {
+        return t!("ui.connectedDevicesPanel.eachBudAndTheCase");
+    }
+    t!("notch.commandCenter.connected")
 }
 
 /// One level: its percent over a thin bar, green, or red when low (`Meter`).
-fn meter(
-    label: Option<SharedString>,
-    level: f64,
-    charging: bool,
-    low: bool,
-    p: &crate::state::Palette,
-) -> gpui::Div {
-    let color: gpui::Hsla = gpui::rgb(if low { RED } else { GREEN }).into();
-    let value_color = if low { color } else { p.text.hsla() };
-    div()
-        .w(rems(40.))
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap(rems(3.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(rems(2.))
-                .text_size(rems(10.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(value_color)
-                .children(label.map(|l| {
-                    div()
-                        .mr(rems(2.))
-                        .text_size(rems(9.))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(p.text_muted.hsla())
-                        .child(l)
-                }))
-                .child(format!("{}%", level.round()))
-                .when(charging, |d| {
-                    d.child(style::icon(IconName::Zap, 9., gpui::rgb(GREEN).into()))
-                }),
-        )
-        .child(
-            div()
-                .w_full()
-                .h(rems(3.))
-                .rounded(rems(2.))
-                .bg(crate::ui::glass::rgba(255, 255, 255, 0.14))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative((level.max(4.) / 100.).min(1.) as f32))
-                        .rounded(rems(2.))
-                        .bg(color),
-                ),
-        )
+fn meter(label: Option<String>, level: f64, charging: bool, low: bool, p: &Palette) -> El {
+    let color = kiri::semantic(if low { kiri::NEGATIVE } else { kiri::POSITIVE });
+    let value_color = if low { color } else { p.text.color() };
+    let mut line = row().items_center().gap(2.);
+    if let Some(l) = label {
+        line = line.child(
+            text(l)
+                .font(style::regular(9.))
+                .color(p.text_muted.color())
+                .mr(2.),
+        );
+    }
+    line = line.child(
+        text(format!("{}%", level.round()))
+            .font(style::medium(10.5))
+            .color(value_color),
+    );
+    if charging {
+        line = line.child(style::icon(
+            IconName::Zap,
+            9.,
+            kiri::semantic(kiri::POSITIVE),
+        ));
+    }
+    col().min_w(40.).items_end().gap(3.).child(line).child(
+        el().w_full()
+            .h(3.)
+            .radius(2.)
+            .fill(rgba(255, 255, 255, 0.14))
+            .clip_rounded(2.)
+            .child(
+                el().h_full()
+                    .w_frac((level.max(4.) / 100.).min(1.) as f32)
+                    .radius(2.)
+                    .fill(color),
+            ),
+    )
 }
 
-fn levels(entry: &DeviceEntry, threshold: f64, p: &crate::state::Palette) -> Option<gpui::Div> {
+fn levels(entry: &DeviceEntry, threshold: f64, p: &Palette) -> Option<El> {
     let is_low = |level: f64, charging: bool| !charging && level <= threshold;
-    let meters = || div().flex().flex_none().gap(rems(8.));
+    let meters = || row().gap(8.);
     if let Some(buds) = &entry.buds {
         let parts = [
-            ("L".into(), buds.left),
-            ("R".into(), buds.right),
-            (t!("ui.app.case").into(), buds.case),
+            ("L".to_string(), buds.left),
+            ("R".to_string(), buds.right),
+            (t!("ui.app.case"), buds.case),
         ];
         return Some(meters().children(parts.into_iter().filter_map(
-            |(label, part): (SharedString, Option<LogicBudLevel>)| {
+            |(label, part): (String, Option<LogicBudLevel>)| {
                 let part = part?;
                 Some(meter(
                     Some(label),
@@ -560,11 +443,9 @@ fn levels(entry: &DeviceEntry, threshold: f64, p: &crate::state::Palette) -> Opt
     match entry.level {
         None if entry.wired => None,
         None => Some(
-            div()
-                .flex_none()
-                .text_size(rems(9.5))
-                .text_color(p.text_muted.hsla())
-                .child(t!("ui.connectedDevicesPanel.noBatteryInfo")),
+            text(t!("ui.connectedDevicesPanel.noBatteryInfo"))
+                .font(style::regular(9.5))
+                .color(p.text_muted.color()),
         ),
         Some(level) => Some(meters().child(meter(
             None,
@@ -576,108 +457,193 @@ fn levels(entry: &DeviceEntry, threshold: f64, p: &crate::state::Palette) -> Opt
     }
 }
 
-impl Render for DevicesPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        let muted = p.text_muted.hsla();
-        let threshold = f64::from(Settings::global(cx).low_battery_threshold());
-        let rem = f32::from(window.rem_size()).max(0.1);
-        let art_px = (ART * rem * window.scale_factor()).round() as u32;
-        let header = style::header()
-            .child(
-                div()
-                    .size(rems(22.))
-                    .mr(rems(4.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(rems(crate::ui::kiri::R_CONTROL))
-                    .bg(p.group_bg.hsla())
-                    .child(style::icon(IconName::MonitorSmartphone, 14., p.text.hsla())),
+/// The drawing an audio device's popup uses. Picking what Kiri would guess anyway clears the
+/// pick, so a later, better guess still applies.
+fn looks_view(s: &Shell, entry: &DeviceEntry) -> El {
+    let p = s.palette();
+    let looks: &[_] = if entry.wired {
+        &WIRED_DEVICE_LOOKS
+    } else {
+        &DEVICE_LOOKS
+    };
+    let guess = guess_for(&s.notch.panels.quick.devices, entry);
+    style::chips()
+        .pl(47.)
+        .pr(8.)
+        .pb(8.)
+        .child(style::note(p, t!("ui.bluetoothPanel.looksLike")))
+        .children(looks.iter().enumerate().map(|(i, look)| {
+            let name = entry.name.clone();
+            let art = look.art;
+            style::chip(
+                &format!("dev-look-{i}"),
+                p,
+                t!(look.label_key),
+                entry.art == Some(art),
+                move |s, _| save_device_look(s, &name, (Some(art) != guess).then_some(art)),
             )
-            .child(style::title(t!(
-                "ui.connectedDevicesPanel.connectedDevices"
-            )));
-        let body: gpui::AnyElement = if self.devices.is_none() {
-            self.defer_content_height(CHROME_ABOVE + EMPTY_BODY_HEIGHT + PADDING_BELOW, cx);
-            style::empty(&p)
-                .child(style::spinner("dev-loading", 18., muted))
-                .into_any_element()
-        } else {
-            let entries = self.entries(cx);
-            let groups = group_devices(&entries, threshold);
-            if groups.is_empty() {
-                self.defer_content_height(CHROME_ABOVE + EMPTY_BODY_HEIGHT + PADDING_BELOW, cx);
-                style::empty(&p)
-                    .child(t!("ui.connectedDevicesPanel.noDevicesConnected"))
-                    .into_any_element()
-            } else {
-                let weak = cx.entity().downgrade();
-                let mut index = 0;
-                let sections: Vec<gpui::AnyElement> = groups
-                    .iter()
-                    .map(|group| {
-                        let low = group.key == DeviceGroupKey::Low;
-                        let rows: Vec<_> = group
-                            .entries
-                            .iter()
-                            .map(|e| {
-                                index += 1;
-                                self.render_row(index, e, threshold, art_px, cx)
-                            })
-                            .collect();
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .child(
-                                div()
-                                    .mb(rems(2.))
-                                    .px(rems(8.))
-                                    .text_size(rems(9.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if low { gpui::rgb(RED).into() } else { muted })
-                                    .child(t!(group.key.title_key())),
-                            )
-                            .child(div().flex().flex_col().gap(rems(2.)).children(rows))
-                            .into_any_element()
-                    })
-                    .collect();
-                div()
-                    .on_children_prepainted(move |bounds, window, cx| {
-                        let (Some(first), Some(last)) = (bounds.first(), bounds.last()) else {
-                            return;
-                        };
-                        let rem = f32::from(window.rem_size()).max(0.1);
-                        let body = f32::from(last.bottom() - first.top()) / rem;
-                        let height = (CHROME_ABOVE + body + PADDING_BELOW).ceil();
-                        let weak = weak.clone();
-                        cx.defer(move |cx| {
-                            let _ = weak.update(cx, |this, cx| this.set_content_height(height, cx));
-                        });
-                    })
-                    .id("dev-list")
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(rems(8.))
-                    .pr(rems(2.))
-                    .children(sections)
-                    .into_any_element()
-            }
-        };
-        style::panel(&p)
-            .child(header)
-            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+        }))
+}
+
+/// The drawings' raster size: the art box in physical pixels.
+fn art_px(s: &Shell) -> u32 {
+    let scale = s.settings.scale() * crate::win::scale(crate::notch::KEY).max(1.);
+    (ART * scale).round() as u32
+}
+
+fn row_view(s: &Shell, entry: &DeviceEntry, threshold: f64) -> El {
+    let p = s.palette();
+    let d = &s.notch.panels.quick.devices;
+    let lookable = entry.kind == "audio";
+    let open = lookable && d.expanded.as_deref() == Some(&entry.id);
+    let drawing = match entry.art.and_then(|a| art::device_art(a, false, art_px(s))) {
+        Some(image) => el().size(ART, ART).pixels(&image),
+        None => style::icon(IconName::Laptop, 18., p.text.color()),
+    };
+    let mut line = row()
+        .key(crate::notch::stable_key("dev-row", &entry.id))
+        .items_center()
+        .gap(9.)
+        .py(4.)
+        .px(8.)
+        .radius(kiri::R_INSET)
+        .child(el().size(ART, ART).center().child(drawing))
+        .child(style::row_text(p, entry.name.clone(), sub_text(d, entry)));
+    if let Some(l) = levels(entry, threshold, p) {
+        line = line.child(l);
     }
+    if !open {
+        line = line.hover_fill(p.group_bg.color());
+    }
+    if lookable {
+        let id = entry.id.clone();
+        line = line
+            .cursor(rune::Cursor::Pointer)
+            .notch_press(move |s: &mut Shell| {
+                let d = st(s);
+                d.expanded = if d.expanded.as_deref() == Some(&id) {
+                    None
+                } else {
+                    Some(id.clone())
+                };
+            });
+    }
+    let mut boxed = col().radius(kiri::R_INSET).child(line);
+    if open {
+        boxed = boxed.fill(p.group_bg.color()).child(looks_view(s, entry));
+    }
+    boxed
+}
+
+/// The list's content height changed: the notch follows (within 150–300 px).
+fn measured(s: &mut Shell, body: f32) {
+    let height = (CHROME_ABOVE + body + PADDING_BELOW).ceil();
+    let d = st(s);
+    if (height - d.content_height).abs() >= 0.5 {
+        d.content_height = height;
+    }
+}
+
+pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
+    let p = s.palette();
+    let muted = p.text_muted.color();
+    let d = &s.notch.panels.quick.devices;
+    let threshold = f64::from(s.settings.low_battery_threshold());
+    let header = style::header()
+        .child(
+            el().size(22., 22.)
+                .mr(4.)
+                .center()
+                .radius(kiri::R_CONTROL)
+                .fill(p.group_bg.color())
+                .child(style::icon(
+                    IconName::MonitorSmartphone,
+                    14.,
+                    p.text.color(),
+                )),
+        )
+        .child(style::title(
+            p,
+            t!("ui.connectedDevicesPanel.connectedDevices"),
+        ));
+    let empty_height = |s: &mut Shell, _: [f32; 4]| measured(s, EMPTY_BODY_HEIGHT);
+    let body = if d.devices.is_none() {
+        style::empty()
+            .on_layout(empty_height)
+            .child(style::spinner(18., muted))
+    } else {
+        let entries = entries(s);
+        let groups = group_devices(&entries, threshold);
+        if groups.is_empty() {
+            style::empty()
+                .on_layout(empty_height)
+                .child(style::empty_text(
+                    p,
+                    t!("ui.connectedDevicesPanel.noDevicesConnected"),
+                ))
+        } else {
+            let sections = groups.iter().map(|group| {
+                let low = group.key == DeviceGroupKey::Low;
+                let rows: Vec<El> = group
+                    .entries
+                    .iter()
+                    .map(|e| row_view(s, e, threshold))
+                    .collect();
+                col()
+                    .child(
+                        text(t!(group.key.title_key()))
+                            .font(style::medium(9.5))
+                            .color(if low { style::error_color() } else { muted })
+                            .mb(2.)
+                            .px(8.),
+                    )
+                    .child(col().gap(2.).children(rows))
+            });
+            style::list("dev-list").gap(0.).child(
+                col()
+                    .gap(8.)
+                    .children(sections)
+                    .on_layout(|s: &mut Shell, r: [f32; 4]| measured(s, r[3])),
+            )
+        }
+    };
+    style::panel().child(header).child(style::body(body))
+}
+
+/// Sample devices: the PC, buds, a mouse and a USB headset.
+#[cfg(any(test, debug_assertions))]
+pub(super) fn mock(d: &mut Devices) {
+    d.mocked = true;
+    d.pc = Some(BatteryDetails {
+        present: true,
+        percent: Some(64),
+        seconds_left: Some(3 * 3600 + 10 * 60),
+        ..Default::default()
+    });
+    let device = |id: &str, name: &str, kind, form, battery| BtDevice {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        form,
+        connected: true,
+        battery,
+        can_connect: kind == "audio",
+    };
+    d.devices = Some(vec![
+        device("a", "Galaxy Buds2", "audio", Some("earbuds"), Some(80)),
+        device("b", "MX Master 3", "mouse", None, Some(12)),
+    ]);
+    d.wired = vec![Wired {
+        id: "usb1".into(),
+        name: "USB Audio Device".into(),
+        class: "audio",
+    }];
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notch::panels::quick::test_util::{runtime, settle, shell};
 
     #[test]
     fn durations_read_like_the_web_panel() {
@@ -714,5 +680,48 @@ mod tests {
         assert_eq!(pc_status(&pc), t!("ui.featurePreview.pluggedIn"));
         pc.plugged_in = false;
         assert_eq!(pc_status(&pc), t!("ui.connectedDevicesPanel.onBattery"));
+    }
+
+    fn panel_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+        view(s, cx)
+    }
+
+    #[test]
+    fn the_list_grows_the_notch_and_audio_rows_open_their_looks() {
+        let mut s = shell();
+        mock(&mut s.notch.panels.quick.devices);
+        let mut rt = runtime(s, panel_view, (WIDTH, MAX_HEIGHT - 36.));
+        settle(&mut rt);
+        let h = height(&rt.state);
+        assert!(
+            (MIN_HEIGHT..=MAX_HEIGHT).contains(&h),
+            "the measured height {h} stays in range"
+        );
+        assert!(
+            rt.state.notch.panels.quick.devices.content_height < MAX_HEIGHT + 200.,
+            "and was measured"
+        );
+        // The buds row (an audio device) opens its looks.
+        let rows: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key.filter(|k| k.starts_with("dev-row-")))
+            .collect();
+        assert!(rows.len() >= 2, "{rows:?}");
+        rows.iter()
+            .find(|key| {
+                rt.click(key);
+                settle(&mut rt);
+                rt.state.notch.panels.quick.devices.expanded.is_some()
+            })
+            .expect("an audio row opens");
+        assert!(rt.find("dev-look-0").is_some());
+    }
+
+    #[test]
+    fn empty_and_loading_states_keep_the_minimum() {
+        let mut rt = runtime(shell(), panel_view, (WIDTH, 200.));
+        settle(&mut rt);
+        assert_eq!(height(&rt.state), MIN_HEIGHT);
     }
 }

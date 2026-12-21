@@ -1,20 +1,19 @@
-//! Integrations tab (src/settings/IntegrationsTab.tsx + AgentIntegrations.tsx).
-use std::sync::Arc;
+//! Integrations tab (src/settings/IntegrationsTab.tsx + AgentIntegrations.tsx): agent alerts
+//! (a preview with a test button, connect/disconnect per agent, setup steps) and the planned
+//! calendar integration.
 use std::time::Duration;
 
-use gpui::{
-    div, img, prelude::*, px, AnyElement, AsyncApp, Context, ImageFormat, WeakEntity, Window,
-};
+use kiri_logic::agent_alerts::Agent;
+use rune::{col, el, row, text, El, Tx};
 
-use super::rows::{self, group, group_label, note, row};
-use super::{dialogs, open_url, set, SettingsWindow};
+use super::rows::{self, group, group_label, note, row_with, ROW_X};
+use super::{bool_str, open_url, set};
+use crate::notch::panels::agents::logos;
 use crate::platform::{self, agent_alerts::IntegrationStatus};
 use crate::state::theme::ColorExt;
-use crate::state::{Settings, Theme};
+use crate::state::{Palette, Shell};
 use crate::t;
-use crate::ui::kiri;
-use crate::ui::select::{Select, SelectOption};
-use crate::ui::{glass, tooltip, IconName, Toggle};
+use crate::ui::{self, glass, kiri, IconName, SelectOption};
 
 const AGENTS: [(&str, &str); 3] = [
     ("claude", "Claude Code"),
@@ -26,6 +25,9 @@ const AGENTS: [(&str, &str); 3] = [
 const ACTIVITIES: [&str; 5] = ["thinking", "reading", "editing", "running", "working"];
 const KINDS: [&str; 3] = ["ready", "attention", "error"];
 
+/// How often the bridge status is read while the tab is shown.
+const POLL: Duration = Duration::from_secs(3);
+
 fn agent_name(agent: &str) -> String {
     AGENTS
         .iter()
@@ -34,26 +36,21 @@ fn agent_name(agent: &str) -> String {
         .unwrap_or_else(|| t!("agentIntegrations.genericAgent"))
 }
 
-fn logo_bytes(agent: &str, light: bool) -> &'static [u8] {
-    match (agent, light) {
-        ("codex", false) => include_bytes!("../../../../../public/agents/codex.svg"),
-        ("codex", true) => include_bytes!("../../../../../public/agents/codex-light.svg"),
-        ("opencode", false) => include_bytes!("../../../../../public/agents/opencode.svg"),
-        ("opencode", true) => include_bytes!("../../../../../public/agents/opencode-light.svg"),
-        _ => include_bytes!("../../../../../public/agents/claude.svg"),
+fn agent_of(id: &str) -> Agent {
+    match id {
+        "codex" => Agent::Codex,
+        "opencode" => Agent::Opencode,
+        _ => Agent::Claude,
     }
 }
 
-fn logo(agent: &str, light: bool) -> impl IntoElement {
-    let image = Arc::new(gpui::Image::from_bytes(
-        ImageFormat::Svg,
-        logo_bytes(agent, light).to_vec(),
-    ));
-    img(image).size(px(20.)).flex_none()
+fn logo(s: &Shell, id: &str) -> El {
+    let scale = crate::win::scale(super::KEY);
+    logos::logo(agent_of(id), s.palette().is_light, 20., scale, false)
 }
 
 /// Status line for one integration (AgentIntegrations.tsx).
-fn status_key(i: &IntegrationStatus) -> &'static str {
+pub(super) fn status_key(i: &IntegrationStatus) -> &'static str {
     if i.needs_update {
         if i.agent == "opencode" {
             "agentIntegrations.updateOpenCode"
@@ -75,7 +72,7 @@ fn status_key(i: &IntegrationStatus) -> &'static str {
     }
 }
 
-fn action_key(i: &IntegrationStatus) -> &'static str {
+pub(super) fn action_key(i: &IntegrationStatus) -> &'static str {
     if i.needs_update {
         "agentIntegrations.update"
     } else if i.installed {
@@ -87,489 +84,459 @@ fn action_key(i: &IntegrationStatus) -> &'static str {
     }
 }
 
-impl SettingsWindow {
-    /// Polls the bridge status every 3 s while the tab is shown.
-    pub(super) fn start_agents_poll(&mut self, cx: &mut Context<Self>) {
-        self.agents_poll = Some(cx.spawn(
-            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| loop {
-                let status = dialogs::blocking(platform::agent_alerts::status).await;
-                let alive = this
-                    .update(cx, |this, cx| {
-                        match status {
-                            Some(Ok(s)) => this.agents.status = Some(s),
-                            Some(Err(e)) => this.agents.error = Some(e),
-                            None => {}
-                        }
-                        cx.notify();
-                    })
-                    .is_ok();
-                if !alive {
-                    return;
-                }
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-            },
-        ));
-    }
+// ---- status poll -----------------------------------------------------------------------------
 
-    fn configure_agent(&mut self, integration: IntegrationStatus, cx: &mut Context<Self>) {
-        self.agents.busy = true;
-        self.agents.error = None;
-        self.agents.message = None;
-        let installing = !integration.installed || integration.needs_update;
-        let agent = integration.agent.clone();
-        self.tasks.insert(
-            "agent-configure",
-            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let a = agent.clone();
-                let result = dialogs::blocking(move || {
-                    platform::agent_alerts::configure(&a, installing)?;
-                    platform::agent_alerts::status()
-                })
-                .await
-                .unwrap_or_else(|| Err("configure failed".into()));
-                let _ = this.update(cx, |this, cx| {
-                    this.agents.busy = false;
-                    match result {
-                        Ok(status) => {
-                            this.agents.status = Some(status);
-                            this.agents.setup_agent = installing.then(|| agent.clone());
-                            if agent == "codex" && installing {
-                                if let Err(e) = open_url("codex://settings") {
-                                    this.agents.error = Some(e);
-                                }
-                            } else if !installing {
-                                this.agents.message = Some(agent.clone());
-                            }
-                        }
-                        Err(e) => this.agents.error = Some(e),
-                    }
-                    cx.notify();
-                });
-            }),
-        );
-        cx.notify();
-    }
+/// Reads the bridge status now and every 3 s until the tab changes or the window closes.
+pub fn start_poll(s: &mut Shell) {
+    let w = &mut s.settings_win;
+    w.agents_generation += 1;
+    w.agents_polling = true;
+    poll(w.agents_generation, Duration::ZERO);
+}
 
-    fn test_agent(&mut self, cx: &mut Context<Self>) {
-        self.agents.error = None;
-        let agent = self.agents.preview_agent.clone();
-        let event = self.agents.preview_event.clone();
-        let (kind, activity) = if ACTIVITIES.contains(&event.as_str()) {
-            ("working".to_string(), Some(event))
-        } else {
-            (event, None)
-        };
-        match platform::agent_alerts::test(agent, kind, activity) {
-            Ok(()) => self.agents.message = Some("preview".into()),
-            Err(e) => self.agents.error = Some(e),
-        }
-        cx.notify();
-    }
-
-    pub(super) fn integrations_tab(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        if self.agents_poll.is_none() {
-            self.start_agents_poll(cx);
-        }
-        let p = Theme::global(cx).palette;
-        let enabled = Settings::global(cx).agent_alerts_enabled();
-        let heading = |title: String, desc: String| {
-            div()
-                .mt(px(24.))
-                .mb(px(8.))
-                .mx(px(4.))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .line_height(px(24.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_muted.hsla())
-                        .child(desc),
-                )
-                .into_any_element()
-        };
-        let mut out = vec![heading(
-            t!("integrations.agents"),
-            t!("integrations.agentsDescription"),
-        )];
-
-        out.push(group_label(&p, t!("agentIntegrations.group")));
-        out.push(group(
-            &p,
-            vec![row(
-                &p,
-                "agent-alerts",
-                IconName::BellRing,
-                t!("agentIntegrations.title"),
-                Some(t!("agentIntegrations.description")),
-                Toggle::new("agent-alerts-toggle", enabled).on_toggle(|v, _, cx| {
-                    set(cx, "kiri-agent-alerts-enabled", Some(rows::bool_str(v)))
-                }),
-            )],
-        ));
-
-        // Preview: a static pill + agent/event pickers + "Test notch".
-        let agent = self.agents.preview_agent.clone();
-        let event = self.agents.preview_event.clone();
-        let activity_label = t!(&format!("agentActivity.{event}"));
-        let pill = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(36.))
-            .px(px(16.))
-            .rounded_b(px(12.))
-            .bg(p.bg.hsla())
-            .border_1()
-            .border_t_0()
-            .border_color(glass::text_mix(&p, 0.10))
-            .child(logo(&agent, p.is_light))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(activity_label),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(p.text_muted.hsla())
-                    .child("your-project"),
-            );
-        let agent_options = AGENTS
-            .iter()
-            .map(|(id, name)| SelectOption::new(*id, *name))
-            .collect();
-        let event_options = ACTIVITIES
-            .iter()
-            .chain(KINDS.iter())
-            .map(|e| SelectOption::new(*e, t!(&format!("agentActivity.{e}"))))
-            .collect();
-        let preview = div()
-            .mt(px(8.))
-            .pb(px(16.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(16.))
-            .rounded(px(kiri::R_INSET))
-            .border_1()
-            .border_color(glass::text_mix(&p, 0.07))
-            .bg(glass::text_mix(&p, 0.035))
-            .child(pill)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        Select::new("preview-agent", agent_options, agent)
-                            .min_width(110.)
-                            .on_change({
-                                let this = cx.entity().downgrade();
-                                move |v, _, cx| {
-                                    let v = v.to_string();
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.agents.preview_agent = v;
-                                        cx.notify();
-                                    });
-                                }
-                            }),
-                    )
-                    .child(
-                        Select::new("preview-event", event_options, event)
-                            .min_width(130.)
-                            .on_change({
-                                let this = cx.entity().downgrade();
-                                move |v, _, cx| {
-                                    let v = v.to_string();
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.agents.preview_event = v;
-                                        cx.notify();
-                                    });
-                                }
-                            }),
-                    )
-                    .child(rows::button(
-                        &p,
-                        "test-agent",
-                        t!("agentIntegrations.test"),
-                        enabled,
-                        cx.listener(|this, _, _, cx| this.test_agent(cx)),
-                    )),
-            );
-        out.push(preview.into_any_element());
-
-        // Connect your agents.
-        out.push(group_label(&p, t!("agentIntegrations.connectGroup")));
-        let status = self.agents.status.clone();
-        let bridge_error = status.as_ref().and_then(|s| s.error.clone());
-        let mut list: Vec<AnyElement> = Vec::new();
-        if let Some(status) = &status {
-            for integration in status.integrations.clone() {
-                let id = integration.agent.clone();
-                let awaiting = integration.installed
-                    && !integration.needs_update
-                    && integration.verified_at.is_none();
-                let help_open = self.agents.setup_agent.as_deref() == Some(&id);
-                let can_configure = !self.agents.busy && bridge_error.is_none();
-                let help_id = id.clone();
-                let configure = integration.clone();
-                list.push(
-                    div()
-                        .id(gpui::SharedString::from(format!("agent-{id}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .min_h(px(56.))
-                        .px(px(rows::ROW_X))
-                        .py(px(12.))
-                        .child(div().w(px(20.)).mr(px(4.)).child(logo(&id, p.is_light)))
-                        .child(
-                            div()
-                                .id(gpui::SharedString::from(format!("agent-info-{id}")))
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .tooltip(tooltip(integration.path.clone()))
-                                .gap(px(2.))
-                                .child(div().text_size(px(13.)).child(agent_name(&id)))
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(p.text_muted.hsla())
-                                        .child(t!(status_key(&integration))),
-                                ),
-                        )
-                        .when(awaiting, |d| {
-                            d.child(rows::button(
-                                &p,
-                                gpui::SharedString::from(format!("agent-help-{id}")),
-                                t!("agentIntegrations.help"),
-                                true,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.agents.setup_agent = if help_open {
-                                        None
-                                    } else {
-                                        Some(help_id.clone())
-                                    };
-                                    cx.notify();
-                                }),
-                            ))
-                        })
-                        .child(rows::button(
-                            &p,
-                            gpui::SharedString::from(format!("agent-configure-{id}")),
-                            t!(action_key(&integration)),
-                            can_configure,
-                            cx.listener(move |this, _, _, cx| {
-                                this.configure_agent(configure.clone(), cx)
-                            }),
-                        ))
-                        .into_any_element(),
-                );
+fn poll(generation: u64, after: Duration) {
+    crate::app::spawn(
+        "settings-agents",
+        move || {
+            std::thread::sleep(after);
+            platform::agent_alerts::status()
+        },
+        move |s, status, _| {
+            let w = &mut s.settings_win;
+            if w.agents_generation != generation || !w.agents_polling {
+                return;
             }
-        }
-        out.push(if list.is_empty() && self.agents.error.is_none() {
-            group(&p, vec![note(&p, t!("agentIntegrations.loading"))])
-        } else {
-            group(&p, list)
-        });
+            match status {
+                Ok(st) => w.agents.status = Some(st),
+                Err(e) => w.agents.error = Some(e),
+            }
+            poll(generation, POLL);
+        },
+    );
+}
 
-        // Setup steps for an installed but unverified integration.
-        let setup = status.as_ref().and_then(|s| {
-            s.integrations
-                .iter()
-                .find(|i| {
-                    i.installed
-                        && !i.needs_update
-                        && i.verified_at.is_none()
-                        && self.agents.setup_agent.as_deref() == Some(i.agent.as_str())
-                })
-                .cloned()
-        });
-        if let Some(i) = setup {
-            out.push(self.setup_steps(&i, cx));
-        }
-
-        out.push(note(&p, t!("agentIntegrations.configurationNote")));
-        out.push(note(&p, t!("agentIntegrations.activityNote")));
-        if let Some(m) = &self.agents.message {
-            let text = if m == "preview" {
-                t!("agentIntegrations.previewSent")
-            } else {
-                t!("agentIntegrations.disconnected", agent = agent_name(m))
-            };
-            out.push(
-                div()
-                    .px(px(4.))
-                    .pt(px(12.))
-                    .text_size(px(12.))
-                    .text_color(p.text.hsla())
-                    .child(text)
-                    .into_any_element(),
-            );
-        }
-        if let Some(e) = self.agents.error.clone().or(bridge_error) {
-            out.push(
-                div()
-                    .px(px(4.))
-                    .pt(px(12.))
-                    .text_size(px(12.))
-                    .text_color(rows::danger_color(&p))
-                    .child(e)
-                    .into_any_element(),
-            );
-        }
-
-        // Calendars (planned).
-        out.push(heading(
-            t!("integrations.calendars"),
-            t!("integrations.calendarsDescription"),
-        ));
-        out.push(group(
-            &p,
-            vec![row(
-                &p,
-                "google-calendar",
-                IconName::CalendarDays,
-                "Google Calendar",
-                Some(t!("integrations.calendarPlanned")),
-                div()
-                    .text_size(px(12.))
-                    .text_color(p.text_muted.hsla())
-                    .child(t!("integrations.planned")),
-            )],
-        ));
-        out
+fn configure_agent(s: &mut Shell, integration: IntegrationStatus) {
+    if crate::app::dev_instance().is_some() {
+        eprintln!("kiri (dev): not configuring {}", integration.agent);
+        return;
     }
-
-    fn setup_steps(&self, i: &IntegrationStatus, cx: &mut Context<Self>) -> AnyElement {
-        let p = Theme::global(cx).palette;
-        let name = agent_name(&i.agent);
-        let codex = i.agent == "codex";
-        let step = |n: &'static str, title: String, desc: String, action: Option<AnyElement>| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .min_h(px(56.))
-                .px(px(rows::ROW_X))
-                .py(px(12.))
-                .child(
-                    div()
-                        .size(px(20.))
-                        .flex_none()
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .border_1()
-                        .border_color(glass::text_mix(&p, 0.20))
-                        .text_size(px(11.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(p.text_muted.hsla())
-                        .child(n),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(div().text_size(px(13.)).child(title))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(p.text_muted.hsla())
-                                .child(desc),
-                        ),
-                )
-                .children(action)
-                .into_any_element()
-        };
-        let first = step(
-            "1",
-            if codex {
-                t!("agentIntegrations.allowHooks")
-            } else {
-                t!("agentIntegrations.restart", agent = name)
-            },
-            if codex {
-                t!("agentIntegrations.reviewHooks")
-            } else if i.agent == "opencode" {
-                t!("agentIntegrations.restartOpenCode")
-            } else {
-                t!("agentIntegrations.restartDescription")
-            },
-            codex.then(|| {
-                rows::button(
-                    &p,
-                    "open-codex",
-                    t!("agentIntegrations.openCodex"),
-                    true,
-                    cx.listener(|this, _, _, cx| {
+    let a = &mut s.settings_win.agents;
+    a.busy = true;
+    a.error = None;
+    a.message = None;
+    let installing = !integration.installed || integration.needs_update;
+    let agent = integration.agent.clone();
+    let session = s.settings_win.session;
+    let id = agent.clone();
+    crate::app::spawn(
+        "settings-agent-configure",
+        move || {
+            platform::agent_alerts::configure(&id, installing)?;
+            platform::agent_alerts::status()
+        },
+        move |s, result, _| {
+            if s.settings_win.session != session {
+                return;
+            }
+            let a = &mut s.settings_win.agents;
+            a.busy = false;
+            match result {
+                Ok(status) => {
+                    a.status = Some(status);
+                    a.setup_agent = installing.then(|| agent.clone());
+                    if agent == "codex" && installing {
                         if let Err(e) = open_url("codex://settings") {
-                            this.agents.error = Some(e);
-                            cx.notify();
+                            a.error = Some(e);
                         }
-                    }),
-                )
-            }),
-        );
-        let second = step(
-            "2",
-            t!("agentIntegrations.sendPrompt"),
-            t!("agentIntegrations.watch"),
-            Some(rows::button(
-                &p,
-                "close-setup",
-                t!("agentIntegrations.close"),
-                true,
-                cx.listener(|this, _, _, cx| {
-                    this.agents.setup_agent = None;
-                    cx.notify();
-                }),
-            )),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .mt(px(24.))
-                    .mx(px(4.))
-                    .mb(px(8.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(p.text_muted.hsla())
-                            .child(t!("agentIntegrations.verify", agent = name)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(p.text_muted.hsla())
-                            .child(t!("agentIntegrations.verifyDescription")),
-                    ),
-            )
-            .child(group(&p, vec![first, second]))
-            .into_any_element()
+                    } else if !installing {
+                        a.message = Some(agent);
+                    }
+                }
+                Err(e) => a.error = Some(e),
+            }
+        },
+    );
+}
+
+fn test_agent(s: &mut Shell, _: &mut Tx) {
+    let a = &mut s.settings_win.agents;
+    a.error = None;
+    let agent = a.preview_agent.clone();
+    let event = a.preview_event.clone();
+    let (kind, activity) = if ACTIVITIES.contains(&event.as_str()) {
+        ("working".to_string(), Some(event))
+    } else {
+        (event, None)
+    };
+    match platform::agent_alerts::test(agent, kind, activity) {
+        Ok(()) => a.message = Some("preview".into()),
+        Err(e) => a.error = Some(e),
     }
+}
+
+// ---- view ------------------------------------------------------------------------------------
+
+/// A section heading with a description (Agents, Calendars).
+fn heading(p: &Palette, key: &str, title: String, desc: String) -> El {
+    col()
+        .key(key.to_string())
+        .mt(24.)
+        .mb(8.)
+        .mx(4.)
+        .gap(4.)
+        .child(
+            text(title)
+                .font(kiri::font(kiri::TEXT_TITLE, kiri::W_MEDIUM).lh(24.))
+                .color(p.text.color()),
+        )
+        .child(
+            text(desc)
+                .wrap()
+                .font(kiri::BODY)
+                .color(p.text_muted.color()),
+        )
+}
+
+/// The static notch pill with the agent/event pickers and "Test notch".
+fn preview(s: &Shell, enabled: bool) -> El {
+    let p = s.palette();
+    let a = &s.settings_win.agents;
+    let pill = row()
+        .key("agents-preview/pill")
+        .items_center()
+        .gap(8.)
+        .h(36.)
+        .px(16.)
+        .corners(kiri::tab_radii(kiri::Edge::Top, 12.))
+        .fill(p.bg.color())
+        .border_sides([0., 1., 1., 1.], glass::text_mix(p, 0.10))
+        .child(logo(s, &a.preview_agent))
+        .child(
+            text(t!(&format!("agentActivity.{}", a.preview_event)))
+                .font(kiri::font(kiri::TEXT_CAPTION, kiri::W_MEDIUM))
+                .color(p.text.color()),
+        )
+        .child(
+            text("your-project")
+                .font(kiri::CAPTION)
+                .color(p.text_muted.color()),
+        );
+    let agent_options: Vec<SelectOption> = AGENTS
+        .iter()
+        .map(|(id, name)| SelectOption::new(*id, *name))
+        .collect();
+    let event_options: Vec<SelectOption> = ACTIVITIES
+        .iter()
+        .chain(KINDS.iter())
+        .map(|e| SelectOption::new(*e, t!(&format!("agentActivity.{e}"))))
+        .collect();
+    col()
+        .key("agents-preview")
+        .w_full()
+        .mt(8.)
+        .pb(16.)
+        .items_center()
+        .gap(16.)
+        .radius(kiri::R_INSET)
+        .border(1., glass::text_mix(p, 0.07))
+        .fill(glass::text_mix(p, 0.035))
+        .child(pill)
+        .child(
+            row()
+                .key("agents-preview/controls")
+                .items_center()
+                .gap(8.)
+                .child(ui::select(
+                    p,
+                    "preview-agent",
+                    &agent_options,
+                    &a.preview_agent,
+                    110.,
+                    false,
+                    |s: &mut Shell, v: &str, _: &mut Tx| {
+                        s.settings_win.agents.preview_agent = v.to_string()
+                    },
+                ))
+                .child(ui::select(
+                    p,
+                    "preview-event",
+                    &event_options,
+                    &a.preview_event,
+                    130.,
+                    false,
+                    |s: &mut Shell, v: &str, _: &mut Tx| {
+                        s.settings_win.agents.preview_event = v.to_string()
+                    },
+                ))
+                .child(rows::button(
+                    p,
+                    "test-agent",
+                    t!("agentIntegrations.test"),
+                    enabled,
+                    test_agent,
+                )),
+        )
+}
+
+fn agent_row(s: &Shell, integration: &IntegrationStatus, can_configure: bool) -> El {
+    let p = s.palette();
+    let id = integration.agent.clone();
+    let awaiting =
+        integration.installed && !integration.needs_update && integration.verified_at.is_none();
+    let help_open = s.settings_win.agents.setup_agent.as_deref() == Some(id.as_str());
+    let mut e = row()
+        .key(format!("agent-{id}"))
+        .w_full()
+        .items_center()
+        .gap(8.)
+        .min_h(56.)
+        .px(ROW_X)
+        .py(12.)
+        .child(el().w(20.).mr(4.).child(logo(s, &id)))
+        .child(
+            col()
+                .key(format!("agent-info-{id}"))
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .gap(2.)
+                .help(integration.path.clone())
+                .child(text(agent_name(&id)).font(kiri::BODY).color(p.text.color()))
+                .child(
+                    text(t!(status_key(integration)))
+                        .wrap()
+                        .font(kiri::CAPTION)
+                        .color(p.text_muted.color()),
+                ),
+        );
+    if awaiting {
+        let help_id = id.clone();
+        e = e.child(rows::button(
+            p,
+            &format!("agent-help-{id}"),
+            t!("agentIntegrations.help"),
+            true,
+            move |s: &mut Shell, _: &mut Tx| {
+                s.settings_win.agents.setup_agent = if help_open {
+                    None
+                } else {
+                    Some(help_id.clone())
+                };
+            },
+        ));
+    }
+    let configure = integration.clone();
+    e.child(rows::button(
+        p,
+        &format!("agent-configure-{id}"),
+        t!(action_key(integration)),
+        can_configure,
+        move |s: &mut Shell, _: &mut Tx| configure_agent(s, configure.clone()),
+    ))
+}
+
+/// One numbered setup step.
+fn step(p: &Palette, n: &'static str, title: String, desc: String, action: Option<El>) -> El {
+    row()
+        .key(format!("setup-step-{n}"))
+        .w_full()
+        .items_center()
+        .gap(12.)
+        .min_h(56.)
+        .px(ROW_X)
+        .py(12.)
+        .child(
+            el().size(20., 20.)
+                .radius(10.)
+                .center()
+                .border(1., glass::text_mix(p, 0.20))
+                .child(
+                    text(n)
+                        .font(kiri::font(11., kiri::W_MEDIUM))
+                        .color(p.text_muted.color()),
+                ),
+        )
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .gap(2.)
+                .child(text(title).wrap().font(kiri::BODY).color(p.text.color()))
+                .child(
+                    text(desc)
+                        .wrap()
+                        .font(kiri::CAPTION)
+                        .color(p.text_muted.color()),
+                ),
+        )
+        .children(action)
+}
+
+/// Setup steps for an installed but unverified integration.
+fn setup_steps(p: &Palette, i: &IntegrationStatus) -> El {
+    let name = agent_name(&i.agent);
+    let codex = i.agent == "codex";
+    let first = step(
+        p,
+        "1",
+        if codex {
+            t!("agentIntegrations.allowHooks")
+        } else {
+            t!("agentIntegrations.restart", agent = name)
+        },
+        if codex {
+            t!("agentIntegrations.reviewHooks")
+        } else if i.agent == "opencode" {
+            t!("agentIntegrations.restartOpenCode")
+        } else {
+            t!("agentIntegrations.restartDescription")
+        },
+        codex.then(|| {
+            rows::button(
+                p,
+                "open-codex",
+                t!("agentIntegrations.openCodex"),
+                true,
+                |s: &mut Shell, _: &mut Tx| {
+                    if let Err(e) = open_url("codex://settings") {
+                        s.settings_win.agents.error = Some(e);
+                    }
+                },
+            )
+        }),
+    );
+    let second = step(
+        p,
+        "2",
+        t!("agentIntegrations.sendPrompt"),
+        t!("agentIntegrations.watch"),
+        Some(rows::button(
+            p,
+            "close-setup",
+            t!("agentIntegrations.close"),
+            true,
+            |s: &mut Shell, _: &mut Tx| s.settings_win.agents.setup_agent = None,
+        )),
+    );
+    col()
+        .key("agents-setup")
+        .w_full()
+        .child(
+            col()
+                .mt(24.)
+                .mx(4.)
+                .mb(8.)
+                .gap(2.)
+                .child(
+                    text(t!("agentIntegrations.verify", agent = name))
+                        .font(kiri::font(kiri::TEXT_CAPTION, kiri::W_MEDIUM))
+                        .color(p.text_muted.color()),
+                )
+                .child(
+                    text(t!("agentIntegrations.verifyDescription"))
+                        .wrap()
+                        .font(kiri::CAPTION)
+                        .color(p.text_muted.color()),
+                ),
+        )
+        .child(group(p, "agents-setup/steps", vec![first, second]))
+}
+
+pub fn view(s: &Shell) -> Vec<El> {
+    let p = s.palette();
+    let a = &s.settings_win.agents;
+    let enabled = s.settings.agent_alerts_enabled();
+    let mut out = vec![heading(
+        p,
+        "integrations/agents",
+        t!("integrations.agents"),
+        t!("integrations.agentsDescription"),
+    )];
+
+    out.push(group_label(p, t!("agentIntegrations.group")));
+    out.push(group(
+        p,
+        "integrations/alerts",
+        vec![row_with(
+            p,
+            "agent-alerts",
+            IconName::BellRing,
+            t!("agentIntegrations.title"),
+            Some(t!("agentIntegrations.description")),
+            ui::toggle(p, "agent-alerts-toggle", enabled)
+                .label(t!("agentIntegrations.title"))
+                .on_press(move |s: &mut Shell, _: &mut Tx| {
+                    set(s, "kiri-agent-alerts-enabled", Some(bool_str(!enabled)))
+                }),
+        )],
+    ));
+    out.push(preview(s, enabled));
+
+    // Connect your agents.
+    out.push(group_label(p, t!("agentIntegrations.connectGroup")));
+    let bridge_error = a.status.as_ref().and_then(|st| st.error.clone());
+    let can_configure = !a.busy && bridge_error.is_none();
+    let list: Vec<El> = a
+        .status
+        .iter()
+        .flat_map(|st| st.integrations.iter())
+        .map(|i| agent_row(s, i, can_configure))
+        .collect();
+    out.push(if list.is_empty() && a.error.is_none() {
+        group(
+            p,
+            "integrations/agents-list",
+            vec![note(p, t!("agentIntegrations.loading")).pb(12.)],
+        )
+    } else {
+        group(p, "integrations/agents-list", list)
+    });
+
+    let setup = a.status.as_ref().and_then(|st| {
+        st.integrations.iter().find(|i| {
+            i.installed
+                && !i.needs_update
+                && i.verified_at.is_none()
+                && a.setup_agent.as_deref() == Some(i.agent.as_str())
+        })
+    });
+    if let Some(i) = setup {
+        out.push(setup_steps(p, i));
+    }
+
+    out.push(note(p, t!("agentIntegrations.configurationNote")));
+    out.push(note(p, t!("agentIntegrations.activityNote")));
+    if let Some(m) = &a.message {
+        let line = if m == "preview" {
+            t!("agentIntegrations.previewSent")
+        } else {
+            t!("agentIntegrations.disconnected", agent = agent_name(m))
+        };
+        out.push(rows::message(p.text.color(), line));
+    }
+    if let Some(e) = a.error.clone().or(bridge_error) {
+        out.push(rows::message(rows::danger_color(p), e));
+    }
+
+    // Calendars (planned).
+    out.push(heading(
+        p,
+        "integrations/calendars",
+        t!("integrations.calendars"),
+        t!("integrations.calendarsDescription"),
+    ));
+    out.push(group(
+        p,
+        "integrations/calendar",
+        vec![row_with(
+            p,
+            "google-calendar",
+            IconName::CalendarDays,
+            "Google Calendar",
+            Some(t!("integrations.calendarPlanned")),
+            rows::caption(p, t!("integrations.planned")),
+        )],
+    ));
+    out
 }

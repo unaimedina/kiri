@@ -1,4 +1,4 @@
-//! Settings search (no GPUI): which tabs match a query. Each tab is indexed by the i18n keys of
+//! Settings search (no UI framework): which tabs match a query. Each tab is indexed by the i18n keys of
 //! the labels and descriptions it renders, translated at search time, so the search works in
 //! every language. Matching folds case and diacritics, and every word of the query must occur
 //! somewhere in the tab (its title or any of its rows).

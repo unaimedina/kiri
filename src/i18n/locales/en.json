@@ -284,7 +284,8 @@
 			"appOptions": "Kiri options",
 			"quitApp": "Quit {{name}}",
 			"closeWindow": "Close window",
-			"closeAllWindows": "Close all windows"
+			"closeAllWindows": "Close all windows",
+			"back": "Back"
 		},
 		"options": {
 			"openSettings": "Open settings",

@@ -1,21 +1,23 @@
-//! Development-only driver for the WP4 panels: with `KIRI_INSTANCE` set (a dev instance
+//! Development-only driver for the notch panels: with `KIRI_INSTANCE` set (a dev instance
 //! has no media or audio services), `KIRI_NOTCH_DEMO` opens a panel after startup:
 //!
 //! * `music` / `music-compact` / `music-classic` — a fake track (generated art, long title,
-//!   seekable) with a synthetic visualizer, in the saved, compact or classic layout;
+//!   seekable, two sources) with a synthetic visualizer, in the saved, compact or classic
+//!   layout;
 //! * `controls` — the Command Center;
 //! * `calendar` — the calendar and timer; `timer` also starts a 5 s timer.
 //!
 //! Nothing here runs in a normal instance.
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use gpui::App;
+use rune::Tx;
 
-use crate::notch::panels::{self, PanelId};
-use crate::platform::bus::Event;
+use crate::notch::panels::{self, calendar::timer, unix_ms, PanelId};
+use crate::notch::NotchRequest;
+use crate::platform::bus::{self, Event};
 use crate::platform::types::{Artwork, MediaInfo, MediaSource};
-use crate::state;
+use crate::state::Shell;
 
 fn demo() -> Option<String> {
     crate::app::dev_instance()?;
@@ -48,11 +50,8 @@ fn art_png() -> Vec<u8> {
     png
 }
 
-fn track() -> MediaInfo {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+/// The fake track (also used by tests and the preview).
+pub fn track() -> MediaInfo {
     MediaInfo {
         title: "A Remarkably Long Song Title That Needs To Scroll".into(),
         artist: "The Native Rewrite".into(),
@@ -65,7 +64,7 @@ fn track() -> MediaInfo {
         position_ms: 42_000,
         duration_ms: 215_000,
         seek_enabled: true,
-        position_updated_at: now,
+        position_updated_at: unix_ms(),
         // Two apps with media: the panel offers a choice between them.
         source: "Spotify.exe".into(),
         sources: vec![
@@ -85,47 +84,47 @@ fn track() -> MediaInfo {
     }
 }
 
+/// A synthetic spectrum at `phase`.
+pub fn bands(phase: f32) -> Vec<f32> {
+    (0..5)
+        .map(|i| 0.45 + 0.4 * (phase + i as f32 * 1.3).sin().abs())
+        .collect()
+}
+
 /// Starts the demo, if asked for.
-pub fn start(cx: &mut App) {
+pub fn start(_: &mut Shell, _: &mut Tx) {
     let Some(mode) = demo() else {
         return;
     };
-    cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(Duration::from_millis(2500))
-            .await;
-        let music = mode.starts_with("music");
-        cx.update(|cx| {
+    let _ = std::thread::Builder::new()
+        .name("kiri-notch-demo".into())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_millis(2500));
+            let music = mode.starts_with("music");
             if music {
-                state::dispatch(cx, &Event::MediaUpdate(track()));
+                bus::emit(Event::MediaUpdate(track()));
             }
             let panel = match mode.as_str() {
                 "controls" => PanelId::CommandCenter,
                 "calendar" | "timer" => PanelId::Calendar,
                 _ => PanelId::Music,
             };
-            panels::open(cx, panel);
-            panels::set_pinned(cx, true);
-            if mode == "timer" {
-                let timer = crate::notch::panels::calendar::timer::timer(cx);
-                timer.update(cx, |t, cx| t.start(5, cx));
+            let start_timer = mode == "timer";
+            crate::app::update(move |s, tx| {
+                panels::request(s, tx, NotchRequest::Open(panel));
+                panels::request(s, tx, NotchRequest::SetPinned(true));
+                if start_timer {
+                    timer::act(s, tx, |t| t.start(5));
+                }
+            });
+            if !music {
+                return;
+            }
+            let mut phase = 0f32;
+            loop {
+                std::thread::sleep(Duration::from_millis(60));
+                phase += 0.35;
+                bus::emit(Event::AudioVisualization(bands(phase)));
             }
         });
-        // A synthetic spectrum for the visualizer.
-        let mut phase = 0f32;
-        if !music {
-            return;
-        }
-        loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(60))
-                .await;
-            phase += 0.35;
-            let bands: Vec<f32> = (0..5)
-                .map(|i| 0.45 + 0.4 * (phase + i as f32 * 1.3).sin().abs())
-                .collect();
-            cx.update(|cx| state::dispatch(cx, &Event::AudioVisualization(bands)));
-        }
-    })
-    .detach();
 }

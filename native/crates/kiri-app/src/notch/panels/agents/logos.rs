@@ -1,16 +1,12 @@
-//! Agent logos (`public/agents/*.svg`, `AgentLogo`) rasterized with resvg: GPUI's `svg()`
-//! draws one colour, and the logos are multi-coloured. Images are cached per agent, theme,
-//! device-pixel size and rotation step (the working logo turns).
+//! Agent logos (`public/agents/*.svg`, `AgentLogo`). The logos are multi-coloured, so they
+//! are not icons: Rune's SVG rasterizer (`rune::image::svg_rgba`, full colour) draws them
+//! into pixels, cached per agent, theme and device-pixel size. The working logo turns with a
+//! Rune loop (`El::looping`), so no rotated copies are kept.
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use gpui::RenderImage;
 use kiri_logic::agent_alerts::Agent;
-use resvg::{tiny_skia, usvg};
-
-/// Rotation steps of a full turn (5° each).
-pub const ROTATION_STEPS: u32 = 72;
+use rune::{el, El, LoopSpec, Pixels, SurfaceFit};
 
 const CLAUDE: &[u8] = include_bytes!("../../../../../../../public/agents/claude.svg");
 const CODEX: &[u8] = include_bytes!("../../../../../../../public/agents/codex.svg");
@@ -18,6 +14,11 @@ const CODEX_LIGHT: &[u8] = include_bytes!("../../../../../../../public/agents/co
 const OPENCODE: &[u8] = include_bytes!("../../../../../../../public/agents/opencode.svg");
 const OPENCODE_LIGHT: &[u8] =
     include_bytes!("../../../../../../../public/agents/opencode-light.svg");
+
+/// One turn of the working logo (`agent-logo-spin`, 3.6 s).
+const SPIN_PERIOD: f64 = 3.6;
+/// OpenCode's rectangular mark pulses instead (3 s, down to 65 %).
+const PULSE_PERIOD: f64 = 3.0;
 
 /// The SVG for an agent; light themes use the dark-on-light variants (Claude has one logo).
 pub fn source(agent: Agent, light: bool) -> &'static [u8] {
@@ -30,84 +31,63 @@ pub fn source(agent: Agent, light: bool) -> &'static [u8] {
     }
 }
 
-type Key = (Agent, bool, u32, u32);
-type TreeCache = HashMap<(Agent, bool), Option<Arc<usvg::Tree>>>;
+type Key = (Agent, bool, u32);
 
 thread_local! {
-    static TREES: RefCell<TreeCache> = RefCell::new(HashMap::new());
-    static IMAGES: RefCell<HashMap<Key, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
+    static IMAGES: RefCell<HashMap<Key, Option<Pixels>>> = RefCell::new(HashMap::new());
 }
 
-fn tree(agent: Agent, light: bool) -> Option<Arc<usvg::Tree>> {
-    TREES.with(|t| {
-        t.borrow_mut()
-            .entry((agent, light))
-            .or_insert_with(|| {
-                usvg::Tree::from_data(source(agent, light), &usvg::Options::default())
-                    .map(Arc::new)
-                    .map_err(|e| eprintln!("kiri: agent logo: {e}"))
-                    .ok()
-            })
-            .clone()
-    })
+/// Rasterizes `svg` to straight-alpha RGBA, its longer side `px` device pixels.
+pub fn rasterize(svg: &[u8], px: u32) -> Option<(u32, u32, Vec<u8>)> {
+    rune::image::svg_rgba(svg, px)
+        .map_err(|e| eprintln!("kiri: agent logo: {e:?}"))
+        .ok()
 }
 
-/// Rasterizes `svg` into a `px`×`px` square (contained, centred), turned by `degrees`
-/// around the centre. Returns straight-alpha BGRA, as GPUI's `RenderImage` expects.
-pub fn rasterize(svg: &usvg::Tree, px: u32, degrees: f32) -> Option<Vec<u8>> {
-    let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
-    let size = svg.size();
-    let fit = px as f32 / size.width().max(size.height());
-    let (w, h) = (size.width() * fit, size.height() * fit);
-    let c = px as f32 / 2.;
-    let transform = tiny_skia::Transform::from_rotate_at(degrees, c, c)
-        .pre_translate((px as f32 - w) / 2., (px as f32 - h) / 2.)
-        .pre_scale(fit, fit);
-    resvg::render(svg, transform, &mut pixmap.as_mut());
-    let mut data = pixmap.take();
-    for pixel in data.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-        let a = pixel[3];
-        if a > 0 && a < 255 {
-            let f = 255. / a as f32;
-            for c in &mut pixel[..3] {
-                *c = (*c as f32 * f).round().min(255.) as u8;
-            }
-        }
-    }
-    Some(data)
-}
-
-/// The logo at `px` device pixels, turned by `step` of [`ROTATION_STEPS`].
-pub fn image(agent: Agent, light: bool, px: u32, step: u32) -> Option<Arc<RenderImage>> {
+/// The logo at `px` device pixels.
+pub fn pixels(agent: Agent, light: bool, px: u32) -> Option<Pixels> {
     let px = px.clamp(8, 256);
-    let step = step % ROTATION_STEPS;
-    let key = (agent, light, px, step);
+    let key = (agent, light, px);
     if let Some(hit) = IMAGES.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }
-    let made = tree(agent, light).and_then(|t| {
-        let degrees = step as f32 * 360. / ROTATION_STEPS as f32;
-        let data = rasterize(&t, px, degrees)?;
-        let buffer = image::RgbaImage::from_raw(px, px, data)?;
-        Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
-    });
+    let made =
+        rasterize(source(agent, light), px).map(|(w, h, rgba)| Pixels::from_rgba(w, h, rgba));
     IMAGES.with(|c| c.borrow_mut().insert(key, made.clone()));
     made
+}
+
+/// The logo as a `size`-point square drawn at `device` pixels per point; `working` turns it
+/// (OpenCode's pulses).
+pub fn logo(agent: Agent, light: bool, size: f32, device: f32, working: bool) -> El {
+    let px = (size * device).round() as u32;
+    let mut e = el().size(size, size);
+    if let Some(pixels) = pixels(agent, light, px) {
+        e = e.pixels_fit(&pixels, SurfaceFit::Fit);
+    }
+    if working {
+        // A working indicator: it keeps moving under reduced motion, as legacy did.
+        e = if agent == Agent::Opencode {
+            e.looping(LoopSpec::opacity(PULSE_PERIOD, 0., 0.65, 1.).essential(true))
+        } else {
+            e.looping(LoopSpec::rotation(SPIN_PERIOD).essential(true))
+        };
+    }
+    e
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn every_logo_parses_and_draws() {
         for agent in [Agent::Claude, Agent::Codex, Agent::Opencode] {
             for light in [false, true] {
-                let t = usvg::Tree::from_data(source(agent, light), &usvg::Options::default())
-                    .expect("logo parses");
-                let data = rasterize(&t, 32, 0.).expect("rasterizes");
-                assert_eq!(data.len(), 32 * 32 * 4);
+                let (w, h, data) = rasterize(source(agent, light), 32).expect("rasterizes");
+                assert_eq!(data.len(), (w * h * 4) as usize);
+                assert!(w.max(h) == 32, "{agent:?}: {w}×{h}");
                 assert!(
                     data.as_chunks::<4>().0.iter().any(|p| p[3] > 0),
                     "{agent:?} is blank"
@@ -117,11 +97,20 @@ mod tests {
     }
 
     #[test]
-    fn rotation_keeps_the_logo_inside() {
-        let t = usvg::Tree::from_data(CLAUDE, &usvg::Options::default()).unwrap();
-        let a = rasterize(&t, 24, 0.).unwrap();
-        let b = rasterize(&t, 24, 45.).unwrap();
-        assert_ne!(a, b);
-        assert!(b.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+    fn logos_keep_their_colours() {
+        // Rune's rasterizer is multi-colour: OpenCode's two greys and Claude's orange survive.
+        let opaque = |agent, light| {
+            let (_, _, data) = rasterize(source(agent, light), 64).unwrap();
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] == 255)
+                .map(|p| (p[0] / 16, p[1] / 16, p[2] / 16))
+                .collect::<HashSet<_>>()
+        };
+        let opencode = opaque(Agent::Opencode, false);
+        assert!(opencode.len() >= 2, "{opencode:?}");
+        let claude = opaque(Agent::Claude, false);
+        assert!(claude.iter().any(|&(r, g, b)| r > g && g > b), "{claude:?}");
     }
 }

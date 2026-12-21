@@ -1,14 +1,24 @@
-//! The notch (port of src/App.tsx's `main` window): a pill hanging from the top edge of the
+//! The notch (port of src/App.tsx's `main` window): a tab hanging from the top edge of the
 //! active monitor that morphs between its collapsed live activities (clock and status
 //! widgets, compact media, power/update pulses, device alerts, the announcement and update
-//! cards) and
-//! the expanded panels other modules plug in through [`panels`].
+//! cards) and the expanded panels of [`panels`].
 //!
-//! The window spans the monitor's top edge; a window region cut from the pill's *target*
-//! box (`kiri_logic::window_region`) keeps everything else click-through, holding the old
-//! region while the pill shrinks.
+//! The window spans the monitor's top edge. Everything the notch knows lives in
+//! [`NotchState`] (`shell.notch`); [`poll`] runs its state machine, steps the pill's springs
+//! (hand-driven: the window region and the hover bounds follow the drawn shape every frame),
+//! clips the window to what is drawn (`win::set_region`, so every click outside the shape
+//! reaches the window below) and schedules its timers; [`view`] (in `view.rs`) only draws.
+//!
+//! Hover: Rune's enter/leave on the pill opens the hover; every "pointer left" (Rune's leave,
+//! the mouse hook's `NotchPointerLeft`, a pin ending) is checked against the real cursor
+//! (`kiri_logic::notch_hover`) and held while it is still over the notch.
+//!
+//! Cross-feature API: [`alert`] (device alerts, shortcut notes), [`rect`], [`replace`],
+//! [`may_write_settings`]; panels talk to the notch through [`NotchState::requests`]
+//! ([`NotchRequest`]) and read it with [`is_open`], [`is_shown`], [`opening_panel`].
 pub mod alerts;
 pub mod announcement;
+mod cards;
 pub mod media;
 pub mod mode;
 pub mod panels;
@@ -16,6 +26,7 @@ pub mod placement;
 pub mod roll;
 pub mod status;
 pub mod surface;
+mod view;
 pub mod weather;
 
 use std::cell::RefCell;
@@ -23,55 +34,39 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    canvas, div, img, prelude::*, px, relative, rems, AnyElement, App, BorrowAppContext, Bounds,
-    Context, FontWeight, HoverListenerMode, Hsla, MouseButton, ObjectFit, Pixels, ScrollEvent,
-    Window,
-};
 use kiri_logic::battery_tooltip::BatteryDetails;
 use kiri_logic::notch_hover::{self, LeaveDecision, ScreenRect};
 use kiri_logic::release_notes::{self, Block};
-use kiri_logic::window_region::{notch_pill_box, pad_rect, RegionRect, RegionSender};
+use rune::{El, Tx};
 
 use self::alerts::{AlertQueue, DeviceAlert};
-use self::announcement::Announcement;
-use self::media::{MediaState, Visualizer};
 use self::mode::{
-    calendar_rows, cycle, default_panel_size, target_box, update_notes_height, KiriMode,
-    PanelDefaults, PanelId, PanelSwitches, SizeInput, StatusWidgets, ROW_HEIGHT,
+    calendar_rows, cycle, default_panel_size as mode_panel_size, target_box, KiriMode,
+    PanelDefaults, PanelId, PanelSwitches, SizeInput, StatusWidgets,
 };
-use self::panels::{BubbleSide, NotchSlots};
 use self::roll::RollText;
-use self::status::{Battery, Metrics, WidgetInput};
-use self::surface::SurfaceFrame;
+use self::status::{Battery, Metrics};
 use self::weather::{WeatherConfig, WeatherData};
 use crate::anim::{Easing, FrameClock, SpringConfig, SpringValue, Tween};
+use crate::platform::bus::{Edge, Event};
+use crate::platform::monitor::Monitor;
 use crate::platform::types::{AutoUpdateStatus, IntRect, UpdateNotice, UpdateNoticeKind};
-use crate::platform::{self, bus::Edge, bus::Event, monitor::Monitor};
+use crate::platform::windows::Role;
+use crate::platform::{self};
 use crate::state::settings::EdgeMode;
-use crate::state::theme::{ColorExt, Palette};
-use crate::state::{self, Settings, Theme};
-use crate::t;
-use crate::ui::{self, glass, Icon, IconName};
-use crate::win::{self, LogicalRect};
+use crate::state::{Settings, Shell};
+use crate::ui::kiri;
+use crate::win::{self, LogicalRect, Surface};
 
-/// Whether the notch may persist settings and caches. A development instance
-/// (`KIRI_INSTANCE`) shares the user's real config directory, so it never writes to it.
-pub fn may_write_settings() -> bool {
-    crate::app::dev_instance().is_none()
-}
+pub use view::view;
 
-/// The notch window's rect on a monitor (physical px).
-pub fn rect(m: &Monitor) -> IntRect {
-    placement::rect(m)
-}
+/// The notch window's key (`win::*`).
+pub const KEY: &str = "notch";
 
-const W_SPRING: SpringConfig = SpringConfig::new(400., 40., 1.);
+/// Geometry springs: Kiri's settle token for size and travel.
+const W_SPRING: SpringConfig = SpringConfig::SETTLE;
 const H_SPRING: SpringConfig = SpringConfig::new(450., 43., 1.);
-const Y_SPRING: SpringConfig = SpringConfig::new(550., 45., 0.8);
-const R_SPRING: SpringConfig = SpringConfig::new(1000., 64., 1.);
-/// Region padding around the pill (shadow and outline), CSS px.
-const REGION_PAD: f64 = 24.;
+const Y_SPRING: SpringConfig = SpringConfig::new(550., 47., 1.);
 const HOVER_GRACE: Duration = Duration::from_millis(800);
 /// How often a held pointer-leave re-checks the real cursor.
 const LEAVE_RECHECK: Duration = Duration::from_millis(100);
@@ -86,6 +81,11 @@ const POLL_BATTERY: Duration = Duration::from_secs(5);
 const UPDATE_PEEK_MS: u64 = 20_000;
 /// Characters per line of the update card's notes, for the size estimate before layout.
 const UPDATE_NOTES_CHARS_PER_LINE: usize = 52;
+/// Bubbles hang from the edge beside the pill: their height and gap.
+pub const BUBBLE_H: f32 = 33.;
+pub const BUBBLE_GAP: f32 = 8.;
+/// The dashed drag-hover outline: its distance outside the pill.
+const DRAG_OUTLINE_GAP: f32 = 7.;
 
 fn ms(d: u64) -> Duration {
     Duration::from_millis(d)
@@ -99,16 +99,61 @@ fn mode_str(m: EdgeMode) -> &'static str {
     }
 }
 
+// ---- the panels' side of the contract -----------------------------------------------------
+
+/// What panels ask of the notch: push into `shell.notch.requests` (then
+/// `tx.wake_after(Duration::ZERO)`); the notch's poll drains them in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotchRequest {
+    /// Opens the notch on a panel (like clicking it open).
+    Open(PanelId),
+    /// Switches the open notch to a panel without changing its open state (a "back" button).
+    Show(PanelId),
+    /// Closes the notch back to its resting view.
+    Close,
+    /// A view taking typed input or a native menu keeps the notch open while pinned
+    /// (`setNotchPinned`); unpinning replays a deferred hover release.
+    SetPinned(bool),
+    /// In peek mode, shows the notch for this many ms (`triggerEventPeek`).
+    Peek(u64),
+    /// Releases the hover as if the pointer left (`releaseNotchHover`).
+    ReleaseHover,
+    /// Shows a device alert (same as [`alert`]).
+    Alert(DeviceAlert),
+}
+
+/// Which side of the collapsed pill a bubble hangs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TooltipSide {
-    Below,
+pub enum BubbleSide {
+    /// Left of the pill (shelf, agents), nearest first.
     Left,
+    /// Right of the pill (music).
     Right,
 }
 
+/// A bubble beside the collapsed pill: a small tab hanging from the same edge in the notch's
+/// material (drawn by the notch); `content` is what it holds (with its own `on_press`),
+/// `width` its total width in CSS px (at least 30).
+pub struct Bubble {
+    pub key: String,
+    pub side: BubbleSide,
+    pub width: f32,
+    pub content: El,
+}
+
+/// A view holding the whole collapsed pill at its own size (agent alerts). It hides the
+/// header row and wins over everything but an open notch.
+pub struct LiveActivity {
+    pub content: El,
+    /// `(width, height)` in CSS px.
+    pub size: (f32, f32),
+}
+
+// ---- state ----------------------------------------------------------------------------------
+
 /// The update card's install progress.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UpdateCard {
+pub(crate) enum UpdateCard {
     Idle,
     /// Downloading (percent once known).
     Installing(Option<u8>),
@@ -116,39 +161,90 @@ enum UpdateCard {
     Failed,
 }
 
-#[derive(Clone, Debug)]
-struct Tooltip {
-    id: String,
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tooltip {
+    pub id: String,
     /// Shown from this moment (the 400 ms delay).
-    at: Instant,
+    pub at: Instant,
 }
 
-/// Bounds recorded during prepaint (window px), read on the next render.
-#[derive(Default)]
-struct Measured {
-    widgets: HashMap<String, Bounds<Pixels>>,
-    left: Option<Bounds<Pixels>>,
-    right: Option<Bounds<Pixels>>,
-    clock: Option<Bounds<Pixels>>,
-    tooltip: Option<Bounds<Pixels>>,
-    update_notes: Option<Bounds<Pixels>>,
+/// Bounds recorded by `on_layout` (window CSS px), read by the next poll and view. Outside
+/// the shell state so measuring never dirties the other windows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Measured {
+    pub widgets: HashMap<String, [f32; 4]>,
+    pub left: Option<[f32; 4]>,
+    pub right: Option<[f32; 4]>,
+    pub clock: Option<[f32; 4]>,
+    pub tooltip: Option<[f32; 4]>,
+    /// The update card's notes content height.
+    pub update_notes: Option<f32>,
 }
 
-pub struct Notch {
-    created: Instant,
-    frame: FrameClock,
-    // view state
-    mode: KiriMode,
-    open: bool,
-    hovered: bool,
+/// Everything the view draws that the poll derives (geometry, visibility, pulses), in the
+/// notch window's CSS px.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Frame {
+    pub win_w: f32,
+    /// The drawn pill `[x, y, w, h]`.
+    pub pill: [f32; 4],
+    /// Where it springs to.
+    pub target: [f32; 4],
+    pub ready: bool,
+    pub expanded: bool,
+    pub shown: bool,
+    pub opacity: f32,
+    pub bg_mix: f32,
+    pub corners: f32,
+    pub content: f32,
+    pub pulse: bool,
+    pub pulse_low: bool,
+    pub pulse_update: bool,
+    pub music_mode: bool,
+    pub compact_icons: bool,
+    pub show_music_on_status_hover: bool,
+    pub hide_row: bool,
+    pub show_widgets: bool,
+    pub show_arrows: bool,
+    pub tooltip_visible: bool,
+    pub alert_entrance: f32,
+    /// The open panel's size (CSS px) while a panel shows.
+    pub panel: Option<(PanelId, (f32, f32))>,
+    /// The update card's notes area content height.
+    pub update_notes: Option<f32>,
+    /// x of the music bubble.
+    pub music_bubble: Option<f32>,
+    /// x and width of each panel bubble, in `panels::bubbles` order.
+    pub bubbles: Vec<(f32, f32)>,
+    pub visualizer: bool,
+}
+
+/// `Shell::notch`.
+pub struct NotchState {
+    /// Device alerts and shortcut notes.
+    pub alerts: AlertQueue,
+    /// What is playing (shared with the media panels).
+    pub media: media::MediaState,
+    /// Every panel's state.
+    pub panels: panels::PanelsState,
+    /// Requests from the panels, drained by the notch's poll.
+    pub requests: Vec<NotchRequest>,
+    /// A file or text drag hovers the notch (`.kiri.drag-hover`): a dashed outline (shelf).
+    pub drag_outline: bool,
+    /// What the notch shows.
+    pub mode: KiriMode,
+    /// Expanded by a click (a panel shows).
+    pub open: bool,
+    /// The pointer is over the pill (released only once the real cursor left).
+    pub hovered: bool,
+
+    created: Option<Instant>,
+    clock: FrameClock,
     pill_hovered: bool,
     edge_hovered: bool,
     any_interaction: bool,
     grace_until: Option<Instant>,
-    /// A pointer-leave arrived while the real cursor was still over the notch; a poll
-    /// releases the hover once it is really outside.
     leave_held: bool,
-    /// What the notch covers on screen (physical px), for checking pointer-leaves.
     hover_bounds: Option<ScreenRect>,
     hover_tolerance: i32,
     overlapped: bool,
@@ -157,75 +253,92 @@ pub struct Notch {
     pinned: bool,
     release_deferred: bool,
     last_wheel: Option<Instant>,
+    shown_panel: Option<PanelId>,
+    /// The panel last shown by a panel's request (`NotchRequest::Show`): a tab switched off
+    /// in Settings may still show as a sub-view (the Command Center's entries to Devices and
+    /// System), so the rule that leaves switched-off tabs spares it.
+    requested_panel: Option<PanelId>,
+    /// The tab a request switched away from ([`requested_panel`] shown as its sub-view): the
+    /// panel remembered for the next open instead of the sub-view.
+    request_origin: Option<PanelId>,
+    /// A press is held on one of the notch's controls (`El::on_pressing_change`, see
+    /// [`NotchPress`]): the open panel keeps its size and layout until it is released, so the
+    /// release lands on what was pressed.
+    pub(crate) pressing: bool,
+    /// The panel size the pill kept while [`pressing`].
+    held_panel: Option<(PanelId, (f32, f32))>,
+    /// The open notch switched panels (a sub-view, the arrows, the wheel): what it covered
+    /// before (logical px, the drawn pill). A panel that comes in smaller leaves the pointer
+    /// where the old one was, and that is not the pointer leaving: the hover holds while the
+    /// cursor stays inside this rect, until it goes back over the pill or leaves it.
+    switch_hold: Option<[f32; 4]>,
+    /// [`switch_hold`] on screen (physical px).
+    hold_bounds: Option<ScreenRect>,
+    /// What the notch showed after the last poll (`mode`, `open`).
+    seen: (KiriMode, bool),
     // live data
     music_paused_at: Option<Instant>,
     last_track: String,
     was_playing: bool,
-    battery: Option<Battery>,
-    battery_details: Option<BatteryDetails>,
-    saver: bool,
+    pub(crate) battery: Option<Battery>,
+    pub(crate) battery_details: Option<BatteryDetails>,
+    pub(crate) saver: bool,
     power_pulse_until: Option<Instant>,
     low_pulse_until: Option<Instant>,
     low_pulse_shown: bool,
-    update_available: bool,
+    pub(crate) update_available: bool,
     update_pulse_until: Option<Instant>,
-    metrics: Metrics,
-    weather: Option<WeatherData>,
+    pub(crate) metrics: Metrics,
+    pub(crate) weather: Option<WeatherData>,
     weather_config: Option<WeatherConfig>,
+    weather_refresh_at: Option<Instant>,
     announcement_shown: Option<String>,
-    update_notice: Option<UpdateNotice>,
-    update_blocks: Vec<Block>,
-    update_card: UpdateCard,
-    alerts: AlertQueue,
-    tooltip: Option<Tooltip>,
+    pub(crate) update_notice: Option<UpdateNotice>,
+    pub(crate) update_blocks: Vec<Block>,
+    pub(crate) update_card: UpdateCard,
+    update_checked: bool,
+    pub(crate) tooltip: Option<Tooltip>,
     status_fit: f32,
+    // background work
+    battery_at: Option<Instant>,
+    battery_busy: bool,
+    metrics_at: Option<Instant>,
+    metrics_busy: bool,
+    announcement_at: Option<Instant>,
+    announcement_busy: bool,
+    clock_key: Option<(u16, bool, &'static str)>,
     // animation
     y: SpringValue,
     w: SpringValue,
     h: SpringValue,
-    radius: SpringValue,
     opacity: Tween,
     bg_mix: Tween,
     corners: Tween,
     content: Tween,
     content_mode: Option<KiriMode>,
-    roll: RollText,
-    visualizer: Visualizer,
+    pub(crate) roll: RollText,
+    pub(crate) visualizer: media::Visualizer,
     // window
-    region: RegionSender,
-    region_wake: Option<Instant>,
+    pub(crate) frame: Frame,
+    pub(crate) measured: Rc<RefCell<Measured>>,
+    region: Option<Vec<LogicalRect>>,
     reported: Option<(IntRect, bool)>,
-    measured: Rc<RefCell<Measured>>,
-    wake: Option<Instant>,
 }
 
-impl Notch {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        media::init(cx);
-        panels::init(cx);
-        let weak = cx.entity().downgrade();
-        cx.update_global::<NotchSlots, _>(|s, _| s.notch = Some(weak.clone()));
-        cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<NotchSlots>(|_, cx| cx.notify())
-            .detach();
-        cx.observe_global::<Settings>(|this, cx| this.on_settings(cx))
-            .detach();
-        state::on_event(cx, move |ev, cx| {
-            let _ = weak.update(cx, |this, cx| this.on_event(ev, cx));
-        });
-        cx.defer(|cx| {
-            panels::shelf::init(cx);
-            panels::agents::init(cx);
-        });
-
-        let settings = Settings::global(cx).clone();
-        let now = Instant::now();
-        let mut this = Self {
-            created: now,
-            frame: FrameClock::new(),
+impl Default for NotchState {
+    fn default() -> Self {
+        let tween = |v: f32, d: u64| Tween::new(v, ms(d), Easing::KIRI);
+        Self {
+            alerts: AlertQueue::default(),
+            media: Default::default(),
+            panels: Default::default(),
+            requests: Vec::new(),
+            drag_outline: false,
             mode: KiriMode::Status,
             open: false,
             hovered: false,
+            created: None,
+            clock: FrameClock::new(),
             pill_hovered: false,
             edge_hovered: false,
             any_interaction: false,
@@ -239,6 +352,14 @@ impl Notch {
             pinned: false,
             release_deferred: false,
             last_wheel: None,
+            shown_panel: None,
+            requested_panel: None,
+            request_origin: None,
+            pressing: false,
+            held_panel: None,
+            switch_hold: None,
+            hold_bounds: None,
+            seen: (KiriMode::Status, false),
             music_paused_at: None,
             last_track: String::new(),
             was_playing: false,
@@ -248,1963 +369,735 @@ impl Notch {
             power_pulse_until: None,
             low_pulse_until: None,
             low_pulse_shown: false,
-            update_available: platform::updater::state().available,
+            update_available: false,
             update_pulse_until: None,
             metrics: Metrics::default(),
-            weather: weather::cached(&settings),
+            weather: None,
             weather_config: None,
+            weather_refresh_at: None,
             announcement_shown: None,
             update_notice: None,
             update_blocks: Vec::new(),
             update_card: UpdateCard::Idle,
-            alerts: AlertQueue::default(),
+            update_checked: false,
             tooltip: None,
             status_fit: 0.,
-            y: SpringValue::new(250., Y_SPRING),
-            w: SpringValue::new(30.6, W_SPRING),
-            h: SpringValue::new(44.2, H_SPRING),
-            radius: SpringValue::new(ui::kiri::R_SCREEN, R_SPRING),
-            opacity: Tween::new(0., ms(200), Easing::KIRI),
-            bg_mix: Tween::new(0., ms(300), Easing::KIRI),
-            corners: Tween::new(0., ms(300), Easing::KIRI),
-            content: Tween::new(1., ms(200), Easing::KIRI),
+            battery_at: None,
+            battery_busy: false,
+            metrics_at: None,
+            metrics_busy: false,
+            announcement_at: None,
+            announcement_busy: false,
+            clock_key: None,
+            y: SpringValue::new(-mode::TAB_H, Y_SPRING),
+            w: SpringValue::new(mode::TAB_W, W_SPRING),
+            h: SpringValue::new(mode::TAB_H, H_SPRING),
+            opacity: tween(0., 200),
+            bg_mix: tween(0., 300),
+            corners: tween(0., 300),
+            content: tween(1., 200),
             content_mode: None,
-            roll: RollText::new(&status::clock_text(settings.time_format_24h())),
-            visualizer: Visualizer::default(),
-            region: RegionSender::default(),
-            region_wake: None,
-            reported: None,
+            roll: RollText::default(),
+            visualizer: media::Visualizer::default(),
+            frame: Frame::default(),
             measured: Rc::default(),
-            wake: None,
-        };
-        this.start_tasks(cx);
-        cx.defer(panels::register_builtin);
-        this.refresh_weather(cx);
-        this
-    }
-
-    // ---- background work ---------------------------------------------------------------
-
-    fn start_tasks(&mut self, cx: &mut Context<Self>) {
-        // Window placement and notch mode, once the window is registered.
-        let mode = Settings::global(cx).notch_mode();
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(ms(400)).await;
-            placement::apply_mode(mode_str(mode));
-        })
-        .detach();
-
-        // Clock: repaint at each minute boundary.
-        cx.spawn(async move |this, cx| loop {
-            let secs = 60 - (status::local_time().2 as u64).min(59);
-            cx.background_executor()
-                .timer(Duration::from_secs(secs))
-                .await;
-            if this.update(cx, |_, cx| cx.notify()).is_err() {
-                break;
-            }
-        })
-        .detach();
-
-        // Status metrics, only while the strip shows them.
-        cx.spawn(async move |this, cx| loop {
-            let wanted = this.update(cx, |n, cx| {
-                n.metrics_wanted(cx).then(|| (n.widget_ids(cx), n.metrics))
-            });
-            match wanted {
-                Err(_) => break,
-                Ok(None) => {}
-                Ok(Some((ids, prev))) => {
-                    let m = cx
-                        .background_executor()
-                        .spawn(async move { Metrics::sample(&ids, prev) })
-                        .await;
-                    let _ = this.update(cx, |n, cx| {
-                        if n.metrics != m {
-                            n.metrics = m;
-                            cx.notify();
-                        }
-                    });
-                }
-            }
-            cx.background_executor().timer(POLL_METRICS).await;
-        })
-        .detach();
-
-        // Battery level and saver (the web read navigator.getBattery()).
-        cx.spawn(async move |this, cx| loop {
-            let (enabled, details, saver) = cx
-                .background_executor()
-                .spawn(async {
-                    if !platform::modules::battery_enabled() {
-                        return (false, None, false);
-                    }
-                    let details = platform::devices::battery::details().ok();
-                    let saver = platform::devices::battery::saver_enabled().unwrap_or(false);
-                    (true, details, saver)
-                })
-                .await;
-            if this
-                .update(cx, |n, cx| n.on_battery(enabled, details, saver, cx))
-                .is_err()
-            {
-                break;
-            }
-            cx.background_executor().timer(POLL_BATTERY).await;
-        })
-        .detach();
-
-        // The update card the startup check may already have offered.
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(STARTUP_DELAY).await;
-            let _ = this.update(cx, |n, cx| {
-                n.apply_update_notice(platform::updater::notice(), cx)
-            });
-        })
-        .detach();
-        update_demo();
-
-        // Announcement (hourly).
-        cx.spawn(async move |this, cx| loop {
-            let _ = cx
-                .background_executor()
-                .spawn(async { announcement::fetch() })
-                .await;
-            if this.update(cx, |n, cx| n.check_announcement(cx)).is_err() {
-                break;
-            }
-            cx.background_executor()
-                .timer(announcement::CHECK_INTERVAL)
-                .await;
-        })
-        .detach();
-
-        // Weather refresh.
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(weather::REFRESH).await;
-            if this
-                .update(cx, |n, cx| {
-                    n.weather_config = None;
-                    n.refresh_weather(cx);
-                })
-                .is_err()
-            {
-                break;
-            }
-        })
-        .detach();
-    }
-
-    fn refresh_weather(&mut self, cx: &mut Context<Self>) {
-        let config = WeatherConfig::from_settings(Settings::global(cx));
-        if self.weather_config.as_ref() == Some(&config) {
-            return;
-        }
-        self.weather_config = Some(config.clone());
-        if !config.enabled {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let fetched = {
-                let config = config.clone();
-                cx.background_executor()
-                    .spawn(async move { weather::fetch(&config) })
-                    .await
-            };
-            let _ = this.update(cx, |n, cx| match fetched {
-                Ok(w) if n.weather_config.as_ref() == Some(&config) => {
-                    n.weather = Some(w);
-                    cx.notify();
-                }
-                Ok(_) => {}
-                Err(e) => eprintln!("kiri: weather: {e}"),
-            });
-        })
-        .detach();
-    }
-
-    fn on_battery(
-        &mut self,
-        enabled: bool,
-        details: Option<platform::devices::battery::BatteryDetails>,
-        saver: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let reading = details.as_ref().filter(|_| enabled).and_then(|d| {
-            Some(Battery {
-                level: d.percent?,
-                charging: d.plugged_in,
-            })
-        });
-        let now = Instant::now();
-        let ready = now >= self.created + STARTUP_DELAY;
-        if let (Some(prev), Some(new)) = (self.battery, reading) {
-            if ready && prev.charging != new.charging {
-                self.power_pulse_until = Some(now + ms(4000));
-                self.event_peek(4000, cx);
-            }
-        }
-        if let Some(b) = reading {
-            let threshold = Settings::global(cx).low_battery_threshold() as u8;
-            if ready && b.level <= threshold && !b.charging && !self.low_pulse_shown {
-                self.low_pulse_until = Some(now + ms(5000));
-                self.low_pulse_shown = true;
-                self.event_peek(5000, cx);
-            }
-            if b.charging || b.level > threshold {
-                self.low_pulse_shown = false;
-            }
-        }
-        if let Some(d) = &details {
-            self.battery_details = Some(status::tooltip_details(d));
-        }
-        if self.battery != reading || self.saver != saver {
-            self.battery = reading;
-            self.saver = saver;
-            cx.notify();
+            region: None,
+            reported: None,
         }
     }
+}
 
-    /// Shows (or, with `None`, drops) the update card.
-    fn apply_update_notice(&mut self, notice: Option<UpdateNotice>, cx: &mut Context<Self>) {
-        if self.update_notice == notice {
-            return;
-        }
-        self.update_blocks = notice
-            .as_ref()
-            .map(|n| release_notes::parse(&n.notes))
-            .unwrap_or_default();
-        self.measured.borrow_mut().update_notes = None;
-        let shown = notice.is_some();
-        self.update_notice = notice;
-        if shown {
-            self.mode = KiriMode::Update;
-            self.tooltip = None;
-            self.event_peek(UPDATE_PEEK_MS, cx);
-        }
-        cx.notify();
+// ---- cross-feature API ----------------------------------------------------------------------
+
+/// Whether the notch may persist settings and caches. A development instance
+/// (`KIRI_INSTANCE`) shares the user's real config directory, so it never writes to it.
+pub fn may_write_settings() -> bool {
+    // Tests share the user's real config directory too.
+    crate::app::dev_instance().is_none() && !cfg!(test)
+}
+
+/// Presses on the notch's controls: the action runs on release over the pressed element (as
+/// `on_press`), and while the press is held the open panel keeps its size and layout
+/// ([`NotchState::pressing`]), so nothing moves between press and release.
+pub(crate) trait NotchPress {
+    fn notch_press<M>(self, handler: impl rune::IntoPressHandler<M>) -> El;
+}
+
+impl NotchPress for El {
+    fn notch_press<M>(self, handler: impl rune::IntoPressHandler<M>) -> El {
+        self.on_press(handler).on_pressing_change(note_pressing)
     }
+}
 
-    /// "Later" / "Got it".
-    fn dismiss_update_notice(&mut self, cx: &mut Context<Self>) {
-        platform::updater::dismiss_notice();
-        self.apply_update_notice(None, cx);
+/// A press began (`true`) or ended on one of the notch's controls.
+pub(crate) fn note_pressing(s: &mut Shell, pressing: bool, tx: &mut Tx) {
+    if pressing && !s.notch.pressing {
+        panels::hold_layout(s);
     }
+    s.notch.pressing = pressing;
+    tx.wake_after(Duration::ZERO);
+}
 
-    /// "Install and restart": the regular install, its progress shown on the card.
-    fn install_update(&mut self, cx: &mut Context<Self>) {
-        if matches!(
-            self.update_card,
-            UpdateCard::Installing(_) | UpdateCard::Restarting
-        ) {
-            return;
-        }
-        self.update_card = UpdateCard::Installing(None);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let (tx, rx) = async_channel::bounded(1);
-            let spawned = std::thread::Builder::new()
-                .name("kiri-update-install".into())
-                .spawn(move || {
-                    let _ = tx.send_blocking(platform::updater::install());
-                });
-            let result = match spawned {
-                Ok(_) => rx
-                    .recv()
-                    .await
-                    .unwrap_or_else(|_| Err("the install thread stopped".into())),
-                Err(e) => Err(e.to_string()),
-            };
-            let _ = this.update(cx, |n, cx| {
-                n.update_card = match result {
-                    Ok(()) => UpdateCard::Restarting,
-                    Err(e) => {
-                        eprintln!("kiri: installing the update failed: {e}");
-                        UpdateCard::Failed
-                    }
-                };
-                cx.notify();
-            });
-        })
-        .detach();
+/// A key for an element of a list built from data, stable while the list reorders and safe
+/// for any id (Rune selectors split keys at `/`): `prefix-<hash of id>`.
+pub(crate) fn stable_key(prefix: &str, id: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    format!("{prefix}-{:016x}", h.finish())
+}
+
+/// The notch window's rect on a monitor (physical px).
+pub fn rect(m: &Monitor) -> IntRect {
+    placement::rect(m)
+}
+
+/// Opens the notch surface on `m` (called by `shell::open`).
+pub fn open(_: &mut Shell, _: &mut Tx, m: &Monitor) {
+    Surface::overlay(KEY, rect(m), view)
+        .role(Role::Notch)
+        .poll(poll)
+        .on_ready(on_ready)
+        .on_dpi_change(replace)
+        .open();
+}
+
+fn on_ready(s: &mut Shell, tx: &mut Tx) {
+    // Nothing may take clicks until the first poll clips the window to the pill.
+    win::set_region(KEY, &[]);
+    s.notch.region = Some(Vec::new());
+    placement::apply_mode(mode_str(s.settings.notch_mode()));
+    crate::shell::surface_ready(s, tx, Role::Notch);
+    tx.wake_after(Duration::ZERO);
+}
+
+/// Starts the notch's clocks and background reads. Once, at startup.
+pub fn init(s: &mut Shell, tx: &mut Tx) {
+    dev_mode_override(s);
+    let n = &mut s.notch;
+    n.created = Some(Instant::now());
+    n.update_available = platform::updater::state().available;
+    n.weather = weather::cached(&s.settings);
+    n.roll = RollText::new(&status::clock_text(s.settings.time_format_24h()));
+    refresh_weather(s);
+    update_demo();
+    tx.wake_after(Duration::ZERO);
+}
+
+/// Development aid (a `KIRI_INSTANCE` only): `KIRI_NOTCH_MODE=fixed|smart|peek` overrides
+/// `kiri-notch-mode` in memory, since a dev instance runs no edge-hover service to reveal a
+/// peeking notch. Nothing is written.
+fn dev_mode_override(s: &mut Shell) {
+    if crate::app::dev_instance().is_none() {
+        return;
     }
-
-    fn on_update_status(&mut self, status: &AutoUpdateStatus, cx: &mut Context<Self>) {
-        let available = self
-            .update_notice
-            .as_ref()
-            .is_some_and(|n| n.kind == UpdateNoticeKind::Available);
-        let next = match (status.clone(), self.update_card) {
-            (AutoUpdateStatus::Downloading(p), UpdateCard::Idle | UpdateCard::Installing(_))
-                if available =>
-            {
-                UpdateCard::Installing(Some(p))
-            }
-            (AutoUpdateStatus::Installing, UpdateCard::Installing(_)) => UpdateCard::Restarting,
-            (AutoUpdateStatus::Done, UpdateCard::Installing(_)) => UpdateCard::Idle,
-            (_, card) => card,
-        };
-        if next != self.update_card {
-            self.update_card = next;
-            cx.notify();
-        }
+    if let Some(mode) = std::env::var("KIRI_NOTCH_MODE")
+        .ok()
+        .filter(|m| !m.is_empty())
+    {
+        s.settings.apply("kiri-notch-mode", Some(&mode));
     }
+}
 
-    fn check_announcement(&mut self, cx: &mut Context<Self>) {
-        if self.mode == KiriMode::Update {
-            return;
-        }
-        let Some(a) = announcement::visible(Settings::global(cx)) else {
-            cx.notify();
-            return;
-        };
-        if self.announcement_shown.as_deref() == Some(a.id.as_str()) {
-            return;
-        }
-        self.announcement_shown = Some(a.id.clone());
-        self.mode = KiriMode::Announcement;
-        self.event_peek(6000, cx);
-        cx.notify();
+/// Re-places the notch on the active monitor (display, DPI and active-monitor changes).
+pub fn replace(s: &mut Shell, tx: &mut Tx) {
+    placement::replace();
+    s.notch.region = None;
+    tx.wake_after(Duration::ZERO);
+}
+
+/// Shows `alert` in the notch (queued behind one already showing; an alert with the same id
+/// replaces it). Used by device events and `shortcuts::toast`.
+pub fn alert(s: &mut Shell, tx: &mut Tx, alert: DeviceAlert) {
+    offer_alert(s, alert);
+    tx.wake_after(Duration::ZERO);
+}
+
+/// Whether the notch is open (expanded by a click).
+pub fn is_open(s: &Shell) -> bool {
+    s.notch.open
+}
+
+/// Whether the open notch shows `panel` right now (panels poll only while shown).
+pub fn is_shown(s: &Shell, panel: PanelId) -> bool {
+    s.notch.open && s.notch.mode.panel() == Some(panel)
+}
+
+/// What the notch shows now.
+pub fn mode(s: &Shell) -> KiriMode {
+    s.notch.mode
+}
+
+/// The panel a click opens (`openingPanel`).
+pub fn opening_panel(s: &Shell) -> PanelId {
+    let settings = &s.settings;
+    let default =
+        PanelId::from_setting(settings.notch_default_panel().as_str()).unwrap_or(PanelId::Calendar);
+    let last = settings
+        .raw("kiri-notch-last-panel")
+        .and_then(PanelId::from_setting);
+    switches(settings).opening_panel(settings.notch_remember_panel(), last, default)
+}
+
+/// The default open size of `panel` (CSS px), as the old app sized it.
+pub fn default_panel_size(s: &Shell, panel: PanelId) -> (f32, f32) {
+    let (year, month) = status::local_month();
+    let d = PanelDefaults {
+        brightness_module: platform::modules::brightness_enabled(),
+        calendar_rows: calendar_rows(year, month, s.settings.calendar_monday_first()),
+        media_compact: s.settings.media_compact_layout(),
+        media_progress: s.notch.media.info.duration_ms > 0,
+    };
+    mode_panel_size(panel, &d)
+}
+
+// ---- helpers --------------------------------------------------------------------------------
+
+fn switches(s: &Settings) -> PanelSwitches {
+    PanelSwitches {
+        calendar: s.calendar_enabled(),
+        command_center: s.command_center_enabled(),
+        system: s.system_panel_enabled(),
+        devices: s.devices_panel_enabled(),
     }
+}
 
-    fn widget_ids(&self, cx: &App) -> Vec<String> {
-        let w = self.widgets(cx);
-        w.left.into_iter().chain(w.right).collect()
+fn has_music(s: &Shell) -> bool {
+    s.settings.music_mode_enabled() && s.notch.media.info.has_media
+}
+
+pub(crate) fn tabs(s: &Shell) -> Vec<PanelId> {
+    switches(&s.settings).tabs(has_music(s))
+}
+
+/// Music shows as the collapsed live activity (`musicActivity`).
+fn music_activity(s: &Shell, now: Instant) -> bool {
+    let m = &s.notch.media;
+    s.settings.music_mode_enabled()
+        && s.settings.music_compact_notch()
+        && m.info.has_media
+        && (m.info.is_playing
+            || s.notch
+                .music_paused_at
+                .is_some_and(|t| now < t + MUSIC_LINGER))
+}
+
+/// What the collapsed notch shows (`collapsedMode`).
+fn collapsed_mode(s: &Shell, now: Instant) -> KiriMode {
+    if music_activity(s, now)
+        && !panels::has_clock_override(s)
+        && panels::live_activity_size(s).is_none()
+    {
+        KiriMode::Music
+    } else {
+        KiriMode::Status
     }
+}
 
-    fn widgets(&self, cx: &App) -> StatusWidgets {
-        StatusWidgets::parse(Settings::global(cx).status_widgets_json()).unwrap_or_default()
-    }
+pub(crate) fn widgets(s: &Settings) -> StatusWidgets {
+    StatusWidgets::parse(s.status_widgets_json()).unwrap_or_default()
+}
 
-    fn metrics_wanted(&self, cx: &App) -> bool {
-        self.hovered
-            && self
-                .widget_ids(cx)
-                .iter()
-                .any(|id| matches!(id.as_str(), "cpu" | "ram" | "disk" | "net"))
-    }
+fn widget_ids(s: &Settings) -> Vec<String> {
+    let w = widgets(s);
+    w.left.into_iter().chain(w.right).collect()
+}
 
-    // ---- events --------------------------------------------------------------------------
-
-    fn on_settings(&mut self, cx: &mut Context<Self>) {
-        self.refresh_weather(cx);
-        cx.notify();
-    }
-
-    fn on_event(&mut self, ev: &Event, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        match ev {
-            Event::SettingChanged { key, value, .. } if key == "kiri-notch-mode" => {
-                let mode = EdgeMode::parse(value.as_deref().unwrap_or(""), EdgeMode::Fixed);
-                placement::apply_mode(mode_str(mode));
-                cx.notify();
-            }
-            Event::MediaUpdate(info) => {
-                let peek = Settings::global(cx).notch_mode() == EdgeMode::Peek;
-                let new_track = info.title != self.last_track && info.is_playing;
-                let started = info.is_playing && !self.was_playing;
-                if peek && (new_track || started) {
-                    self.event_peek(3000, cx);
-                }
-                self.last_track = info.title.clone();
-                self.was_playing = info.is_playing;
-                if info.has_media && !info.is_playing {
-                    self.music_paused_at.get_or_insert(now);
-                } else {
-                    self.music_paused_at = None;
-                }
-                if media::apply_update(cx, info) {
-                    cx.notify();
-                }
-            }
-            Event::AudioVisualization(bands) => {
-                media::apply_bands(cx, bands);
-                if self.visualizer_shown(cx) {
-                    cx.notify();
-                }
-            }
-            Event::VisibilityChange(v) => {
-                self.visible = *v;
-                cx.notify();
-            }
-            Event::NotchOverlap(o) => {
-                self.overlapped = *o;
-                cx.notify();
-            }
-            Event::EdgeHover {
-                edge: Edge::Top,
-                hovered,
-            } => {
-                self.edge_hovered = *hovered;
-                self.interaction_changed(now);
-                cx.notify();
-            }
-            Event::NotchPointerLeft => self.release_hover(cx),
-            Event::UpdateAvailable(r) => {
-                self.update_available = r.available;
-                if r.available {
-                    self.update_pulse_until = Some(now + ms(6000));
-                    self.event_peek(6000, cx);
-                } else {
-                    self.update_pulse_until = None;
-                }
-                cx.notify();
-            }
-            Event::UpdateNotice(notice) => self.apply_update_notice(notice.clone(), cx),
-            Event::AutoUpdateStatus(status) => self.on_update_status(status, cx),
-            Event::BluetoothConnection(c) => {
-                let alert = DeviceAlert::bluetooth(c, Settings::global(cx));
-                self.offer_alert(alert, cx);
-            }
-            Event::BluetoothBattery(b) => {
-                if self.alerts.set_battery(&b.id, b.battery) {
-                    cx.notify();
-                }
-            }
-            Event::BluetoothBuds(b) => {
-                if self.alerts.set_buds(&b.id, &b.battery) {
-                    cx.notify();
-                }
-            }
-            Event::Usb(u) => {
-                let alert = DeviceAlert::usb(u, Settings::global(cx));
-                self.offer_alert(alert, cx);
-            }
-            Event::WiredAudio(w) => {
-                let alert = DeviceAlert::jack(w, Settings::global(cx));
-                self.offer_alert(alert, cx);
-            }
-            Event::DisplayChanged | Event::ActiveMonitorChanged { .. } => {
-                placement::replace();
-                cx.notify();
-            }
-            _ => {}
-        }
-    }
-
-    fn offer_alert(&mut self, alert: DeviceAlert, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let blocked = self.open || self.mode.is_card() || self.mode == KiriMode::Shelf;
-        let duration = alert.duration();
-        if self.alerts.offer(alert, blocked, now) {
-            self.mode = KiriMode::Device;
-            self.event_peek(duration.as_millis() as u64, cx);
-            cx.notify();
-        }
-    }
-
-    // ---- state machine -------------------------------------------------------------------
-
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// In peek mode, shows the notch for `duration_ms` (`triggerEventPeek`).
-    pub fn event_peek(&mut self, duration_ms: u64, cx: &mut Context<Self>) {
-        if Settings::global(cx).notch_mode() == EdgeMode::Peek {
-            let until = Instant::now() + ms(duration_ms);
-            self.peek_until = Some(self.peek_until.map_or(until, |u| u.max(until)));
-            cx.notify();
-        }
-    }
-
-    fn interaction_changed(&mut self, now: Instant) {
-        let any = self.hovered || self.pill_hovered || self.edge_hovered;
-        if self.any_interaction && !any {
-            self.grace_until = Some(now + HOVER_GRACE);
-        }
-        if any {
-            self.grace_until = None;
-        }
-        self.any_interaction = any;
-    }
-
-    fn interacting(&self, now: Instant) -> bool {
-        self.any_interaction || self.grace_until.is_some_and(|t| now < t)
-    }
-
-    fn switches(s: &Settings) -> PanelSwitches {
-        PanelSwitches {
-            calendar: s.calendar_enabled(),
-            command_center: s.command_center_enabled(),
-            system: s.system_panel_enabled(),
-            devices: s.devices_panel_enabled(),
-        }
-    }
-
-    fn opening_panel(cx: &App) -> PanelId {
-        let s = Settings::global(cx);
-        let default =
-            PanelId::from_setting(s.notch_default_panel().as_str()).unwrap_or(PanelId::Calendar);
-        let last = s
-            .raw("kiri-notch-last-panel")
-            .and_then(PanelId::from_setting);
-        Self::switches(s).opening_panel(s.notch_remember_panel(), last, default)
-    }
-
-    fn has_music(cx: &App) -> bool {
-        Settings::global(cx).music_mode_enabled() && MediaState::global(cx).info.has_media
-    }
-
-    fn tabs(cx: &App) -> Vec<PanelId> {
-        Self::switches(Settings::global(cx)).tabs(Self::has_music(cx))
-    }
-
-    /// Music shows as the collapsed live activity (`musicActivity`).
-    fn music_activity(&self, cx: &App, now: Instant) -> bool {
-        let s = Settings::global(cx);
-        let m = MediaState::global(cx);
-        s.music_mode_enabled()
-            && s.music_compact_notch()
-            && m.info.has_media
-            && (m.info.is_playing || self.music_paused_at.is_some_and(|t| now < t + MUSIC_LINGER))
-    }
-
-    /// What the collapsed notch shows (`collapsedMode`).
-    fn collapsed_mode(&self, cx: &App, now: Instant) -> KiriMode {
-        let slots = NotchSlots::global(cx);
-        if self.music_activity(cx, now) && slots.clock.is_none() && slots.live.is_none() {
-            KiriMode::Music
-        } else {
-            KiriMode::Status
-        }
-    }
-
-    pub fn set_mode(&mut self, mode: KiriMode, cx: &mut Context<Self>) {
-        if self.mode != mode {
-            self.mode = mode;
-            cx.notify();
-        }
-    }
-
-    /// Expands into a panel or an activity's own view (`openNotch`).
-    pub fn open_view(&mut self, mode: KiriMode, cx: &mut Context<Self>) {
-        if self.mode.is_card() {
-            return;
-        }
-        self.hovered = true;
-        self.open = true;
-        self.mode = mode;
-        self.tooltip = None;
-        self.interaction_changed(Instant::now());
-        cx.notify();
-    }
-
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.remember_panel(cx);
-        self.open = false;
-        self.mode = self.collapsed_mode(cx, Instant::now());
-        cx.notify();
-    }
-
-    pub fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
-        self.pinned = pinned;
-        if !pinned && self.release_deferred {
-            self.release_deferred = false;
-            self.release_hover(cx);
-        }
-    }
-
-    fn remember_panel(&mut self, cx: &mut Context<Self>) {
-        let s = Settings::global(cx);
-        if !self.open || !s.notch_remember_panel() || !may_write_settings() {
-            return;
-        }
-        if let Some(value) = self.mode.tab_panel().and_then(PanelId::setting_value) {
-            if s.raw("kiri-notch-last-panel") != Some(value) {
-                if let Err(e) = Settings::set("kiri-notch-last-panel", Some(value)) {
-                    eprintln!("kiri: saving the last panel failed: {e}");
-                }
-            }
-        }
-    }
-
-    /// The shared hover release (`releaseNotchHover`). Every source of "the pointer left"
-    /// (GPUI's hover listener, the mouse hook, a pin ending, the shelf) can fire while the
-    /// pointer is still over the notch, so the release waits until the real cursor is outside.
-    fn release_hover(&mut self, cx: &mut Context<Self>) {
-        if self.pinned {
-            self.release_deferred = true;
-            return;
-        }
-        if self.pointer_over_notch() {
-            self.hold_release(cx);
-            return;
-        }
-        self.leave_held = false;
-        self.hovered = false;
-        self.pill_hovered = false;
-        self.tooltip = None;
-        if self.open {
-            self.remember_panel(cx);
-            self.open = false;
-        }
-        if self.mode.released_by_hover_end() {
-            self.mode = self.collapsed_mode(cx, Instant::now());
-        }
-        self.interaction_changed(Instant::now());
-        platform::shell::set_notch_hovered(false);
-        cx.notify();
-    }
-
-    /// Whether the real cursor is over what the notch shows (`kiri_logic::notch_hover`).
-    fn pointer_over_notch(&self) -> bool {
-        notch_hover::leave_decision(
-            platform::monitor::cursor_position(),
-            self.hover_bounds,
-            self.hover_tolerance,
-        ) == LeaveDecision::Hold
-    }
-
-    /// Keeps the hover through a pointer-leave reported while the cursor is still over the
-    /// notch, and polls until it really leaves (no further leave event may ever come: GPUI
-    /// already thinks it left, and the hook only reports the edge once).
-    fn hold_release(&mut self, cx: &mut Context<Self>) {
-        if self.leave_held {
-            return;
-        }
-        self.leave_held = true;
-        // The hook may have cleared its flag with the leave it reported; keep it in step.
-        // Once per hold: the fullscreen path clears it again and reports another leave.
-        platform::shell::set_notch_hovered(true);
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(LEAVE_RECHECK).await;
-            let done = this.update(cx, |n, cx| {
-                if !n.leave_held {
-                    return true;
-                }
-                if n.pointer_over_notch() {
-                    return false;
-                }
-                n.leave_held = false;
-                n.release_hover(cx);
-                true
-            });
-            if done.unwrap_or(true) {
-                break;
-            }
-        })
-        .detach();
-    }
-
-    fn on_pill_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if hovered {
-            self.leave_held = false;
-            self.release_deferred = false;
-            self.pill_hovered = true;
-            if NotchSlots::global(cx).live.is_none() {
-                self.hovered = true;
-            }
-            self.interaction_changed(Instant::now());
-            platform::shell::set_notch_hovered(true);
-            cx.notify();
-        } else {
-            self.release_hover(cx);
-        }
-    }
-
-    /// Wheel and swipe walk the tabs, even from the collapsed pill (`cycleKiriMode`).
-    fn on_wheel(&mut self, ev: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        if self.last_wheel.is_some_and(|t| now < t + ms(250)) {
-            return;
-        }
-        let d = ev.delta.pixel_delta(window.line_height());
-        let delta = if f32::from(d.x).abs() > f32::from(d.y).abs() {
-            -f32::from(d.x)
-        } else {
-            -f32::from(d.y)
-        };
-        if delta.abs() < 5. || self.mode.is_card() {
-            return;
-        }
-        let dir = if delta > 0. { 1 } else { -1 };
-        let tabs = Self::tabs(cx);
-        let current = if self.open { self.mode.panel() } else { None };
-        let next = current
-            .and_then(|c| cycle(&tabs, c, dir))
-            .unwrap_or_else(|| Self::opening_panel(cx));
-        self.last_wheel = Some(now);
-        self.open_view(next.mode(), cx);
-    }
-
-    fn cycle_panel(&mut self, dir: i32, cx: &mut Context<Self>) {
-        let tabs = Self::tabs(cx);
-        if tabs.len() < 2 {
-            return;
-        }
-        if let Some(next) = self.mode.panel().and_then(|p| cycle(&tabs, p, dir)) {
-            self.set_mode(next.mode(), cx);
-        }
-    }
-
-    fn on_clock_click(&mut self, cx: &mut Context<Self>) {
-        if !self.open {
-            let panel = Self::opening_panel(cx);
-            self.open_view(panel.mode(), cx);
-        } else if Settings::global(cx).calendar_enabled() {
-            self.set_mode(KiriMode::Calendar, cx);
-        }
-    }
-
-    fn visualizer_shown(&self, cx: &App) -> bool {
-        Settings::global(cx).media_visualizer_enabled()
-            && matches!(self.mode, KiriMode::Music | KiriMode::Status)
-            && !self.open
-    }
-
-    /// The effects of src/App.tsx that follow state (leaving disabled panels, the end of
-    /// an alert, the live-activity rule, …).
-    fn sync(&mut self, now: Instant, cx: &mut Context<Self>) {
-        if self.alerts.tick(now, self.open) && self.alerts.current.is_some() {
-            let duration = self
-                .alerts
-                .until
-                .map_or(0, |u| u.saturating_duration_since(now).as_millis() as u64);
-            self.event_peek(duration, cx);
-        }
-        let collapsed = self.collapsed_mode(cx, now);
-        let announcement = announcement::visible(Settings::global(cx));
-        let fallback = |open: bool, cx: &App| {
-            if open {
-                Self::opening_panel(cx).mode()
-            } else {
-                collapsed
-            }
-        };
-        if self.mode == KiriMode::Device && self.alerts.current.is_none() {
-            self.mode = fallback(self.open, cx);
-        }
-        let card_gone = match self.mode {
-            KiriMode::Announcement => announcement.is_none(),
-            KiriMode::Update => self.update_notice.is_none(),
-            _ => false,
-        };
-        if card_gone {
-            self.mode = if MediaState::global(cx).playing() {
-                KiriMode::Music
-            } else {
-                KiriMode::Status
-            };
-        }
-        if let Some(panel) = self.mode.tab_panel() {
-            if !Self::switches(Settings::global(cx)).available(panel) {
-                self.mode = fallback(self.open, cx);
-            }
-        }
-        if self.mode == KiriMode::Music && !Self::has_music(cx) {
-            self.mode = fallback(self.open, cx);
-        }
-        if !self.open
-            && announcement.is_none()
-            && matches!(self.mode, KiriMode::Status | KiriMode::Music)
-        {
-            self.mode = collapsed;
-        }
-        if self.grace_until.is_some_and(|t| now >= t) {
-            self.grace_until = None;
-        }
-        if self.tooltip.is_some() && !self.hovered {
-            self.tooltip = None;
-        }
-    }
-
-    /// Wakes the view at the earliest pending deadline.
-    fn schedule_wake(
-        &mut self,
-        now: Instant,
-        deadlines: &[Option<Instant>],
-        cx: &mut Context<Self>,
-    ) {
-        let Some(next) = deadlines
+fn metrics_wanted(s: &Shell) -> bool {
+    s.notch.hovered
+        && widget_ids(&s.settings)
             .iter()
-            .flatten()
-            .copied()
-            .filter(|t| *t > now)
-            .min()
-        else {
-            return;
-        };
-        if self.wake.is_some_and(|w| w <= next && w > now) {
-            return;
+            .any(|id| matches!(id.as_str(), "cpu" | "ram" | "disk" | "net"))
+}
+
+/// In peek mode, shows the notch for `duration_ms` (`triggerEventPeek`).
+pub(crate) fn event_peek(s: &mut Shell, duration_ms: u64) {
+    if s.settings.notch_mode() == EdgeMode::Peek {
+        let until = Instant::now() + ms(duration_ms);
+        let n = &mut s.notch;
+        n.peek_until = Some(n.peek_until.map_or(until, |u| u.max(until)));
+    }
+}
+
+fn interaction_changed(n: &mut NotchState, now: Instant) {
+    let any = n.hovered || n.pill_hovered || n.edge_hovered;
+    if n.any_interaction && !any {
+        n.grace_until = Some(now + HOVER_GRACE);
+    }
+    if any {
+        n.grace_until = None;
+    }
+    n.any_interaction = any;
+}
+
+fn interacting(n: &NotchState, now: Instant) -> bool {
+    n.any_interaction || n.grace_until.is_some_and(|t| now < t)
+}
+
+fn offer_alert(s: &mut Shell, alert: DeviceAlert) {
+    let now = Instant::now();
+    let n = &mut s.notch;
+    let blocked = n.open || n.mode.is_card() || n.mode == KiriMode::Shelf;
+    let duration = alert.duration();
+    if n.alerts.offer(alert, blocked, now) {
+        n.mode = KiriMode::Device;
+        event_peek(s, duration.as_millis() as u64);
+    }
+}
+
+pub(crate) fn set_mode(s: &mut Shell, mode: KiriMode) {
+    s.notch.mode = mode;
+}
+
+/// Expands into a panel or an activity's own view (`openNotch`).
+pub(crate) fn open_view(s: &mut Shell, mode: KiriMode) {
+    let n = &mut s.notch;
+    if n.mode.is_card() {
+        return;
+    }
+    n.hovered = true;
+    n.open = true;
+    n.mode = mode;
+    n.tooltip = None;
+    n.requested_panel = None;
+    n.request_origin = None;
+    interaction_changed(n, Instant::now());
+}
+
+/// Closes the notch back to its resting view.
+pub(crate) fn close(s: &mut Shell) {
+    remember_panel(s);
+    if s.notch.open {
+        crate::app::trim_when_idle();
+    }
+    s.notch.open = false;
+    s.notch.mode = collapsed_mode(s, Instant::now());
+    forget_requests(&mut s.notch);
+}
+
+/// The notch closed: a sub-view shown on request and the switch hold end with it.
+fn forget_requests(n: &mut NotchState) {
+    n.requested_panel = None;
+    n.request_origin = None;
+    n.switch_hold = None;
+    n.hold_bounds = None;
+}
+
+fn set_pinned(s: &mut Shell, pinned: bool) {
+    s.notch.pinned = pinned;
+    if !pinned && s.notch.release_deferred {
+        s.notch.release_deferred = false;
+        release_hover(s);
+    }
+}
+
+/// The tab the open notch would remember now. A panel shown on request as a sub-view (the
+/// Command Center's entries to Devices and System) is not remembered: the tab it was opened
+/// from is. A switched-off tab never is.
+fn remembered_tab(s: &Shell) -> Option<PanelId> {
+    let n = &s.notch;
+    let shown = n.mode.panel();
+    if shown.is_some() && shown == n.requested_panel {
+        n.request_origin
+    } else {
+        n.mode.tab_panel()
+    }
+    .filter(|p| switches(&s.settings).available(*p))
+}
+
+fn remember_panel(s: &mut Shell) {
+    if !s.notch.open || !s.settings.notch_remember_panel() || !may_write_settings() {
+        return;
+    }
+    let tab = remembered_tab(s);
+    if let Some(value) = tab.and_then(PanelId::setting_value) {
+        if s.settings.raw("kiri-notch-last-panel") != Some(value) {
+            if let Err(e) = Settings::set("kiri-notch-last-panel", Some(value)) {
+                eprintln!("kiri: saving the last panel failed: {e}");
+            }
         }
-        self.wake = Some(next);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(next.saturating_duration_since(Instant::now()))
-                .await;
-            let _ = this.update(cx, |n, cx| {
-                if n.wake == Some(next) {
-                    n.wake = None;
-                }
-                cx.notify();
-            });
+    }
+}
+
+/// The shared hover release (`releaseNotchHover`). Every source of "the pointer left"
+/// (Rune's hover leave, the mouse hook, a pin ending) can fire while the pointer is still
+/// over the notch, so the release waits until the real cursor is outside.
+pub(crate) fn release_hover(s: &mut Shell) {
+    if s.notch.pinned {
+        s.notch.release_deferred = true;
+        return;
+    }
+    if pointer_over_notch(&s.notch) {
+        if !s.notch.leave_held {
+            s.notch.leave_held = true;
+            // The hook may have cleared its flag with the leave it reported; keep it in step.
+            report_hovered(true);
+        }
+        return;
+    }
+    let now = Instant::now();
+    s.notch.leave_held = false;
+    s.notch.hovered = false;
+    s.notch.pill_hovered = false;
+    s.notch.tooltip = None;
+    if s.notch.open {
+        remember_panel(s);
+        s.notch.open = false;
+        crate::app::trim_when_idle();
+    }
+    forget_requests(&mut s.notch);
+    if s.notch.mode.released_by_hover_end() {
+        s.notch.mode = collapsed_mode(s, now);
+    }
+    interaction_changed(&mut s.notch, now);
+    report_hovered(false);
+}
+
+/// Tells the mouse hook (`platform::hooks`) whether the notch is hovered; it re-runs the
+/// notch's click-through at once. A dev instance (`KIRI_INSTANCE`) runs no hook, so nothing
+/// would clear the click-through it sets on a leave: there the window region alone decides
+/// what passes through.
+fn report_hovered(hovered: bool) {
+    if crate::app::dev_instance().is_none() {
+        platform::shell::set_notch_hovered(hovered);
+    }
+}
+
+/// Whether the real cursor is over what the notch shows (`kiri_logic::notch_hover`).
+fn pointer_over_notch(n: &NotchState) -> bool {
+    let cursor = cursor_position();
+    let over = |bounds| {
+        notch_hover::leave_decision(cursor, bounds, n.hover_tolerance) == LeaveDecision::Hold
+    };
+    over(n.hover_bounds) || (n.open && over(n.hold_bounds))
+}
+
+/// The real cursor (physical screen px); tests place it with [`test_cursor`].
+fn cursor_position() -> Option<(i32, i32)> {
+    #[cfg(test)]
+    if let Some(at) = TEST_CURSOR.get() {
+        return at;
+    }
+    platform::monitor::cursor_position()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Where [`cursor_position`] says the cursor is (`Some(None)`: off every screen).
+    static TEST_CURSOR: std::cell::Cell<Option<Option<(i32, i32)>>> =
+        const { std::cell::Cell::new(None) };
+    /// The notch window as [`window_metrics`] reports it: (CSS width, physical rect, DPI).
+    static TEST_WINDOW: std::cell::Cell<Option<(f32, IntRect, f32)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Tests: moves the cursor [`cursor_position`] reports.
+#[cfg(test)]
+pub(crate) fn test_cursor(at: Option<(i32, i32)>) {
+    TEST_CURSOR.set(Some(at));
+}
+
+/// Tests: a notch window at the screen's origin, `size` CSS px at 100 %.
+#[cfg(test)]
+pub(crate) fn test_window(size: (f32, f32)) {
+    TEST_WINDOW.set(Some((
+        size.0,
+        IntRect::new(0, 0, size.0 as i32, size.1 as i32),
+        1.,
+    )));
+}
+
+pub(crate) fn on_pill_hover(s: &mut Shell, hovered: bool) {
+    if hovered {
+        let live = panels::live_activity_size(s).is_some();
+        let n = &mut s.notch;
+        n.leave_held = false;
+        n.release_deferred = false;
+        n.pill_hovered = true;
+        // Back over the pill: a later leave is a real one again.
+        n.switch_hold = None;
+        n.hold_bounds = None;
+        if !live {
+            n.hovered = true;
+        }
+        interaction_changed(n, Instant::now());
+        report_hovered(true);
+    } else {
+        release_hover(s);
+    }
+}
+
+/// Wheel and swipe walk the tabs, even from the collapsed pill (`cycleKiriMode`). `delta`
+/// is the larger axis, positive towards the next tab.
+pub(crate) fn on_wheel(s: &mut Shell, delta: f32) -> bool {
+    let now = Instant::now();
+    if s.notch.last_wheel.is_some_and(|t| now < t + ms(250)) {
+        return true;
+    }
+    if delta.abs() < 5. || s.notch.mode.is_card() {
+        return false;
+    }
+    let dir = if delta > 0. { 1 } else { -1 };
+    let tabs = tabs(s);
+    let current = if s.notch.open {
+        s.notch.mode.panel()
+    } else {
+        None
+    };
+    let next = current
+        .and_then(|c| cycle(&tabs, c, dir))
+        .unwrap_or_else(|| opening_panel(s));
+    s.notch.last_wheel = Some(now);
+    open_view(s, next.mode());
+    true
+}
+
+pub(crate) fn cycle_panel(s: &mut Shell, dir: i32) {
+    let tabs = tabs(s);
+    if tabs.len() < 2 {
+        return;
+    }
+    let current = s.notch.mode.panel();
+    // A switched-off tab shown as a sub-view is not among the tabs: its arrows lead back to
+    // the tab it was opened from.
+    let next = current
+        .and_then(|p| cycle(&tabs, p, dir))
+        .or_else(|| s.notch.request_origin.filter(|_| current.is_some()));
+    if let Some(next) = next {
+        s.notch.requested_panel = None;
+        s.notch.request_origin = None;
+        set_mode(s, next.mode());
+    }
+}
+
+pub(crate) fn on_clock_click(s: &mut Shell) {
+    if !s.notch.open {
+        let panel = opening_panel(s);
+        open_view(s, panel.mode());
+    } else if s.settings.calendar_enabled() {
+        set_mode(s, KiriMode::Calendar);
+    }
+}
+
+pub(crate) fn on_pill_press(s: &mut Shell) {
+    if !s.notch.open {
+        let panel = opening_panel(s);
+        open_view(s, panel.mode());
+    }
+}
+
+pub(crate) fn on_widget_hover(s: &mut Shell, id: &str, hovered: bool) {
+    s.notch.tooltip = hovered.then(|| Tooltip {
+        id: id.to_string(),
+        at: Instant::now() + TOOLTIP_DELAY,
+    });
+}
+
+pub(crate) fn on_alert_press(s: &mut Shell, usb: bool) {
+    s.notch.alerts.clear(Instant::now());
+    if !usb {
+        open_view(s, KiriMode::Bluetooth);
+    }
+}
+
+// ---- background work ------------------------------------------------------------------------
+
+fn refresh_weather(s: &mut Shell) {
+    let config = WeatherConfig::from_settings(&s.settings);
+    if s.notch.weather_config.as_ref() == Some(&config) {
+        return;
+    }
+    s.notch.weather_config = Some(config.clone());
+    s.notch.weather_refresh_at = Some(Instant::now() + weather::REFRESH);
+    if !config.enabled {
+        return;
+    }
+    let want = config.clone();
+    crate::app::spawn(
+        "weather",
+        move || weather::fetch(&config),
+        move |s, fetched, _| match fetched {
+            Ok(w) if s.notch.weather_config.as_ref() == Some(&want) => s.notch.weather = Some(w),
+            Ok(_) => {}
+            Err(e) => eprintln!("kiri: weather: {e}"),
+        },
+    );
+}
+
+fn on_battery(
+    s: &mut Shell,
+    enabled: bool,
+    details: Option<platform::devices::battery::BatteryDetails>,
+    saver: bool,
+) {
+    let reading = details.as_ref().filter(|_| enabled).and_then(|d| {
+        Some(Battery {
+            level: d.percent?,
+            charging: d.plugged_in,
         })
-        .detach();
-    }
-
-    // ---- window ---------------------------------------------------------------------------
-
-    /// Applies the window region and reports the interactive rect to the platform.
-    fn sync_region(
-        &mut self,
-        window: &Window,
-        wanted: Vec<RegionRect>,
-        pill: (f64, f64, f64, f64),
-        animated: (f64, f64, f64, f64),
-        shown: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let hwnd = win::hwnd_of(window).0 as isize;
-        let dpi = window.scale_factor();
-        let size = window.viewport_size();
-        let (ww, wh) = (
-            f64::from(f32::from(size.width)),
-            f64::from(f32::from(size.height)),
-        );
-        let now_ms = self.created.elapsed().as_secs_f64() * 1000.;
-        let update = self.region.update(&wanted, ww, wh, now_ms, dpi as f64);
-        if let Some(rects) = update.send {
-            let rects: Vec<LogicalRect> = rects
-                .iter()
-                .map(|r| {
-                    LogicalRect::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32, 0.)
-                })
-                .collect();
-            cx.spawn(async move |_, _| {
-                let h = windows::Win32::Foundation::HWND(hwnd as *mut _);
-                win::set_region(h, &rects, dpi);
-            })
-            .detach();
-        }
-        if let Some(expiry) = update.next_expiry {
-            let at = self.created + Duration::from_secs_f64(expiry.max(0.) / 1000.);
-            if self.region_wake != Some(at) {
-                self.region_wake = Some(at);
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(at.saturating_duration_since(Instant::now()) + ms(10))
-                        .await;
-                    let _ = this.update(cx, |n, cx| {
-                        n.region_wake = None;
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-        }
-
-        // The interactive rect for the mouse hook (physical screen px).
-        let Some(origin) = platform::windows::window_rect(platform::windows::Role::Notch) else {
-            return;
-        };
-        let d = dpi as f64;
-        let r = IntRect::new(
-            origin.x + (pill.0 * d).round() as i32,
-            origin.y + (pill.1 * d).max(0.).round() as i32,
-            (pill.2 * d).round() as i32,
-            (pill.3 * d).round() as i32,
-        );
-        let drawn = ScreenRect::new(
-            origin.x + (animated.0 * d).round() as i32,
-            origin.y + (animated.1 * d).max(0.).round() as i32,
-            (animated.2 * d).round() as i32,
-            (animated.3 * d).round() as i32,
-        );
-        let target = ScreenRect::new(r.x, r.y, r.width, r.height);
-        self.hover_bounds = notch_hover::visible_bounds(drawn, target, shown);
-        self.hover_tolerance = notch_hover::tolerance_px(d);
-        if self.reported != Some((r, shown)) {
-            self.reported = Some((r, shown));
-            platform::shell::update_notch_rect(r);
-            platform::shell::set_notch_visible(shown);
+    });
+    let now = Instant::now();
+    let ready = s.notch.created.is_some_and(|c| now >= c + STARTUP_DELAY);
+    if let (Some(prev), Some(new)) = (s.notch.battery, reading) {
+        if ready && prev.charging != new.charging {
+            s.notch.power_pulse_until = Some(now + ms(4000));
+            event_peek(s, 4000);
         }
     }
+    if let Some(b) = reading {
+        let threshold = s.settings.low_battery_threshold() as u8;
+        if ready && b.level <= threshold && !b.charging && !s.notch.low_pulse_shown {
+            s.notch.low_pulse_until = Some(now + ms(5000));
+            s.notch.low_pulse_shown = true;
+            event_peek(s, 5000);
+        }
+        if b.charging || b.level > threshold {
+            s.notch.low_pulse_shown = false;
+        }
+    }
+    if let Some(d) = &details {
+        s.notch.battery_details = Some(status::tooltip_details(d));
+    }
+    s.notch.battery = reading;
+    s.notch.saver = saver;
 }
 
-// ---- rendering -------------------------------------------------------------------------------
-
-/// Records an element's bounds during prepaint (into `measured`), requesting another frame
-/// when they change.
-fn measure(
-    measured: &Rc<RefCell<Measured>>,
-    pick: impl Fn(&mut Measured) -> &mut Option<Bounds<Pixels>> + 'static,
-) -> impl IntoElement {
-    let measured = measured.clone();
-    canvas(
-        move |bounds, window, _| {
-            let mut m = measured.borrow_mut();
-            let slot = pick(&mut m);
-            if *slot != Some(bounds) {
-                *slot = Some(bounds);
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
-}
-
-fn measure_widget(measured: &Rc<RefCell<Measured>>, id: String) -> impl IntoElement {
-    let measured = measured.clone();
-    canvas(
-        move |bounds, _, _| {
-            measured.borrow_mut().widgets.insert(id.clone(), bounds);
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
-}
-
-fn pulse_label(s: String, color: Hsla) -> gpui::Div {
-    div()
-        .text_size(rems(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(color)
-        .child(s)
-}
-
-impl Render for Notch {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
-        let settings = Settings::global(cx).clone();
-        let p: Palette = Theme::global(cx).palette;
-        let scale = settings.scale();
-        window.set_rem_size(px(scale));
-        self.sync(now, cx);
-        let slots = NotchSlots::global(cx).clone();
-        let media_state = MediaState::global(cx).clone();
-
-        // Startup: the tab slides down out of the top edge, then widens into the notch.
-        let ready = now >= self.created + STARTUP_DELAY;
-        let expanded = now >= self.created + STARTUP_DELAY + IMPACT_DELAY;
-        let startup_animating = ready && now < self.created + STARTUP_DELAY + STARTUP_ANIMATION;
-
-        let notch_mode = settings.notch_mode();
-        let interacting = self.interacting(now);
-        let peeking = self.peek_until.is_some_and(|t| now < t);
-        let alert_on_screen = self.alerts.on_screen(now);
-        let live = slots.live.clone();
-        let hidden = !startup_animating
-            && live.is_none()
-            && !alert_on_screen
-            && match notch_mode {
-                EdgeMode::Smart => self.overlapped && !interacting,
-                EdgeMode::Peek => !interacting && !peeking,
-                EdgeMode::Fixed => false,
-            };
-        let shown = self.visible && !hidden;
-
-        let announcement = announcement::visible(&settings);
-        let music_mode = media_state.info.has_media
-            && self.mode == KiriMode::Music
-            && settings.music_mode_enabled();
-        let music_linger = self.music_activity(cx, now);
-        let show_music_on_status_hover = !self.open
-            && self.hovered
-            && self.mode == KiriMode::Status
-            && settings.music_mode_enabled()
-            && media_state.info.has_media
-            && (!music_linger || !settings.music_compact_notch());
-        let compact_icons = (music_mode && !self.open) || show_music_on_status_hover;
-        let pulse_low = self.low_pulse_until.is_some_and(|t| now < t);
-        let pulse_update = self.update_pulse_until.is_some_and(|t| now < t);
-        let pulse = (self.power_pulse_until.is_some_and(|t| now < t) || pulse_low || pulse_update)
-            && live.is_none()
-            && self.mode != KiriMode::Update;
-        let widgets = self.widgets(cx);
-        if !self.hovered || self.mode != KiriMode::Status {
-            self.status_fit = 0.;
-        }
-
-        // Panel size: registered override or the TSX default.
-        let (year, month) = status::local_month();
-        let defaults = PanelDefaults {
-            brightness_module: platform::modules::brightness_enabled(),
-            calendar_rows: calendar_rows(year, month, settings.calendar_monday_first()),
-            media_compact: settings.media_compact_layout(),
-            media_progress: media_state.info.duration_ms > 0,
-        };
-        let panel_size = self.mode.panel().map(|id| {
-            slots
-                .panels
-                .get(&id)
-                .and_then(|s| s.size.as_ref())
-                .map(|f| f(cx))
-                .unwrap_or_else(|| default_panel_size(id, &defaults))
-        });
-        let input = SizeInput {
-            mode: self.mode,
-            open: self.open,
-            hovered: self.hovered,
-            expanded,
-            shown,
-            live: live.as_ref().map(|l| (l.size)(cx)),
-            announcement: announcement.as_ref().map(|a| a.url.is_some()),
-            update_notes: self.update_notes_height(scale),
-            device_alert: self.alerts.current.is_some(),
-            panel: panel_size,
-            widget_count: widgets.left.len() + widgets.right.len(),
-            status_fit: self.status_fit,
-            time_24h: settings.time_format_24h(),
-            music_on_status_hover: show_music_on_status_hover,
-            music_mode,
-            visualizer: settings.media_visualizer_enabled(),
-            album_art: settings.media_album_art_enabled(),
-            playing: media_state.info.is_playing,
-            pulse,
-        };
-        let (ty, tw, th) = target_box(ready, self.visible, hidden, &input);
-
-        // Animate.
-        let dt = self.frame.tick();
-        self.y.set_target(ty);
-        self.w.set_target(tw);
-        self.h.set_target(th);
-        // One radius for the tab's free corners, collapsed or open (the screen corner, `kiri::R_SCREEN`).
-        self.radius.set_target(ui::kiri::R_SCREEN);
-        self.opacity
-            .set_target(if ready && self.visible { 1. } else { 0. });
-        self.bg_mix.set_target(if self.hovered && live.is_none() {
-            1.
-        } else {
-            0.
-        });
-        self.corners
-            .set_target(if self.visible && settings.corners_enabled() {
-                1.
-            } else {
-                0.
-            });
-        if self.content_mode != Some(self.mode) {
-            if self.content_mode.is_some() {
-                self.content.snap(0.);
-                self.content.set_target(1.);
-            }
-            self.content_mode = Some(self.mode);
-        }
-        self.roll
-            .set(&status::clock_text(settings.time_format_24h()));
-        self.visualizer
-            .set(media_state.info.is_playing, &media_state.bands);
-        let mut moving = false;
-        for s in [&mut self.y, &mut self.w, &mut self.h, &mut self.radius] {
-            moving |= s.step(dt);
-        }
-        for t in [
-            &mut self.opacity,
-            &mut self.bg_mix,
-            &mut self.corners,
-            &mut self.content,
-        ] {
-            moving |= t.step(dt);
-        }
-        moving |= self.roll.step(dt);
-        if compact_icons && settings.media_visualizer_enabled() {
-            moving |= self.visualizer.step(dt);
-        }
-        let entrance = self
-            .alerts
-            .started_at
-            .map_or(1., |t| (now - t).as_secs_f32() / 0.35)
-            .clamp(0., 1.);
-        if self.alerts.current.is_some() && entrance < 1. {
-            moving = true;
-        }
-        if moving {
-            window.request_animation_frame();
-        } else {
-            self.frame.idle();
-        }
-
-        // Geometry in window px.
-        let win_w = f32::from(window.viewport_size().width);
-        let (w, h, y) = (self.w.value(), self.h.value(), self.y.value());
-        let pill_w = w * scale;
-        let pill_h = h * scale;
-        let pill_x = (win_w - pill_w) / 2.;
-        let pill_y = y * scale;
-
-        // Status strip fit (measured last frame).
-        if self.hovered && self.mode == KiriMode::Status {
-            let m = self.measured.borrow();
-            let side = m
-                .left
-                .map_or(0., |b| f32::from(b.size.width))
-                .max(m.right.map_or(0., |b| f32::from(b.size.width)))
-                / scale;
-            let clock = m.clock.map_or(0., |b| f32::from(b.size.width)) / scale;
-            let needed = (clock + 2. * (side + 10.) + 24.).ceil();
-            if side > 0. && needed > self.status_fit {
-                self.status_fit = needed;
-            }
-        }
-
-        let tooltip_visible = self
-            .tooltip
-            .as_ref()
-            .is_some_and(|t| now >= t.at && self.hovered);
-        let deadlines = [
-            self.grace_until,
-            self.peek_until,
-            self.power_pulse_until,
-            self.low_pulse_until,
-            self.update_pulse_until,
-            self.alerts.next_deadline(),
-            self.music_paused_at.map(|t| t + MUSIC_LINGER),
-            Some(self.created + STARTUP_DELAY),
-            Some(self.created + STARTUP_DELAY + IMPACT_DELAY),
-            Some(self.created + STARTUP_DELAY + STARTUP_ANIMATION),
-            self.tooltip.as_ref().map(|t| t.at),
-        ];
-        self.schedule_wake(now, &deadlines, cx);
-
-        // ---- content ----
-        let muted = p.text_muted.hsla();
-        let text = p.text.hsla();
-        let widget_input = WidgetInput {
-            weather: self.weather.as_ref(),
-            weather_enabled: settings.weather_enabled(),
-            fahrenheit: settings.temp_fahrenheit(),
-            battery: self.battery,
-            battery_threshold: settings.low_battery_threshold(),
-            metrics: self.metrics,
-        };
-        let system_panel = settings.system_panel_enabled();
-
-        let widget_group = |measured: &Rc<RefCell<Measured>>,
-                            ids: &[String],
-                            cx: &mut Context<Self>|
-         -> Option<gpui::Div> {
-            let items: Vec<AnyElement> = ids
-                .iter()
-                .filter_map(|id| {
-                    let content = status::widget_content(id, &widget_input, &p)?;
-                    let hover_id = id.clone();
-                    let clickable = system_panel && status::opens_system_panel(id);
-                    Some(
-                        content
-                            .id(gpui::SharedString::from(format!("status-{id}")))
-                            .relative()
-                            .when(clickable, |d| d.cursor_pointer())
-                            .child(measure_widget(measured, id.clone()))
-                            .on_hover(cx.listener(move |n, hovered: &bool, _, cx| {
-                                n.tooltip = hovered.then(|| Tooltip {
-                                    id: hover_id.clone(),
-                                    at: Instant::now() + TOOLTIP_DELAY,
-                                });
-                                cx.notify();
-                            }))
-                            .when(clickable, |d| {
-                                d.on_click(cx.listener(|n, _, _, cx| {
-                                    cx.stop_propagation();
-                                    n.tooltip = None;
-                                    n.open_view(KiriMode::System, cx);
-                                }))
-                            })
-                            .into_any_element(),
-                    )
-                })
-                .collect();
-            (!items.is_empty()).then(|| div().flex().items_center().gap(rems(10.)).children(items))
-        };
-
-        let show_widgets = !compact_icons && self.hovered;
-        let left_side: Option<AnyElement> = if compact_icons && settings.media_visualizer_enabled()
-        {
-            Some(self.visualizer.element(&p, 20.).into_any_element())
-        } else if show_widgets {
-            widget_group(&self.measured, &widgets.left, cx).map(|g| {
-                g.relative()
-                    .child(measure(&self.measured, |m| &mut m.left))
-                    .into_any_element()
-            })
-        } else {
-            None
-        };
-        let right_side: Option<AnyElement> = if compact_icons
-            && (settings.media_album_art_enabled() || show_music_on_status_hover)
-        {
-            let size = if media_state.info.is_playing {
-                24.
-            } else {
-                20.
-            };
-            Some(
-                media::album_art(
-                    &media_state,
-                    settings.media_album_art_enabled(),
-                    settings.media_compact_glow_enabled(),
-                    size,
-                )
-                .id("album-art")
-                .cursor_pointer()
-                .on_click(cx.listener(|n, _, _, cx| {
-                    cx.stop_propagation();
-                    n.open_view(KiriMode::Music, cx);
-                }))
-                .on_mouse_down(MouseButton::Right, |_, _, cx| {
-                    cx.stop_propagation();
-                    std::thread::spawn(platform::media::previous);
-                })
-                .into_any_element(),
-            )
-        } else if show_widgets {
-            widget_group(&self.measured, &widgets.right, cx).map(|g| {
-                g.relative()
-                    .child(measure(&self.measured, |m| &mut m.right))
-                    .into_any_element()
-            })
-        } else {
-            None
-        };
-        if !show_widgets {
-            let mut m = self.measured.borrow_mut();
-            m.left = None;
-            m.right = None;
-        }
-
-        let tabs = Self::tabs(cx);
-        let show_arrows =
-            self.open && (self.mode.tab_panel().is_some() || music_mode) && tabs.len() > 1;
-        let arrow = |id: &'static str, icon: IconName, dir: i32, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .absolute()
-                .top(relative(0.5))
-                .mt(rems(-10.))
-                .size(rems(20.))
-                .rounded(rems(ui::kiri::R_TAB))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(glass::text_mix(&p, ui::kiri::FILL_HOVER)))
-                .child(Icon::new(icon).size(12. * scale).color(muted))
-                .on_click(cx.listener(move |n, _, _, cx| {
-                    cx.stop_propagation();
-                    n.cycle_panel(dir, cx);
-                }))
-        };
-        let clock_el: AnyElement = match &slots.clock {
-            Some(c) => c.view.clone().into_any_element(),
-            None => self.roll.element(13.),
-        };
-        let center = div()
-            .relative()
-            .flex_none()
-            .child(measure(&self.measured, |m| &mut m.clock))
-            .when(show_arrows, |d| {
-                d.child(
-                    arrow("panel-prev", IconName::ChevronLeft, -1, cx)
-                        .right(relative(1.))
-                        .mr(rems(4.)),
-                )
-                .child(
-                    arrow("panel-next", IconName::ChevronRight, 1, cx)
-                        .left(relative(1.))
-                        .ml(rems(4.)),
-                )
-            })
-            .child(
-                div()
-                    .id("time")
-                    .min_w(rems(60.))
-                    .h(rems(24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_size(rems(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(text)
-                    .hover(|s| s.text_color(muted))
-                    .child(clock_el)
-                    .on_click(cx.listener(|n, _, _, cx| {
-                        cx.stop_propagation();
-                        n.on_clock_click(cx);
-                    })),
-            )
-            .when(
-                self.update_available && settings.show_update_indicator(),
-                |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(relative(1.))
-                            .mt(rems(-4.))
-                            .left(relative(0.5))
-                            .ml(rems(-2.5))
-                            .size(rems(5.))
-                            .rounded_full()
-                            .bg(gpui::rgb(alerts::GREEN)),
-                    )
+/// Starts the periodic reads that are due (battery, metrics, announcement, weather).
+fn start_background(s: &mut Shell, now: Instant) {
+    let n = &mut s.notch;
+    if !n.battery_busy && n.battery_at.is_none_or(|t| now >= t) {
+        n.battery_busy = true;
+        crate::app::spawn(
+            "notch-battery",
+            || {
+                if !platform::modules::battery_enabled() {
+                    return (false, None, false);
+                }
+                let details = platform::devices::battery::details().ok();
+                let saver = platform::devices::battery::saver_enabled().unwrap_or(false);
+                (true, details, saver)
+            },
+            |s, (enabled, details, saver), _| {
+                s.notch.battery_busy = false;
+                s.notch.battery_at = Some(Instant::now() + POLL_BATTERY);
+                on_battery(s, enabled, details, saver);
+            },
+        );
+    }
+    if metrics_wanted(s) {
+        let n = &mut s.notch;
+        if !n.metrics_busy && n.metrics_at.is_none_or(|t| now >= t) {
+            n.metrics_busy = true;
+            let ids = widget_ids(&s.settings);
+            let prev = s.notch.metrics;
+            crate::app::spawn(
+                "notch-metrics",
+                move || Metrics::sample(&ids, prev),
+                |s, m, _| {
+                    s.notch.metrics_busy = false;
+                    s.notch.metrics_at = Some(Instant::now() + POLL_METRICS);
+                    s.notch.metrics = m;
                 },
             );
-
-        let pulse_view = || -> gpui::Div {
-            let row = div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(rems(10.));
-            if pulse_update {
-                return row.child(status::update_arrow()).child(pulse_label(
-                    t!("notch.status.updateAvailable"),
-                    gpui::rgb(alerts::GREEN).into(),
-                ));
-            }
-            let b = self.battery.unwrap_or(Battery {
-                level: 100,
-                charging: false,
-            });
-            let state = if pulse_low {
-                t!("notch.status.lowBattery")
-            } else if b.charging {
-                t!("notch.status.charging")
-            } else {
-                t!("notch.status.onBattery")
-            };
-            row.when(self.update_available, |r| r.child(status::update_arrow()))
-                .child(status::battery_icon(
-                    b,
-                    settings.low_battery_threshold(),
-                    &p,
-                ))
-                .child(pulse_label(
-                    format!("{state} • {}%", b.level),
-                    if pulse_low {
-                        gpui::rgb(alerts::RED).into()
-                    } else {
-                        text
-                    },
-                ))
-        };
-
-        let hide_row =
-            (live.is_some() && !self.open) || self.mode == KiriMode::Device || alert_on_screen;
-        let row_content = if pulse && !self.hovered {
-            pulse_view()
-        } else {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_start()
-                        .gap(rems(8.))
-                        .children(left_side),
-                )
-                .child(center)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .gap(rems(8.))
-                        .children(right_side),
-                )
-        };
-        let main_row = div()
-            .w_full()
-            .h(rems(ROW_HEIGHT))
-            .flex_none()
-            .relative()
-            .flex()
-            .items_center()
-            .when(hide_row, |d| d.invisible())
-            .child(row_content);
-
-        // The view below the header.
-        let content_opacity = self.content.value();
-        let body: Option<AnyElement> = match self.mode {
-            KiriMode::Device => self.alerts.current.as_ref().map(|a| {
-                // Wired devices and shortcut notes have no device list to open.
-                let usb = a.usb || a.note.is_some();
-                alerts::alert_view(a, entrance, &p, scale)
-                    .id("device-alert")
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |n, _, _, cx| {
-                        cx.stop_propagation();
-                        n.alerts.clear(Instant::now());
-                        if !usb {
-                            n.open_view(KiriMode::Bluetooth, cx);
-                        } else {
-                            cx.notify();
-                        }
-                    }))
-                    .into_any_element()
-            }),
-            KiriMode::Announcement => announcement
-                .as_ref()
-                .map(|a| announcement_card(a, &p, cx).into_any_element()),
-            KiriMode::Update => self.update_notes_height(scale).and_then(|notes| {
-                let notice = self.update_notice.clone()?;
-                Some(
-                    self.update_card_view(&notice, &p, scale, notes, cx)
-                        .into_any_element(),
-                )
-            }),
-            mode if self.open || !matches!(mode, KiriMode::Music | KiriMode::CommandCenter) => {
-                mode.panel().map(|id| {
-                    let inner: AnyElement = match slots.panels.get(&id) {
-                        Some(slot) => slot.view.clone().into_any_element(),
-                        None => div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(rems(12.))
-                            .text_color(muted)
-                            .child(t!(id.title_key()))
-                            .into_any_element(),
-                    };
-                    div()
-                        .id("panel")
-                        .absolute()
-                        .top(rems(ROW_HEIGHT))
-                        .left_0()
-                        .w_full()
-                        .h(rems((h - ROW_HEIGHT).max(0.)))
-                        .overflow_hidden()
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(inner)
-                        .into_any_element()
-                })
-            }
-            _ => None,
-        };
-        let live_el = live
-            .as_ref()
-            .filter(|_| !self.open)
-            .map(|l| div().absolute().inset_0().child(l.view.clone()));
-
-        let pill = div()
-            .id("notch-pill")
-            .absolute()
-            .left(px(pill_x))
-            .top(px(pill_y))
-            .w(px(pill_w))
-            .h(px(pill_h))
-            .opacity(self.opacity.value())
-            .text_color(text)
-            .flex()
-            .flex_col()
-            .items_center()
-            .px(rems(12.))
-            .when(expanded, |d| {
-                d.child(div().w_full().opacity(content_opacity).child(main_row))
-                    .children(
-                        body.map(|b| div().absolute().inset_0().opacity(content_opacity).child(b)),
-                    )
-                    .children(live_el)
-            })
-            // A key press (typing in a panel) must not end the hover.
-            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-            .on_hover(cx.listener(|n, hovered: &bool, _, cx| n.on_pill_hover(*hovered, cx)))
-            .on_click(cx.listener(|n, _, _, cx| {
-                if !n.open {
-                    let panel = Self::opening_panel(cx);
-                    n.open_view(panel.mode(), cx);
-                }
-            }))
-            .on_scroll(cx.listener(|n, ev: &ScrollEvent, window, cx| n.on_wheel(ev, window, cx)));
-
-        // Bubbles beside the collapsed pill.
-        let bubble_shown = !self.open && shown && ready;
-        let bubble_bg = surface::surface_color(&p, self.bg_mix.value()).hsla();
-        // Bubbles are smaller tabs hanging from the same edge, in the notch's material.
-        let bubble_line = glass::text_mix(&p, ui::kiri::HAIRLINE);
-        let bubble = |x: f32, width: f32| {
-            div()
-                .absolute()
-                .left(px(x))
-                .top_0()
-                .w(px(width.max(30.) * scale))
-                .h(px(33. * scale))
-                .pt(px(3. * scale))
-                .rounded_b(rems(ui::kiri::R_INSET))
-                .bg(bubble_bg)
-                .border_b_1()
-                .border_l_1()
-                .border_r_1()
-                .border_color(bubble_line)
-                .text_color(text)
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(rems(4.))
-                .cursor_pointer()
-        };
-        let mut floating: Vec<RegionRect> = Vec::new();
-        let mut bubble_els: Vec<AnyElement> = Vec::new();
-        let target_w = tw * scale;
-        let music_bubble =
-            bubble_shown && music_linger && (slots.clock.is_some() || live.is_some());
-        if music_bubble {
-            let x = (win_w + target_w) / 2. + 8. * scale;
-            floating.push(RegionRect::new(
-                x as f64,
-                3. * scale as f64,
-                30. * scale as f64,
-                30. * scale as f64,
-            ));
-            let content: AnyElement = match (&media_state.art, settings.media_album_art_enabled()) {
-                (Some(art), true) => img(art.clone())
-                    .size(rems(22.))
-                    .rounded(rems(ui::kiri::R_TAB))
-                    .object_fit(ObjectFit::Cover)
-                    .into_any_element(),
-                _ => Icon::new(IconName::EighthNote)
-                    .size(14. * scale)
-                    .into_any_element(),
-            };
-            bubble_els.push(
-                bubble(x, 30.)
-                    .id("music-bubble")
-                    .child(content)
-                    .on_click(cx.listener(|n, _, _, cx| {
-                        cx.stop_propagation();
-                        n.open_view(KiriMode::Music, cx);
-                    }))
-                    .into_any_element(),
-            );
         }
-        if bubble_shown && !self.mode.is_card() {
-            let mut left_edge = (win_w - target_w) / 2. - 8. * scale;
-            let mut right_edge =
-                (win_w + target_w) / 2. + if music_bubble { 46. } else { 8. } * scale;
-            for b in &slots.bubbles {
-                let width = b.width.max(30.);
-                let x = match b.side {
-                    BubbleSide::Left => {
-                        left_edge -= width * scale;
-                        let x = left_edge;
-                        left_edge -= 8. * scale;
-                        x
-                    }
-                    BubbleSide::Right => {
-                        let x = right_edge;
-                        right_edge += (width + 8.) * scale;
-                        x
-                    }
-                };
-                floating.push(RegionRect::new(
-                    x as f64,
-                    3. * scale as f64,
-                    (width * scale) as f64,
-                    30. * scale as f64,
-                ));
-                let on_click = b.on_click.clone();
-                bubble_els.push(
-                    bubble(x, width)
-                        .id(b.id)
-                        .child(b.view.clone())
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(f) = &on_click {
-                                f(cx);
-                            }
-                        })
-                        .into_any_element(),
-                );
-            }
-        }
-
-        // Tooltip card.
-        let tooltip_el = if tooltip_visible {
-            self.tooltip_card(&widget_input, &p, (pill_x, pill_y, pill_w, pill_h), scale)
-        } else {
-            None
-        };
-        if tooltip_el.is_none() {
-            self.measured.borrow_mut().tooltip = None;
-        }
-
-        // Region: the target pill box plus what floats around it.
-        let mut wanted = vec![notch_pill_box(
-            win_w as f64,
-            scale as f64,
-            ty as f64,
-            tw as f64,
-            th as f64,
-            REGION_PAD,
-        )];
-        wanted.extend(floating.iter().map(|r| pad_rect(*r, 16.)));
-        if let Some(b) = self.measured.borrow().tooltip {
-            wanted.push(pad_rect(
-                RegionRect::new(
-                    f32::from(b.origin.x) as f64,
-                    f32::from(b.origin.y) as f64,
-                    f32::from(b.size.width) as f64,
-                    f32::from(b.size.height) as f64,
-                ),
-                28.,
-            ));
-        }
-        if settings.corners_enabled() && self.visible {
-            wanted.push(RegionRect::new(0., 0., 38., 38.));
-            wanted.push(RegionRect::new(win_w as f64 - 38., 0., 38., 38.));
-        }
-        let target_x = ((win_w - target_w) / 2.) as f64;
-        self.sync_region(
-            window,
-            wanted,
-            (
-                target_x,
-                (ty * scale) as f64,
-                target_w as f64,
-                (th * scale) as f64,
-            ),
-            (pill_x as f64, pill_y as f64, pill_w as f64, pill_h as f64),
-            shown,
-            cx,
+    }
+    let n = &mut s.notch;
+    if !n.announcement_busy && n.announcement_at.is_none_or(|t| now >= t) {
+        n.announcement_busy = true;
+        crate::app::spawn(
+            "announcement",
+            || {
+                let _ = announcement::fetch();
+            },
+            |s, (), _| {
+                s.notch.announcement_busy = false;
+                s.notch.announcement_at = Some(Instant::now() + announcement::CHECK_INTERVAL);
+                check_announcement(s);
+            },
         );
-
-        let frame = SurfaceFrame {
-            x: pill_x,
-            y: pill_y,
-            w: pill_w,
-            h: pill_h,
-            radius: self.radius.value().max(0.) * scale,
-            opacity: self.opacity.value(),
-            expanded_mix: self.bg_mix.value(),
-            hairline: settings.edge_shine_enabled(),
-        };
-
-        div()
-            .size_full()
-            .relative()
-            .font_family(ui::FONT)
-            .text_size(rems(13.))
-            .child(surface::screen_corners(win_w, self.corners.value()))
-            .child(surface::surface(frame, p))
-            .when(slots.drag_outline, |d| {
-                // `.kiri.drag-hover`: 2px dashed, 5px outside the pill.
-                let gap = 7. * scale;
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(pill_x - gap))
-                        .top(px(pill_y - gap))
-                        .w(px(pill_w + 2. * gap))
-                        .h(px(pill_h + 2. * gap))
-                        .rounded(px(self.radius.value().max(0.) * scale + gap))
-                        .border(px(2. * scale))
-                        .border_dashed()
-                        .border_color(glass::rgba(255, 255, 255, 0.75)),
-                )
-            })
-            .child(pill)
-            .children(bubble_els)
-            .children(tooltip_el)
+    }
+    if s.notch.weather_refresh_at.is_some_and(|t| now >= t) {
+        s.notch.weather_config = None;
+        refresh_weather(s);
     }
 }
 
-impl Notch {
-    /// `.status-tooltip`: below the collapsed pill, or beside the open one on the widget's
-    /// side, level with the widget.
-    fn tooltip_card(
-        &self,
-        input: &WidgetInput,
-        p: &Palette,
-        pill: (f32, f32, f32, f32),
-        scale: f32,
-    ) -> Option<gpui::Div> {
-        let (pill_x, pill_y, pill_w, pill_h) = pill;
-        let id = self.tooltip.as_ref()?.id.clone();
-        let text = status::widget_tooltip(&id, input, self.battery_details.as_ref(), self.saver)?;
-        let widget = self.measured.borrow().widgets.get(&id).copied()?;
-        let side = if !self.open {
-            TooltipSide::Below
-        } else if f32::from(widget.center().x) >= pill_x + pill_w / 2. {
-            TooltipSide::Right
-        } else {
-            TooltipSide::Left
-        };
-        let card = div()
-            .relative()
-            .flex_none()
-            .px(rems(12.))
-            .py(rems(8.))
-            .rounded(rems(ui::kiri::R_INSET))
-            .bg(p.bg_expanded.hsla())
-            .border_1()
-            .border_color(ui::kiri::hairline(p))
-            .text_color(p.text.hsla())
-            .text_size(rems(ui::kiri::TEXT_CAPTION))
-            .line_height(rems(16.))
-            .whitespace_nowrap()
-            .shadow(ui::kiri::shadow(p, ui::kiri::Elevation::Floating, 0.))
-            .child(measure(&self.measured, |m| &mut m.tooltip))
-            .children(text.lines().map(|l| div().child(l.to_owned())));
-        let anchor = div().absolute().w(px(0.)).flex();
-        Some(match side {
-            TooltipSide::Below => anchor
-                .left(px(f32::from(widget.center().x)))
-                .top(px(pill_y + pill_h + 8. * scale))
-                .justify_center()
-                .child(card),
-            TooltipSide::Right => anchor
-                .left(px(pill_x + pill_w + 10. * scale))
-                .top(px(f32::from(widget.origin.y) - 8. * scale))
-                .justify_start()
-                .child(card),
-            TooltipSide::Left => anchor
-                .left(px(pill_x - 10. * scale))
-                .top(px(f32::from(widget.origin.y) - 8. * scale))
-                .justify_end()
-                .child(card),
-        })
+fn check_announcement(s: &mut Shell) {
+    if s.notch.mode == KiriMode::Update {
+        return;
+    }
+    let Some(a) = announcement::visible(&s.settings) else {
+        return;
+    };
+    if s.notch.announcement_shown.as_deref() == Some(a.id.as_str()) {
+        return;
+    }
+    s.notch.announcement_shown = Some(a.id.clone());
+    s.notch.mode = KiriMode::Announcement;
+    event_peek(s, 6000);
+}
+
+/// Shows (or, with `None`, drops) the update card.
+fn apply_update_notice(s: &mut Shell, notice: Option<UpdateNotice>) {
+    if s.notch.update_notice == notice {
+        return;
+    }
+    s.notch.update_blocks = notice
+        .as_ref()
+        .map(|n| release_notes::parse(&n.notes))
+        .unwrap_or_default();
+    s.notch.measured.borrow_mut().update_notes = None;
+    let shown = notice.is_some();
+    s.notch.update_notice = notice;
+    if shown {
+        s.notch.mode = KiriMode::Update;
+        s.notch.tooltip = None;
+        event_peek(s, UPDATE_PEEK_MS);
     }
 }
 
-impl Notch {
-    /// The update card's notes content height (CSS px) while it is up: measured on the last
-    /// frame, estimated before that.
-    fn update_notes_height(&self, scale: f32) -> Option<f32> {
-        if self.mode != KiriMode::Update || self.update_notice.is_none() {
-            return None;
-        }
-        if self.update_blocks.is_empty() {
-            return Some(ui::release_notes::LINE);
-        }
-        Some(
-            self.measured
-                .borrow()
-                .update_notes
-                .map(|b| f32::from(b.size.height) / scale.max(0.01))
-                .unwrap_or_else(|| {
-                    release_notes::estimated_height(
-                        &self.update_blocks,
-                        UPDATE_NOTES_CHARS_PER_LINE,
-                    )
-                }),
-        )
+/// "Later" / "Got it".
+pub(crate) fn dismiss_update_notice(s: &mut Shell) {
+    platform::updater::dismiss_notice();
+    apply_update_notice(s, None);
+}
+
+/// "Install and restart": the regular install, its progress shown on the card.
+pub(crate) fn install_update(s: &mut Shell) {
+    if matches!(
+        s.notch.update_card,
+        UpdateCard::Installing(_) | UpdateCard::Restarting
+    ) {
+        return;
     }
+    s.notch.update_card = UpdateCard::Installing(None);
+    crate::app::spawn("update-install", platform::updater::install, |s, r, _| {
+        s.notch.update_card = match r {
+            Ok(()) => UpdateCard::Restarting,
+            Err(e) => {
+                eprintln!("kiri: installing the update failed: {e}");
+                UpdateCard::Failed
+            }
+        };
+    });
+}
 
-    /// The update card under the header: title, the release notes (scrolling past
-    /// `UPDATE_NOTES_MAX`) and the actions, or the install progress.
-    fn update_card_view(
-        &self,
-        notice: &UpdateNotice,
-        p: &Palette,
-        scale: f32,
-        notes: f32,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let text = p.text.hsla();
-        let muted = p.text_muted.hsla();
-        let version = notice.version.as_str();
-        let whats_new = notice.kind == UpdateNoticeKind::WhatsNew;
-        let failed = self.update_card == UpdateCard::Failed;
-        let title = if whats_new {
-            t!("notch.updateCard.whatsNew", version = version)
-        } else {
-            match self.update_card {
-                UpdateCard::Idle => t!("notch.updateCard.available", version = version),
-                UpdateCard::Installing(_) | UpdateCard::Restarting => {
-                    t!("notch.updateCard.installing", version = version)
-                }
-                UpdateCard::Failed => t!("notch.updateCard.failed", version = version),
-            }
-        };
-
-        let button = |id: &'static str, label: String, primary: bool| {
-            let base = div()
-                .id(id)
-                .flex_none()
-                .h(rems(28.))
-                .px(rems(12.))
-                .flex()
-                .items_center()
-                .rounded(rems(ui::kiri::R_CONTROL))
-                .cursor_pointer()
-                .text_size(rems(ui::kiri::TEXT_CAPTION))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label);
-            if primary {
-                base.bg(text)
-                    .text_color(p.bg_expanded.with_alpha(1.).hsla())
-                    .hover(|s| s.opacity(0.85))
-            } else {
-                let p = *p;
-                base.bg(glass::text_mix(&p, ui::kiri::FILL_REST))
-                    .text_color(text)
-                    .hover(move |s| s.bg(glass::text_mix(&p, ui::kiri::FILL_HOVER)))
-            }
-        };
-        let url = notice.url.clone();
-        let p2 = *p;
-        let github = div()
-            .id("update-github")
-            .ml_auto()
-            .flex_none()
-            .h(rems(28.))
-            .px(rems(6.))
-            .flex()
-            .items_center()
-            .rounded(rems(ui::kiri::R_CONTROL))
-            .cursor_pointer()
-            .text_size(rems(ui::kiri::TEXT_CAPTION))
-            .text_color(muted)
-            .hover(move |s| {
-                s.text_color(p2.text.hsla())
-                    .bg(glass::text_mix(&p2, ui::kiri::FILL_REST))
-            })
-            .child(t!("notch.updateCard.viewOnGitHub"))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let url = url.clone();
-                std::thread::spawn(move || {
-                    if let Err(e) = platform::util::open_path(&url) {
-                        eprintln!("kiri: opening {url} failed: {e}");
-                    }
-                });
-            });
-        let progress = |label: String| {
-            div()
-                .flex_none()
-                .text_size(rems(ui::kiri::TEXT_CAPTION))
-                .text_color(muted)
-                .child(label)
-        };
-        let actions = div()
-            .mt(rems(10.))
-            .h(rems(28.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(rems(8.));
-        let actions = if whats_new {
-            actions.child(
-                button("update-got-it", t!("notch.updateCard.gotIt"), true).on_click(cx.listener(
-                    |n, _, _, cx| {
-                        cx.stop_propagation();
-                        n.dismiss_update_notice(cx);
-                    },
-                )),
-            )
-        } else {
-            match self.update_card {
-                UpdateCard::Idle | UpdateCard::Failed => actions
-                    .child(
-                        button(
-                            "update-install",
-                            if failed {
-                                t!("notch.updateCard.retry")
-                            } else {
-                                t!("notch.updateCard.install")
-                            },
-                            true,
-                        )
-                        .on_click(cx.listener(|n, _, _, cx| {
-                            cx.stop_propagation();
-                            n.install_update(cx);
-                        })),
-                    )
-                    .child(
-                        button("update-later", t!("notch.updateCard.later"), false).on_click(
-                            cx.listener(|n, _, _, cx| {
-                                cx.stop_propagation();
-                                n.dismiss_update_notice(cx);
-                            }),
-                        ),
-                    ),
-                UpdateCard::Installing(Some(percent)) => actions.child(progress(t!(
-                    "notch.updateCard.downloading",
-                    percent = percent
-                ))),
-                UpdateCard::Installing(None) => {
-                    actions.child(progress(t!("notch.updateCard.preparing")))
-                }
-                UpdateCard::Restarting => {
-                    actions.child(progress(t!("notch.updateCard.restarting")))
-                }
-            }
+fn on_update_status(s: &mut Shell, status: &AutoUpdateStatus) {
+    let n = &mut s.notch;
+    let available = n
+        .update_notice
+        .as_ref()
+        .is_some_and(|u| u.kind == UpdateNoticeKind::Available);
+    n.update_card = match (status.clone(), n.update_card) {
+        (AutoUpdateStatus::Downloading(p), UpdateCard::Idle | UpdateCard::Installing(_))
+            if available =>
+        {
+            UpdateCard::Installing(Some(p))
         }
-        .child(github);
-
-        let notes_body: AnyElement = if self.update_blocks.is_empty() {
-            div()
-                .text_size(rems(ui::kiri::TEXT_CAPTION))
-                .line_height(rems(ui::release_notes::LINE))
-                .text_color(muted)
-                .child(t!("notch.updateCard.noNotes"))
-                .into_any_element()
-        } else {
-            div()
-                .relative()
-                .w_full()
-                .child(ui::release_notes::view(&self.update_blocks, p, scale))
-                .child(measure(&self.measured, |m| &mut m.update_notes))
-                .into_any_element()
-        };
-
-        div()
-            .id("update-card")
-            .absolute()
-            .top(rems(ROW_HEIGHT))
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .px(rems(16.))
-            .pt(rems(12.))
-            .pb(rems(14.))
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .text_color(text)
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .h(rems(20.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(rems(8.))
-                    .min_w_0()
-                    .child(
-                        img(ui::mark_image(ui::MarkImage::Badge))
-                            .size(rems(16.))
-                            .flex_none(),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(rems(ui::kiri::TEXT_BODY))
-                            .font_weight(FontWeight::MEDIUM)
-                            .when(failed && !whats_new, |d| {
-                                d.text_color(gpui::rgb(ui::kiri::CAUTION))
-                            })
-                            .truncate()
-                            .child(title),
-                    ),
-            )
-            .child(
-                div()
-                    .id("update-notes")
-                    .mt(rems(8.))
-                    .h(rems(update_notes_height(notes)))
-                    .flex_none()
-                    .overflow_y_scroll()
-                    .child(notes_body),
-            )
-            .child(actions)
-    }
+        (AutoUpdateStatus::Installing, UpdateCard::Installing(_)) => UpdateCard::Restarting,
+        (AutoUpdateStatus::Done, UpdateCard::Installing(_)) => UpdateCard::Idle,
+        (_, card) => card,
+    };
 }
 
 /// Development aid (debug builds or a `KIRI_INSTANCE`): `KIRI_UPDATE_DEMO=1` (or `available`)
@@ -2226,113 +1119,634 @@ fn update_demo() {
     });
 }
 
-/// `.announcement-content`: header (megaphone, title, close), body (3 lines), link.
-fn announcement_card(
-    a: &Announcement,
-    p: &Palette,
-    cx: &mut Context<Notch>,
-) -> gpui::Stateful<gpui::Div> {
-    let warning = a.severity == announcement::Severity::Warning;
-    let icon_color: Hsla = if warning {
-        gpui::rgb(ui::kiri::CAUTION).into()
-    } else {
-        p.text_muted.hsla()
-    };
-    let dismiss = a.clone();
-    let url = a.url.clone();
-    div()
-        .id("announcement")
-        .absolute()
-        .top(rems(ROW_HEIGHT))
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .px(rems(16.))
-        .py(rems(12.))
-        .flex()
-        .flex_col()
-        .gap(rems(6.))
-        .overflow_hidden()
-        .text_color(p.text.hsla())
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(rems(10.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(rems(8.))
-                        .min_w_0()
-                        .child(Icon::new(IconName::Megaphone).size(14.).color(icon_color))
-                        .child(
-                            div()
-                                .text_size(rems(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .truncate()
-                                .child(a.title.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("announcement-close")
-                        .size(rems(20.))
-                        .flex_none()
-                        .rounded(rems(ui::kiri::R_TAB))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(glass::text_mix(p, ui::kiri::FILL_HOVER)))
-                        .child(Icon::new(IconName::X).size(13.).color(p.text_muted.hsla()))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Err(e) = announcement::dismiss(&dismiss) {
-                                eprintln!("kiri: dismissing the announcement failed: {e}");
-                            }
-                            cx.notify();
-                        })),
-                ),
-        )
-        .when(!a.body.is_empty(), |d| {
-            d.child(
-                div()
-                    .text_size(rems(12.))
-                    .line_height(rems(16.))
-                    .max_h(rems(48.))
-                    .overflow_hidden()
-                    .text_color(p.text_muted.hsla())
-                    .child(a.body.clone()),
-            )
-        })
-        .when_some(url, |d, url| {
-            d.child(
-                div()
-                    .id("announcement-link")
-                    .mt_auto()
-                    .self_start()
-                    .px(rems(12.))
-                    .py(rems(4.))
-                    .rounded(rems(ui::kiri::R_CONTROL))
-                    .cursor_pointer()
-                    .bg(p.text.hsla())
-                    .text_color(p.bg_expanded.with_alpha(1.).hsla())
-                    .text_size(rems(ui::kiri::TEXT_CAPTION))
-                    .font_weight(FontWeight::MEDIUM)
-                    .hover(|s| s.opacity(0.85))
-                    .child(t!("common.learnMore"))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        let url = url.clone();
-                        std::thread::spawn(move || {
-                            if let Err(e) = platform::util::open_path(&url) {
-                                eprintln!("kiri: opening {url} failed: {e}");
-                            }
-                        });
-                    }),
-            )
-        })
+/// The update card's notes content height (CSS px) while it is up: measured on the last
+/// frame, estimated before that.
+fn update_notes_height(n: &NotchState) -> Option<f32> {
+    if n.mode != KiriMode::Update || n.update_notice.is_none() {
+        return None;
+    }
+    if n.update_blocks.is_empty() {
+        return Some(crate::ui::release_notes::LINE);
+    }
+    Some(n.measured.borrow().update_notes.unwrap_or_else(|| {
+        release_notes::estimated_height(&n.update_blocks, UPDATE_NOTES_CHARS_PER_LINE)
+    }))
 }
+
+// ---- events ---------------------------------------------------------------------------------
+
+/// Bus events.
+pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    let now = Instant::now();
+    match ev {
+        Event::SettingChanged { key, value, .. } => {
+            if key == "kiri-notch-mode" {
+                let mode = EdgeMode::parse(value.as_deref().unwrap_or(""), EdgeMode::Fixed);
+                placement::apply_mode(mode_str(mode));
+            }
+            if key == "kiri-scale" {
+                placement::replace();
+                s.notch.region = None;
+            }
+            refresh_weather(s);
+        }
+        Event::MediaUpdate(info) => {
+            let peek = s.settings.notch_mode() == EdgeMode::Peek;
+            let new_track = info.title != s.notch.last_track && info.is_playing;
+            let started = info.is_playing && !s.notch.was_playing;
+            if peek && (new_track || started) {
+                event_peek(s, 3000);
+            }
+            s.notch.last_track = info.title.clone();
+            s.notch.was_playing = info.is_playing;
+            if info.has_media && !info.is_playing {
+                s.notch.music_paused_at.get_or_insert(now);
+            } else {
+                s.notch.music_paused_at = None;
+            }
+            media::apply_update(s, info, tx);
+        }
+        Event::AudioVisualization(bands) => media::apply_bands(s, bands),
+        Event::VisibilityChange(v) => s.notch.visible = *v,
+        Event::NotchOverlap(o) => s.notch.overlapped = *o,
+        Event::EdgeHover {
+            edge: Edge::Top,
+            hovered,
+        } => {
+            s.notch.edge_hovered = *hovered;
+            interaction_changed(&mut s.notch, now);
+        }
+        Event::NotchPointerLeft => release_hover(s),
+        Event::UpdateAvailable(r) => {
+            s.notch.update_available = r.available;
+            if r.available {
+                s.notch.update_pulse_until = Some(now + ms(6000));
+                event_peek(s, 6000);
+            } else {
+                s.notch.update_pulse_until = None;
+            }
+        }
+        Event::UpdateNotice(notice) => apply_update_notice(s, notice.clone()),
+        Event::AutoUpdateStatus(status) => on_update_status(s, status),
+        Event::BluetoothConnection(c) => {
+            let alert = DeviceAlert::bluetooth(c, &s.settings);
+            offer_alert(s, alert);
+        }
+        Event::BluetoothBattery(b) => {
+            s.notch.alerts.set_battery(&b.id, b.battery);
+        }
+        Event::BluetoothBuds(b) => {
+            s.notch.alerts.set_buds(&b.id, &b.battery);
+        }
+        Event::Usb(u) => {
+            let alert = DeviceAlert::usb(u, &s.settings);
+            offer_alert(s, alert);
+        }
+        Event::WiredAudio(w) => {
+            let alert = DeviceAlert::jack(w, &s.settings);
+            offer_alert(s, alert);
+        }
+        _ => {}
+    }
+    panels::on_event(s, ev, tx);
+    tx.wake_after(Duration::ZERO);
+}
+
+// ---- poll -----------------------------------------------------------------------------------
+
+fn drain_requests(s: &mut Shell) -> bool {
+    let requests = std::mem::take(&mut s.notch.requests);
+    let any = !requests.is_empty();
+    for r in requests {
+        match r {
+            NotchRequest::Open(p) => open_view(s, p.mode()),
+            NotchRequest::Show(p) => {
+                let n = &mut s.notch;
+                // Remember the tab a sub-view came from (a sub-view of a sub-view keeps it).
+                if let Some(tab) = n.mode.tab_panel().filter(|_| n.open) {
+                    n.request_origin = Some(tab);
+                }
+                n.requested_panel = Some(p);
+                set_mode(s, p.mode());
+            }
+            NotchRequest::Close => close(s),
+            NotchRequest::SetPinned(p) => set_pinned(s, p),
+            NotchRequest::Peek(d) => event_peek(s, d),
+            NotchRequest::ReleaseHover => release_hover(s),
+            NotchRequest::Alert(a) => offer_alert(s, a),
+        }
+    }
+    any
+}
+
+/// The effects of src/App.tsx that follow state (leaving disabled panels, the end of
+/// an alert, the live-activity rule, …).
+fn sync(s: &mut Shell, now: Instant) {
+    let open = s.notch.open;
+    if s.notch.alerts.tick(now, open) && s.notch.alerts.current.is_some() {
+        let duration = s
+            .notch
+            .alerts
+            .until
+            .map_or(0, |u| u.saturating_duration_since(now).as_millis() as u64);
+        event_peek(s, duration);
+    }
+    let collapsed = collapsed_mode(s, now);
+    let announcement = announcement::visible(&s.settings);
+    let fallback = |s: &Shell| {
+        if s.notch.open {
+            opening_panel(s).mode()
+        } else {
+            collapsed
+        }
+    };
+    if s.notch.mode == KiriMode::Device && s.notch.alerts.current.is_none() {
+        s.notch.mode = fallback(s);
+    }
+    let card_gone = match s.notch.mode {
+        KiriMode::Announcement => announcement.is_none(),
+        KiriMode::Update => s.notch.update_notice.is_none(),
+        _ => false,
+    };
+    if card_gone {
+        s.notch.mode = if s.notch.media.playing() {
+            KiriMode::Music
+        } else {
+            KiriMode::Status
+        };
+    }
+    if let Some(panel) = s.notch.mode.tab_panel() {
+        if !switches(&s.settings).available(panel) && s.notch.requested_panel != Some(panel) {
+            s.notch.mode = fallback(s);
+        }
+    }
+    if s.notch.mode == KiriMode::Music && !has_music(s) {
+        s.notch.mode = fallback(s);
+    }
+    if !s.notch.open
+        && announcement.is_none()
+        && matches!(s.notch.mode, KiriMode::Status | KiriMode::Music)
+    {
+        s.notch.mode = collapsed;
+    }
+    let n = &mut s.notch;
+    if n.grace_until.is_some_and(|t| now >= t) {
+        n.grace_until = None;
+    }
+    if n.tooltip.is_some() && !n.hovered {
+        n.tooltip = None;
+    }
+}
+
+/// The open notch switched panels since the last poll (a request, the arrows, the wheel):
+/// keeps what the old panel covered as [`NotchState::switch_hold`]. Closed: no hold.
+fn sync_switch(s: &mut Shell) {
+    let n = &mut s.notch;
+    let (mode, open) = (n.mode, n.open);
+    if !open {
+        n.switch_hold = None;
+        n.hold_bounds = None;
+    } else if n.seen.1 && n.seen.0 != mode {
+        let [x, y, w, h] = n.frame.pill;
+        n.switch_hold = Some(match n.switch_hold {
+            Some([hx, hy, hw, hh]) => {
+                let (x0, y0) = (x.min(hx), y.min(hy));
+                [x0, y0, (x + w).max(hx + hw) - x0, (y + h).max(hy + hh) - y0]
+            }
+            None => [x, y, w, h],
+        });
+    }
+    n.seen = (mode, open);
+}
+
+/// Tells the panels which one became visible or hidden.
+fn sync_shown_panel(s: &mut Shell, tx: &mut Tx) {
+    let shown = s.notch.mode.panel().filter(|_| s.notch.open);
+    if shown != s.notch.shown_panel {
+        if let Some(prev) = s.notch.shown_panel.take() {
+            panels::on_close(s, prev, tx);
+        }
+        s.notch.shown_panel = shown;
+        if let Some(p) = shown {
+            panels::on_open(s, p, tx);
+        }
+    }
+}
+
+/// Keeps the clock text current (re-formatted only when the minute, format or language
+/// changes).
+fn sync_clock(s: &mut Shell) {
+    let (h, m, _) = status::local_time();
+    let h24 = s.settings.time_format_24h();
+    let key = (h * 60 + m, h24, s.locale);
+    if s.notch.clock_key != Some(key) {
+        s.notch.clock_key = Some(key);
+        s.notch.roll.set(&status::clock_text(h24));
+    }
+}
+
+/// The window's notch: its CSS width and the physical origin and DPI scale.
+fn window_metrics(scale: f32) -> Option<(f32, IntRect, f32)> {
+    #[cfg(test)]
+    if let Some(w) = TEST_WINDOW.get() {
+        return Some(w);
+    }
+    let r = platform::windows::window_rect(Role::Notch)?;
+    let dpi = win::scale(KEY);
+    Some((r.width as f32 / dpi / scale.max(0.1), r, dpi))
+}
+
+/// The notch's poll: requests, timers, background reads, the state machine, the springs,
+/// the window region and the next wake.
+pub fn poll(s: &mut Shell, now_secs: f64, tx: &mut Tx) -> bool {
+    let now = Instant::now();
+    let created = *s.notch.created.get_or_insert(now);
+    let before_mode = (s.notch.mode, s.notch.open, s.notch.hovered);
+    let mut changed = drain_requests(s);
+
+    if !s.notch.update_checked && now >= created + STARTUP_DELAY {
+        s.notch.update_checked = true;
+        apply_update_notice(s, platform::updater::notice());
+    }
+    start_background(s, now);
+    if s.notch.leave_held && !pointer_over_notch(&s.notch) {
+        s.notch.leave_held = false;
+        release_hover(s);
+    }
+    sync(s, now);
+    sync_switch(s);
+    sync_clock(s);
+    sync_shown_panel(s, tx);
+    changed |= panels::poll(s, now_secs, tx);
+    changed |= before_mode != (s.notch.mode, s.notch.open, s.notch.hovered);
+
+    let prev_frame = s.notch.frame.clone();
+    let moving = step(s, now);
+    changed |= s.notch.frame != prev_frame;
+    sync_region(s);
+
+    // Timers.
+    let n = &s.notch;
+    let deadlines = [
+        n.grace_until,
+        n.peek_until,
+        n.power_pulse_until,
+        n.low_pulse_until,
+        n.update_pulse_until,
+        n.alerts.next_deadline(),
+        n.music_paused_at.map(|t| t + MUSIC_LINGER),
+        Some(created + STARTUP_DELAY),
+        Some(created + STARTUP_DELAY + IMPACT_DELAY),
+        Some(created + STARTUP_DELAY + STARTUP_ANIMATION),
+        n.tooltip.as_ref().map(|t| t.at),
+        n.battery_at,
+        n.metrics_at.filter(|_| metrics_wanted(s)),
+        n.announcement_at,
+        n.weather_refresh_at,
+        n.leave_held.then(|| now + LEAVE_RECHECK),
+    ];
+    let next_minute = Duration::from_secs(60 - (status::local_time().2 as u64).min(59));
+    let next = deadlines
+        .iter()
+        .flatten()
+        .filter(|t| **t > now)
+        .map(|t| t.saturating_duration_since(now))
+        .min()
+        .map_or(next_minute, |d| d.min(next_minute));
+    if moving {
+        tx.wake_after(Duration::ZERO);
+    } else {
+        s.notch.clock.idle();
+        tx.wake_after(next + ms(5));
+    }
+    changed || moving
+}
+
+/// Steps the springs and tweens toward this frame's targets and fills `notch.frame`.
+/// Returns whether anything still moves.
+fn step(s: &mut Shell, now: Instant) -> bool {
+    let created = s.notch.created.unwrap_or(now);
+    let settings = &s.settings;
+    let scale = settings.scale();
+    let ready = now >= created + STARTUP_DELAY;
+    let expanded = now >= created + STARTUP_DELAY + IMPACT_DELAY;
+    let startup_animating = ready && now < created + STARTUP_DELAY + STARTUP_ANIMATION;
+
+    let live = panels::live_activity_size(s);
+    let n = &s.notch;
+    let interacting = interacting(n, now);
+    let peeking = n.peek_until.is_some_and(|t| now < t);
+    let alert_on_screen = n.alerts.on_screen(now);
+    let hidden = !startup_animating
+        && live.is_none()
+        && !alert_on_screen
+        && match settings.notch_mode() {
+            EdgeMode::Smart => n.overlapped && !interacting,
+            EdgeMode::Peek => !interacting && !peeking,
+            EdgeMode::Fixed => false,
+        };
+    let shown = n.visible && !hidden;
+
+    let announcement = announcement::visible(settings);
+    let media = &n.media;
+    let music_mode =
+        media.info.has_media && n.mode == KiriMode::Music && settings.music_mode_enabled();
+    let music_linger = music_activity(s, now);
+    let show_music_on_status_hover = !n.open
+        && n.hovered
+        && n.mode == KiriMode::Status
+        && settings.music_mode_enabled()
+        && media.info.has_media
+        && (!music_linger || !settings.music_compact_notch());
+    let compact_icons = (music_mode && !n.open) || show_music_on_status_hover;
+    let pulse_low = n.low_pulse_until.is_some_and(|t| now < t);
+    let pulse_update = n.update_pulse_until.is_some_and(|t| now < t);
+    let pulse = (n.power_pulse_until.is_some_and(|t| now < t) || pulse_low || pulse_update)
+        && live.is_none()
+        && n.mode != KiriMode::Update;
+    let widgets = widgets(settings);
+
+    // Status strip fit (measured last frame).
+    let mut status_fit = if n.hovered && n.mode == KiriMode::Status {
+        n.status_fit
+    } else {
+        0.
+    };
+    if n.hovered && n.mode == KiriMode::Status {
+        let m = n.measured.borrow();
+        let side = m
+            .left
+            .map_or(0., |b| b[2])
+            .max(m.right.map_or(0., |b| b[2]));
+        let clock = m.clock.map_or(0., |b| b[2]);
+        let needed = (clock + 2. * (side + 10.) + 24.).ceil();
+        if side > 0. && needed > status_fit {
+            status_fit = needed;
+        }
+    }
+
+    let panel = n.mode.panel().map(|id| {
+        let held = n
+            .held_panel
+            .filter(|(held, _)| n.pressing && *held == id)
+            .map(|(_, size)| size);
+        (id, held.unwrap_or_else(|| panels::preferred_size(s, id)))
+    });
+    let update_notes = update_notes_height(n);
+    let input = SizeInput {
+        mode: n.mode,
+        open: n.open,
+        hovered: n.hovered,
+        expanded,
+        shown,
+        live,
+        announcement: announcement.as_ref().map(|a| a.url.is_some()),
+        update_notes,
+        device_alert: n.alerts.current.is_some(),
+        panel: panel.map(|(_, size)| size),
+        widget_count: widgets.left.len() + widgets.right.len(),
+        status_fit,
+        time_24h: settings.time_format_24h(),
+        music_on_status_hover: show_music_on_status_hover,
+        music_mode,
+        visualizer: settings.media_visualizer_enabled(),
+        album_art: settings.media_album_art_enabled(),
+        playing: media.info.is_playing,
+        pulse,
+    };
+    let (ty, tw, th) = target_box(ready, n.visible, hidden, &input);
+    let visible = n.visible;
+    let bg_target = if n.hovered && live.is_none() { 1. } else { 0. };
+    let corners_target = if visible && settings.corners_enabled() {
+        1.
+    } else {
+        0.
+    };
+    let visualizer_on = settings.media_visualizer_enabled();
+    let playing = media.info.is_playing;
+    let bands = media.bands.clone();
+    let tabs_len = tabs(s).len();
+    let bubble_slots = panels::bubble_slots(s);
+    let clock_override = panels::has_clock_override(s);
+    let n = &mut s.notch;
+    n.status_fit = status_fit;
+    n.held_panel = panel;
+
+    // Animate.
+    let dt = n.clock.tick();
+    n.y.set_target(ty);
+    n.w.set_target(tw);
+    n.h.set_target(th);
+    n.opacity.set_target(if ready && visible { 1. } else { 0. });
+    n.bg_mix.set_target(bg_target);
+    n.corners.set_target(corners_target);
+    if n.content_mode != Some(n.mode) {
+        if n.content_mode.is_some() {
+            n.content.snap(0.);
+            n.content.set_target(1.);
+        }
+        n.content_mode = Some(n.mode);
+    }
+    n.visualizer.set(playing, &bands);
+    let mut moving = false;
+    for v in [&mut n.y, &mut n.w, &mut n.h] {
+        moving |= v.step(dt);
+    }
+    for t in [
+        &mut n.opacity,
+        &mut n.bg_mix,
+        &mut n.corners,
+        &mut n.content,
+    ] {
+        moving |= t.step(dt);
+    }
+    moving |= n.roll.step(dt);
+    if compact_icons && visualizer_on {
+        moving |= n.visualizer.step(dt);
+    }
+    let entrance = n
+        .alerts
+        .started_at
+        .map_or(1., |t| (now - t).as_secs_f32() / 0.35)
+        .clamp(0., 1.);
+    if n.alerts.current.is_some() && entrance < 1. {
+        moving = true;
+    }
+
+    // Geometry (window CSS px).
+    let win_w = window_metrics(scale).map_or(n.frame.win_w, |(w, _, _)| w);
+    let (w, h, y) = (n.w.value(), n.h.value(), n.y.value());
+    let pill = [(win_w - w) / 2., y, w, h];
+    let target = [(win_w - tw) / 2., ty, tw, th];
+
+    let show_arrows = n.open && (n.mode.tab_panel().is_some() || music_mode) && tabs_len > 1;
+    let hide_row = (live.is_some() && !n.open) || n.mode == KiriMode::Device || alert_on_screen;
+    let tooltip_visible = n.tooltip.as_ref().is_some_and(|t| now >= t.at && n.hovered);
+
+    // Bubbles beside the collapsed pill (at the target's edges, like the old app).
+    let bubble_shown = !n.open && shown && ready;
+    let music_bubble = (bubble_shown && music_linger && (clock_override || live.is_some()))
+        .then(|| (win_w + tw) / 2. + BUBBLE_GAP);
+    let mut bubbles = Vec::new();
+    if bubble_shown && !n.mode.is_card() {
+        let mut left_edge = (win_w - tw) / 2. - BUBBLE_GAP;
+        let mut right_edge = (win_w + tw) / 2.
+            + if music_bubble.is_some() {
+                46.
+            } else {
+                BUBBLE_GAP
+            };
+        for (side, width) in &bubble_slots {
+            let width = width.max(30.);
+            let x = match side {
+                BubbleSide::Left => {
+                    left_edge -= width;
+                    let x = left_edge;
+                    left_edge -= BUBBLE_GAP;
+                    x
+                }
+                BubbleSide::Right => {
+                    let x = right_edge;
+                    right_edge += width + BUBBLE_GAP;
+                    x
+                }
+            };
+            bubbles.push((x, width));
+        }
+    }
+
+    n.frame = Frame {
+        win_w,
+        pill,
+        target,
+        ready,
+        expanded,
+        shown,
+        opacity: n.opacity.value(),
+        bg_mix: n.bg_mix.value(),
+        corners: n.corners.value(),
+        content: n.content.value(),
+        pulse,
+        pulse_low,
+        pulse_update,
+        music_mode,
+        compact_icons,
+        show_music_on_status_hover,
+        hide_row,
+        show_widgets: !compact_icons && n.hovered,
+        show_arrows,
+        tooltip_visible,
+        alert_entrance: entrance,
+        panel,
+        update_notes,
+        music_bubble,
+        bubbles,
+        visualizer: visualizer_on,
+    };
+    if !n.frame.show_widgets {
+        let mut m = n.measured.borrow_mut();
+        m.left = None;
+        m.right = None;
+    }
+    if !tooltip_visible {
+        n.measured.borrow_mut().tooltip = None;
+    }
+    moving
+}
+
+/// Clips the window to what the notch draws (the pill, united with where it springs to,
+/// and what floats beside it) and reports the interactive rect and hover bounds.
+fn sync_region(s: &mut Shell) {
+    let scale = s.settings.scale();
+    let corners = s.settings.corners_enabled() && s.notch.visible;
+    let n = &mut s.notch;
+    let f = &n.frame;
+    let Some((_, origin, dpi)) = window_metrics(scale) else {
+        return;
+    };
+    let px = |v: f32| v * scale;
+    let tab_radius = kiri::R_SCREEN;
+    // The union of the drawn and target pill, extended above the top edge by its radius so
+    // only the free (bottom) corners are rounded.
+    let [ax, ay, aw, ah] = f.pill;
+    let [tx, ty, tw, th] = f.target;
+    let x0 = ax.min(tx);
+    let x1 = (ax + aw).max(tx + tw);
+    let bottom = (ay + ah).max(ty + th);
+    let mut rects = Vec::new();
+    let pill_on = f.opacity > 0.001 && bottom > 0.5 && x1 - x0 > 1.;
+    if pill_on {
+        let pad = if n.drag_outline {
+            DRAG_OUTLINE_GAP + 2.
+        } else {
+            0.
+        };
+        let r = tab_radius + pad;
+        rects.push(LogicalRect::new(
+            px(x0 - pad),
+            px(-r),
+            px(x1 - x0 + 2. * pad),
+            px(bottom + pad + r),
+            px(r),
+        ));
+    }
+    let bubble = |x: f32, w: f32| {
+        let r = kiri::R_INSET;
+        LogicalRect::new(px(x), px(-r), px(w), px(BUBBLE_H + r), px(r))
+    };
+    if let Some(x) = f.music_bubble {
+        rects.push(bubble(x, 30.));
+    }
+    for (x, w) in &f.bubbles {
+        rects.push(bubble(*x, *w));
+    }
+    if let Some([x, y, w, h]) = n.measured.borrow().tooltip.filter(|_| f.tooltip_visible) {
+        // The card plus its floating shadow.
+        rects.push(LogicalRect::new(
+            px(x - 12.),
+            px(y - 4.),
+            px(w + 24.),
+            px(h + 36.),
+            0.,
+        ));
+    }
+    if corners {
+        let c = surface::CORNER;
+        rects.push(LogicalRect::new(0., 0., px(c), px(c), 0.));
+        rects.push(LogicalRect::new(px(f.win_w - c), 0., px(c), px(c), 0.));
+    }
+    // Whole logical px: tiny sub-pixel spring steps don't re-send the region.
+    let rounded: Vec<LogicalRect> = rects
+        .iter()
+        .map(|r| LogicalRect::new(r.x.floor(), r.y.floor(), r.w.ceil(), r.h.ceil(), r.radius))
+        .collect();
+    if n.region.as_ref() != Some(&rounded) {
+        win::set_region(KEY, &rounded);
+        n.region = Some(rounded);
+    }
+
+    // The interactive rect for the mouse hook and the hover bounds (physical screen px).
+    let d = dpi * scale;
+    let screen = |[x, y, w, h]: [f32; 4]| {
+        ScreenRect::new(
+            origin.x + (x * d).round() as i32,
+            origin.y + (y * d).max(0.).round() as i32,
+            (w * d).round() as i32,
+            (h * d).round() as i32,
+        )
+    };
+    let drawn = screen(f.pill);
+    let target = screen(f.target);
+    n.hover_bounds = notch_hover::visible_bounds(drawn, target, f.shown);
+    n.hold_bounds = n.switch_hold.filter(|_| f.shown).map(screen);
+    n.hover_tolerance = notch_hover::tolerance_px(dpi as f64);
+    let r = IntRect::new(target.x, target.y, target.width, target.height);
+    if n.reported != Some((r, f.shown)) {
+        n.reported = Some((r, f.shown));
+        platform::shell::update_notch_rect(r);
+        platform::shell::set_notch_visible(f.shown);
+    }
+}
+
+#[cfg(test)]
+mod tests;

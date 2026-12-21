@@ -1,179 +1,186 @@
 //! Appearance tab (src/settings/AppearanceTab.tsx).
-use gpui::{div, prelude::*, px, AnyElement, Context, Window};
+use rune::{row, text, El, Tx};
 
-use super::rows::{group, group_label, row};
-use super::{model, set, SettingsWindow};
+use super::rows::{group, group_label, row_with, toggle_row};
+use super::{model, set};
 use crate::platform;
 use crate::state::theme::ColorExt;
-use crate::state::{Settings, Theme};
+use crate::state::Shell;
 use crate::t;
-use crate::ui::color_picker::ColorPicker;
-use crate::ui::select::{Select, SelectOption};
-use crate::ui::stepper::Stepper;
-use crate::ui::IconName;
+use crate::ui::{self, kiri, IconName, SelectOption};
 
 /// Saves a theme colour and the saturation/brightness derived from it.
-fn apply_colour(cx: &mut gpui::App, hex: &str) {
-    set(cx, "kiri-theme-color", Some(hex));
-    let (s, l) = model::saturation_brightness(hex);
-    set(cx, "kiri-theme-saturation", Some(&s));
-    set(cx, "kiri-theme-brightness", Some(&l));
+fn apply_colour(s: &mut Shell, hex: &str) {
+    set(s, "kiri-theme-color", Some(hex));
+    let (sat, light) = model::saturation_brightness(hex);
+    set(s, "kiri-theme-saturation", Some(&sat));
+    set(s, "kiri-theme-brightness", Some(&light));
 }
 
-impl SettingsWindow {
-    pub(super) fn appearance_tab(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let p = Theme::global(cx).palette;
-        let settings = Settings::global(cx).clone();
-        let mode = settings.string("kiri-theme-mode");
-        let custom = mode == "custom";
-        let advanced = custom || mode == "adaptive";
-
-        let mut theme = vec![row(
-            &p,
-            "theme-mode",
-            IconName::Palette,
-            t!("settings.appearance.themeMode"),
-            Some(t!("settings.appearance.themeModeDesc")),
-            Select::new(
-                "theme-mode-select",
-                vec![
-                    SelectOption::new("dark", t!("settings.appearance.themeDark")),
-                    SelectOption::new("light", t!("settings.appearance.themeLight")),
-                    SelectOption::new("custom", t!("settings.appearance.themeCustom")),
-                    SelectOption::new("adaptive", t!("settings.appearance.themeAdaptive")),
-                ],
-                mode.clone(),
-            )
-            .on_change(|v, _, cx| {
-                set(cx, "kiri-theme-mode", Some(v));
-                if v == "adaptive" {
-                    match platform::accent::system_accent_color() {
-                        Ok(hex) => {
-                            let (s, l) = model::saturation_brightness(&hex);
-                            set(cx, "kiri-theme-saturation", Some(&s));
-                            set(cx, "kiri-theme-brightness", Some(&l));
-                        }
-                        Err(e) => eprintln!("kiri: accent colour: {e}"),
-                    }
-                }
-            }),
-        )];
-        if custom {
-            let color = settings.theme_color().to_string();
-            theme.push(row(
-                &p,
-                "custom-theme-color",
-                IconName::Droplet,
-                t!("settings.appearance.customColor"),
-                Some(t!("settings.appearance.customColorDesc")),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_family("Cascadia Mono")
-                            .text_color(p.text_muted.hsla())
-                            .child(color.clone()),
-                    )
-                    .child(
-                        ColorPicker::new("theme-color-picker", color)
-                            .on_change(|hex, _, cx| apply_colour(cx, hex)),
-                    ),
-            ));
+fn set_mode(s: &mut Shell, mode: &str) {
+    set(s, "kiri-theme-mode", Some(mode));
+    if mode == "adaptive" {
+        match platform::accent::system_accent_color() {
+            Ok(hex) => {
+                let (sat, light) = model::saturation_brightness(&hex);
+                set(s, "kiri-theme-saturation", Some(&sat));
+                set(s, "kiri-theme-brightness", Some(&light));
+            }
+            Err(e) => eprintln!("kiri: accent colour: {e}"),
         }
-        let opacity = self.slider_value("kiri-theme-opacity", cx);
-        theme.push(row(
-            &p,
-            "background-opacity",
-            IconName::Contrast,
-            t!("settings.appearance.opacity"),
-            Some(t!(
-                "settings.appearance.opacityDesc",
-                percent = (opacity * 100.0).round() as i64
-            )),
-            self.slider_element("kiri-theme-opacity"),
-        ));
-        if advanced {
-            let sat = self.slider_value("kiri-theme-saturation", cx);
-            let bright = self.slider_value("kiri-theme-brightness", cx);
-            theme.push(row(
-                &p,
-                "color-saturation",
-                IconName::Droplets,
-                t!("settings.appearance.saturation"),
-                Some(t!(
-                    "settings.appearance.saturationDesc",
-                    percent = (sat * 100.0).round() as i64
-                )),
-                self.slider_element("kiri-theme-saturation"),
-            ));
-            theme.push(row(
-                &p,
-                "background-brightness",
-                IconName::Sun,
-                t!("settings.appearance.brightness"),
-                Some(t!(
-                    "settings.appearance.brightnessDesc",
-                    percent = (bright * 100.0).round() as i64
-                )),
-                self.slider_element("kiri-theme-brightness"),
-            ));
-        }
-
-        let scale = settings.scale() as f64;
-        let display = vec![
-            self.toggle_row(
-                cx,
-                "kiri-edge-shine-enabled",
-                IconName::SunDim,
-                "ui.appearanceTab.edgeShine",
-                "ui.appearanceTab.softReflectionsAroundTheDockAndNotchTurnOffIf",
-            ),
-            self.toggle_row(
-                cx,
-                "kiri-corners-enabled",
-                IconName::Square,
-                "settings.appearance.corners",
-                "settings.appearance.cornersDesc",
-            ),
-            row(
-                &p,
-                "ui-font-scale",
-                IconName::Maximize2,
-                t!("settings.appearance.scale"),
-                Some(t!(
-                    "settings.appearance.scaleDesc",
-                    percent = (scale * 100.0).round() as i64
-                )),
-                Stepper::new("scale", format!("{}%", (scale * 100.0).round() as i64))
-                    .can_decrement(scale > model::SCALE_MIN + 1e-6)
-                    .can_increment(scale < model::SCALE_MAX - 1e-6)
-                    .titles(
-                        t!("settings.appearance.decreaseScale"),
-                        t!("settings.appearance.increaseScale"),
-                    )
-                    .on_decrement(move |_, _, cx| {
-                        let next = model::fmt_num(model::step_scale(scale, -1));
-                        set(cx, "kiri-scale", Some(&next));
-                    })
-                    .on_increment(move |_, _, cx| {
-                        let next = model::fmt_num(model::step_scale(scale, 1));
-                        set(cx, "kiri-scale", Some(&next));
-                    }),
-            ),
-        ];
-
-        vec![
-            group_label(&p, t!("settings.groups.theme")),
-            group(&p, theme),
-            group_label(&p, t!("settings.groups.display")),
-            group(&p, display),
-        ]
     }
+}
+
+/// A percentage slider row bound to `key`.
+fn percent_row(
+    s: &Shell,
+    key: &'static str,
+    icon: IconName,
+    label: &str,
+    desc: &str,
+    range: model::Range,
+) -> El {
+    let percent = (super::slider_value(s, key) * 100.0).round() as i64;
+    row_with(
+        s.palette(),
+        key,
+        icon,
+        t!(label),
+        Some(t!(desc, percent = percent)),
+        super::slider(s, key, range),
+    )
+}
+
+pub fn view(s: &Shell) -> Vec<El> {
+    let p = s.palette();
+    let mode = s.settings.string("kiri-theme-mode");
+    let custom = mode == "custom";
+    let advanced = custom || mode == "adaptive";
+
+    let modes = [
+        SelectOption::new("dark", t!("settings.appearance.themeDark")),
+        SelectOption::new("light", t!("settings.appearance.themeLight")),
+        SelectOption::new("custom", t!("settings.appearance.themeCustom")),
+        SelectOption::new("adaptive", t!("settings.appearance.themeAdaptive")),
+    ];
+    let mut theme = vec![row_with(
+        p,
+        "theme-mode",
+        IconName::Palette,
+        t!("settings.appearance.themeMode"),
+        Some(t!("settings.appearance.themeModeDesc")),
+        ui::select(
+            p,
+            "theme-mode-select",
+            &modes,
+            &mode,
+            120.,
+            false,
+            |s: &mut Shell, v: &str, _: &mut Tx| set_mode(s, v),
+        ),
+    )];
+    if custom {
+        let color = s.settings.theme_color().to_string();
+        theme.push(row_with(
+            p,
+            "custom-theme-color",
+            IconName::Droplet,
+            t!("settings.appearance.customColor"),
+            Some(t!("settings.appearance.customColorDesc")),
+            row()
+                .items_center()
+                .gap(12.)
+                .child(
+                    text(color.clone())
+                        .font(kiri::CAPTION.family(rune::Family::Named("Cascadia Mono")))
+                        .color(p.text_muted.color()),
+                )
+                .child(ui::color_picker(
+                    p,
+                    "theme-color-picker",
+                    &color,
+                    s.settings_win.color_open,
+                    |s: &mut Shell, open: bool| s.settings_win.color_open = open,
+                    |s: &mut Shell, hex: &str, _: &mut Tx| apply_colour(s, hex),
+                )),
+        ));
+    }
+    theme.push(percent_row(
+        s,
+        "kiri-theme-opacity",
+        IconName::Contrast,
+        "settings.appearance.opacity",
+        "settings.appearance.opacityDesc",
+        model::OPACITY,
+    ));
+    if advanced {
+        theme.push(percent_row(
+            s,
+            "kiri-theme-saturation",
+            IconName::Droplets,
+            "settings.appearance.saturation",
+            "settings.appearance.saturationDesc",
+            model::SATURATION,
+        ));
+        theme.push(percent_row(
+            s,
+            "kiri-theme-brightness",
+            IconName::Sun,
+            "settings.appearance.brightness",
+            "settings.appearance.brightnessDesc",
+            model::BRIGHTNESS,
+        ));
+    }
+
+    let scale = s.settings.scale() as f64;
+    let percent = (scale * 100.0).round() as i64;
+    let display = vec![
+        toggle_row(
+            s,
+            "kiri-edge-shine-enabled",
+            IconName::SunDim,
+            "ui.appearanceTab.edgeShine",
+            "ui.appearanceTab.softReflectionsAroundTheDockAndNotchTurnOffIf",
+        ),
+        toggle_row(
+            s,
+            "kiri-corners-enabled",
+            IconName::Square,
+            "settings.appearance.corners",
+            "settings.appearance.cornersDesc",
+        ),
+        row_with(
+            p,
+            "ui-font-scale",
+            IconName::Maximize2,
+            t!("settings.appearance.scale"),
+            Some(t!("settings.appearance.scaleDesc", percent = percent)),
+            ui::stepper(
+                p,
+                "scale",
+                format!("{percent}%"),
+                scale > model::SCALE_MIN + 1e-6,
+                scale < model::SCALE_MAX - 1e-6,
+                Some((
+                    t!("settings.appearance.decreaseScale"),
+                    t!("settings.appearance.increaseScale"),
+                )),
+                move |s: &mut Shell, _: &mut Tx| {
+                    let next = model::fmt_num(model::step_scale(scale, -1));
+                    set(s, "kiri-scale", Some(&next));
+                },
+                move |s: &mut Shell, _: &mut Tx| {
+                    let next = model::fmt_num(model::step_scale(scale, 1));
+                    set(s, "kiri-scale", Some(&next));
+                },
+            ),
+        ),
+    ];
+
+    vec![
+        group_label(p, t!("settings.groups.theme")),
+        group(p, "appearance/theme", theme),
+        group_label(p, t!("settings.groups.display")),
+        group(p, "appearance/display", display),
+    ]
 }

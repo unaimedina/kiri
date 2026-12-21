@@ -1,4 +1,4 @@
-//! Kiri's native GPUI shell. See native/ARCHITECTURE.md for the module APIs.
+//! Kiri's native shell on Rune. See native/ARCHITECTURE.md for the module APIs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod anim;
@@ -20,5 +20,30 @@ pub mod win;
 use kiri_platform as platform;
 
 fn main() {
+    // Development harness: one panel in a plain window (notch/panels/preview.rs).
+    #[cfg(debug_assertions)]
+    if notch::panels::preview::requested() {
+        notch::panels::preview::run();
+        return;
+    }
+    // Development harness: the overlays and the Run window (overlay/preview.rs).
+    #[cfg(debug_assertions)]
+    if overlay::preview::requested() {
+        overlay::preview::run();
+        return;
+    }
+    // Development harness: the dock's pill (dock/preview.rs).
+    #[cfg(debug_assertions)]
+    if dock::preview::requested() {
+        dock::preview::run();
+        return;
+    }
+    // Development harness: the Settings tabs and the onboarding steps
+    // (settings_window/harness.rs).
+    #[cfg(debug_assertions)]
+    if settings_window::harness::requested() {
+        settings_window::harness::run();
+        return;
+    }
     app::run();
 }

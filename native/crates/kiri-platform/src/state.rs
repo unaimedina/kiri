@@ -4,7 +4,7 @@
 
 use crate::types::{AppInfo, IntRect};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32};
 use std::sync::{Mutex, OnceLock};
 
 pub static MAIN_APPBAR_REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -20,30 +20,17 @@ pub static TASKBAR_SHOWN_FOR_TRAY: AtomicBool = AtomicBool::new(false);
 /// Set first on every quit/restart path; background loops stand down.
 pub static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
-/// The dock's interactive hit area (physical screen pixels).
-pub static DOCK_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
-/// Expanded bar geometry, independent of the animated hit area and previews.
+/// The dock bar where it shows (physical screen pixels, reported by the app with
+/// `shell::set_dock_bar_rect`): the overlap loop, the Start menu and moved tray menus
+/// place themselves against it. It stays the full bar while an auto-hiding dock is tucked
+/// away.
 pub static DOCK_OVERLAP_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 /// The notch's interactive rect (physical screen pixels).
 pub static NOTCH_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
-pub static DOCK_IS_HOVERED: AtomicBool = AtomicBool::new(false);
 pub static NOTCH_IS_HOVERED: AtomicBool = AtomicBool::new(false);
 /// Whether the notch is actually on screen. While false in smart/peek mode
 /// the notch must stay click-through even over its footprint.
 pub static NOTCH_IS_VISIBLE: AtomicBool = AtomicBool::new(true);
-pub static MENU_IS_OPEN: AtomicBool = AtomicBool::new(false);
-/// A dock popup deliberately dismissed Start.
-pub static DOCK_SHELL_INTERACTION: AtomicBool = AtomicBool::new(false);
-/// Start may dismiss itself on right-button down before the dock opens its menu.
-pub static DOCK_START_PRESS_MS: AtomicI64 = AtomicI64::new(0);
-/// The dock window's handle (mirrors `windows::hwnd(Role::Dock)`).
-pub static DOCK_HWND: AtomicIsize = AtomicIsize::new(0);
-/// Foreground window before the Add App popup activated the dock.
-pub static DOCK_PREVIOUS_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
-/// True while the Add App popup needs the dock to stay activatable.
-pub static DOCK_KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
-/// An open dock/notch menu (physical screen pixels).
-pub static MENU_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 
 pub static INSTALLED_APPS_CACHE: OnceLock<Mutex<Vec<AppInfo>>> = OnceLock::new();
 pub static IS_SCANNING: AtomicBool = AtomicBool::new(false);

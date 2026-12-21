@@ -1,59 +1,35 @@
-//! Now Playing state shared by the notch and its media panels: the latest `MediaUpdate`,
-//! the album art as a GPUI image (decoded once per track) with its average colour (the
-//! stand-in for the CSS blur glows), and the visualizer bands. Plus the compact media
-//! pieces of the collapsed pill: the bar visualizer and the album-art tile.
+//! Now Playing state shared by the notch and its media panels (`s.notch.media`): the latest
+//! `MediaUpdate`, the album art as Rune [`Pixels`] (decoded once per track, off the UI
+//! thread) with its average colour (the stand-in for the CSS blur glows), and the visualizer
+//! bands. Plus the compact media pieces of the collapsed pill: the bar visualizer and the
+//! album-art tile.
 use std::sync::Arc;
 
-use gpui::{
-    div, img, prelude::*, px, rems, App, Global, Hsla, Image, ImageFormat, ObjectFit,
-    Rgba as GpuiRgba,
-};
+use rune::{el, row, El, Pixels, SurfaceFit, Tx};
 
 use crate::anim::{SpringConfig, SpringValue};
 use crate::platform::types::{Artwork, MediaInfo};
-use crate::state::theme::{ColorExt, Palette};
-use crate::ui::{glass, Icon, IconName};
+use crate::state::theme::{rgba, ColorExt, Palette, Rgba};
+use crate::state::Shell;
+use crate::ui::{icon, kiri, IconName};
 
-/// GPUI global: what is playing. Read with `MediaState::global(cx)`; observe with
-/// `cx.observe_global::<MediaState>(..)`.
+/// What is playing (`s.notch.media`).
 #[derive(Clone, Default)]
 pub struct MediaState {
     pub info: MediaInfo,
-    /// The artwork, ready for `img(..)`.
-    pub art: Option<Arc<Image>>,
-    /// Changes whenever the artwork does (animation keys).
+    /// The artwork, decoded (arrives shortly after the update that brought it).
+    pub art: Option<Pixels>,
+    /// Changes whenever the artwork does (animation keys, stale decodes).
     pub art_key: u64,
-    /// Average colour of the artwork (for glows; GPUI has no image blur).
-    pub art_color: Option<Hsla>,
+    /// Average colour of the artwork (for glows; no image blur on the pill).
+    pub art_color: Option<Rgba>,
     /// Latest visualizer bands (0..1).
     pub bands: Vec<f32>,
 }
 
-impl Global for MediaState {}
-
 impl MediaState {
-    /// Installed by the notch at startup ([`init`]).
-    pub fn global(cx: &App) -> &Self {
-        cx.global::<Self>()
-    }
-
     pub fn playing(&self) -> bool {
         self.info.has_media && self.info.is_playing
-    }
-}
-
-/// Installs the empty [`MediaState`]. Idempotent.
-pub fn init(cx: &mut App) {
-    cx.default_global::<MediaState>();
-}
-
-fn format_of(mime: &str) -> ImageFormat {
-    match mime {
-        "image/png" => ImageFormat::Png,
-        "image/webp" => ImageFormat::Webp,
-        "image/gif" => ImageFormat::Gif,
-        "image/bmp" => ImageFormat::Bmp,
-        _ => ImageFormat::Jpeg,
     }
 }
 
@@ -65,80 +41,79 @@ fn same_art(a: Option<&Artwork>, b: Option<&Artwork>) -> bool {
     }
 }
 
-/// Average colour of an encoded image (a few pixels are enough for a glow).
-pub fn average_color(bytes: &[u8]) -> Option<Hsla> {
-    let image = image::load_from_memory(bytes).ok()?;
-    let small = image.thumbnail(8, 8).to_rgb8();
-    let n = (small.width() * small.height()).max(1) as f32;
-    let (mut r, mut g, mut b) = (0f32, 0f32, 0f32);
-    for p in small.pixels() {
-        r += p[0] as f32;
-        g += p[1] as f32;
-        b += p[2] as f32;
+/// Average colour of decoded RGBA8 pixels (a few samples are enough for a glow).
+pub fn average_rgba(rgba: &[u8]) -> Option<Rgba> {
+    let n = rgba.len() / 4;
+    if n == 0 {
+        return None;
     }
-    Some(
-        GpuiRgba {
-            r: r / n / 255.,
-            g: g / n / 255.,
-            b: b / n / 255.,
-            a: 1.,
-        }
-        .into(),
-    )
+    let step = (n / 64).max(1);
+    let (mut r, mut g, mut b, mut count) = (0u64, 0u64, 0u64, 0u64);
+    for px in rgba.as_chunks::<4>().0.iter().step_by(step) {
+        r += px[0] as u64;
+        g += px[1] as u64;
+        b += px[2] as u64;
+        count += 1;
+    }
+    let c = count.max(1);
+    Some(Rgba::new((r / c) as u8, (g / c) as u8, (b / c) as u8, 1.0))
 }
 
-/// Applies a `MediaUpdate`. Returns whether anything visible changed; decodes the art's
-/// colour on the background executor.
-pub fn apply_update(cx: &mut App, info: &MediaInfo) -> bool {
-    let current = MediaState::global(cx).clone();
-    if current.info == *info {
+/// Decodes artwork bytes into pixels and their average colour (blocking).
+fn decode(bytes: &[u8]) -> Option<(Pixels, Option<Rgba>)> {
+    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    let raw = img.into_raw();
+    let color = average_rgba(&raw);
+    Some((Pixels::from_rgba(w, h, raw), color))
+}
+
+/// Applies a `MediaUpdate`. Returns whether anything changed; decodes new artwork on its own
+/// thread (`app::spawn`), dropping a decode the track already moved past.
+pub fn apply_update(s: &mut Shell, info: &MediaInfo, _: &mut Tx) -> bool {
+    let m = &mut s.notch.media;
+    if m.info == *info {
         return false;
     }
-    let art_changed = !same_art(current.info.artwork.as_ref(), info.artwork.as_ref());
-    let mut next = current;
-    if art_changed {
-        next.art_key = next.art_key.wrapping_add(1);
-        next.art_color = None;
-        next.art = info
-            .artwork
-            .as_ref()
-            .map(|a| Arc::new(Image::from_bytes(format_of(&a.mime), a.bytes.to_vec())));
+    if !same_art(m.info.artwork.as_ref(), info.artwork.as_ref()) {
+        m.art_key = m.art_key.wrapping_add(1);
+        m.art = None;
+        m.art_color = None;
         if let Some(art) = info.artwork.clone() {
-            let key = next.art_key;
-            let task = cx
-                .background_executor()
-                .spawn(async move { average_color(&art.bytes) });
-            cx.spawn(async move |cx| {
-                let color = task.await;
-                cx.update(|cx| {
-                    if MediaState::global(cx).art_key == key {
-                        cx.update_global::<MediaState, _>(|m, _| m.art_color = color);
-                        cx.refresh_windows();
+            let key = m.art_key;
+            crate::app::spawn(
+                "media-art",
+                move || decode(&art.bytes),
+                move |s, decoded, _| {
+                    let m = &mut s.notch.media;
+                    if m.art_key != key {
+                        return;
                     }
-                });
-            })
-            .detach();
+                    if let Some((pixels, color)) = decoded {
+                        m.art = Some(pixels);
+                        m.art_color = color;
+                    }
+                },
+            );
         }
     }
-    next.info = info.clone();
-    if !next.playing() {
-        next.bands.clear();
+    m.info = info.clone();
+    if !m.playing() {
+        m.bands.clear();
     }
-    cx.set_global(next);
     true
 }
 
-pub fn apply_bands(cx: &mut App, bands: &[f32]) {
-    cx.update_global::<MediaState, _>(|m, _| {
-        m.bands.clear();
-        m.bands.extend_from_slice(bands);
-    });
+pub fn apply_bands(s: &mut Shell, bands: &[f32]) {
+    let m = &mut s.notch.media;
+    m.bands.clear();
+    m.bands.extend_from_slice(bands);
 }
 
 // ---- visualizer ----------------------------------------------------------------------------
 
-/// Five bars (`Visualizer`): each springs (600/30/0.5) to its band, 0.2 minimum while
-/// playing and 0.1 when paused.
+/// Five bars (`Visualizer`): each springs to its band, 0.2 minimum while playing and 0.1 when
+/// paused. Driven from the notch's poll (the bands arrive from a platform thread).
 #[derive(Clone, Debug)]
 pub struct Visualizer {
     bars: Vec<SpringValue>,
@@ -176,26 +151,27 @@ impl Visualizer {
         moving
     }
 
-    /// `.visualizer-horizontal`: 3px bars, 2.5px gap, `height` rems tall. Each bar is a tab
+    /// `.visualizer-horizontal`: 3px bars, 2.5px gap, `height` px tall. Each bar is a tab
     /// rising from the bottom edge (square foot, rounded top), like the dock itself.
-    pub fn element(&self, p: &Palette, height: f32) -> impl IntoElement {
+    pub fn element(&self, p: &Palette, height: f32) -> El {
         let opacity = self.opacity.value().clamp(0., 1.);
-        div()
-            .flex()
-            .flex_none()
+        row()
+            .key("notch/visualizer")
             .items_end()
             .justify_center()
-            .gap(rems(2.5))
-            .h(rems(height))
-            .w(rems(BARS as f32 * 6.))
-            .children(self.bars.iter().map(|bar| {
+            .gap(2.5)
+            .h(height)
+            .w(BARS as f32 * 6.)
+            .opacity(opacity)
+            .opacity_motion(rune::Anim::INSTANT)
+            .children(self.bars.iter().enumerate().map(|(i, bar)| {
                 let scale = bar.value().clamp(0.05, 1.2);
-                div()
-                    .w(rems(3.))
-                    .h(rems(height * scale))
-                    .rounded_t(rems(1.5))
-                    .bg(p.text.hsla())
-                    .opacity(opacity)
+                el().key(format!("notch/visualizer/{i}"))
+                    .w(3.)
+                    .h(height * scale)
+                    .corners([1.5, 1.5, 0., 0.])
+                    .fill(p.text.color())
+                    .frame_motion(rune::Anim::INSTANT)
             }))
     }
 }
@@ -205,31 +181,22 @@ impl Visualizer {
 /// The compact album art tile (`.album-art`): 24×24 (20 while paused), small-piece radius,
 /// with the art's colour as a thin edge (`.album-art-glow-bg`, `kiri-media-compact-glow`):
 /// the colour comes from the content, so it may show, but as a line, not a glow.
-pub fn album_art(media: &MediaState, show_art: bool, glow: bool, size: f32) -> gpui::Div {
-    let tile = div()
-        .size(rems(size))
-        .flex_none()
-        .rounded(rems(crate::ui::kiri::R_TAB))
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(glass::rgba(255, 255, 255, 0.10));
+pub fn album_art(media: &MediaState, show_art: bool, glow: bool, size: f32) -> El {
+    let tile = el()
+        .size(size, size)
+        .radius(kiri::R_TAB)
+        .center()
+        .fill(rgba(255, 255, 255, 0.10));
     let tile = match (&media.art, show_art) {
-        (Some(art), true) => tile.child(img(art.clone()).size_full().object_fit(ObjectFit::Cover)),
-        _ => tile.child(
-            Icon::new(IconName::EighthNote)
-                .size(size * 0.55)
-                .color(glass::rgba(255, 255, 255, 0.85)),
-        ),
+        (Some(art), true) => tile.pixels_fit(art, SurfaceFit::Fill),
+        _ => tile.child(icon(
+            IconName::EighthNote,
+            size * 0.55,
+            rgba(255, 255, 255, 0.85),
+        )),
     };
     match (media.art_color, glow && show_art && media.art.is_some()) {
-        (Some(color), true) => tile.shadow(vec![gpui::BoxShadow::new(
-            px(0.),
-            px(0.),
-            color.opacity(0.8),
-        )
-        .spread_radius(px(1.5))]),
+        (Some(color), true) => tile.border(1.5, color.with_alpha(0.8).color()),
         _ => tile,
     }
 }
@@ -250,14 +217,21 @@ mod tests {
     }
 
     #[test]
-    fn average_of_a_solid_png() {
+    fn average_of_solid_red() {
+        let px: Vec<u8> = (0..16).flat_map(|_| [255, 0, 0, 255]).collect();
+        let c = average_rgba(&px).unwrap();
+        assert_eq!((c.r, c.g, c.b), (255, 0, 0));
+        assert!(average_rgba(&[]).is_none());
+    }
+
+    #[test]
+    fn decodes_png_art() {
         let mut png = Vec::new();
-        let img = image::RgbImage::from_pixel(4, 4, image::Rgb([255, 0, 0]));
-        image::DynamicImage::ImageRgb8(img)
+        let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 255, 255]));
+        image::DynamicImage::ImageRgba8(img)
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        let c = average_color(&png).unwrap();
-        assert!(c.h.abs() < 0.01 || (c.h - 1.).abs() < 0.01);
-        assert!(c.s > 0.9);
+        let (_, color) = decode(&png).unwrap();
+        assert_eq!(color.map(|c| (c.r, c.g, c.b)), Some((0, 0, 255)));
     }
 }

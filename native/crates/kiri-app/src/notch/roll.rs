@@ -1,10 +1,13 @@
 //! Odometer-style text (the `RollDigit` of src/App.tsx): when a character changes, the old
-//! one rolls up and out while the new one rolls in from below (0.4 s,
-//! `cubic-bezier(0.22, 1, 0.36, 1)`). Characters are matched from the right, so digits keep
-//! their slot when the text grows (`9:59` → `10:00`). Reusable by the timer.
+//! one rolls up and out while the new one rolls in from below (0.4 s, Kiri's curve).
+//! Characters are matched from the right, so digits keep their slot when the text grows
+//! (`9:59` → `10:00`). Reusable by the timer.
+//!
+//! The roll is driven by hand from a poll ([`RollText::step`]): the text changes from a timer,
+//! and Rune only animates commits an input caused.
 use std::time::Duration;
 
-use gpui::{div, px, relative, rems, AnyElement, IntoElement, ParentElement, Styled};
+use rune::{el, row, text, Anim, El, TextStyle};
 
 use crate::anim::{Easing, Tween};
 
@@ -21,7 +24,8 @@ struct Slot {
     progress: Tween,
 }
 
-/// The state of a rolling text; keep it in the view and call [`RollText::set`] each render.
+/// The state of a rolling text; keep it in the state, [`RollText::set`] it from a poll and
+/// [`RollText::step`] it every frame while it moves.
 #[derive(Clone, Debug, Default)]
 pub struct RollText {
     slots: Vec<Slot>,
@@ -52,6 +56,9 @@ impl RollText {
 
     /// Rolls the characters that differ from the current text.
     pub fn set(&mut self, text: &str) {
+        if self.text() == text {
+            return;
+        }
         let new: Vec<char> = text.chars().collect();
         let old = std::mem::take(&mut self.slots);
         let offset = new.len() as isize - old.len() as isize;
@@ -94,43 +101,38 @@ impl RollText {
         moving
     }
 
-    /// The text as one row of glyph boxes, `line_height` rems tall.
-    pub fn element(&self, line_height: f32) -> AnyElement {
+    /// The text as one row of glyph boxes, `line_height` px tall, in `font` and `color`.
+    pub fn element(&self, key: &str, line_height: f32, font: TextStyle, color: rune::Color) -> El {
         let lh = line_height;
-        div()
-            .flex()
-            .flex_none()
+        let glyph = |c: char| text(c.to_string()).font(font).color(color);
+        row()
+            .key(key)
             .items_center()
-            .h(rems(lh))
-            .overflow_hidden()
-            .children(self.slots.iter().map(|slot| {
+            .h(lh)
+            .clip_y()
+            .children(self.slots.iter().enumerate().map(|(i, slot)| {
                 let t = slot.progress.value().clamp(0., 1.);
-                let glyph = div().relative().h(rems(lh)).flex().items_center().child(
-                    div()
-                        .relative()
-                        .top(rems(lh * TRAVEL * (1. - t)))
+                let mut cell = el().key(format!("{key}/{i}")).h(lh).items_center().child(
+                    glyph(slot.current)
+                        .offset(0., lh * TRAVEL * (1. - t))
                         .opacity(t)
-                        .child(slot.current.to_string()),
+                        .offset_motion(Anim::INSTANT)
+                        .opacity_motion(Anim::INSTANT),
                 );
-                match slot.previous {
-                    Some(prev) if t < 1. => glyph.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top(rems(-lh * TRAVEL * t))
-                            .h(rems(lh))
-                            .w(relative(1.))
-                            .flex()
+                if let Some(prev) = slot.previous.filter(|_| t < 1.) {
+                    cell = cell.child(
+                        el().absolute(0., 0.)
+                            .h(lh)
                             .items_center()
+                            .offset(0., -lh * TRAVEL * t)
                             .opacity(1. - t)
-                            .child(prev.to_string()),
-                    ),
-                    _ => glyph,
+                            .offset_motion(Anim::INSTANT)
+                            .opacity_motion(Anim::INSTANT)
+                            .child(glyph(prev)),
+                    );
                 }
-                .into_any_element()
+                cell
             }))
-            .min_w(px(0.))
-            .into_any_element()
     }
 }
 
@@ -148,5 +150,14 @@ mod tests {
         assert_eq!(rolling, vec![false, true, false, true, true]);
         while r.step(0.05) {}
         assert!(r.slots.iter().all(|s| s.previous.is_none()));
+    }
+
+    #[test]
+    fn setting_the_same_text_keeps_the_roll() {
+        let mut r = RollText::new("10:00");
+        r.set("10:01");
+        r.step(0.1);
+        r.set("10:01");
+        assert!(r.slots[4].previous.is_some());
     }
 }

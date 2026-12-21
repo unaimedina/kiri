@@ -3,26 +3,23 @@
 //! Alerts for other devices queue (three at most); a newer alert for the device on screen
 //! replaces it. Plus the shared device drawing cache and the battery ring.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use gpui::{
-    canvas, div, img, point, prelude::*, px, rems, Hsla, Image, ImageFormat, PathBuilder,
-    SharedString,
-};
 use kiri_logic::devices::{
     device_art_document, device_art_for, is_wired_audio, parse_device_looks, usb_art_for,
     usb_display_name, DeviceArtKey, DeviceIdentity, UsbIdentity, DEVICE_ART_GRAPHITE,
     DEVICE_ART_LIGHT, DEVICE_LOOKS_KEY,
 };
+use rune::{col, el, row, text, El, LineCap, Path, Pixels, Shape};
 
 use crate::platform::types::{
     BtConnectionEvent, BudLevel, BudsBattery, UsbConnection, WiredAudioConnection,
 };
-use crate::state::theme::{ColorExt, Palette};
+use crate::state::theme::{rgba, ColorExt, Palette};
 use crate::state::Settings;
 use crate::t;
-use crate::ui::{glass, Icon, IconName};
+use crate::ui::{glass, icon, kiri, IconName};
 
 /// How long an alert stays (`DEVICE_ALERT_MS`).
 pub const CONNECTED_MS: u64 = 4200;
@@ -240,13 +237,15 @@ impl AlertQueue {
 
 // ---- drawings ------------------------------------------------------------------------------
 
-type ArtCache = Mutex<HashMap<(DeviceArtKey, bool), Arc<Image>>>;
+/// Pixel size the device drawings are rasterised at (they show at 60 px, up to 2× DPI).
+const ART_PX: u32 = 160;
 
-/// A device drawing as an SVG image (cached per drawing and palette). Shared with the
+/// A device drawing as pixels (rasterised once per drawing and palette). Shared with the
 /// Connected devices panel. The CSS connect animations are not reproduced; the still
 /// drawing is their end state.
-pub fn device_art_image(key: DeviceArtKey, graphite: bool) -> Arc<Image> {
-    static CACHE: OnceLock<ArtCache> = OnceLock::new();
+pub fn device_art_pixels(key: DeviceArtKey, graphite: bool) -> Pixels {
+    type Cache = Mutex<HashMap<(DeviceArtKey, bool), Pixels>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
     cache
@@ -257,82 +256,60 @@ pub fn device_art_image(key: DeviceArtKey, graphite: bool) -> Arc<Image> {
             } else {
                 &DEVICE_ART_LIGHT
             };
-            Arc::new(Image::from_bytes(
-                ImageFormat::Svg,
-                device_art_document(key, tokens).into_bytes(),
-            ))
+            let svg = device_art_document(key, tokens);
+            match rune::svg_rgba_with_options(svg.as_bytes(), &rune::SvgRasterOptions::new(ART_PX))
+            {
+                Ok((w, h, rgba)) => Pixels::from_rgba(w, h, rgba),
+                Err(e) => {
+                    eprintln!("kiri: device drawing {key:?}: {e:?}");
+                    Pixels::from_rgba(1, 1, vec![0; 4])
+                }
+            }
         })
         .clone()
 }
 
-/// Good and low states (Kiri's semantic colours).
-pub const GREEN: u32 = crate::ui::kiri::POSITIVE;
-pub const RED: u32 = crate::ui::kiri::NEGATIVE;
-
 /// `DeviceBatteryRing`: a 28px ring with the level in the middle.
-pub fn battery_ring(level: u8, charging: bool, p: &Palette) -> gpui::Div {
+pub fn battery_ring(level: u8, charging: bool, p: &Palette) -> El {
     let low = level <= 20 && !charging;
-    let color: Hsla = gpui::rgb(if low { RED } else { GREEN }).into();
-    let track = glass::rgba(255, 255, 255, 0.14);
+    let color = kiri::semantic(if low { kiri::NEGATIVE } else { kiri::POSITIVE });
+    let track = rgba(255, 255, 255, 0.14);
     let fraction = level.min(100) as f32 / 100.;
-    div()
-        .relative()
-        .size(rems(28.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-                    let scale = size / 28.;
-                    let (cx, cy) = (
-                        f32::from(bounds.origin.x) + size / 2.,
-                        f32::from(bounds.origin.y) + size / 2.,
-                    );
-                    let r = 10.5 * scale;
-                    let arc = |to: f32| {
-                        let mut b = PathBuilder::stroke(px(2.6 * scale));
-                        let steps = (to * 48.).ceil().max(2.) as usize;
-                        for i in 0..=steps {
-                            let a = to * i as f32 / steps as f32 * std::f32::consts::TAU
-                                - std::f32::consts::FRAC_PI_2;
-                            let pt = point(px(cx + r * a.cos()), px(cy + r * a.sin()));
-                            if i == 0 {
-                                b.move_to(pt);
-                            } else {
-                                b.line_to(pt);
-                            }
-                        }
-                        b.build().ok()
-                    };
-                    if let Some(path) = arc(1.) {
-                        window.paint_path(path, track);
-                    }
-                    if fraction > 0. {
-                        if let Some(path) = arc(fraction) {
-                            window.paint_path(path, color);
-                        }
-                    }
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .child(
-            div()
-                .text_size(rems(9.5))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(p.text.hsla())
-                .child(level.to_string()),
-        )
+    let start = -std::f32::consts::FRAC_PI_2;
+    let mut shape = Shape::new().stroke_path(
+        &Path::arc(
+            [14., 14.],
+            10.5,
+            start,
+            start + std::f32::consts::TAU * 0.9999,
+        ),
+        2.6,
+        LineCap::Butt,
+        track,
+    );
+    if fraction > 0. {
+        shape = shape.stroke_path(
+            &Path::arc(
+                [14., 14.],
+                10.5,
+                start,
+                start + std::f32::consts::TAU * fraction.min(0.9999),
+            ),
+            2.6,
+            LineCap::Butt,
+            color,
+        );
+    }
+    el().size(28., 28.).center().shape(shape).child(
+        text(level.to_string())
+            .font(kiri::font(9.5, kiri::W_MEDIUM))
+            .color(p.text.color()),
+    )
 }
 
 /// `DeviceBudsBattery`: a ring per part with its label underneath.
-fn buds_battery(buds: &BudsBattery, p: &Palette) -> gpui::Div {
-    let mut parts: Vec<(SharedString, BudLevel)> = Vec::new();
+fn buds_battery(buds: &BudsBattery, p: &Palette) -> El {
+    let mut parts: Vec<(String, BudLevel)> = Vec::new();
     if let Some(l) = buds.left {
         parts.push(("L".into(), l));
     }
@@ -340,127 +317,89 @@ fn buds_battery(buds: &BudsBattery, p: &Palette) -> gpui::Div {
         parts.push(("R".into(), r));
     }
     if let Some(c) = buds.case {
-        parts.push((t!("ui.app.case").into(), c));
+        parts.push((t!("ui.app.case"), c));
     }
-    let muted = p.text_muted.hsla();
-    div()
-        .flex()
-        .flex_none()
-        .gap(rems(7.))
+    let muted = p.text_muted.color();
+    row()
+        .gap(7.)
         .children(parts.into_iter().map(|(label, part)| {
-            div()
-                .flex()
-                .flex_col()
+            let mut caption = row().items_center().gap(1.).child(
+                text(label)
+                    .font(kiri::font(9., kiri::W_MEDIUM))
+                    .color(muted),
+            );
+            if part.charging {
+                caption = caption.child(icon(IconName::Zap, 9., kiri::semantic(kiri::POSITIVE)));
+            }
+            col()
                 .items_center()
-                .gap(rems(2.))
+                .gap(2.)
                 .child(battery_ring(part.level, part.charging, p))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(rems(1.))
-                        .text_size(rems(9.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(muted)
-                        .child(label)
-                        .when(part.charging, |d| {
-                            d.child(
-                                Icon::new(IconName::Zap)
-                                    .size(9.)
-                                    .color(gpui::rgb(GREEN).into()),
-                            )
-                        }),
-                )
+                .child(caption)
         }))
 }
 
 /// `.device-alert`: drawing (60px), name + status, battery. `entrance`: 0..1. A shortcut's
 /// note takes the same shape: a tile with the shortcut mark, its title and its line.
-/// `ui_scale`: the notch's scale setting (for the icon, which sizes in px).
-pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette, ui_scale: f32) -> gpui::Div {
+pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette) -> El {
     let (scale, opacity) = if alert.connected {
         (0.85 + 0.15 * entrance, entrance)
     } else {
         (1. - 0.1 * entrance, 1. - 0.35 * entrance)
     };
-    let art: gpui::AnyElement = match &alert.note {
-        Some(_) => div()
-            .size(rems(44. * scale))
-            .rounded(rems(crate::ui::kiri::R_INSET))
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(glass::rgba(255, 255, 255, 0.08))
-            .border_1()
-            .border_color(glass::rgba(255, 255, 255, 0.08))
+    let art = match &alert.note {
+        Some(_) => el()
+            .size(44. * scale, 44. * scale)
+            .radius(kiri::R_INSET)
+            .center()
+            .fill(rgba(255, 255, 255, 0.08))
+            .border(1., rgba(255, 255, 255, 0.08))
             .opacity(opacity)
-            .child(
-                Icon::new(IconName::Zap)
-                    .size(22. * ui_scale)
-                    .color(p.text.hsla()),
-            )
-            .into_any_element(),
-        None => img(device_art_image(alert.art, false))
-            .size(rems(60. * scale))
+            .child(icon(IconName::Zap, 22., p.text.color())),
+        None => el()
+            .size(60. * scale, 60. * scale)
             .opacity(opacity)
-            .into_any_element(),
+            .pixels(&device_art_pixels(alert.art, false)),
     };
-    let status: SharedString = match &alert.note {
-        Some(note) => note.body.clone().into(),
-        None => t!(alert.status_key()).into(),
+    let status = match &alert.note {
+        Some(note) => note.body.clone(),
+        None => t!(alert.status_key()),
     };
     let title_color = match &alert.note {
         Some(note) if note.error => glass::danger(p),
-        _ => p.text.hsla(),
+        _ => p.text.color(),
     };
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
+    let mut info = col().grow(1.).shrink().gap(2.).child(
+        text(alert.name.clone())
+            .font(kiri::font(13.5, kiri::W_MEDIUM))
+            .color(title_color)
+            .truncate(),
+    );
+    if !status.is_empty() {
+        info = info.child(
+            text(status)
+                .font(kiri::font(12., kiri::W_REGULAR))
+                .color(p.text_muted.color())
+                .truncate(),
+        );
+    }
+    let mut card = row()
+        .w_full()
+        .h_full()
         .items_center()
-        .gap(rems(12.))
-        .pl(rems(14.))
-        .pr(rems(18.))
-        .text_color(p.text.hsla())
-        .child(
-            div()
-                .size(rems(60.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(art),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(rems(2.))
-                .child(
-                    div()
-                        .text_size(rems(13.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(title_color)
-                        .truncate()
-                        .child(alert.name.clone()),
-                )
-                .when(!status.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(rems(12.))
-                            .text_color(p.text_muted.hsla())
-                            .truncate()
-                            .child(status),
-                    )
-                }),
-        )
-        .when(alert.connected, |d| match (&alert.buds, alert.battery) {
-            (Some(buds), _) if buds.is_split() => d.child(buds_battery(buds, p)),
-            (_, Some(level)) => d.child(battery_ring(level, false, p)),
-            _ => d,
-        })
+        .gap(12.)
+        .pl(14.)
+        .pr(18.)
+        .child(el().size(60., 60.).center().child(art))
+        .child(info);
+    if alert.connected {
+        match (&alert.buds, alert.battery) {
+            (Some(buds), _) if buds.is_split() => card = card.child(buds_battery(buds, p)),
+            (_, Some(level)) => card = card.child(battery_ring(level, false, p)),
+            _ => {}
+        }
+    }
+    card
 }
 
 #[cfg(test)]

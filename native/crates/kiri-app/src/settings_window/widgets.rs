@@ -1,14 +1,14 @@
 //! Status widget arrangement (`src/components/StatusWidgetConfig.tsx`): two zones (left and
-//! right of the clock, at most two widgets each) plus a pool of unused widgets. Chips are
-//! dragged with GPUI drag and drop; placed chips also have move, swap-side and remove buttons.
-use gpui::{div, prelude::*, px, App, ElementId, Window};
+//! right of the clock, at most two widgets each) plus a pool of unused widgets. Chips move
+//! with Rune's in-app drag and drop; placed chips also have move, swap-side and remove buttons.
+use rune::{el, row, text, Cursor, El, PayloadHover, PointerEvent, Tx};
 use serde::{Deserialize, Serialize};
 
+use super::rows::{icon_button, LABEL_X, ROW_X};
 use crate::state::theme::ColorExt;
-use crate::state::{Palette, Theme};
+use crate::state::{Palette, Shell};
 use crate::t;
-use crate::ui::kiri;
-use crate::ui::{glass, tooltip, Icon, IconName};
+use crate::ui::{self, glass, kiri, IconName};
 
 /// Most widgets per zone.
 pub const MAX_PER_ZONE: usize = 2;
@@ -159,234 +159,251 @@ impl WidgetConfig {
     }
 }
 
-/// A widget chip being dragged.
-#[derive(Clone, Debug)]
-pub struct DraggedWidget {
-    pub id: &'static str,
-}
-
-/// The drag ghost (`.widget-pill--dragging`).
-pub struct DragGhost {
-    id: &'static str,
-}
-
-impl Render for DragGhost {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        chip_body(&p, self.id).shadow(glass::glass_shadows(0.0, 0.0, 4., 12., 0.18))
-    }
-}
+/// A widget chip being dragged (the in-app drag payload).
+#[derive(Clone, Copy, Debug)]
+pub struct DraggedWidget(pub &'static str);
 
 fn def(id: &str) -> Option<&'static (&'static str, &'static str, IconName)> {
     WIDGETS.iter().find(|w| w.0 == id)
 }
 
-fn chip_body(p: &Palette, id: &str) -> gpui::Div {
+fn chip_body(p: &Palette, id: &str) -> El {
     let (_, key, icon) = def(id).copied().unwrap_or(WIDGETS[0]);
-    div()
-        .flex()
+    row()
         .items_center()
-        .gap(px(6.))
-        .h(px(28.))
-        .pl(px(8.))
-        .pr(px(8.))
-        .rounded(px(kiri::R_CONTROL))
-        .bg(p.bg_expanded.with_alpha(0.9).hsla())
-        .border_1()
-        .border_color(glass::text_mix(p, 0.10))
-        .text_size(px(12.))
-        .text_color(p.text.hsla())
-        .child(Icon::new(icon).size(16.).color(p.text_muted.hsla()))
-        .child(t!(key))
+        .gap(6.)
+        .h(28.)
+        .px(8.)
+        .radius(kiri::R_CONTROL)
+        .fill(p.bg_expanded.with_alpha(0.9).color())
+        .border(1., glass::text_mix(p, 0.10))
+        .child(ui::icon(icon, 16., p.text_muted.color()))
+        .child(text(t!(key)).font(kiri::CAPTION).color(p.text.color()))
 }
 
-fn save(cx: &mut App, next: &WidgetConfig) {
-    super::set(cx, "kiri-status-widgets", Some(&next.to_json()));
+/// The ghost that follows the pointer.
+fn ghost(p: &Palette, id: &str) -> El {
+    glass::raised(chip_body(p, id), 4., 12., 0.18)
 }
 
-fn small_button(
-    id: ElementId,
-    icon: IconName,
-    title: Option<String>,
-    p: &Palette,
-    on_click: impl Fn(&mut App) + 'static,
-) -> impl IntoElement {
-    let p = *p;
-    div()
-        .id(id)
-        .size(px(20.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(kiri::R_TAB))
-        .cursor_pointer()
-        .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
-        .when_some(title, |d, t| d.tooltip(tooltip(t)))
-        .child(Icon::new(icon).size(12.).color(p.text_muted.hsla()))
-        .on_click(move |_, _, cx| on_click(cx))
+fn config(s: &Shell) -> WidgetConfig {
+    WidgetConfig::parse(&s.settings.string("kiri-status-widgets"))
 }
 
-/// The whole editor for `config`.
-pub fn editor(config: &WidgetConfig, battery: bool, cx: &App) -> impl IntoElement {
-    let p = Theme::global(cx).palette;
-    let zone = |z: Zone| {
-        let items = config.zone(z).clone();
-        let total = items.len();
-        let label = match z {
-            Zone::Left => t!("common.left"),
-            Zone::Right => t!("common.right"),
-        };
-        let cfg_drop = config.clone();
-        let zone_id = match z {
-            Zone::Left => "zone-left",
-            Zone::Right => "zone-right",
-        };
-        let chips = items.into_iter().enumerate().filter_map(|(i, id)| {
-            let id: &'static str = def(&id)?.0;
-            let c = config.clone();
-            let (c_up, c_down, c_swap, c_rm, c_drop) =
-                (c.clone(), c.clone(), c.clone(), c.clone(), c);
-            let base = format!("{zone_id}-{id}");
-            Some(
-                div()
-                    .id(ElementId::Name(format!("{base}-chip").into()))
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .rounded(px(kiri::R_CONTROL))
-                    .drag_over::<DraggedWidget>(move |s, _, _, _| s.border_color(p.accent.hsla()))
-                    .on_drop(move |d: &DraggedWidget, _, cx| {
-                        if let Some(next) = c_drop.drop_on(d.id, z, Some(id)) {
-                            save(cx, &next);
-                        }
-                    })
-                    .child(
-                        chip_body(&p, id)
-                            .id(ElementId::Name(format!("{base}-drag").into()))
-                            .cursor_grab()
-                            .on_drag(DraggedWidget { id }, |d, _, _, cx| {
-                                cx.new(|_| DragGhost { id: d.id })
-                            })
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .ml(px(4.))
-                                    .when(i > 0, |d| {
-                                        d.child(small_button(
-                                            ElementId::Name(format!("{base}-up").into()),
-                                            IconName::ChevronUp,
-                                            None,
-                                            &p,
-                                            move |cx| save(cx, &c_up.move_in_side(id, -1)),
-                                        ))
-                                    })
-                                    .when(i + 1 < total, |d| {
-                                        d.child(small_button(
-                                            ElementId::Name(format!("{base}-down").into()),
-                                            IconName::ChevronDown,
-                                            None,
-                                            &p,
-                                            move |cx| save(cx, &c_down.move_in_side(id, 1)),
-                                        ))
-                                    })
-                                    .child(small_button(
-                                        ElementId::Name(format!("{base}-swap").into()),
-                                        IconName::ArrowLeftRight,
-                                        Some(t!("common.swapSide")),
-                                        &p,
-                                        move |cx| save(cx, &c_swap.swap_side(id)),
-                                    ))
-                                    .child(small_button(
-                                        ElementId::Name(format!("{base}-rm").into()),
-                                        IconName::X,
-                                        Some(t!("common.remove")),
-                                        &p,
-                                        move |cx| save(cx, &c_rm.remove(id)),
-                                    )),
-                            ),
-                    ),
-            )
-        });
-        let chips: Vec<_> = chips.collect();
-        let empty = chips.is_empty();
-        div()
-            .id(zone_id)
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .min_h(px(44.))
-            .px(px(8.))
-            .py(px(8.))
-            .rounded(px(kiri::R_INSET))
-            .border_1()
-            .border_dashed()
-            .border_color(glass::text_mix(&p, 0.14))
-            .drag_over::<DraggedWidget>(move |s, _, _, _| {
-                s.bg(p.accent.with_alpha(0.10).hsla())
-                    .border_color(p.accent.hsla())
-            })
-            .on_drop(move |d: &DraggedWidget, _, cx| {
-                if let Some(next) = cfg_drop.drop_on(d.id, z, None) {
-                    save(cx, &next);
-                }
-            })
-            .child(
-                div()
-                    .w(px(56.))
-                    .pl(px(4.))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_size(px(12.))
-                    .text_color(p.text_muted.hsla())
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .children(chips)
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(p.text_muted.hsla())
-                                .child(t!("common.dropHere")),
-                        )
-                    }),
-            )
+fn save(s: &mut Shell, next: &WidgetConfig) {
+    super::set(s, "kiri-status-widgets", Some(&next.to_json()));
+}
+
+/// Applies a change to the stored arrangement.
+fn edit(s: &mut Shell, f: impl FnOnce(&WidgetConfig) -> WidgetConfig) {
+    let current = config(s);
+    let next = f(&current);
+    if next != current {
+        save(s, &next);
+    }
+}
+
+fn drop_widget(s: &mut Shell, id: &str, zone: Zone, over: Option<&str>) {
+    s.settings_win.widget_hover = None;
+    if let Some(next) = config(s).drop_on(id, zone, over) {
+        save(s, &next);
+    }
+}
+
+/// A drag source for widget `id`.
+fn draggable(e: El, id: &'static str) -> El {
+    e.cursor(Cursor::Grab)
+        .drag_payload(DraggedWidget(id))
+        .drag_preview(move |s: &Shell| ghost(s.palette(), id))
+        .on_payload_drag_end(|s: &mut Shell, _, _: &mut Tx| s.settings_win.widget_hover = None)
+}
+
+fn zone_key(z: Zone) -> &'static str {
+    match z {
+        Zone::Left => "widgets/zone-left",
+        Zone::Right => "widgets/zone-right",
+    }
+}
+
+fn placed_chip(s: &Shell, z: Zone, i: usize, total: usize, id: &'static str) -> El {
+    let p = s.palette();
+    let base = format!("{}/{id}", zone_key(z));
+    let hovered = s.settings_win.widget_hover == Some((z, Some(id)));
+    let mut buttons = row().key(format!("{base}/buttons")).items_center().ml(4.);
+    if i > 0 {
+        buttons = buttons.child(icon_button(
+            p,
+            &format!("{base}/up"),
+            IconName::ChevronUp,
+            20.,
+            None,
+            move |s: &mut Shell, _: &mut Tx| edit(s, |c| c.move_in_side(id, -1)),
+        ));
+    }
+    if i + 1 < total {
+        buttons = buttons.child(icon_button(
+            p,
+            &format!("{base}/down"),
+            IconName::ChevronDown,
+            20.,
+            None,
+            move |s: &mut Shell, _: &mut Tx| edit(s, |c| c.move_in_side(id, 1)),
+        ));
+    }
+    buttons = buttons
+        .child(icon_button(
+            p,
+            &format!("{base}/swap"),
+            IconName::ArrowLeftRight,
+            20.,
+            Some(t!("common.swapSide")),
+            move |s: &mut Shell, _: &mut Tx| edit(s, |c| c.swap_side(id)),
+        ))
+        .child(icon_button(
+            p,
+            &format!("{base}/remove"),
+            IconName::X,
+            20.,
+            Some(t!("common.remove")),
+            move |s: &mut Shell, _: &mut Tx| edit(s, |c| c.remove(id)),
+        ));
+    let mut chip = draggable(chip_body(p, id), id)
+        .key(base.clone())
+        .child(buttons);
+    if hovered {
+        chip = chip.border(1., p.accent.color());
+    }
+    chip.on_payload_drop_as(
+        move |s: &mut Shell, d: &DraggedWidget, _: PointerEvent, _: &mut Tx| {
+            drop_widget(s, d.0, z, Some(id))
+        },
+    )
+    .on_payload_hover(move |s: &mut Shell, h: &PayloadHover, _: &mut Tx| {
+        let w = &mut s.settings_win;
+        if h.over() {
+            w.widget_hover = Some((z, Some(id)));
+        } else if w.widget_hover == Some((z, Some(id))) {
+            w.widget_hover = Some((z, None));
+        }
+    })
+}
+
+fn zone(s: &Shell, cfg: &WidgetConfig, z: Zone) -> El {
+    let p = s.palette();
+    let items: Vec<&'static str> = cfg
+        .zone(z)
+        .iter()
+        .filter_map(|id| def(id).map(|d| d.0))
+        .collect();
+    let total = items.len();
+    let label = match z {
+        Zone::Left => t!("common.left"),
+        Zone::Right => t!("common.right"),
     };
-    let pool = config.pool(battery);
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .pl(px(super::rows::LABEL_X))
-        .pr(px(super::rows::ROW_X))
-        .pt(px(4.))
-        .pb(px(16.))
-        .child(zone(Zone::Left))
-        .child(zone(Zone::Right))
-        .when(!pool.is_empty(), |d| {
-            d.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .pt(px(4.))
-                    .children(pool.into_iter().map(|id| {
-                        chip_body(&p, id)
-                            .id(ElementId::Name(format!("pool-{id}").into()))
-                            .cursor_grab()
-                            .bg(glass::text_mix(&p, 0.04))
-                            .hover(move |s| s.bg(glass::text_mix(&p, 0.08)))
-                            .on_drag(DraggedWidget { id }, |d, _, _, cx| {
-                                cx.new(|_| DragGhost { id: d.id })
-                            })
-                    })),
-            )
-        })
+    let hovered = s.settings_win.widget_hover.is_some_and(|(hz, _)| hz == z);
+    let mut chips: Vec<El> = items
+        .iter()
+        .enumerate()
+        .map(|(i, id)| placed_chip(s, z, i, total, id))
+        .collect();
+    if chips.is_empty() {
+        chips.push(
+            text(t!("common.dropHere"))
+                .key(format!("{}/empty", zone_key(z)))
+                .font(kiri::CAPTION)
+                .color(p.text_muted.color()),
+        );
+    }
+    let mut e = row()
+        .key(zone_key(z))
+        .w_full()
+        .items_center()
+        .gap(12.)
+        .min_h(44.)
+        .padding(8.)
+        .radius(kiri::R_INSET)
+        .border(1., glass::text_mix(p, 0.14))
+        .border_dash(4., 3.);
+    if hovered {
+        e = e
+            .fill(p.accent.with_alpha(0.10).color())
+            .border(1., p.accent.color());
+    }
+    e.child(
+        text(label)
+            .font(kiri::CAPTION)
+            .color(p.text_muted.color())
+            .w(56.)
+            .pl(4.),
+    )
+    .child(
+        row()
+            .key(format!("{}/chips", zone_key(z)))
+            .grow(1.)
+            .shrink()
+            .min_w(0.)
+            .flex_wrap()
+            .items_center()
+            .gap(8.)
+            .children(chips),
+    )
+    .on_payload_drop_as(
+        move |s: &mut Shell, d: &DraggedWidget, _: PointerEvent, _: &mut Tx| {
+            drop_widget(s, d.0, z, None)
+        },
+    )
+    .on_payload_hover(move |s: &mut Shell, h: &PayloadHover, _: &mut Tx| {
+        let w = &mut s.settings_win;
+        if h.over() {
+            if !w
+                .widget_hover
+                .is_some_and(|(hz, over)| hz == z && over.is_some())
+            {
+                w.widget_hover = Some((z, None));
+            }
+        } else if w.widget_hover == Some((z, None)) {
+            w.widget_hover = None;
+        }
+    })
+}
+
+/// The whole editor for the stored arrangement; `battery`: the battery module is on.
+pub fn editor(s: &Shell, battery: bool) -> El {
+    let p = s.palette();
+    let cfg = config(s);
+    let pool = cfg.pool(battery);
+    el().key("widgets/editor")
+        .w_full()
+        .pl(LABEL_X)
+        .pr(ROW_X)
+        .pt(4.)
+        .pb(16.)
+        .child(
+            rune::col()
+                .key("widgets/zones")
+                .w_full()
+                .gap(8.)
+                .child(zone(s, &cfg, Zone::Left))
+                .child(zone(s, &cfg, Zone::Right))
+                .children(if pool.is_empty() {
+                    None
+                } else {
+                    Some(
+                        row()
+                            .key("widgets/pool")
+                            .w_full()
+                            .flex_wrap()
+                            .gap(8.)
+                            .pt(4.)
+                            .children(pool.into_iter().map(|id| {
+                                draggable(chip_body(p, id), id)
+                                    .key(format!("widgets/pool/{id}"))
+                                    .fill(glass::text_mix(p, 0.04))
+                                    .hover_fill(glass::text_mix(p, 0.08))
+                            })),
+                    )
+                }),
+        )
 }
 
 #[cfg(test)]

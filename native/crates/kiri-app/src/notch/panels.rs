@@ -1,242 +1,281 @@
-//! The notch's plug-in points (see ARCHITECTURE.md, "Notch panels"). Other modules fill the
-//! notch without editing it:
+//! The notch's panels and its other plug-in points.
+//! In Rune a panel is state + functions; the notch (`notch/mod.rs`) calls these:
 //!
-//! * **Panels** — the expanded views (`PanelId`): Now Playing, Calendar, Command Center,
-//!   System, Devices, Wi-Fi, Bluetooth, Tray, Shelf. A registered view is drawn below the
-//!   notch's 36px header row (clock, arrows, status widgets) while its mode is active; an
-//!   unregistered panel shows a placeholder at the TSX's size.
-//! * **Clock override** — a view that replaces the clock text (the timer). While set, a
-//!   music activity moves to its bubble beside the pill.
-//! * **Live activity** — a view that takes the whole collapsed pill at its own size (agent
-//!   alerts); it hides the header row and wins over everything but an open notch.
-//! * **Bubbles** — small rounded squares beside the collapsed pill (shelf count, agent
-//!   unread count).
+//! * **Panels** ([`view`], [`preferred_size`]) — the expanded views (`PanelId`): Now Playing,
+//!   Calendar, Command Center, System, Devices, Wi-Fi, Bluetooth, Tray, Shelf. The notch draws
+//!   a panel below its 36 px header row (clock, arrows, status widgets) while its mode is
+//!   active, clipped to the pill. [`on_open`] / [`on_close`] tell a panel it became visible or
+//!   hidden (switching panels is a close and an open).
+//! * **Clock override** ([`clock_override`]) — replaces the clock text (the running timer).
+//!   While set, a music activity moves to its bubble beside the pill.
+//! * **Live activity** ([`live_activity`]) — takes the whole collapsed pill at its own size
+//!   (agent sessions); it hides the header row and wins over everything but an open notch.
+//! * **Bubbles** ([`bubbles`]) — small rounded squares beside the collapsed pill (shelf count,
+//!   agent unread count). The notch draws their background; the content carries its click.
+//! * **Requests** — panels ask the notch to open, switch, close, pin or peek by pushing a
+//!   [`NotchRequest`] ([`request`]); the notch drains `s.notch.requests`.
 //!
-//! And requests to the notch: [`open`], [`show`], [`close`], [`set_pinned`], [`peek`],
-//! [`refresh`].
+//! Units: logical CSS px before `kiri-scale` (the notch scales the whole pill).
 //!
-//! Units: inside the notch window `rems(1.)` is one CSS pixel times `kiri-scale`, so size
-//! everything with `rems(..)` (text too: set `text_size(rems(13.))`).
-use std::collections::BTreeMap;
-use std::rc::Rc;
+//! Development: `KIRI_NOTCH_DEMO` (dev instances only, see [`now_playing::demo`]) drives the
+//! panels with fake data, and a debug build started with `KIRI_PANELS_PREVIEW=1` shows every
+//! panel in a plain window instead of the shell ([`preview`]), which Rune's `--snap` can
+//! render headlessly.
+use std::time::Duration;
 
-use gpui::{AnyView, App, BorrowAppContext, Global, WeakEntity};
+use rune::{Cx, El, Tx};
 
-/// Wi-Fi, Bluetooth, Connected devices and System (WP5).
-pub mod quick;
-
-use super::mode::KiriMode;
 pub use super::mode::PanelId;
-use super::Notch;
+pub use super::{Bubble, BubbleSide, LiveActivity, NotchRequest};
+use crate::platform::bus::Event;
+use crate::state::Shell;
 
 pub mod agents;
 pub mod calendar;
 pub mod controls;
 pub mod now_playing;
+#[cfg(debug_assertions)]
+pub mod preview;
+/// Wi-Fi, Bluetooth, Connected devices, System and the tray (panels-2).
+pub mod quick;
 pub mod shelf;
 
-/// Registers the panels implemented under `notch::panels` (deferred from `Notch::new`).
-pub fn register_builtin(cx: &mut App) {
-    now_playing::register(cx);
-    controls::register(cx);
-    calendar::register(cx);
+/// Header row of the open notch, above every panel.
+pub use super::mode::ROW_HEIGHT;
+
+/// `Shell::notch.panels`.
+#[derive(Default)]
+pub struct PanelsState {
+    pub now_playing: now_playing::State,
+    pub controls: controls::State,
+    pub calendar: calendar::State,
+    pub agents: agents::State,
+    pub quick: quick::State,
+    pub shelf: shelf::State,
+    /// System volume and brightness, shared by the Command Center and Now Playing.
+    pub levels: controls::levels::Levels,
+    /// The panel the open notch shows (between [`on_open`] and [`on_close`]).
+    pub shown: Option<PanelId>,
+    /// [`init`] ran (from the first [`poll`]).
+    started: bool,
 }
 
-/// The open size `(width, height)` in CSS px (the notch scales it).
-/// A bubble's click handler.
-pub type ClickFn = Rc<dyn Fn(&mut App)>;
-pub type SizeFn = Rc<dyn Fn(&App) -> (f32, f32)>;
-
-/// A registered panel.
-#[derive(Clone)]
-pub struct PanelSlot {
-    pub view: AnyView,
-    /// Overrides the default size (`mode::default_panel_size`).
-    pub size: Option<SizeFn>,
-}
-
-/// A view replacing the clock text in the header row (timer).
-#[derive(Clone)]
-pub struct ClockOverride {
-    pub view: AnyView,
-}
-
-/// A view holding the collapsed pill at its own size (agent alerts).
-#[derive(Clone)]
-pub struct LiveActivity {
-    pub view: AnyView,
-    pub size: SizeFn,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BubbleSide {
-    /// Left of the pill (shelf, agents), nearest first.
-    Left,
-    /// Right of the pill (music).
-    Right,
-}
-
-/// A bubble beside the collapsed pill. The notch draws its rounded square background
-/// (`.activity-bubble`); `view` is the content, `width` its total width (min 30).
-#[derive(Clone)]
-pub struct Bubble {
-    pub id: &'static str,
-    pub side: BubbleSide,
-    pub width: f32,
-    pub view: AnyView,
-    pub on_click: Option<ClickFn>,
-}
-
-/// GPUI global holding the slots.
-#[derive(Default, Clone)]
-pub struct NotchSlots {
-    pub panels: BTreeMap<PanelId, PanelSlot>,
-    pub clock: Option<ClockOverride>,
-    pub live: Option<LiveActivity>,
-    pub bubbles: Vec<Bubble>,
-    /// A file or text drag hovers the notch (`.kiri.drag-hover`): a dashed outline.
-    pub drag_outline: bool,
-    pub(super) notch: Option<WeakEntity<Notch>>,
-}
-
-impl Global for NotchSlots {}
-
-impl NotchSlots {
-    pub fn global(cx: &App) -> &Self {
-        cx.global::<Self>()
-    }
-}
-
-/// Installs the slots. Idempotent; the notch calls it when it opens.
-pub fn init(cx: &mut App) {
-    cx.default_global::<NotchSlots>();
-}
-
-fn with_notch(cx: &mut App, f: impl FnOnce(&mut Notch, &mut gpui::Context<Notch>)) {
-    let notch = cx.try_global::<NotchSlots>().and_then(|s| s.notch.clone());
-    if let Some(notch) = notch {
-        let _ = notch.update(cx, f);
-    }
-}
-
-fn update(cx: &mut App, f: impl FnOnce(&mut NotchSlots)) {
-    init(cx);
-    cx.update_global::<NotchSlots, _>(|s, _| f(s));
-    refresh(cx);
-}
-
-/// Registers (or replaces) the view of a panel.
-pub fn register_panel(cx: &mut App, id: PanelId, view: impl Into<AnyView>, size: Option<SizeFn>) {
-    let view = view.into();
-    update(cx, |s| {
-        s.panels.insert(id, PanelSlot { view, size });
-    });
-}
-
-pub fn unregister_panel(cx: &mut App, id: PanelId) {
-    update(cx, |s| {
-        s.panels.remove(&id);
-    });
-}
-
-pub fn set_clock_override(cx: &mut App, clock: Option<ClockOverride>) {
-    update(cx, |s| s.clock = clock);
-}
-
-pub fn set_live_activity(cx: &mut App, live: Option<LiveActivity>) {
-    update(cx, |s| s.live = live);
-}
-
-/// Adds or replaces the bubble with `bubble.id`.
-pub fn set_bubble(cx: &mut App, bubble: Bubble) {
-    update(cx, |s| {
-        s.bubbles.retain(|b| b.id != bubble.id);
-        s.bubbles.push(bubble);
-    });
-}
-
-pub fn remove_bubble(cx: &mut App, id: &'static str) {
-    update(cx, |s| s.bubbles.retain(|b| b.id != id));
-}
-
-/// The notch re-reads sizes and slots (call after a panel's size changed).
-pub fn refresh(cx: &mut App) {
-    with_notch(cx, |_, cx| cx.notify());
-}
-
-/// Shows `alert` the way the notch shows a device connecting: in the alert queue, with
-/// the peek and the entrance animation (shortcut notes use this).
-pub fn alert(cx: &mut App, alert: super::alerts::DeviceAlert) {
-    with_notch(cx, |n, cx| n.offer_alert(alert, cx));
-}
-
-/// Opens the notch on `panel` (like clicking it open).
-pub fn open(cx: &mut App, panel: PanelId) {
-    with_notch(cx, |n, cx| n.open_view(panel.mode(), cx));
-}
-
-/// Switches the open notch to `panel` without changing its open state (a "back" button).
-pub fn show(cx: &mut App, panel: PanelId) {
-    with_notch(cx, |n, cx| n.set_mode(panel.mode(), cx));
-}
-
-/// Closes the notch back to its resting view.
-pub fn close(cx: &mut App) {
-    with_notch(cx, |n, cx| n.close(cx));
-}
-
-/// A view taking typed input keeps the notch open while pinned (`setNotchPinned`).
-pub fn set_pinned(cx: &mut App, pinned: bool) {
-    with_notch(cx, |n, cx| n.set_pinned(pinned, cx));
-}
-
-/// In peek mode, shows the notch for `ms` (`triggerEventPeek`).
-pub fn peek(cx: &mut App, ms: u64) {
-    with_notch(cx, |n, cx| n.event_peek(ms, cx));
-}
-
-/// Whether the open notch is showing `panel` right now (panels poll only while shown).
-pub fn is_shown(cx: &App, panel: PanelId) -> bool {
-    cx.try_global::<NotchSlots>()
-        .and_then(|s| s.notch.as_ref()?.upgrade())
-        .is_some_and(|n| {
-            let n = n.read(cx);
-            n.is_open() && n.mode.panel() == Some(panel)
-        })
-}
-
-/// Whether the notch is open (expanded by a click).
-pub fn is_open(cx: &App) -> bool {
-    cx.try_global::<NotchSlots>()
-        .and_then(|s| s.notch.as_ref()?.upgrade())
-        .is_some_and(|n| n.read(cx).is_open())
-}
-
-/// Shows or hides the dashed drag-hover outline around the pill (shelf).
-pub fn set_drag_outline(cx: &mut App, on: bool) {
-    if cx
-        .try_global::<NotchSlots>()
-        .is_some_and(|s| s.drag_outline == on)
-    {
+/// Starts the panels' background work (levels, agent bridge demo, the dev demo). Runs once,
+/// from the first [`poll`].
+pub fn init(s: &mut Shell, tx: &mut Tx) {
+    if std::mem::replace(&mut s.notch.panels.started, true) {
         return;
     }
-    update(cx, |s| s.drag_outline = on);
+    controls::levels::init(s, tx);
+    controls::init(s, tx);
+    agents::init(s, tx);
+    now_playing::demo::start(s, tx);
 }
 
-/// What the notch shows now (`None` before it exists).
-pub fn mode(cx: &App) -> Option<KiriMode> {
-    cx.try_global::<NotchSlots>()
-        .and_then(|s| s.notch.as_ref()?.upgrade())
-        .map(|n| n.read(cx).mode)
+/// Asks the notch for something (drained by `notch::poll`).
+pub fn request(s: &mut Shell, tx: &mut Tx, req: NotchRequest) {
+    s.notch.requests.push(req);
+    tx.wake_after(Duration::ZERO);
 }
 
-/// The panel a click opens (`openingPanel`).
-pub fn opening_panel(cx: &App) -> PanelId {
-    Notch::opening_panel(cx)
+/// Whether the open notch shows `panel` right now.
+pub fn is_shown(s: &Shell, panel: PanelId) -> bool {
+    s.notch.panels.shown == Some(panel)
 }
 
-/// Releases the notch's hover state as if the pointer left it (`releaseNotchHover`): an
-/// open notch closes and a panel returns to the resting view.
-pub fn release_hover(cx: &mut App) {
-    with_notch(cx, |n, cx| n.release_hover(cx));
+/// Whether the notch is open (on a panel).
+pub fn is_open(s: &Shell) -> bool {
+    s.notch.open || s.notch.panels.shown.is_some()
+}
+
+/// The view of `panel`, `size` = the panel area below the header row (logical px).
+pub fn view(s: &Shell, cx: &mut Cx<Shell>, panel: PanelId, size: (f32, f32)) -> El {
+    match panel {
+        PanelId::Music => now_playing::view(s, cx, size),
+        PanelId::CommandCenter => controls::view(s, cx, size),
+        PanelId::Calendar => calendar::view(s, cx, size),
+        PanelId::System | PanelId::Devices | PanelId::Wifi | PanelId::Bluetooth | PanelId::Tray => {
+            quick::view(s, cx, panel, size)
+        }
+        PanelId::Shelf => shelf::view(s, cx, panel, size),
+    }
+}
+
+/// The open notch's size `(width, height)` for `panel`, header row included (logical px,
+/// before `kiri-scale`).
+pub fn preferred_size(s: &Shell, panel: PanelId) -> (f32, f32) {
+    match panel {
+        PanelId::Music => now_playing::preferred_size(s),
+        PanelId::Calendar => calendar::preferred_size(s),
+        PanelId::CommandCenter => controls::preferred_size(s),
+        PanelId::System | PanelId::Devices | PanelId::Wifi | PanelId::Bluetooth | PanelId::Tray => {
+            quick::preferred_size(s, panel)
+        }
+        PanelId::Shelf => shelf::preferred_size(s, panel),
+    }
+}
+
+/// A press began on one of the notch's controls: panels whose layout follows live data keep
+/// what they show until it ends (`NotchState::pressing`).
+pub fn hold_layout(s: &mut Shell) {
+    controls::hold_layout(s);
+}
+
+/// `panel` became visible (the notch opened on it or switched to it).
+pub fn on_open(s: &mut Shell, panel: PanelId, tx: &mut Tx) {
+    s.notch.panels.shown = Some(panel);
+    match panel {
+        PanelId::Music => now_playing::on_open(s, tx),
+        PanelId::CommandCenter => controls::on_open(s, tx),
+        PanelId::Calendar => calendar::on_open(s, tx),
+        PanelId::System | PanelId::Devices | PanelId::Wifi | PanelId::Bluetooth | PanelId::Tray => {
+            quick::on_open(s, panel, tx)
+        }
+        PanelId::Shelf => shelf::on_open(s, panel, tx),
+    }
+    agents::on_notch(s, tx);
+}
+
+/// `panel` was hidden (the notch closed or switched away).
+pub fn on_close(s: &mut Shell, panel: PanelId, tx: &mut Tx) {
+    if s.notch.panels.shown == Some(panel) {
+        s.notch.panels.shown = None;
+    }
+    match panel {
+        PanelId::Music => now_playing::on_close(s, tx),
+        PanelId::CommandCenter => controls::on_close(s, tx),
+        PanelId::Calendar => calendar::on_close(s, tx),
+        PanelId::System | PanelId::Devices | PanelId::Wifi | PanelId::Bluetooth | PanelId::Tray => {
+            quick::on_close(s, panel, tx)
+        }
+        PanelId::Shelf => shelf::on_close(s, panel, tx),
+    }
+    agents::on_notch(s, tx);
+}
+
+/// Bus events, for every panel.
+pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    controls::levels::on_event(s, ev, tx);
+    now_playing::on_event(s, ev, tx);
+    controls::on_event(s, ev, tx);
+    calendar::on_event(s, ev, tx);
+    agents::on_event(s, ev, tx);
+    quick::on_event(s, ev, tx);
+    shelf::on_event(s, ev, tx);
+}
+
+/// Timers and animations of every panel; true when state the views read changed.
+pub fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
+    init(s, tx);
+    let mut changed = controls::levels::poll(s, tx);
+    changed |= now_playing::poll(s, now, tx);
+    changed |= controls::poll(s, tx);
+    changed |= calendar::poll(s, tx);
+    changed |= agents::poll(s, tx);
+    changed |= quick::poll(s, now, tx);
+    changed |= shelf::poll(s, now, tx);
+    changed
+}
+
+/// The view replacing the header clock (a set timer), if any.
+pub fn clock_override(s: &Shell, cx: &mut Cx<Shell>) -> Option<El> {
+    calendar::timer::clock_override(s, cx)
+}
+
+/// Whether a clock override is set (the music activity moves to its bubble), without a `Cx`.
+pub fn has_clock_override(s: &Shell) -> bool {
+    s.notch.panels.calendar.timer.active()
+}
+
+/// The live activity holding the collapsed pill (agent sessions), if any.
+pub fn live_activity(s: &Shell, cx: &mut Cx<Shell>) -> Option<LiveActivity> {
+    agents::live_activity(s, cx)
+}
+
+/// The live activity's size without building its view (the notch sizes the pill from its
+/// poll, where there is no `Cx`).
+pub fn live_activity_size(s: &Shell) -> Option<(f32, f32)> {
+    agents::live_activity_size(s)
+}
+
+/// The bubbles beside the collapsed pill, nearest first on each side (the shelf's stays
+/// nearest the pill).
+pub fn bubbles(s: &Shell, cx: &mut Cx<Shell>) -> Vec<Bubble> {
+    let mut out = Vec::new();
+    if let Some(content) = shelf::bubble(s, cx) {
+        out.push(Bubble {
+            key: shelf::BUBBLE_ID.to_string(),
+            side: BubbleSide::Left,
+            width: shelf::bubble_width(s).unwrap_or(30.),
+            content,
+        });
+    }
+    out.extend(agents::bubble(s, cx));
+    out
+}
+
+/// The bubbles' sides and widths without building their views (for the window region), in
+/// [`bubbles`] order.
+pub fn bubble_slots(s: &Shell) -> Vec<(BubbleSide, f32)> {
+    let mut out = Vec::new();
+    out.extend(shelf::bubble_width(s).map(|w| (BubbleSide::Left, w)));
+    out.extend(agents::bubble_width(s).map(|w| (BubbleSide::Left, w)));
+    out
+}
+
+/// Milliseconds since the Unix epoch.
+pub(crate) fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    //! A headless shell for panel tests: default settings, English, a dark palette.
+    use std::collections::BTreeMap;
+
+    use crate::state::{Settings, Shell};
+
+    pub fn shell() -> Shell {
+        shell_with(&[])
+    }
+
+    pub fn shell_with(settings: &[(&str, &str)]) -> Shell {
+        let mut map = BTreeMap::new();
+        map.insert("kiri-language".to_string(), "en".to_string());
+        for (k, v) in settings {
+            map.insert(k.to_string(), v.to_string());
+        }
+        Shell::new(Settings::from_map(map), None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use test_support::shell;
+
+    #[test]
+    fn open_and_close_track_the_shown_panel() {
+        let s = &mut shell();
+        assert!(!is_open(s));
+        s.notch.panels.shown = Some(PanelId::Calendar);
+        assert!(is_shown(s, PanelId::Calendar));
+        assert!(!is_shown(s, PanelId::Music));
+    }
+
+    #[test]
+    fn panel_sizes_include_the_header_row() {
+        let s = &shell();
+        for panel in [PanelId::Music, PanelId::Calendar, PanelId::CommandCenter] {
+            let (w, h) = preferred_size(s, panel);
+            assert!(w >= 300. && h > ROW_HEIGHT, "{panel:?}: {w}×{h}");
+        }
+        // The calendar grows with the month's week rows (112 + rows × 30).
+        let (w, h) = preferred_size(s, PanelId::Calendar);
+        assert_eq!(w, 480.);
+        assert!([232., 262., 292.].contains(&h), "{h}");
+    }
 }

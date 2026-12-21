@@ -4,19 +4,26 @@
 //!
 //! The splash is the mark coming to life: the little mist cloud settles in, its aura breathes
 //! out once (swells and brightens, then relaxes), and the whole mark fades as the shell takes
-//! over.
+//! over. Its window's `poll` steps [`mark_frame`] every frame while it plays.
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui::{div, img, prelude::*, px, relative, Context, FontWeight, Window};
+use rune::{col, el, text, Anim, Curve, Cx, El, Tx};
 use serde_json::{json, Value};
 
-use crate::anim::{Easing, FrameClock};
-use crate::platform::types::AutoUpdateStatus;
+use super::after;
+use crate::anim::{motion, Easing};
+use crate::platform::{self, types::AutoUpdateStatus};
 use crate::state::theme::ColorExt;
-use crate::state::{Settings, Theme};
+use crate::state::Shell;
 use crate::t;
-use crate::ui;
+use crate::ui::{self, kiri, MarkImage};
+use crate::win::{self, Surface};
+
+/// The startup splash window's key.
+pub const SPLASH_KEY: &str = "overlay-splash";
+/// The update splash window's key.
+pub const UPDATE_KEY: &str = "overlay-update";
 
 /// Length of the logo animation.
 pub const DURATION: Duration = Duration::from_millis(3200);
@@ -30,6 +37,10 @@ pub const WINDOW: (f32, f32) = (180., 180.);
 const LOGO: f32 = 180.;
 /// Update splash window: logo, status line and progress bar.
 pub const UPDATE_WINDOW: (f32, f32) = (420., 200.);
+/// The update splash fades in and out over this long.
+const FADE: Duration = Duration::from_millis(300);
+/// See `volume::ENTER_AFTER`.
+const FADE_IN_AFTER: Duration = Duration::from_millis(24);
 
 // ---- splash record ----------------------------------------------------------------------
 
@@ -66,7 +77,7 @@ fn record_path() -> PathBuf {
     // A development instance never writes into the installed Kiri's config folder.
     match crate::app::dev_instance() {
         Some(suffix) => std::env::temp_dir().join(format!("kiri-overlay-{suffix}.json")),
-        None => crate::platform::settings::config_dir().join("overlay.json"),
+        None => platform::settings::config_dir().join("overlay.json"),
     }
 }
 
@@ -81,7 +92,7 @@ pub fn save_record(record: &Record) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Err(e) = crate::platform::util::atomic_write_file(&path, record.to_json().as_bytes()) {
+    if let Err(e) = platform::util::atomic_write_file(&path, record.to_json().as_bytes()) {
         eprintln!("kiri: could not save {}: {e}", path.display());
     }
 }
@@ -142,194 +153,235 @@ pub fn mark_frame(t: f32) -> MarkFrame {
     }
 }
 
+// ---- startup splash -----------------------------------------------------------------------
+
+/// `Shell::overlay.splash`.
+#[derive(Default)]
+pub struct SplashState {
+    started: Option<Instant>,
+    frame: Option<MarkFrame>,
+}
+
+/// Opens the splash window centred on the active monitor. False if there is no monitor.
+pub(super) fn open_splash(s: &mut Shell) -> bool {
+    let Some(m) = platform::monitor::active_monitor() else {
+        return false;
+    };
+    let sc = s.settings.scale();
+    let rect = win::center(&m, WINDOW.0 * sc, WINDOW.1 * sc);
+    s.overlay.splash.started = Some(Instant::now());
+    s.overlay.splash.frame = Some(mark_frame(0.));
+    Surface::overlay(SPLASH_KEY, rect, splash_view)
+        .title("Kiri splash")
+        .poll(splash_poll)
+        .on_ready(|_, _| click_through(SPLASH_KEY))
+        .open();
+    true
+}
+
+/// Closes the splash window.
+pub(super) fn close_splash(s: &mut Shell) {
+    s.overlay.splash.started = None;
+    s.overlay.splash.frame = None;
+    win::close(SPLASH_KEY);
+}
+
+fn click_through(key: &str) {
+    if let Some(h) = win::hwnd(key) {
+        platform::windows::set_click_through(h, true);
+    }
+}
+
+/// Steps the mark every frame while it plays.
+fn splash_poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
+    let Some(started) = s.overlay.splash.started else {
+        return false;
+    };
+    let t = started.elapsed();
+    s.overlay.splash.frame = Some(mark_frame(t.as_secs_f32()));
+    if t < DURATION {
+        tx.wake_after(Duration::ZERO);
+    }
+    true
+}
+
 /// A square layer of the mark, scaled about the centre of a `size` px box.
-fn layer(which: ui::MarkImage, size: f32, scale: f32, opacity: f32) -> gpui::Img {
-    let side = size * scale;
-    let off = (size - side) / 2.;
-    img(ui::mark_image(which))
-        .absolute()
-        .left(px(off))
-        .top(px(off))
-        .size(px(side))
+fn layer(which: MarkImage, size: f32, scale: f32, opacity: f32) -> El {
+    el().pin(Some(0.), Some(0.), None, None)
+        .size(size, size)
+        .pixels(ui::mark_image(which))
+        .scale(scale.max(0.))
         .opacity(opacity.clamp(0., 1.))
 }
 
 /// The mark at `size` px: the aura under the cloud, each animated on its own.
-fn mark_element(f: MarkFrame, size: f32) -> gpui::Div {
-    div()
-        .relative()
-        .size(px(size))
+fn mark_element(f: MarkFrame, size: f32) -> El {
+    el().size(size, size)
         .opacity(f.opacity.clamp(0., 1.))
-        .child(layer(
-            ui::MarkImage::Halo,
-            size,
-            f.aura_scale,
-            f.aura_opacity,
-        ))
-        .child(layer(ui::MarkImage::Body, size, f.scale, 1.))
+        .child(layer(MarkImage::Halo, size, f.aura_scale, f.aura_opacity))
+        .child(layer(MarkImage::Body, size, f.scale, 1.))
 }
 
-/// The startup splash view.
-pub struct Splash {
-    started: Instant,
-    clock: FrameClock,
+/// The startup splash window.
+pub fn splash_view(s: &Shell, _: &mut Cx<Shell>) -> El {
+    let sc = s.settings.scale();
+    let frame = s.overlay.splash.frame.unwrap_or_else(|| mark_frame(0.));
+    el().key("splash/root")
+        .w_full()
+        .h_full()
+        .center()
+        // Every frame is computed: nothing may spring between them.
+        .instant_changes()
+        .child(mark_element(frame, LOGO * sc))
 }
 
-impl Splash {
-    pub fn new() -> Self {
-        Self {
-            started: Instant::now(),
-            clock: FrameClock::new(),
-        }
+/// The preview harness (`overlay::preview`): the splash mark frozen at `t` seconds.
+#[cfg(debug_assertions)]
+pub(super) fn preview_splash(s: &mut Shell, t: f32) {
+    s.overlay.mode = super::Mode::Splash;
+    s.overlay.splash.frame = Some(mark_frame(t));
+}
+
+/// The preview harness: the update splash fully shown for `status`.
+#[cfg(debug_assertions)]
+pub(super) fn preview_update(s: &mut Shell, status: AutoUpdateStatus) {
+    let u = &mut s.overlay.update;
+    if let AutoUpdateStatus::Downloading(p) = status {
+        u.progress = p.min(100);
     }
-}
-
-impl Default for Splash {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Render for Splash {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = self.clock.tick();
-        let t = self.started.elapsed();
-        if t < DURATION {
-            window.request_animation_frame();
-        }
-        let frame = mark_frame(t.as_secs_f32());
-        let s = Settings::global(cx).scale();
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(mark_element(frame, LOGO * s))
-    }
+    u.status = status;
+    u.open = true;
+    u.shown = true;
 }
 
 // ---- update splash ----------------------------------------------------------------------
 
-/// The auto-update splash view: logo, status text and a progress bar while downloading.
-pub struct UpdateSplash {
+/// `Shell::overlay.update`.
+pub struct UpdateState {
     status: AutoUpdateStatus,
     progress: u8,
-    shown_at: Instant,
-    hidden_at: Option<Instant>,
-    /// Displayed progress (`transition: width 0.3s ease`).
-    bar: crate::anim::Tween,
+    open: bool,
+    /// Fully faded in (false while fading in or out).
+    shown: bool,
+    generation: u64,
 }
 
-const FADE: f32 = 0.3;
-
-impl UpdateSplash {
-    pub fn new(status: AutoUpdateStatus) -> Self {
-        let mut this = Self {
+impl Default for UpdateState {
+    fn default() -> Self {
+        Self {
             status: AutoUpdateStatus::Checking,
             progress: 0,
-            shown_at: Instant::now(),
-            hidden_at: None,
-            bar: crate::anim::Tween::new(0., Duration::from_millis(300), Easing::KIRI),
-        };
-        this.apply(status);
-        this
-    }
-
-    fn apply(&mut self, status: AutoUpdateStatus) {
-        if let AutoUpdateStatus::Downloading(p) = status {
-            self.progress = p.min(100);
-            self.bar.set_target(self.progress as f32);
+            open: false,
+            shown: false,
+            generation: 0,
         }
-        self.status = status;
-    }
-
-    pub fn set_status(&mut self, status: AutoUpdateStatus, cx: &mut Context<Self>) {
-        if self.hidden_at.is_some() {
-            self.hidden_at = None;
-            self.shown_at = Instant::now();
-        }
-        self.apply(status);
-        cx.notify();
-    }
-
-    /// Starts the fade-out; the owner closes the window after [`FADE`] seconds.
-    pub fn fade_out(&mut self, cx: &mut Context<Self>) {
-        if self.hidden_at.is_none() {
-            self.hidden_at = Some(Instant::now());
-            cx.notify();
-        }
-    }
-
-    pub fn fade_duration() -> Duration {
-        Duration::from_secs_f32(FADE)
     }
 }
 
-impl Render for UpdateSplash {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
-        let opacity = match self.hidden_at {
-            Some(at) => 1. - (now.duration_since(at).as_secs_f32() / FADE).min(1.),
-            None => (now.duration_since(self.shown_at).as_secs_f32() / FADE).min(1.),
-        };
-        let mut moving = self.bar.step(1. / 60.);
-        moving |= opacity > 0. && opacity < 1.;
-        if moving {
-            window.request_animation_frame();
-        }
-        let p = Theme::global(cx).palette;
-        let s = Settings::global(cx).scale();
-        let _ = s;
-        let text = match self.status {
-            AutoUpdateStatus::Checking => t!("overlay.update.checking"),
-            AutoUpdateStatus::Downloading(_) => {
-                t!("overlay.update.downloading", percent = self.progress)
-            }
-            AutoUpdateStatus::Installing => t!("overlay.update.installing"),
-            AutoUpdateStatus::Done => String::new(),
-        };
-        let downloading = matches!(self.status, AutoUpdateStatus::Downloading(_));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .font_family(ui::FONT)
-            .opacity(opacity)
-            // The mark in its aura; the image's halo margin stands in for the gap below it.
-            .child(
-                img(ui::mark_image(ui::MarkImage::Aura))
-                    .size(px(140.))
-                    .mt(px(-20.)),
-            )
-            .child(
-                div()
-                    .mb(px(16.))
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text.with_alpha(0.9).hsla())
-                    .text_center()
-                    .child(text),
-            )
-            .when(downloading, |d| {
-                d.child(
-                    div()
-                        .w(px(200.))
-                        .h(px(4.))
-                        .rounded(px(2.))
-                        .overflow_hidden()
-                        .bg(p.border.hsla())
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(self.bar.value() / 100.))
-                                .rounded(px(2.))
-                                .bg(p.accent.hsla()),
-                        ),
-                )
-            })
+/// Shows (or updates) the update splash for `status`.
+pub(super) fn show_update(s: &mut Shell, status: AutoUpdateStatus) {
+    let u = &mut s.overlay.update;
+    if let AutoUpdateStatus::Downloading(p) = status {
+        u.progress = p.min(100);
     }
+    u.status = status;
+    if !u.open {
+        let Some(m) = platform::monitor::active_monitor() else {
+            return;
+        };
+        u.open = true;
+        u.shown = false;
+        Surface::overlay(
+            UPDATE_KEY,
+            win::center(&m, UPDATE_WINDOW.0, UPDATE_WINDOW.1),
+            update_view,
+        )
+        .title("Kiri update")
+        .on_ready(|_, _| click_through(UPDATE_KEY))
+        .open();
+    } else if u.shown {
+        return;
+    }
+    // Fade in (again, if it was fading out).
+    u.generation += 1;
+    let generation = u.generation;
+    after(FADE_IN_AFTER, move |s, _| {
+        let u = &mut s.overlay.update;
+        if u.generation == generation && u.open {
+            u.shown = true;
+        }
+    });
+}
+
+/// Fades the update splash out and closes it.
+pub(super) fn fade_out_update(s: &mut Shell) {
+    let u = &mut s.overlay.update;
+    if !u.open {
+        return;
+    }
+    u.shown = false;
+    u.generation += 1;
+    let generation = u.generation;
+    after(FADE + Duration::from_millis(20), move |s, _| {
+        let u = &mut s.overlay.update;
+        if u.generation == generation {
+            u.open = false;
+            win::close(UPDATE_KEY);
+        }
+    });
+}
+
+/// The auto-update splash window: logo, status text and a progress bar while downloading.
+pub fn update_view(s: &Shell, _: &mut Cx<Shell>) -> El {
+    let u = &s.overlay.update;
+    let p = s.palette();
+    let label = match u.status {
+        AutoUpdateStatus::Checking => t!("overlay.update.checking"),
+        AutoUpdateStatus::Downloading(_) => {
+            t!("overlay.update.downloading", percent = u.progress)
+        }
+        AutoUpdateStatus::Installing => t!("overlay.update.installing"),
+        AutoUpdateStatus::Done => String::new(),
+    };
+    let downloading = matches!(u.status, AutoUpdateStatus::Downloading(_));
+    let fade = Anim::from(Curve::tween(FADE.as_secs_f32(), motion::EASE));
+    let mut root = col()
+        .key("update/root")
+        .w_full()
+        .h_full()
+        .center()
+        .opacity(if u.shown { 1. } else { 0. })
+        .opacity_motion(fade)
+        // The mark in its aura; the image's halo margin stands in for the gap below it.
+        .child(
+            el().size(140., 140.)
+                .mt(-20.)
+                .pixels(ui::mark_image(MarkImage::Aura)),
+        )
+        .child(
+            text(label)
+                .font(kiri::font(14., kiri::W_MEDIUM))
+                .color(p.text.with_alpha(0.9).color())
+                .align(rune::Align::Center)
+                .mb(16.),
+        );
+    if downloading {
+        root = root.child(
+            el().w(200.)
+                .h(4.)
+                .radius(2.)
+                .clip_rounded(2.)
+                .fill(p.border.color())
+                .child(
+                    el().pin(Some(0.), Some(0.), None, Some(0.))
+                        .w_frac(u.progress as f32 / 100.)
+                        .radius(2.)
+                        .fill(p.accent.color())
+                        .frame_motion(Curve::tween(0.3, motion::EASE)),
+                ),
+        );
+    }
+    root
 }
 
 #[cfg(test)]

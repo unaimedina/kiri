@@ -1,30 +1,31 @@
 //! The Pomodoro timer of the calendar panel (src/App.tsx "Timer state"): the model shared by
 //! the panel and the header clock, the pure digit helpers, the rolling clock digits and the
-//! compact timer that replaces the notch clock while a timer is set.
+//! compact timer that replaces the notch clock while a timer is set ([`clock_override`]).
+use crate::notch::NotchPress;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, rems, App, Context, Entity, FontWeight, Global, Hsla, Task, Window};
+use rune::{el, row, text, Color, Cx, El, Transition, Tx};
 
 use super::chime;
-use crate::anim::{Easing, FrameClock, Tween};
-use crate::notch::{may_write_settings, panels};
+use crate::notch::panels;
+use crate::notch::{may_write_settings, NotchRequest};
 use crate::state::settings::EdgeMode;
 use crate::state::theme::ColorExt;
-use crate::state::{Settings, Theme};
-use crate::ui::{Icon, IconName};
+use crate::state::{Settings, Shell};
+use crate::ui::{icon, kiri, IconName};
 
 /// Pomodoro limit.
 pub const MAX_TIMER_SECONDS: u32 = 180 * 60;
 pub const DEFAULT_DURATION: u32 = 25 * 60;
 /// Where the last duration is kept (localStorage in the web UI).
 pub const LAST_DURATION_KEY: &str = "kiri-timer-last-duration";
-/// Kiri's negative colour, `#e5484d` (`ui::kiri::NEGATIVE`).
-pub const RED: Hsla = Hsla {
-    h: 358. / 360.,
-    s: 0.75,
-    l: 0.59,
-    a: 1.,
-};
+/// The finish pop of the header clock.
+const POP: Duration = Duration::from_millis(650);
+
+/// Kiri's negative colour (`ui::kiri::NEGATIVE`), for a finished timer.
+pub fn red() -> Color {
+    kiri::semantic(kiri::NEGATIVE)
+}
 
 // ---- pure helpers ---------------------------------------------------------------------------
 
@@ -94,6 +95,8 @@ pub enum Phase {
 
 // ---- model ----------------------------------------------------------------------------------
 
+/// The timer (`s.notch.panels.calendar.timer`).
+#[derive(Clone, Debug)]
 pub struct Timer {
     /// Remaining seconds while paused (and the duration while running, see `ends_at`).
     seconds: u32,
@@ -106,51 +109,58 @@ pub struct Timer {
     pub last_duration: u32,
     /// When the finish animation started.
     pub finished_at: Option<Instant>,
-    ticker: Option<Task<()>>,
-    clock: Option<Entity<TimerClock>>,
+    /// The second last shown, to redraw once per second.
+    shown_second: Option<u32>,
+    /// Pin changes for the notch (an edit takes typed input), drained by the panel.
+    pin: Option<bool>,
 }
 
-struct TimerGlobal(Entity<Timer>);
-impl Global for TimerGlobal {}
-
-/// The shared timer (created on first use).
-pub fn timer(cx: &mut App) -> Entity<Timer> {
-    if let Some(g) = cx.try_global::<TimerGlobal>() {
-        return g.0.clone();
+impl Default for Timer {
+    fn default() -> Self {
+        Self {
+            seconds: 0,
+            ends_at: None,
+            finished: false,
+            editing: false,
+            edit_digits: String::new(),
+            edit_fresh: false,
+            last_duration: DEFAULT_DURATION,
+            finished_at: None,
+            shown_second: None,
+            pin: None,
+        }
     }
-    let stored = Settings::global(cx)
-        .raw(LAST_DURATION_KEY)
-        .and_then(|v| v.parse::<u32>().ok())
-        .filter(|v| (1..=MAX_TIMER_SECONDS).contains(v))
-        .unwrap_or(DEFAULT_DURATION);
-    let entity = cx.new(|_| Timer {
-        seconds: 0,
-        ends_at: None,
-        finished: false,
-        editing: false,
-        edit_digits: String::new(),
-        edit_fresh: false,
-        last_duration: stored,
-        finished_at: None,
-        ticker: None,
-        clock: None,
-    });
-    cx.set_global(TimerGlobal(entity.clone()));
-    entity
 }
 
 impl Timer {
+    /// The timer with the remembered duration.
+    pub fn from_settings(settings: &Settings) -> Self {
+        let stored = settings
+            .raw(LAST_DURATION_KEY)
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|v| (1..=MAX_TIMER_SECONDS).contains(v))
+            .unwrap_or(DEFAULT_DURATION);
+        Self {
+            last_duration: stored,
+            ..Self::default()
+        }
+    }
+
     pub fn running(&self) -> bool {
         self.ends_at.is_some()
     }
 
     /// Seconds left (counting down while running).
     pub fn remaining(&self) -> u32 {
+        self.remaining_at(Instant::now())
+    }
+
+    fn remaining_at(&self, now: Instant) -> u32 {
         match self.ends_at {
-            Some(end) => {
-                let left = end.saturating_duration_since(Instant::now());
-                left.as_millis().div_ceil(1000) as u32
-            }
+            Some(end) => end
+                .saturating_duration_since(now)
+                .as_millis()
+                .div_ceil(1000) as u32,
             None => self.seconds,
         }
     }
@@ -188,105 +198,55 @@ impl Timer {
         digits_to_seconds(&self.edit_digits).is_some()
     }
 
-    fn remember(&mut self, seconds: u32, cx: &mut App) {
+    fn remember(&mut self, seconds: u32) {
         self.last_duration = seconds;
-        if may_write_settings() {
+        if may_write_settings() && !cfg!(test) && crate::app::handle().is_some() {
             let _ = Settings::set(LAST_DURATION_KEY, Some(&seconds.to_string()));
         }
-        let _ = cx;
     }
 
-    fn run(&mut self, seconds: u32, cx: &mut Context<Self>) {
+    fn run(&mut self, seconds: u32, now: Instant) {
         self.seconds = seconds;
-        self.ends_at = Some(Instant::now() + Duration::from_secs(u64::from(seconds)));
+        self.ends_at = Some(now + Duration::from_secs(u64::from(seconds)));
         self.finished = false;
         self.finished_at = None;
-        let task = cx.spawn(async move |this, cx| loop {
-            let wait = this
-                .read_with(cx, |t, _| {
-                    t.ends_at.map(|end| {
-                        let left = end.saturating_duration_since(Instant::now());
-                        let ms = (left.as_millis() % 1000) as u64;
-                        Duration::from_millis(if ms == 0 { 1000 } else { ms + 5 })
-                    })
-                })
-                .ok()
-                .flatten();
-            let Some(wait) = wait else { break };
-            cx.background_executor().timer(wait).await;
-            let done = this
-                .update(cx, |t, cx| {
-                    if t.ends_at.is_some() && t.remaining() == 0 {
-                        t.finish(cx);
-                        return true;
-                    }
-                    cx.notify();
-                    false
-                })
-                .unwrap_or(true);
-            if done {
-                break;
-            }
-        });
-        self.ticker = Some(task);
-        self.changed(cx);
-    }
-
-    /// Completion: chime once and reveal the notch in peek mode.
-    fn finish(&mut self, cx: &mut Context<Self>) {
-        self.ends_at = None;
-        self.seconds = 0;
-        self.finished = true;
-        self.finished_at = Some(Instant::now());
-        self.ticker = None;
-        let settings = Settings::global(cx);
-        if settings.timer_sound_enabled() {
-            chime::play();
-        }
-        if settings.notch_mode() == EdgeMode::Peek {
-            panels::peek(cx, 6000);
-        }
-        self.changed(cx);
+        self.shown_second = None;
     }
 
     /// `startTimer`.
-    pub fn start(&mut self, seconds: u32, cx: &mut Context<Self>) {
-        self.end_edit(cx);
-        self.remember(seconds, cx);
-        self.run(seconds, cx);
+    pub fn start(&mut self, seconds: u32) {
+        self.end_edit();
+        self.remember(seconds);
+        self.run(seconds, Instant::now());
     }
 
     /// `resetTimer`.
-    pub fn reset(&mut self, cx: &mut Context<Self>) {
-        self.end_edit(cx);
+    pub fn reset(&mut self) {
+        self.end_edit();
         self.ends_at = None;
-        self.ticker = None;
         self.seconds = 0;
         self.finished = false;
         self.finished_at = None;
-        self.changed(cx);
     }
 
-    fn pause(&mut self, cx: &mut Context<Self>) {
+    fn pause(&mut self) {
         self.seconds = self.remaining();
         self.ends_at = None;
-        self.ticker = None;
-        self.changed(cx);
     }
 
     /// `handlePrimaryTimerAction`: idle/finished play restarts the last duration; paused
     /// play resumes.
-    pub fn primary(&mut self, cx: &mut Context<Self>) {
+    pub fn primary(&mut self) {
         if self.editing {
-            self.commit_edit(true, cx);
+            self.commit_edit(true);
         } else if self.running() {
-            self.pause(cx);
+            self.pause();
         } else if self.seconds > 0 {
             let s = self.seconds;
-            self.run(s, cx);
+            self.run(s, Instant::now());
         } else {
             let d = self.last_duration;
-            self.start(d, cx);
+            self.start(d);
         }
     }
 
@@ -304,12 +264,12 @@ impl Timer {
     }
 
     /// `beginTimerEdit`. Returns whether editing started.
-    pub fn begin_edit(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn begin_edit(&mut self) -> bool {
         if self.running() || self.editing {
             return false;
         }
         if self.finished {
-            self.reset(cx);
+            self.reset();
         }
         let base = if self.seconds > 0 {
             self.seconds
@@ -319,25 +279,23 @@ impl Timer {
         self.edit_digits = seconds_to_digits(base);
         self.edit_fresh = true;
         self.editing = true;
-        panels::set_pinned(cx, true);
-        cx.notify();
+        self.pin = Some(true);
         true
     }
 
-    fn end_edit(&mut self, cx: &mut App) {
+    fn end_edit(&mut self) {
         if self.editing {
             self.editing = false;
-            panels::set_pinned(cx, false);
+            self.pin = Some(false);
         }
     }
 
-    pub fn cancel_edit(&mut self, cx: &mut Context<Self>) {
-        self.end_edit(cx);
-        cx.notify();
+    pub fn cancel_edit(&mut self) {
+        self.end_edit();
     }
 
     /// Typing into the duration (digits only, at most 5).
-    pub fn type_digit(&mut self, digit: char, cx: &mut Context<Self>) {
+    pub fn type_digit(&mut self, digit: char) {
         if self.edit_fresh {
             self.edit_digits.clear();
             self.edit_fresh = false;
@@ -345,21 +303,19 @@ impl Timer {
         if self.edit_digits.len() < 5 {
             self.edit_digits.push(digit);
         }
-        cx.notify();
     }
 
-    pub fn backspace(&mut self, cx: &mut Context<Self>) {
+    pub fn backspace(&mut self) {
         if self.edit_fresh {
             self.edit_digits.clear();
             self.edit_fresh = false;
         } else {
             self.edit_digits.pop();
         }
-        cx.notify();
     }
 
     /// `commitTimerEdit`: Enter (or the play button) starts; blur only applies a change.
-    pub fn commit_edit(&mut self, start: bool, cx: &mut Context<Self>) {
+    pub fn commit_edit(&mut self, start: bool) {
         if !self.editing {
             return;
         }
@@ -367,9 +323,8 @@ impl Timer {
         if total.is_none() && start {
             return; // stays in the editor
         }
-        self.end_edit(cx);
+        self.end_edit();
         let Some(total) = total else {
-            cx.notify();
             return;
         };
         let base = if self.seconds > 0 {
@@ -379,190 +334,142 @@ impl Timer {
         };
         // A tap that changes nothing (e.g. paused timer) must not reset the state.
         if !start && total == base {
-            cx.notify();
             return;
         }
-        self.remember(total, cx);
+        self.remember(total);
         self.finished = false;
         self.finished_at = None;
         if start {
-            self.run(total, cx);
+            self.run(total, Instant::now());
         } else {
             self.seconds = total;
             self.ends_at = None;
-            self.ticker = None;
-            self.changed(cx);
         }
     }
 
-    /// Re-renders listeners and keeps the header clock override in step with `active`.
-    fn changed(&mut self, cx: &mut Context<Self>) {
-        let active = self.active();
-        match (active, self.clock.is_some()) {
-            (true, false) => {
-                let timer = cx.entity();
-                let view = cx.new(|cx| TimerClock::new(timer, cx));
-                self.clock = Some(view.clone());
-                let clock = panels::ClockOverride { view: view.into() };
-                cx.defer(move |cx| panels::set_clock_override(cx, Some(clock)));
-            }
-            (false, true) => {
-                self.clock = None;
-                cx.defer(|cx| panels::set_clock_override(cx, None));
-            }
-            _ => {}
+    /// Counts down: finishes at zero. Returns `(changed, finished_now)` and the time until the
+    /// next second boundary while running.
+    pub fn tick(&mut self, now: Instant) -> (bool, bool, Option<Duration>) {
+        let Some(end) = self.ends_at else {
+            return (false, false, None);
+        };
+        let remaining = self.remaining_at(now);
+        if remaining == 0 {
+            self.ends_at = None;
+            self.seconds = 0;
+            self.finished = true;
+            self.finished_at = Some(now);
+            self.shown_second = None;
+            return (true, true, None);
         }
-        cx.notify();
+        let changed = self.shown_second != Some(remaining);
+        self.shown_second = Some(remaining);
+        let left = end.saturating_duration_since(now);
+        let ms = (left.as_millis() % 1000) as u64;
+        let wait = Duration::from_millis(if ms == 0 { 1000 } else { ms + 5 });
+        (changed, false, Some(wait))
     }
+}
+
+/// Runs a timer action, then applies its effects (pinning the notch while editing).
+pub fn act(s: &mut Shell, tx: &mut Tx, f: impl FnOnce(&mut Timer)) {
+    // Load the saved duration first, so opening the panel later doesn't replace this timer.
+    super::ensure_timer(s);
+    f(&mut s.notch.panels.calendar.timer);
+    if let Some(pin) = s.notch.panels.calendar.timer.pin.take() {
+        panels::request(s, tx, NotchRequest::SetPinned(pin));
+    }
+    // A started timer needs its first tick.
+    tx.wake_after(Duration::ZERO);
+}
+
+/// The timer's countdown, completion (chime, peek) and finish pop.
+pub fn poll(s: &mut Shell, tx: &mut Tx) -> bool {
+    let now = Instant::now();
+    let (changed, finished, wait) = s.notch.panels.calendar.timer.tick(now);
+    if let Some(wait) = wait {
+        tx.wake_after(wait);
+    }
+    if finished {
+        // Completion: chime once and reveal the notch in peek mode.
+        if s.settings.timer_sound_enabled() && !cfg!(test) && crate::app::handle().is_some() {
+            chime::play();
+        }
+        if s.settings.notch_mode() == EdgeMode::Peek {
+            panels::request(s, tx, NotchRequest::Peek(6000));
+        }
+    }
+    // The header clock pops when the timer finishes.
+    let popping = s
+        .notch
+        .panels
+        .calendar
+        .timer
+        .finished_at
+        .is_some_and(|t| now.duration_since(t) < POP + Duration::from_millis(20));
+    if popping {
+        tx.wake_after(Duration::from_millis(16));
+    }
+    changed || finished || popping
 }
 
 // ---- rolling digits -------------------------------------------------------------------------
 
-const ROLL: Duration = Duration::from_millis(400);
-const ROLL_EASE: Easing = Easing::KIRI;
-const TRAVEL: f32 = 0.72;
-
-#[derive(Clone, Debug)]
-struct Slot {
-    current: char,
-    previous: Option<char>,
-    progress: Tween,
+/// Each character of `clock` with its slot, counted from the right (1 = last), so a digit
+/// keeps its cell when the minutes grow a digit.
+fn digit_slots(clock: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let n = clock.chars().count();
+    clock.chars().enumerate().map(move |(i, c)| (n - i, c))
 }
 
 /// `RollDigit`s of the big timer clock: fixed cells matched from the right, so digits keep
-/// their slot when minutes grow (`9:59` → `10:00`).
-#[derive(Clone, Debug, Default)]
-pub struct RollDigits {
-    slots: Vec<Slot>,
-}
-
-impl RollDigits {
-    pub fn set(&mut self, text: &str) {
-        let new: Vec<char> = text.chars().collect();
-        let old = std::mem::take(&mut self.slots);
-        let offset = new.len() as isize - old.len() as isize;
-        let fresh = old.is_empty();
-        self.slots = new
-            .iter()
-            .enumerate()
-            .map(|(i, &c)| {
-                let j = i as isize - offset;
-                match (j >= 0).then(|| old.get(j as usize)).flatten() {
-                    Some(slot) if slot.current == c => slot.clone(),
-                    Some(slot) if !fresh => {
-                        let mut progress = Tween::new(0., ROLL, ROLL_EASE);
-                        progress.set_target(1.);
-                        Slot {
-                            current: c,
-                            previous: Some(slot.current),
-                            progress,
-                        }
-                    }
-                    _ => Slot {
-                        current: c,
-                        previous: None,
-                        progress: Tween::new(1., ROLL, ROLL_EASE),
-                    },
-                }
-            })
-            .collect();
-    }
-
-    pub fn step(&mut self, dt: f32) -> bool {
-        let mut moving = false;
-        for slot in &mut self.slots {
-            if slot.progress.step(dt) {
-                moving = true;
-            } else if slot.progress.is_settled() {
-                slot.previous = None;
+/// their slot when minutes grow (`9:59` → `10:00`); a changed digit rolls up out of its cell
+/// while the new one rolls in from below. 23×52 cells (18×44 compact), 36 px (28 px) digits,
+/// a dim colon.
+pub fn roll_digits(clock: &str, compact: bool, color: Color) -> El {
+    let (w, h, size) = if compact {
+        (18., 44., 28.)
+    } else {
+        (23., 52., 36.)
+    };
+    row()
+        .key("timer/digits")
+        .items_center()
+        .justify_center()
+        .children(digit_slots(clock).map(|(slot, c)| {
+            if c == ':' {
+                return el().key(format!("timer/colon-{slot}")).px(1.).child(
+                    text(":")
+                        .font(kiri::font(32., kiri::W_MEDIUM).lh(32.))
+                        .color(Color {
+                            a: color.a * 0.3,
+                            ..color
+                        }),
+                );
             }
-        }
-        moving
-    }
-
-    /// `.timer-clock`: 23×52 cells (18×44 compact), 36px (28px) digits, a dim colon.
-    pub fn element(&self, compact: bool, color: Hsla) -> impl IntoElement {
-        let (w, h, size) = if compact {
-            (18., 44., 28.)
-        } else {
-            (23., 52., 36.)
-        };
-        // Large figures use the Display optical size of Segoe UI Variable.
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .font_family(crate::ui::kiri::FONT_DISPLAY)
-            .children(self.slots.iter().map(move |slot| {
-                if slot.current == ':' {
-                    return div()
-                        .px(rems(1.))
-                        .text_size(rems(32.))
-                        .line_height(rems(32.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .opacity(0.3)
-                        .child(":")
-                        .into_any_element();
-                }
-                let t = slot.progress.value().clamp(0., 1.);
-                let glyph = |c: char| {
-                    div()
-                        .absolute()
-                        .left_0()
-                        .w_full()
-                        .h(rems(h))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(rems(size))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color)
-                        .child(c.to_string())
-                };
-                div()
-                    .relative()
-                    .w(rems(w))
-                    .h(rems(h))
-                    .overflow_hidden()
-                    .child(
-                        glyph(slot.current)
-                            .top(rems(h * TRAVEL * (1. - t)))
-                            .opacity(t),
-                    )
-                    .when_some(slot.previous.filter(|_| t < 1.), |d, prev| {
-                        d.child(glyph(prev).top(rems(-h * TRAVEL * t)).opacity(1. - t))
-                    })
-                    .into_any_element()
-            }))
-    }
+            el().key(format!("timer/slot-{slot}"))
+                .w(w)
+                .h(h)
+                .clip_rounded(0.)
+                .child(
+                    el().key(format!("d{c}"))
+                        .w(w)
+                        .h(h)
+                        .center()
+                        .transition(Transition::roll(rune::Edge::Bottom))
+                        .child(
+                            text(c.to_string())
+                                .font(kiri::font(size, kiri::W_MEDIUM))
+                                .color(color),
+                        ),
+                )
+        }))
 }
 
 // ---- header clock ---------------------------------------------------------------------------
 
-/// `.compact-timer`: the timer in place of the notch clock; a bell and red once finished.
-/// A click on a finished timer dismisses it (`toggleCalendarMode`).
-pub struct TimerClock {
-    timer: Entity<Timer>,
-    pop: Tween,
-    frame: FrameClock,
-    seen_finish: Option<Instant>,
-}
-
-impl TimerClock {
-    fn new(timer: Entity<Timer>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&timer, |_, _, cx| cx.notify()).detach();
-        cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
-        Self {
-            timer,
-            pop: Tween::new(1., Duration::from_millis(650), Easing::KIRI),
-            frame: FrameClock::new(),
-            seen_finish: None,
-        }
-    }
-}
-
-/// `timer-pop`: 1 → 1.22 → 0.97 → 1 over the tween's 0..1.
-fn pop_scale(t: f32) -> f32 {
+/// `timer-pop`: 1 → 1.22 → 0.97 → 1 over `t` in 0..1.
+pub fn pop_scale(t: f32) -> f32 {
     let keys = [(0., 1.), (0.35, 1.22), (0.7, 0.97), (1., 1.)];
     for w in keys.windows(2) {
         let ((t0, v0), (t1, v1)) = (w[0], w[1]);
@@ -574,45 +481,38 @@ fn pop_scale(t: f32) -> f32 {
     1.
 }
 
-impl Render for TimerClock {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let timer = self.timer.read(cx);
-        let finished = timer.finished;
-        let text = format_time(timer.remaining());
-        if timer.finished_at != self.seen_finish {
-            self.seen_finish = timer.finished_at;
-            if finished {
-                self.pop.snap(0.);
-                self.pop.set_target(1.);
-            }
-        }
-        let dt = self.frame.tick();
-        if self.pop.step(dt) {
-            window.request_animation_frame();
-        } else {
-            self.frame.idle();
-        }
-        let p = Theme::global(cx).palette;
-        let color = if finished { RED } else { p.text.hsla() };
-        let s = Settings::global(cx).scale();
-        let size = 13. * pop_scale(self.pop.value());
-        div()
-            .id("timer-clock")
-            .flex()
-            .items_center()
-            .gap(rems(5.))
-            .text_size(rems(size))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(color)
-            .when(finished, |d| {
-                d.child(Icon::new(IconName::BellRing).size(13. * s).color(RED))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.timer.update(cx, |t, cx| t.reset(cx));
-                    }))
-            })
-            .child(text)
+/// `.compact-timer`: the timer in place of the notch clock while one is set; a bell and red
+/// once finished, and a click on a finished timer dismisses it (`toggleCalendarMode`).
+pub fn clock_override(s: &Shell, _: &mut Cx<Shell>) -> Option<El> {
+    let timer = &s.notch.panels.calendar.timer;
+    if !timer.active() {
+        return None;
     }
+    let finished = timer.finished;
+    let p = s.palette();
+    let color = if finished { red() } else { p.text.color() };
+    let t = timer
+        .finished_at
+        .map_or(1., |at| at.elapsed().as_secs_f32() / POP.as_secs_f32())
+        .clamp(0., 1.);
+    let mut e = row()
+        .key("timer/clock")
+        .items_center()
+        .gap(5.)
+        .scale(pop_scale(t));
+    if finished {
+        e = e
+            .cursor(rune::Cursor::Pointer)
+            .notch_press(|s: &mut Shell, tx: &mut Tx| act(s, tx, Timer::reset))
+            .child(icon(IconName::BellRing, 13., red()));
+    }
+    Some(
+        e.child(
+            text(format_time(timer.remaining()))
+                .font(kiri::font(13., kiri::W_MEDIUM))
+                .color(color),
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -649,15 +549,18 @@ mod tests {
     }
 
     #[test]
-    fn roll_digits_keep_slots_from_the_right() {
-        let mut r = RollDigits::default();
-        r.set("09:59");
-        assert!(r.slots.iter().all(|s| s.previous.is_none()));
-        r.set("10:00");
-        let rolling: Vec<bool> = r.slots.iter().map(|s| s.previous.is_some()).collect();
+    fn digits_keep_slots_from_the_right() {
+        // A digit rolls when its slot's character changes; the colon and the added minute
+        // digit keep the others in place.
+        let before: Vec<_> = digit_slots("9:59").collect();
+        let after: Vec<_> = digit_slots("10:00").collect();
+        assert_eq!(before, vec![(4, '9'), (3, ':'), (2, '5'), (1, '9')]);
+        assert_eq!(
+            after,
+            vec![(5, '1'), (4, '0'), (3, ':'), (2, '0'), (1, '0')]
+        );
+        let rolling: Vec<bool> = after.iter().map(|a| !before.contains(a)).collect();
         assert_eq!(rolling, vec![true, true, false, true, true]);
-        while r.step(0.05) {}
-        assert!(r.slots.iter().all(|s| s.previous.is_none()));
     }
 
     #[test]
@@ -665,5 +568,56 @@ mod tests {
         assert_eq!(pop_scale(0.), 1.);
         assert!((pop_scale(0.35) - 1.22).abs() < 1e-5);
         assert_eq!(pop_scale(1.), 1.);
+    }
+
+    #[test]
+    fn timer_runs_pauses_resumes_and_finishes() {
+        let mut t = Timer::default();
+        assert_eq!(t.phase(), Phase::Idle);
+        assert_eq!(t.display_seconds(), DEFAULT_DURATION);
+        t.start(5);
+        assert_eq!(t.phase(), Phase::Running);
+        assert!(t.active());
+        t.primary(); // pause
+        assert_eq!(t.phase(), Phase::Paused);
+        let left = t.remaining();
+        assert!((4..=5).contains(&left));
+        assert_eq!(t.primary_label(), "notch.calendar.resume");
+        t.primary(); // resume
+        assert!(t.running());
+        let later = Instant::now() + Duration::from_secs(6);
+        let (_, finished, _) = t.tick(later);
+        assert!(finished);
+        assert_eq!(t.phase(), Phase::Finished);
+        assert_eq!(t.primary_label(), "notch.calendar.restart");
+        t.reset();
+        assert!(!t.active());
+    }
+
+    #[test]
+    fn editing_types_digits_and_pins_the_notch() {
+        let mut t = Timer::default();
+        assert!(t.begin_edit());
+        assert_eq!(t.pin.take(), Some(true));
+        assert_eq!(t.edit_digits, "2500");
+        t.type_digit('1'); // replaces the selected value
+        t.type_digit('3');
+        t.type_digit('0');
+        assert_eq!(format_digits(&t.edit_digits), "1:30");
+        t.backspace();
+        assert_eq!(t.edit_digits, "13");
+        t.type_digit('0');
+        t.commit_edit(true);
+        assert_eq!(t.pin.take(), Some(false));
+        assert!(t.running());
+        assert_eq!(t.last_duration, 90);
+        // An invalid edit stays in the editor on Enter.
+        t.reset();
+        t.begin_edit();
+        t.type_digit('0');
+        t.commit_edit(true);
+        assert!(t.editing);
+        t.cancel_edit();
+        assert!(!t.editing);
     }
 }

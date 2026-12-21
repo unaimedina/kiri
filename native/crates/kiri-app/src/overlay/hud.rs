@@ -1,16 +1,23 @@
 //! Shared pieces of the edge HUDs (volume on the left screen edge, brightness on the right):
 //! geometry from src/Overlay.css, the edge surface (a tab hanging from the side edge, like the
-//! tabs of the Kiri mark: square on the screen edge, rounded free corners, a hairline) and the
-//! enter/exit presence animation (`motion.div` in src/Overlay.tsx).
-use std::time::{Duration, Instant};
+//! tabs of the Kiri mark: square on the screen edge, rounded free corners, a hairline along the
+//! free sides, drawn as a Rune path) and the enter/exit presence (`motion.div` in
+//! src/Overlay.tsx) expressed as Rune motion.
+//!
+//! Presence is a small state machine: [`Pose::Gone`] (window hidden, card collapsed into its
+//! edge) → [`Pose::Shown`] (the card grows out of the edge on [`ENTER`], the content fades in
+//! a moment later) → [`Pose::Exit`] (shrinks back on Kiri's curve) or [`Pose::ExitSlide`] (an
+//! expanded mixer slides into the edge as one surface) → `Gone` once the exit finished. The
+//! view picks the target values and curves for the pose; Rune animates between them.
+use std::time::Duration;
 
-use gpui::{canvas, point, px, Bounds, IntoElement, PathBuilder, Pixels, Styled};
+use rune::{el, Anim, AnimExt, Curve, El, LineCap, Path, Shape, Spring};
 
-use crate::anim::{Easing, SpringConfig, SpringValue};
+use crate::anim::motion;
 use crate::platform::monitor::Monitor;
 use crate::platform::types::IntRect;
 use crate::state::theme::{ColorExt, Palette};
-use crate::ui::glass;
+use crate::ui::{glass, kiri};
 use crate::win::{self, LogicalRect};
 
 /// A HUD card before `kiri-scale` (`.volume-notch` / `.brightness-notch`). The platform's
@@ -18,7 +25,7 @@ use crate::win::{self, LogicalRect};
 pub const CARD_W: f32 = 42.;
 pub const CARD_H: f32 = 196.;
 /// Free-corner radius of a card (the screen corner, `kiri::R_SCREEN`).
-pub const RADIUS: f32 = crate::ui::kiri::R_SCREEN;
+pub const RADIUS: f32 = kiri::R_SCREEN;
 
 /// `.volume-mixer-list` geometry: one narrow column per app, up to four.
 pub const MIXER_COLUMN_W: f32 = 44.;
@@ -60,8 +67,8 @@ pub fn mixer_row_height(rows: usize) -> f32 {
     ((inner - (rows - 1.) * MIXER_COLUMN_GAP) / rows).max(MIXER_MIN_ROW_H)
 }
 
-/// Spare room beside the card (the enter spring no longer overshoots; kept so the windows and
-/// the platform's edge hit-testing keep their size).
+/// Spare room beside the card (kept so the windows and the platform's edge hit-testing keep
+/// their size).
 const OVERSHOOT_W: f32 = 14.;
 /// HUD window height (logical, before `kiri-scale`): card plus spare room above and below.
 pub const WINDOW_H: f32 = CARD_H + 56.;
@@ -108,277 +115,257 @@ pub fn card_region(
 
 // ---- edge surface -----------------------------------------------------------------------
 
-/// The outline of a card attached to the left (or right) screen edge: square on the edge,
-/// rounded free corners.
-fn surface_path(b: Bounds<Pixels>, scale: f32, right: bool) -> PathBuilder {
-    let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
-    let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-    let r = (RADIUS * scale).min(w / 2.).min(h / 2.).max(0.);
+/// Quarter-circle as a cubic Bézier (`4/3 · tan(π/8)`).
+const KAPPA: f32 = 0.552_284_8;
+
+/// The outline of a card `w`×`h` attached to the left (or right) screen edge: square on the
+/// edge, rounded free corners of radius `r`. `inset` pulls the free sides in (the hairline is
+/// stroked half a point inside). `closed` closes along the screen edge (the fill); the rim
+/// leaves the screen edge open.
+fn edge_path(w: f32, h: f32, r: f32, right: bool, inset: f32, closed: bool) -> Path {
+    let r = r.min(w / 2.).min(h / 2.).max(0.);
     // Mirror x for the right edge: `edge` is the screen-edge x, `dir` points inwards.
-    let (edge, dir) = if right { (x0 + w, -1.) } else { (x0, 1.) };
-    let at = |dx: f32, y: f32| point(px(edge + dir * dx), px(y));
-    let sweep = !right;
-    let mut p = PathBuilder::fill();
-    p.move_to(at(0., y0));
-    p.line_to(at(w - r, y0));
-    p.arc_to(point(px(r), px(r)), px(0.), false, sweep, at(w, y0 + r));
-    p.line_to(at(w, y0 + h - r));
-    p.arc_to(point(px(r), px(r)), px(0.), false, sweep, at(w - r, y0 + h));
-    p.line_to(at(0., y0 + h));
-    p.close();
-    p
+    let (edge, dir) = if right { (w, -1.) } else { (0., 1.) };
+    let at = |dx: f32, y: f32| [edge + dir * dx, y];
+    let (top, bottom, side) = (inset, h - inset, w - inset);
+    let k = (r - inset).max(0.) * KAPPA;
+    let path = Path::new()
+        .move_to(at(0., top))
+        .line_to(at(w - r, top))
+        .cubic_to(at(w - r + k, top), at(side, r - k), at(side, r))
+        .line_to(at(side, h - r))
+        .cubic_to(
+            at(side, h - r + k),
+            at(w - r + k, bottom),
+            at(w - r, bottom),
+        )
+        .line_to(at(0., bottom));
+    if closed {
+        path.close()
+    } else {
+        path
+    }
 }
 
-/// The free (non-screen-edge) contour of a card, for the hairline.
-fn rim_path(b: Bounds<Pixels>, scale: f32, right: bool) -> PathBuilder {
-    let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
-    let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-    let r = (RADIUS * scale).min(w / 2.).min(h / 2.).max(0.);
-    let (edge, dir) = if right { (x0 + w, -1.) } else { (x0, 1.) };
-    let at = |dx: f32, y: f32| point(px(edge + dir * dx), px(y));
-    let sweep = !right;
-    let inset = 0.5;
-    let mut p = PathBuilder::stroke(px(1.));
-    p.move_to(at(0., y0 + inset));
-    p.line_to(at(w - r, y0 + inset));
-    p.arc_to(
-        point(px(r - inset), px(r - inset)),
-        px(0.),
-        false,
-        sweep,
-        at(w - inset, y0 + r),
-    );
-    p.line_to(at(w - inset, y0 + h - r));
-    p.arc_to(
-        point(px(r - inset), px(r - inset)),
-        px(0.),
-        false,
-        sweep,
-        at(w - r, y0 + h - inset),
-    );
-    p.line_to(at(0., y0 + h - inset));
-    p
-}
-
-/// Paints an edge surface (EdgeSurface.tsx, `edge="left"`/`"right"`): the card on the
-/// theme background with the material's hairline along its free sides. Place it absolutely
-/// over the card's box.
-pub fn edge_surface(p: &Palette, scale: f32, right: bool) -> impl IntoElement {
-    let bg = p.bg.hsla();
-    let rim = glass::text_mix(p, crate::ui::kiri::HAIRLINE);
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            if f32::from(bounds.size.width) < 1. || f32::from(bounds.size.height) < 1. {
-                return;
-            }
-            if let Ok(path) = surface_path(bounds, scale, right).build() {
-                window.paint_path(path, bg);
-            }
-            if let Ok(path) = rim_path(bounds, scale, right).build() {
-                window.paint_path(path, rim);
-            }
+/// Styles `e` as an edge surface (EdgeSurface.tsx, `edge="left"`/`"right"`): the card on the
+/// theme background with the material's hairline along its free sides, drawn from the
+/// element's laid-out (animated) size so the corners keep their radius while it grows.
+pub fn edge_surface(e: El, p: &Palette, scale: f32, right: bool) -> El {
+    let bg = p.bg.color();
+    let rim = glass::text_mix(p, kiri::HAIRLINE);
+    let r = RADIUS * scale;
+    let radii = kiri::tab_radii(
+        if right {
+            kiri::Edge::Right
+        } else {
+            kiri::Edge::Left
         },
-    )
-    .size_full()
+        r,
+    );
+    e.clip_corners(radii)
+        .shape_with(move |[w, h], _| {
+            if w < 1. || h < 1. {
+                return Shape::new();
+            }
+            Shape::new().fill_path(&edge_path(w, h, r, right, 0., true), bg)
+        })
+        .child(
+            // The hairline over the content, so a full bar never covers it.
+            el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .shape_with(move |[w, h], _| {
+                    if w < 1. || h < 1. {
+                        return Shape::new();
+                    }
+                    Shape::new().stroke_path(
+                        &edge_path(w, h, r, right, 0.5, false),
+                        1.,
+                        LineCap::Butt,
+                        rim,
+                    )
+                })
+                .paint_order(1),
+        )
 }
 
 // ---- presence -----------------------------------------------------------------------------
 
-/// Enter: the card grows out of its edge, critically damped (no overshoot).
-pub const ENTER_SPRING: SpringConfig = SpringConfig::new(450., 36., 0.7).unit();
-/// Exit: 0.2 s on Kiri's curve (0.22 s for an expanded mixer).
+/// Enter: the card grows out of its edge, critically damped (no overshoot). Stiffness 450,
+/// damping 36, mass 0.7.
+pub const ENTER: Spring = Spring::from_omega_zeta(25.4, 1.0);
+/// Exit: 0.2 s on Kiri's curve (0.22 s for an expanded mixer sliding out).
 pub const EXIT: Duration = Duration::from_millis(200);
 pub const EXIT_EXPANDED: Duration = Duration::from_millis(220);
-/// Content group: fades in after 0.05 s over 0.2 s ease-out; out over 0.15 s.
+/// Content group: fades in after 0.05 s over 0.2 s; out over 0.15 s.
 const CONTENT_DELAY: f32 = 0.05;
 const CONTENT_IN: f32 = 0.2;
 const CONTENT_OUT: f32 = 0.15;
+/// How far the content slides in from the screen edge (px, before scale) and out on exit.
+const CONTENT_SHIFT_IN: f32 = -10.;
+const CONTENT_SHIFT_OUT: f32 = -5.;
+/// How far an expanded card slides into the edge on exit (px, before scale).
+const SLIDE_OUT: f32 = -64.;
 
-/// What a HUD looks like on one frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pose {
-    /// Card scale along the screen edge's normal (x) and along it (y).
-    pub sx: f32,
-    pub sy: f32,
-    pub opacity: f32,
-    /// Card slide towards the screen edge (logical px, before scale; expanded exit).
-    pub shift: f32,
-    pub content_opacity: f32,
-    /// Content slide away from the free edge (px, before scale).
-    pub content_shift: f32,
+/// Where a HUD card is in its enter/exit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pose {
+    /// Not on screen: collapsed into its edge, window hidden.
+    #[default]
+    Gone,
+    /// Entering or settled.
+    Shown,
+    /// Shrinking back into the edge.
+    Exit,
+    /// Sliding into the edge as one surface (an expanded mixer).
+    ExitSlide,
 }
 
-/// Enter/exit state of a HUD card.
-#[derive(Clone, Debug)]
+/// A HUD card's presence: the pose and the bookkeeping for its window.
+#[derive(Clone, Debug, Default)]
 pub struct Presence {
-    enter: SpringValue,
-    shown_at: Option<Instant>,
-    hidden_at: Option<Instant>,
-    /// Pose when the exit started (exits continue from wherever the card was).
-    exit_from: Pose,
-    exit_duration: Duration,
-    /// Expanded mixer exits slide out as one surface instead of scaling.
-    exit_slide: bool,
-}
-
-impl Default for Presence {
-    fn default() -> Self {
-        Self {
-            enter: SpringValue::new(0., ENTER_SPRING),
-            shown_at: None,
-            hidden_at: None,
-            exit_from: Pose::hidden(),
-            exit_duration: EXIT,
-            exit_slide: false,
-        }
-    }
-}
-
-impl Pose {
-    pub fn hidden() -> Self {
-        Self {
-            sx: 0.,
-            sy: 0.5,
-            opacity: 0.,
-            shift: 0.,
-            content_opacity: 0.,
-            content_shift: -10.,
-        }
-    }
-}
-
-fn progress(elapsed: f32, delay: f32, duration: f32, easing: Easing) -> f32 {
-    if duration <= 0. {
-        return 1.;
-    }
-    easing.apply(((elapsed - delay) / duration).clamp(0., 1.))
+    pub pose: Pose,
+    /// The window is shown (it stays shown until the exit finished).
+    pub window_shown: bool,
+    /// Bumped on every show/hide so stale timers do nothing.
+    pub generation: u64,
 }
 
 impl Presence {
     /// True while shown (entering or settled).
     pub fn is_shown(&self) -> bool {
-        self.shown_at.is_some()
+        self.pose == Pose::Shown
     }
 
     /// True once the exit finished (or the card was never shown).
-    pub fn is_gone(&self, now: Instant) -> bool {
-        match (self.shown_at, self.hidden_at) {
-            (Some(_), _) => false,
-            (None, Some(at)) => now.duration_since(at) >= self.exit_duration,
-            (None, None) => true,
-        }
+    pub fn is_gone(&self) -> bool {
+        self.pose == Pose::Gone
     }
 
-    pub fn show(&mut self, now: Instant) {
-        if self.shown_at.is_some() {
-            return;
+    /// Starts the exit; returns how long it runs (`None` if it was not shown).
+    pub fn hide(&mut self, slide: bool) -> Option<Duration> {
+        if self.pose != Pose::Shown {
+            return None;
         }
-        if self.is_gone(now) {
-            self.enter.snap(0.);
+        self.generation += 1;
+        if slide {
+            self.pose = Pose::ExitSlide;
+            Some(EXIT_EXPANDED)
         } else {
-            // Interrupted exit: grow back from where the card is.
-            let pose = self.pose(now);
-            self.enter.snap(pose.sx);
-        }
-        self.enter.set_target(1.);
-        self.shown_at = Some(now);
-        self.hidden_at = None;
-    }
-
-    pub fn hide(&mut self, now: Instant, slide: bool) {
-        if self.shown_at.is_none() {
-            return;
-        }
-        self.exit_from = self.pose(now);
-        self.exit_slide = slide;
-        self.exit_duration = if slide { EXIT_EXPANDED } else { EXIT };
-        self.shown_at = None;
-        self.hidden_at = Some(now);
-    }
-
-    /// Advances the enter spring; true while anything still moves.
-    pub fn step(&mut self, dt: f32, now: Instant) -> bool {
-        match (self.shown_at, self.hidden_at) {
-            (Some(at), _) => {
-                let spring = self.enter.step(dt);
-                spring || now.duration_since(at).as_secs_f32() < CONTENT_DELAY + CONTENT_IN
-            }
-            (None, Some(_)) => !self.is_gone(now),
-            (None, None) => false,
-        }
-    }
-
-    pub fn pose(&self, now: Instant) -> Pose {
-        match (self.shown_at, self.hidden_at) {
-            (Some(at), _) => {
-                let p = self.enter.value();
-                let t = now.duration_since(at).as_secs_f32();
-                let c = progress(t, CONTENT_DELAY, CONTENT_IN, Easing::KIRI);
-                Pose {
-                    sx: p.max(0.),
-                    sy: 0.5 + 0.5 * p,
-                    opacity: p.clamp(0., 1.),
-                    shift: 0.,
-                    content_opacity: c,
-                    content_shift: -10. * (1. - c),
-                }
-            }
-            (None, Some(at)) => {
-                let t = now.duration_since(at).as_secs_f32();
-                let e = progress(t, 0., self.exit_duration.as_secs_f32(), Easing::KIRI);
-                let c = progress(t, 0., CONTENT_OUT, Easing::KIRI);
-                let from = self.exit_from;
-                let mix = |a: f32, b: f32| a + (b - a) * e;
-                if self.exit_slide {
-                    Pose {
-                        sx: from.sx,
-                        sy: from.sy,
-                        opacity: mix(from.opacity, 0.),
-                        shift: mix(from.shift, -64.),
-                        content_opacity: from.content_opacity * (1. - c),
-                        content_shift: from.content_shift + (-5. - from.content_shift) * c,
-                    }
-                } else {
-                    Pose {
-                        sx: mix(from.sx, 0.),
-                        sy: mix(from.sy, 0.8),
-                        opacity: mix(from.opacity, 0.),
-                        shift: 0.,
-                        content_opacity: from.content_opacity * (1. - c),
-                        content_shift: from.content_shift + (-5. - from.content_shift) * c,
-                    }
-                }
-            }
-            (None, None) => Pose::hidden(),
+            self.pose = Pose::Exit;
+            Some(EXIT)
         }
     }
 }
 
-/// Value (0..=1) for a pointer at window y on a vertical bar spanning `bounds`, filled from
-/// the bottom.
-pub fn bar_value(bounds: &Bounds<Pixels>, y: Pixels) -> f32 {
-    let h = f32::from(bounds.size.height);
+/// What a card looks like in a pose: size factors along the edge's normal (`sx`, of the full
+/// width) and along it (`sy`), opacity, slide into the edge, and the content group's opacity
+/// and slide (px before scale), with the curves Rune animates them on.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    pub sx: f32,
+    pub sy: f32,
+    pub opacity: f32,
+    pub shift: f32,
+    pub content_opacity: f32,
+    pub content_shift: f32,
+    /// The card's frame and opacity.
+    pub frame: Anim,
+    /// The content group's opacity and slide.
+    pub content: Anim,
+}
+
+/// The look of `pose`. `settle` is the spring the card's frame follows once shown (the mixer
+/// width spring for the volume HUD).
+pub fn look(pose: Pose, settle: Spring) -> Look {
+    let exit = |secs: f32| Anim::from(Curve::tween(secs, motion::EASE));
+    match pose {
+        Pose::Gone => Look {
+            sx: 0.,
+            sy: 0.5,
+            opacity: 0.,
+            shift: 0.,
+            content_opacity: 0.,
+            content_shift: CONTENT_SHIFT_IN,
+            frame: Anim::INSTANT,
+            content: Anim::INSTANT,
+        },
+        Pose::Shown => Look {
+            sx: 1.,
+            sy: 1.,
+            opacity: 1.,
+            shift: 0.,
+            content_opacity: 1.,
+            content_shift: 0.,
+            frame: settle.into(),
+            content: Anim::from(Curve::tween(CONTENT_IN, motion::EASE)).delay(CONTENT_DELAY),
+        },
+        Pose::Exit => Look {
+            sx: 0.,
+            sy: 0.8,
+            opacity: 0.,
+            shift: 0.,
+            content_opacity: 0.,
+            content_shift: CONTENT_SHIFT_OUT,
+            frame: exit(EXIT.as_secs_f32()),
+            content: exit(CONTENT_OUT),
+        },
+        Pose::ExitSlide => Look {
+            sx: 1.,
+            sy: 1.,
+            opacity: 0.,
+            shift: SLIDE_OUT,
+            content_opacity: 0.,
+            content_shift: CONTENT_SHIFT_OUT,
+            frame: exit(EXIT_EXPANDED.as_secs_f32()),
+            content: exit(CONTENT_OUT),
+        },
+    }
+}
+
+/// Value (0..=1) for a pointer at `y` on a vertical bar `h` tall, filled from the bottom
+/// (element-local points, as `rune::Drag` reports them).
+pub fn bar_value(y: f32, h: f32) -> f32 {
     if h <= 0. {
         return 0.;
     }
-    (f32::from(bounds.origin.y + bounds.size.height - y) / h).clamp(0., 1.)
+    ((h - y) / h).clamp(0., 1.)
 }
 
-/// Flash duration of the percentage that replaces an icon while a value changes.
+/// A vertical level bar `h` px tall in a 10 px hit area: a thin track with the accent fill
+/// rising from its foot (`fill` 0..=1, on `spring`). Add `.key(..)` and `.on_drag(..)`.
+pub fn level_bar(p: &Palette, scale: f32, fill: f32, spring: Spring) -> El {
+    let track = if p.is_light {
+        glass::rgba(0, 0, 0, 0.12)
+    } else {
+        glass::rgba(255, 255, 255, 0.2)
+    };
+    el().w(10. * scale).cursor(rune::Cursor::Pointer).child(
+        el().pin(Some(3. * scale), Some(0.), None, Some(0.))
+            .w(4. * scale)
+            .radius(2. * scale)
+            .clip_rounded(2. * scale)
+            .fill(track)
+            .child(
+                el().pin(Some(0.), None, Some(0.), Some(0.))
+                    .h_frac(fill.clamp(0., 1.))
+                    .frame_motion(spring)
+                    .fill(p.accent.color()),
+            ),
+    )
+}
+
+/// How long the percentage replaces an icon while a value changes.
 pub const PERCENT_FLASH: Duration = Duration::from_millis(1200);
 /// `transition: opacity 0.16s ease` of the icon/percentage swap.
-pub const SWAP: f32 = 0.16;
+pub const SWAP: Curve = Curve::tween(0.16, motion::EASE);
 
 /// Fill bar spring: `{ type: "spring", stiffness: 300, damping: 35 }`.
-pub const FILL_SPRING: SpringConfig = SpringConfig::new(300., 35., 1.).unit();
+pub const FILL_SPRING: Spring = Spring::from_omega_zeta(17.3, 1.0);
 /// Mixer width: `{ type: "spring", bounce: 0, duration: 0.35 }` (critically damped).
-pub const WIDTH_SPRING: SpringConfig = SpringConfig::new(322., 36., 1.);
+pub const WIDTH_SPRING: Spring = Spring::from_omega_zeta(17.9, 1.0);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::size;
 
     #[test]
     fn mixer_width_follows_app_count() {
@@ -414,31 +401,29 @@ mod tests {
 
     #[test]
     fn bar_maps_from_the_bottom() {
-        let b = Bounds::new(point(px(0.), px(100.)), size(px(10.), px(200.)));
-        assert_eq!(bar_value(&b, px(300.)), 0.);
-        assert_eq!(bar_value(&b, px(200.)), 0.5);
-        assert_eq!(bar_value(&b, px(50.)), 1.);
+        assert_eq!(bar_value(200., 200.), 0.);
+        assert_eq!(bar_value(100., 200.), 0.5);
+        assert_eq!(bar_value(-50., 200.), 1.);
+        assert_eq!(bar_value(5., 0.), 0.);
     }
 
     #[test]
     fn presence_enters_and_exits() {
-        let t0 = Instant::now();
         let mut p = Presence::default();
-        assert!(p.is_gone(t0));
-        p.show(t0);
-        let mut t = t0;
-        for _ in 0..120 {
-            t += Duration::from_millis(16);
-            p.step(0.016, t);
-        }
-        let pose = p.pose(t);
-        assert!((pose.sx - 1.).abs() < 0.01 && pose.content_opacity == 1.);
-        p.hide(t, false);
-        assert!(!p.is_gone(t));
-        let later = t + Duration::from_millis(250);
-        assert!(p.is_gone(later));
-        let gone = p.pose(later);
+        assert!(p.is_gone());
+        assert_eq!(p.hide(false), None);
+        p.pose = Pose::Shown;
+        let g = p.generation;
+        assert_eq!(p.hide(false), Some(EXIT));
+        assert_eq!(p.pose, Pose::Exit);
+        assert!(p.generation > g);
+        p.pose = Pose::Shown;
+        assert_eq!(p.hide(true), Some(EXIT_EXPANDED));
+        let gone = look(Pose::Exit, ENTER);
         assert!(gone.opacity == 0. && gone.sx == 0. && (gone.sy - 0.8).abs() < 1e-4);
+        let shown = look(Pose::Shown, ENTER);
+        assert_eq!((shown.sx, shown.sy, shown.content_opacity), (1., 1., 1.));
+        assert_eq!(look(Pose::ExitSlide, ENTER).shift, SLIDE_OUT);
     }
 
     #[test]
@@ -449,5 +434,22 @@ mod tests {
         assert_eq!(r[0].y, (250. - 196.) / 2. - 1.);
         let r = card_region(100., 250., 42., 196., 1., true);
         assert_eq!(r[0].x, 100. - 42. - 1.);
+    }
+
+    #[test]
+    fn edge_path_is_square_on_the_edge() {
+        let b = edge_path(42., 196., 14., false, 0., true).bounds().unwrap();
+        assert_eq!(b, [0., 0., 42., 196.]);
+        let b = edge_path(42., 196., 14., true, 0., true).bounds().unwrap();
+        assert_eq!(b, [0., 0., 42., 196.]);
+    }
+
+    #[test]
+    fn springs_do_not_bounce() {
+        for s in [ENTER, FILL_SPRING, WIDTH_SPRING] {
+            assert!(s.zeta() >= 1.0, "{s:?}");
+        }
+        // Stiffness 450, damping 36, mass 0.7 (the web overlay's enter spring).
+        assert!((ENTER.omega() - (450f32 / 0.7).sqrt()).abs() < 0.1);
     }
 }

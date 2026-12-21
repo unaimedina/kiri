@@ -1,6 +1,6 @@
 //! Weather for the notch status widget, ported from `src/hooks/useWeather.ts`.
 //!
-//! GPUI-free: [`fetch`] blocks (call it from a background task) and [`cached`] restores the last
+//! UI-free: [`fetch`] blocks (call it from a background task) and [`cached`] restores the last
 //! reading from the persisted settings so the widget shows something before the first fetch.
 //! Location order matches the hook: saved coordinates (`kiri-weather-lat`/`-lon`), then
 //! ipapi.co, then ip-api.com, then Delhi. Temperatures come back from Open-Meteo already in the

@@ -22,7 +22,7 @@ fn dev() -> bool {
 /// blocking AppBar calls off the UI thread; then reconciles once more after layout
 /// settles, like the TSX's `sync_appbar` a second later.
 pub fn apply_mode(mode: &'static str) {
-    std::thread::spawn(move || {
+    crate::app::system_thread(move || {
         if dev() {
             platform::appbar::place_notch_window();
             return;
@@ -40,6 +40,6 @@ pub fn apply_mode(mode: &'static str) {
 pub fn replace() {
     if dev() || !platform::state::MAIN_APPBAR_REGISTERED.load(std::sync::atomic::Ordering::Relaxed)
     {
-        std::thread::spawn(platform::appbar::place_notch_window);
+        crate::app::system_thread(platform::appbar::place_notch_window);
     }
 }

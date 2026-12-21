@@ -4,8 +4,9 @@
 //!   lone Win press opening Kiri's Start menu;
 //! - WinEvent hooks that slap Windows' taskbar back down while Kiri replaces
 //!   it, and that flag when a screen-capture UI may have appeared;
-//! - a low-level mouse hook that drives click-through, edge-hover dwell and
-//!   menu dismissal for the notch, dock and overlay windows.
+//! - a low-level mouse hook that drives click-through and edge-hover dwell for
+//!   the notch and overlay windows. The dock needs none: its window is exactly
+//!   the bar it draws and it handles its own input.
 //!
 //! All rectangles are physical screen pixels; sizes that were CSS pixels in
 //! the Tauri app are multiplied by the monitor's DPI scale.
@@ -22,9 +23,8 @@ use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, SetWindowsHookExW,
-    GWL_EXSTYLE, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_RBUTTONDOWN,
-    WS_EX_TRANSPARENT,
+    CallNextHookEx, GetWindowThreadProcessId, IsWindowVisible, SetWindowsHookExW, MSLLHOOKSTRUCT,
+    WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MOUSEMOVE,
 };
 
 static STARTED: OnceLock<()> = OnceLock::new();
@@ -469,11 +469,6 @@ pub fn request_capture_recheck() {
     CAPTURE_RECHECK.store(true, Ordering::Relaxed);
 }
 
-/// Whether a dock popup may take input (no capture UI up, not shutting down).
-pub fn dock_popup_allowed() -> bool {
-    !CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) && !SHUTTING_DOWN.load(Ordering::Relaxed)
-}
-
 /// True while a screen-capture UI (Windows Snipping Tool) has a visible window.
 /// Kiri's notch sits exactly where that toolbar lives, so it must get out of
 /// the way even if the capture window isn't recognised as fullscreen.
@@ -545,12 +540,6 @@ fn apply_capture_ui_state(active: bool) {
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return;
     }
-    if active && DOCK_SHELL_INTERACTION.swap(false, Ordering::Relaxed) {
-        emit(Event::DockShellInteraction(false));
-    }
-    if active {
-        DOCK_START_PRESS_MS.store(0, Ordering::Relaxed);
-    }
     if let Some(hwnd) = crate::windows::handle(Role::Notch) {
         if active {
             set_click_through(hwnd, true);
@@ -563,22 +552,17 @@ fn apply_capture_ui_state(active: bool) {
         }
     }
     if active {
-        for role in [Role::Dock, Role::Overlay] {
-            if let Some(hwnd) = crate::windows::handle(role) {
-                set_click_through(hwnd, true);
-            }
+        if let Some(hwnd) = crate::windows::handle(Role::Overlay) {
+            set_click_through(hwnd, true);
         }
     }
     // Force the mouse hook to re-evaluate hit-testing on the next move.
     MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
-    MH_LAST_DOCK_IGNORE.store(-1, Ordering::Relaxed);
     MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
     // Cancel pending edge dwells so they cannot arm while Kiri is
     // click-through for the capture tool.
     MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
     MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
-    MH_DOCK_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-    MH_DOCK_EDGE_ARMED.store(false, Ordering::Relaxed);
 }
 
 // ===========================================================================
@@ -589,13 +573,10 @@ static MOUSE_HOOK_UPDATES: OnceLock<SyncSender<()>> = OnceLock::new();
 static MOUSE_HOOK_CURSOR: AtomicI64 = AtomicI64::new(0);
 static MOUSE_HOOK_LAST_EVENT_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LAST_MAIN_IGNORE: AtomicI32 = AtomicI32::new(-1);
-static MH_LAST_DOCK_IGNORE: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_OV_IGNORE: AtomicI32 = AtomicI32::new(-1);
-static MH_LAST_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_TOP_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_LEFT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_RIGHT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
-static MH_DOCK_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_TOPBAR_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LEFT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_RIGHT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
@@ -612,13 +593,6 @@ const TOP_EDGE_DWELL_MS: i64 = 200;
 const TOP_EDGE_POLL_MS: u64 = 40;
 static MH_TOP_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
 static MH_TOP_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
-
-/// The dock-side mirror of the top-edge gate (`kiri-dock-edge-delay`).
-const BOTTOM_EDGE_BAND_PX: f64 = 8.0;
-const BOTTOM_EDGE_DWELL_MS: i64 = 200;
-const BOTTOM_EDGE_POLL_MS: u64 = 40;
-static MH_DOCK_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
-static MH_DOCK_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 
 /// Size of the collapsed volume/brightness cards at the screen edges, in
 /// 96-DPI pixels before `kiri-scale`.
@@ -683,9 +657,6 @@ fn start_mouse_hook() {
         return;
     }
     start_volume_mixer_watchdog();
-    start_edge_watchdog(BOTTOM_EDGE_POLL_MS, |pt, now, fg_fs| {
-        update_dock_interaction(pt, now, fg_fs)
-    });
     start_edge_watchdog(TOP_EDGE_POLL_MS, |pt, now, fg_fs| {
         update_main_interaction(pt, now, fg_fs)
     });
@@ -872,14 +843,6 @@ fn top_edge_dwell_ms() -> i64 {
         .clamp(0, 2000)
 }
 
-/// Bottom-edge hover-intent delay in ms; `0` disables the gate.
-fn dock_edge_dwell_ms() -> i64 {
-    crate::settings::get("kiri-dock-edge-delay")
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(BOTTOM_EDGE_DWELL_MS)
-        .clamp(0, 2000)
-}
-
 /// True when the cursor sits inside the top-edge hot band of the active monitor.
 fn in_top_edge_band(cursor: POINT, scale: f64) -> bool {
     let (mon, _) = cached_monitor();
@@ -888,14 +851,7 @@ fn in_top_edge_band(cursor: POINT, scale: f64) -> bool {
         && cursor.x <= mon.right()
 }
 
-fn in_bottom_edge_band(cursor: POINT, scale: f64) -> bool {
-    let (mon, _) = cached_monitor();
-    cursor.y >= (mon.bottom() - (BOTTOM_EDGE_BAND_PX * scale) as i32)
-        && cursor.x >= mon.x
-        && cursor.x <= mon.right()
-}
-
-/// Dwell gate shared by both edges: entering the band starts the clock,
+/// Dwell gate of the top edge: entering the band starts the clock,
 /// leaving it disarms, and the edge arms once the cursor has rested `dwell`.
 fn dwell_armed(
     in_band: bool,
@@ -1075,124 +1031,6 @@ fn update_main_interaction(cursor: POINT, now: i64, fg_fs: bool) {
     set_click_through(hwnd, final_ignore);
 }
 
-/// Hover + click-through state for the dock window.
-fn update_dock_interaction(cursor: POINT, now: i64, fg_fs: bool) {
-    let dock = crate::windows::handle(Role::Dock);
-    if fg_fs && !DOCK_SHELL_INTERACTION.load(Ordering::Relaxed) {
-        // Fullscreen foreground app: the dock must not intercept input.
-        MH_DOCK_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-        MH_DOCK_EDGE_ARMED.store(false, Ordering::Relaxed);
-        if let Some(hwnd) = dock {
-            set_click_through(hwnd, true);
-        }
-        MH_LAST_DOCK_IGNORE.store(1, Ordering::Relaxed);
-        if MH_LAST_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
-            emit_edge(Edge::Bottom, false);
-        }
-        return;
-    }
-
-    let Some(hwnd) = dock else {
-        return;
-    };
-    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
-        return;
-    }
-    let scale = crate::windows::scale_factor(hwnd);
-
-    let mut is_click_interactive = false;
-    let mut is_hovered = false;
-    let mut dock_span: Option<(i32, i32)> = None;
-
-    if let Some(win) = crate::windows::window_rect(Role::Dock) {
-        if contains_inclusive(win, cursor) {
-            if let Ok(region) = DOCK_RECT.try_lock() {
-                if let Some(r) = *region {
-                    let pad_x = (5.0 * scale) as i32;
-                    let pad_y_top = (8.0 * scale) as i32;
-                    let pad_y_bottom = (5.0 * scale) as i32;
-                    let hyst = if MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed) == 0 {
-                        (10.0 * scale) as i32
-                    } else {
-                        0
-                    };
-                    let rx = r.x - pad_x - hyst;
-                    let ry = r.y - pad_y_top - hyst;
-                    let rw = r.width + pad_x * 2 + hyst * 2;
-                    let rh = r.height + pad_y_top + pad_y_bottom + hyst * 2;
-                    if cursor.x >= rx
-                        && cursor.x <= rx + rw
-                        && cursor.y >= ry
-                        && cursor.y <= ry + rh
-                    {
-                        is_click_interactive = true;
-                    }
-                    dock_span = Some((rx, rx + rw));
-                }
-            }
-            if !is_click_interactive && MENU_IS_OPEN.load(Ordering::Relaxed) {
-                if let Ok(rect) = MENU_RECT.try_lock() {
-                    if let Some(r) = *rect {
-                        let pad = (5.0 * scale) as i32;
-                        let menu = crate::types::IntRect::new(
-                            r.x - pad,
-                            r.y - pad,
-                            r.width + pad * 2,
-                            r.height + pad * 2,
-                        );
-                        if contains_inclusive(menu, cursor) {
-                            is_click_interactive = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Only a dwelled (armed) edge, a dock hover, or a recent hover reveals
-    // the dock — a pass through the band does not.
-    let in_dock_hover = DOCK_IS_HOVERED.load(Ordering::Relaxed);
-    let at_bottom_edge = in_bottom_edge_band(cursor, scale);
-    let edge_armed = dwell_armed(
-        at_bottom_edge,
-        now,
-        dock_edge_dwell_ms(),
-        &MH_DOCK_EDGE_ENTER_MS,
-        &MH_DOCK_EDGE_ARMED,
-    );
-    if edge_armed || in_dock_hover {
-        is_hovered = true;
-        MH_DOCK_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
-    }
-    // An armed edge keeps the dock interactive near its span, so the reveal
-    // can't be clicked through mid-animation.
-    if at_bottom_edge && edge_armed {
-        if let Some((span_left, span_right)) = dock_span {
-            let edge_pad = (60.0 * scale) as i32;
-            if cursor.x >= span_left - edge_pad && cursor.x <= span_right + edge_pad {
-                is_click_interactive = true;
-            }
-        }
-    }
-
-    let final_dock_hover = is_hovered || now < MH_DOCK_EXPIRY_MS.load(Ordering::Relaxed);
-    let new_val = final_dock_hover as i32;
-    if MH_LAST_EDGE_HOVER.load(Ordering::Relaxed) != new_val {
-        emit_edge(Edge::Bottom, final_dock_hover);
-        MH_LAST_EDGE_HOVER.store(new_val, Ordering::Relaxed);
-    }
-
-    // An open menu takes clicks only over itself; a press anywhere else
-    // closes it through the mouse hook.
-    let should_ignore = !is_click_interactive;
-    let new_ignore = should_ignore as i32;
-    if MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed) != new_ignore {
-        re_assert_topmost(hwnd);
-        MH_LAST_DOCK_IGNORE.store(new_ignore, Ordering::Relaxed);
-    }
-    set_click_through(hwnd, should_ignore);
-}
-
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 && wparam.0 == WM_MOUSEMOVE as usize && !SHUTTING_DOWN.load(Ordering::Relaxed) {
         let cursor = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
@@ -1205,54 +1043,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     if code >= 0 && wparam.0 == WM_LBUTTONDOWN as usize {
         START_OPEN_AT_PRESS.store(crate::start_menu::is_native_start_open(), Ordering::Relaxed);
     }
-    if code >= 0 && wparam.0 == WM_RBUTTONDOWN as usize {
-        let point = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
-        let start_press = dock_takes_press(point) && crate::start_menu::is_native_start_open();
-        DOCK_START_PRESS_MS.store(if start_press { now_ms() } else { 0 }, Ordering::Relaxed);
-    }
-    // A dock menu or popup closes when you press outside it. The dock's
-    // region keeps it from catching that press; tell it here.
-    if code >= 0
-        && (wparam.0 == WM_LBUTTONDOWN as usize || wparam.0 == WM_RBUTTONDOWN as usize)
-        && MENU_IS_OPEN.load(Ordering::Relaxed)
-    {
-        let point = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
-        if !dock_takes_press(point) {
-            MENU_IS_OPEN.store(false, Ordering::Relaxed);
-            // Off the hook thread: a low-level hook must return quickly.
-            std::thread::spawn(|| emit(Event::DockDismissMenu));
-        }
-    }
     CallNextHookEx(None, code, wparam, lparam)
-}
-
-/// Whether the dock window takes a press at `point`: it isn't click-through
-/// and the point is inside its window region.
-unsafe fn dock_takes_press(point: POINT) -> bool {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion};
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
-
-    let hwnd = HWND(DOCK_HWND.load(Ordering::Relaxed) as *mut _);
-    if hwnd.0.is_null() || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 {
-        return false;
-    }
-    let mut bounds = RECT::default();
-    if GetWindowRect(hwnd, &mut bounds).is_err() {
-        return false;
-    }
-    let region = CreateRectRgn(0, 0, 0, 0);
-    // No region yet means the whole window.
-    let inside = if GetWindowRgn(hwnd, region).0 == 0 {
-        point.x >= bounds.left
-            && point.x < bounds.right
-            && point.y >= bounds.top
-            && point.y < bounds.bottom
-    } else {
-        PtInRegion(region, point.x - bounds.left, point.y - bounds.top).as_bool()
-    };
-    let _ = DeleteObject(region.into());
-    inside
 }
 
 fn update_side_edge(edge: Edge, last: &AtomicI32, expiry: &AtomicI64, active: bool, now: i64) {
@@ -1281,18 +1072,11 @@ fn process_mouse_position(cursor: POINT) {
             set_click_through(hwnd, true);
         }
         MH_LAST_MAIN_IGNORE.store(1, Ordering::Relaxed);
-        if let Some(hwnd) = crate::windows::handle(Role::Dock) {
-            set_click_through(hwnd, true);
-        }
-        MH_LAST_DOCK_IGNORE.store(1, Ordering::Relaxed);
         if MH_LAST_OV_IGNORE.load(Ordering::Relaxed) != 1 {
             if let Some(hwnd) = crate::windows::handle(Role::Overlay) {
                 set_click_through(hwnd, true);
             }
             MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
-        }
-        if MH_LAST_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
-            emit_edge(Edge::Bottom, false);
         }
         if MH_LAST_TOP_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
             emit_edge(Edge::Top, false);
@@ -1304,7 +1088,6 @@ fn process_mouse_position(cursor: POINT) {
     let (mon, mon_scale) = cached_monitor();
     let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
 
-    update_dock_interaction(cursor, now, fg_fs);
     update_main_interaction(cursor, now, fg_fs);
 
     // The expanded per-app volume mixer (notch + panel) keeps the volume card

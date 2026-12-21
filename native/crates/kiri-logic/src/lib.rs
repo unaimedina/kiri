@@ -1,4 +1,4 @@
-//! Pure Kiri logic shared by the native UI. No Win32, no GPUI, no I/O.
+//! Pure Kiri logic shared by the native UI. No Win32, no UI framework, no I/O.
 //!
 //! Ported from the TypeScript frontend with its `scripts/*.test.ts` cases.
 
@@ -7,13 +7,13 @@ pub mod battery_tooltip;
 pub mod devices;
 pub mod dock_apps;
 pub mod dock_extras;
-pub mod dock_geometry;
-pub mod edge_contour;
+pub mod dock_items;
+pub mod dock_layout;
+pub mod dock_menu;
 pub mod js;
 pub mod message;
 pub mod notch_hover;
 pub mod onboarding_state;
-pub mod pending_saves;
 pub mod release_notes;
 pub mod reorder;
 pub mod run_dialog;

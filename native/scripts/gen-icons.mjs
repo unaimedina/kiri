@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Generates monochrome lucide SVGs and a Rust icon table for the native GPUI port.
+// Generates monochrome lucide SVGs and a Rust icon table for the native app.
 //
 // Scans src/ for named imports from "lucide-react", resolves each component name
 // to its lucide icon module, and writes:

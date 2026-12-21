@@ -1,17 +1,19 @@
 //! The System panel (`src/components/SystemPanel.tsx`, `SystemPanel.css`): a quiet grid of
-//! metric tiles (processor, memory, storage, network, graphics), sampled once a second
-//! only while the panel shows.
-use std::time::Duration;
+//! metric tiles (processor, memory, storage, network, graphics), sampled once a second only
+//! while the panel shows.
+use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, rems, Context, FontWeight, SharedString, Task, Window};
+use rune::{col, el, row, text, Cx, El, Tx};
 
-use super::{style, watch_shown};
-use crate::notch::panels::PanelId;
+use super::style;
+use crate::app;
 use crate::platform::system::{self, SystemSnapshot};
 use crate::state::theme::{ColorExt, Palette};
-use crate::state::Theme;
+use crate::state::Shell;
 use crate::t;
-use crate::ui::IconName;
+use crate::ui::{kiri, IconName};
+
+const SAMPLE: Duration = Duration::from_secs(1);
 
 /// `formatBytes`: binary units, one decimal under 100.
 pub fn format_bytes(bytes: u64, digits: usize) -> String {
@@ -48,38 +50,45 @@ fn gpu_detail(percent: Option<u32>) -> Option<String> {
     })
 }
 
-pub struct SystemPanel {
-    snapshot: Option<SystemSnapshot>,
-    ticker: Option<Task<()>>,
+/// The System panel's state.
+#[derive(Default)]
+pub struct System {
+    shown: bool,
+    pub(super) snapshot: Option<SystemSnapshot>,
+    /// A sample is being read.
+    sampling: bool,
+    next: Option<Instant>,
 }
 
-impl SystemPanel {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        watch_shown(cx, PanelId::System, |this, shown, cx| {
-            this.ticker = shown.then(|| {
-                cx.spawn(async move |this, cx| loop {
-                    let next = cx
-                        .background_executor()
-                        .spawn(async { system::snapshot() })
-                        .await;
-                    if this
-                        .update(cx, |this, cx| {
-                            this.snapshot = Some(next);
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                })
-            });
-        });
-        Self {
-            snapshot: None,
-            ticker: None,
-        }
+fn st(s: &mut Shell) -> &mut System {
+    &mut s.notch.panels.quick.system
+}
+
+pub(super) fn set_shown(s: &mut Shell, shown: bool, tx: &mut Tx) {
+    st(s).shown = shown;
+    if shown {
+        st(s).next = Some(Instant::now());
+        tx.wake_after(Duration::ZERO);
+    } else {
+        st(s).next = None;
     }
+}
+
+pub(super) fn poll(s: &mut Shell, now: Instant, _: &mut Tx) -> bool {
+    let sys = st(s);
+    if !sys.shown || sys.sampling || !super::due(&mut sys.next, now) {
+        return false;
+    }
+    sys.sampling = true;
+    app::spawn("system-sample", system::snapshot, |s, snapshot, tx| {
+        let sys = st(s);
+        sys.sampling = false;
+        sys.snapshot = Some(snapshot);
+        if sys.shown {
+            super::arm(&mut sys.next, SAMPLE, tx);
+        }
+    });
+    false
 }
 
 struct Tile {
@@ -89,162 +98,161 @@ struct Tile {
     detail: Option<String>,
 }
 
-fn tile(t: Tile, compact: bool, height: f32, p: &Palette) -> gpui::Div {
-    let muted = p.text_muted.hsla();
-    div()
-        .flex_1()
-        .min_w_0()
-        .h(rems(height))
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .pt(rems(if compact { 7. } else { 8. }))
-        .px(rems(if compact { 9. } else { 10. }))
-        .pb(rems(if compact { 6. } else { 7. }))
-        .rounded(rems(crate::ui::kiri::R_INSET))
-        .bg(p.group_bg.hsla())
-        .border_1()
-        .border_color(p.border.hsla())
+fn tile(t: Tile, compact: bool, height: f32, p: &Palette) -> El {
+    let muted = p.text_muted.color();
+    let mut e = col()
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .h(height)
+        .pt(if compact { 7. } else { 8. })
+        .px(if compact { 9. } else { 10. })
+        .pb(if compact { 6. } else { 7. })
+        .radius(kiri::R_INSET)
+        .fill(p.group_bg.color())
+        .border(1., p.border.color())
+        .clip_rounded(kiri::R_INSET)
         .child(
-            div()
-                .flex()
+            row()
                 .items_center()
-                .gap(rems(5.))
-                .min_w_0()
-                .text_color(muted)
+                .gap(5.)
+                .min_w(0.)
                 .child(style::icon(
                     t.icon,
                     if compact { 10. } else { 11. },
-                    muted.opacity(0.55),
+                    p.text_muted
+                        .with_alpha(p.text_muted.a as f32 * 0.55)
+                        .color(),
                 ))
                 .child(
-                    div()
-                        .min_w_0()
+                    text(t.label)
+                        .font(style::medium(if compact { 9. } else { 9.5 }))
+                        .color(muted)
                         .truncate()
-                        .text_size(rems(if compact { 9. } else { 9.5 }))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(t.label),
+                        .shrink()
+                        .min_w(0.),
                 ),
         )
-        .child(div().flex_1())
+        .child(el().grow(1.))
         .child(
-            div()
-                .pt(rems(3.))
+            text(t.value)
+                .font(
+                    style::medium(if compact { 15. } else { 20. }).lh(if compact {
+                        16.5
+                    } else {
+                        22.
+                    }),
+                )
+                .color(p.text.color())
                 .truncate()
-                .text_size(rems(if compact { 15. } else { 20. }))
-                .line_height(rems(if compact { 16.5 } else { 22. }))
-                .font_weight(FontWeight::MEDIUM)
-                .child(SharedString::from(t.value)),
-        )
-        .children(t.detail.map(|d| {
-            div()
-                .mt(rems(1.))
+                .pt(3.),
+        );
+    if let Some(d) = t.detail {
+        e = e.child(
+            text(d)
+                .font(style::regular(if compact { 8. } else { 8.5 }))
+                .color(
+                    p.text_muted
+                        .with_alpha(p.text_muted.a as f32 * 0.65)
+                        .color(),
+                )
                 .truncate()
-                .text_size(rems(if compact { 8. } else { 8.5 }))
-                .text_color(muted.opacity(0.65))
-                .child(d)
-        }))
+                .mt(1.),
+        );
+    }
+    e
 }
 
-impl Render for SystemPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        let s = self.snapshot.as_ref();
-        let dash = || "\u{2014}".to_string();
-        let tiles = [
-            Tile {
-                icon: IconName::Cpu,
-                label: t!("notch.system.processor"),
-                value: s.map_or_else(dash, |s| format!("{}%", s.cpu_percent)),
-                detail: s.map(|s| {
-                    crate::i18n::t_count("notch.system.coreCount", i64::from(s.cpu_cores), &[])
-                }),
-            },
-            Tile {
-                icon: IconName::MemoryStick,
-                label: t!("notch.system.memory"),
-                value: s.map_or_else(dash, |s| format_bytes(s.memory_used_bytes, 1)),
-                detail: s.map(|s| {
-                    t!(
-                        "notch.system.ofTotal",
-                        total = format_bytes(s.memory_total_bytes, 1)
-                    )
-                }),
-            },
-            Tile {
-                icon: IconName::HardDrive,
-                label: t!("notch.system.storage"),
-                value: s.map_or_else(dash, |s| format_bytes(s.disk_free_bytes, 1)),
-                detail: s.map(|s| {
-                    t!(
-                        "notch.system.freeOfTotal",
-                        total = format_bytes(s.disk_total_bytes, 1)
-                    )
-                }),
-            },
-            Tile {
-                icon: IconName::ArrowUpDown,
-                label: t!("notch.system.network"),
-                value: s.map_or_else(dash, |s| {
-                    t!("notch.system.download", value = format_rate(s.net_down_bps))
-                }),
-                detail: s.map(|s| t!("notch.system.upload", value = format_rate(s.net_up_bps))),
-            },
-            Tile {
-                icon: IconName::MonitorCog,
-                label: t!("notch.system.graphics"),
-                value: s
-                    .and_then(|s| s.gpu_percent)
-                    .map_or_else(dash, |g| format!("{g}%")),
-                detail: gpu_detail(s.and_then(|s| s.gpu_percent)),
-            },
-        ];
-        let mut tiles = tiles.into_iter();
-        let mut next = || tiles.next().expect("five tiles");
-        // The grid: 6 columns, rows 1.12fr / 1fr in 160px with a 6px gap.
-        let (top, bottom) = (81.4, 72.6);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap(rems(8.))
-            .pt(rems(2.))
-            .px(rems(12.))
-            .pb(rems(10.))
-            .text_color(p.text.hsla())
-            .text_size(rems(11.))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(rems(20.))
-                    .px(rems(2.))
-                    .text_size(rems(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(t!("notch.system.title")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(rems(6.))
-                    .child(tile(next(), false, top, &p))
-                    .child(tile(next(), false, top, &p)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(rems(6.))
-                    .child(tile(next(), true, bottom, &p))
-                    .child(tile(next(), true, bottom, &p))
-                    .child(tile(next(), true, bottom, &p)),
-            )
-    }
+pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
+    let p = s.palette();
+    let snap = s.notch.panels.quick.system.snapshot.as_ref();
+    let dash = || "\u{2014}".to_string();
+    let tiles = [
+        Tile {
+            icon: IconName::Cpu,
+            label: t!("notch.system.processor"),
+            value: snap.map_or_else(dash, |s| format!("{}%", s.cpu_percent)),
+            detail: snap.map(|s| {
+                crate::i18n::t_count("notch.system.coreCount", i64::from(s.cpu_cores), &[])
+            }),
+        },
+        Tile {
+            icon: IconName::MemoryStick,
+            label: t!("notch.system.memory"),
+            value: snap.map_or_else(dash, |s| format_bytes(s.memory_used_bytes, 1)),
+            detail: snap.map(|s| {
+                t!(
+                    "notch.system.ofTotal",
+                    total = format_bytes(s.memory_total_bytes, 1)
+                )
+            }),
+        },
+        Tile {
+            icon: IconName::HardDrive,
+            label: t!("notch.system.storage"),
+            value: snap.map_or_else(dash, |s| format_bytes(s.disk_free_bytes, 1)),
+            detail: snap.map(|s| {
+                t!(
+                    "notch.system.freeOfTotal",
+                    total = format_bytes(s.disk_total_bytes, 1)
+                )
+            }),
+        },
+        Tile {
+            icon: IconName::ArrowUpDown,
+            label: t!("notch.system.network"),
+            value: snap.map_or_else(dash, |s| {
+                t!("notch.system.download", value = format_rate(s.net_down_bps))
+            }),
+            detail: snap.map(|s| t!("notch.system.upload", value = format_rate(s.net_up_bps))),
+        },
+        Tile {
+            icon: IconName::MonitorCog,
+            label: t!("notch.system.graphics"),
+            value: snap
+                .and_then(|s| s.gpu_percent)
+                .map_or_else(dash, |g| format!("{g}%")),
+            detail: gpu_detail(snap.and_then(|s| s.gpu_percent)),
+        },
+    ];
+    let mut tiles = tiles.into_iter();
+    let mut next = || tiles.next().expect("five tiles");
+    // The grid: 6 columns, rows 1.12fr / 1fr in 160 px with a 6 px gap.
+    let (top, bottom) = (81.4, 72.6);
+    col()
+        .key("system-grid")
+        .w_full()
+        .h_full()
+        .gap(8.)
+        .pt(2.)
+        .px(12.)
+        .pb(10.)
+        .child(
+            row().items_center().h(20.).px(2.).child(
+                text(t!("notch.system.title"))
+                    .font(style::medium(12.5))
+                    .color(p.text.color()),
+            ),
+        )
+        .child(
+            row()
+                .gap(6.)
+                .child(tile(next(), false, top, p))
+                .child(tile(next(), false, top, p)),
+        )
+        .child(
+            row()
+                .gap(6.)
+                .child(tile(next(), true, bottom, p))
+                .child(tile(next(), true, bottom, p))
+                .child(tile(next(), true, bottom, p)),
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notch::panels::quick::test_util::{runtime, shell};
 
     #[test]
     fn formats_bytes_like_the_web_panel() {
@@ -262,5 +270,23 @@ mod tests {
         assert_eq!(gpu_detail(Some(5)), Some(t!("notch.system.quiet")));
         assert_eq!(gpu_detail(Some(30)), Some(t!("notch.system.active")));
         assert_eq!(gpu_detail(Some(90)), Some(t!("notch.system.busy")));
+    }
+
+    fn panel_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+        view(s, cx)
+    }
+
+    #[test]
+    fn the_grid_draws_with_and_without_a_sample() {
+        let mut rt = runtime(shell(), panel_view, (340., 160.));
+        assert!(rt.find("system-grid").is_some());
+        rt.state.notch.panels.quick.system.snapshot = Some(SystemSnapshot {
+            cpu_percent: 12,
+            cpu_cores: 8,
+            gpu_percent: Some(40),
+            ..Default::default()
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("system-grid").is_some());
     }
 }

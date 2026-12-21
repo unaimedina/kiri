@@ -19,6 +19,7 @@ pub mod app_names;
 pub mod bus;
 pub mod diagnostics;
 pub mod lifecycle;
+pub mod memory;
 pub mod modules;
 pub mod monitor;
 pub mod settings;
@@ -32,6 +33,7 @@ pub mod windows;
 
 // G1: devices
 pub mod bluetooth;
+pub mod clock;
 pub mod devices;
 pub mod wifi;
 // G4: media & audio
@@ -56,6 +58,7 @@ pub mod system;
 pub mod updater;
 // G3: apps & windows
 pub mod apps;
+pub mod thumbnail;
 pub mod tray;
 pub mod windows_list;
 // G5: shell

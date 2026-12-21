@@ -22,16 +22,24 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// What the dock adds around an icon vertically at scale 1: 5px tile padding above and
-/// below the icon, the bar's 9px padding above and below the tile, and 4px of air.
-pub const DOCK_CHROME_HEIGHT: f64 = 32.0;
+/// below the icon and the bar's 9px padding above and below the tile (`src/Dock.css`).
+pub const DOCK_CHROME_HEIGHT: f64 = 28.0;
 
-/// Height the expanded dock takes at scale 1 for icons of `icon_size` (66 for the default
-/// 34px icons), reserved as an AppBar in fixed mode.
+/// Height of the dock bar (and of its window) at scale 1 for icons of `icon_size` (62 for
+/// the default 34px icons); fixed mode reserves exactly this as an AppBar.
 pub fn dock_reserved_height(icon_size: f64) -> f64 {
     icon_size + DOCK_CHROME_HEIGHT
 }
+
+/// The dock bar's height in physical pixels on a monitor of `dpi_scale`.
+pub fn dock_bar_height_px(dpi_scale: f64) -> i32 {
+    (dock_reserved_height(crate::settings::dock_icon_size())
+        * crate::settings::kiri_scale()
+        * dpi_scale)
+        .round() as i32
+}
 /// Height of the notch window at scale 1 (it spans the monitor's width).
-pub const NOTCH_WINDOW_HEIGHT: f64 = 420.0;
+pub const NOTCH_WINDOW_HEIGHT: f64 = 480.0;
 /// Height of the notch's reserved top strip at scale 1.
 pub const NOTCH_RESERVED_HEIGHT: f64 = 40.0;
 
@@ -48,10 +56,6 @@ fn window_rect(hwnd: HWND) -> Option<RECT> {
     let mut rect = RECT::default();
     unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
     Some(rect)
-}
-
-fn window_height(hwnd: HWND) -> i32 {
-    window_rect(hwnd).map_or(0, |r| r.bottom - r.top)
 }
 
 /// Shows a Kiri window without activating it.
@@ -232,9 +236,10 @@ pub fn apply_notch_mode(reserve: bool) {
 
 // ---- Dock ------------------------------------------------------------------
 
-/// Registers the dock as a bottom AppBar (fixed mode), places it at the
-/// bottom of the active monitor, shows it and hides Windows' taskbar. Retries
-/// in the background while the window or monitor isn't ready.
+/// Registers the dock as a bottom AppBar (fixed mode) as tall as the dock's bar across the
+/// active monitor, shows the window (the app places it: the pill, centred on the bottom
+/// edge) and hides Windows' taskbar. Retries in the background while the window or monitor
+/// isn't ready.
 pub fn register_dock() {
     register_dock_inner(0);
 }
@@ -275,17 +280,7 @@ fn register_dock_inner(attempt: i32) {
         }
         return;
     };
-    // The window's height before it has been laid out can be 0. Never guess.
-    let ph = window_height(hwnd);
-    if ph <= 0 {
-        if attempt < 10 {
-            retry_dock(attempt, 200);
-        }
-        return;
-    }
-    let pr = (dock_reserved_height(crate::settings::dock_icon_size())
-        * crate::settings::kiri_scale()
-        * monitor.scale_factor) as i32;
+    let pr = dock_bar_height_px(monitor.scale_factor);
 
     // Serialize with disable_dock, then check the setting again.
     let _guard = lock(&DOCK_APPBAR_LOCK);
@@ -324,14 +319,8 @@ fn register_dock_inner(attempt: i32) {
         };
         SHAppBarMessage(ABM_QUERYPOS, &mut abd);
         SHAppBarMessage(ABM_SETPOS, &mut abd);
-
-        // Force the window to the real bottom of the screen, ignoring what
-        // ABM_SETPOS may have "corrected" (like stacking on a hidden taskbar).
-        let final_y = m.bottom() - ph;
-        let final_width = abd.rc.right - abd.rc.left;
-        if final_width <= 0 || !place_window(hwnd, abd.rc.left, final_y, final_width, ph) {
-            return;
-        }
+        // The reserved strip spans the monitor; the window is only the dock's pill, centred
+        // on its bottom edge and sized to its content, and the app places it itself.
     }
     re_assert_topmost(hwnd);
     if show_window(hwnd) && crate::taskbar::set_taskbar_visibility(false, false) {
@@ -339,32 +328,22 @@ fn register_dock_inner(attempt: i32) {
     }
 }
 
-/// Places the dock at the bottom of the active monitor without an AppBar
-/// (smart/peek mode), shows it and hides Windows' taskbar. Retries in the
-/// background (`attempts` × `delay_ms`) until the window has a size.
+/// Smart/peek mode (no AppBar): shows the dock window and hides Windows' taskbar once it is
+/// on screen. The app places the window itself (the bar, or a thin strip while it is
+/// tucked away). Retries in the background (`attempts` × `delay_ms`) until it is shown.
 pub fn place_dock_bottom(attempts: u32, delay_ms: u64) {
     std::thread::spawn(move || {
         for attempt in 0..attempts {
             if !crate::settings::dock_enabled() || SHUTTING_DOWN.load(Ordering::Relaxed) {
                 return;
             }
-            if let (Some(hwnd), Some(monitor)) = (
-                crate::windows::handle(Role::Dock),
-                crate::monitor::active_monitor(),
-            ) {
-                let ph = window_height(hwnd);
-                if ph > 10 {
-                    let m = monitor.rect;
-                    if place_window(hwnd, m.x, m.bottom() - ph, m.width, ph) {
-                        re_assert_topmost(hwnd);
-                        if crate::settings::dock_enabled()
-                            && show_window(hwnd)
-                            && crate::taskbar::set_taskbar_visibility(false, false)
-                        {
-                            NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
-                        }
-                        return;
+            if let Some(hwnd) = crate::windows::handle(Role::Dock) {
+                re_assert_topmost(hwnd);
+                if show_window(hwnd) {
+                    if crate::taskbar::set_taskbar_visibility(false, false) {
+                        NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
                     }
+                    return;
                 }
             }
             if attempt + 1 < attempts {
@@ -380,9 +359,9 @@ mod tests {
 
     #[test]
     fn the_dock_reserves_its_bar_for_any_icon_size() {
-        assert_eq!(dock_reserved_height(34.), 66.);
-        assert_eq!(dock_reserved_height(24.), 56.);
-        assert_eq!(dock_reserved_height(56.), 88.);
+        assert_eq!(dock_reserved_height(34.), 62.);
+        assert_eq!(dock_reserved_height(24.), 52.);
+        assert_eq!(dock_reserved_height(56.), 84.);
     }
 
     #[test]

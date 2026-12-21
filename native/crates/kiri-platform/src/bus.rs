@@ -13,7 +13,7 @@ use std::sync::{OnceLock, RwLock};
 pub enum Edge {
     /// The notch's top edge (`notch-edge-hover`).
     Top,
-    /// The dock's edge (`dock-edge-hover`).
+    /// The bottom edge (unused since the dock reveals itself from its own strip).
     Bottom,
     Left,
     Right,
@@ -56,8 +56,6 @@ pub enum Event {
         hovered: bool,
     },
     NotchPointerLeft,
-    DockDismissMenu,
-    DockShellInteraction(bool),
     /// Win+1..9 pressed with the dock's numbering on: zero-based index.
     DockWinNumber(u8),
     /// The Win key or the dock's Start button asked to toggle Kiri's Start menu,
