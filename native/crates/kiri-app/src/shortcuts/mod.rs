@@ -387,9 +387,7 @@ fn step_text(step: &Step) -> Vec<&str> {
 
 /// `YYYY-MM-DD`, local time.
 fn today() -> String {
-    use windows::Win32::System::SystemInformation::GetLocalTime;
-    let now = unsafe { GetLocalTime() };
-    format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay)
+    crate::platform::clock::local_time().iso_date()
 }
 
 #[cfg(test)]

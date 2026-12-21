@@ -11,6 +11,7 @@ use rune::{col, el, row, text, Color, Cx, El, Key, KeyEvent, Tx, WheelEvent};
 
 use self::timer::{act, Phase, Timer};
 use crate::notch::mode::{calendar_rows, days_in_month, weekday};
+use crate::platform::clock;
 use crate::state::theme::{ColorExt, Palette};
 use crate::state::Shell;
 use crate::t;
@@ -52,40 +53,20 @@ impl Default for State {
 
 /// Today `(year, month, day)`.
 pub fn today() -> (i32, u32, u32) {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    (t.wYear as i32, t.wMonth as u32, t.wDay as u32)
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
+    let t = clock::local_time();
+    (t.year as i32, t.month as u32, t.day as u32)
 }
 
 /// A date formatted by Windows for the UI locale (`MMMM` → month name, `ddd` → weekday).
 fn format_date(year: i32, month: u32, day: u32, picture: &str) -> Option<String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::SYSTEMTIME;
-    use windows::Win32::Globalization::GetDateFormatEx;
-    let st = SYSTEMTIME {
-        wYear: year as u16,
-        wMonth: month as u16,
-        wDay: day as u16,
-        wDayOfWeek: weekday(year, month, day) as u16,
+    let t = clock::LocalTime {
+        year: year as u16,
+        month: month as u16,
+        day: day as u16,
         ..Default::default()
     };
-    let locale = wide(crate::i18n::locale());
-    let fmt = wide(picture);
-    let mut buf = [0u16; 128];
-    let n = unsafe {
-        GetDateFormatEx(
-            PCWSTR(locale.as_ptr()),
-            Default::default(),
-            Some(&st),
-            PCWSTR(fmt.as_ptr()),
-            Some(&mut buf),
-            PCWSTR::null(),
-        )
-    };
-    (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
+    let day_of_week = weekday(year, month, day) as u16;
+    clock::format_date(Some(crate::i18n::locale()), &t, day_of_week, picture)
 }
 
 const EN_MONTHS: [&str; 12] = [
@@ -134,40 +115,9 @@ pub fn weekday_name(index: u32) -> String {
 
 /// The local clock `seconds` from now, like `toLocaleTimeString(…, 2-digit)`.
 pub fn time_in(seconds: u32, h24: bool) -> String {
-    use windows::core::PCWSTR;
-    use windows::Win32::Globalization::GetTimeFormatEx;
-    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    let total = (u32::from(now.wHour) * 3600
-        + u32::from(now.wMinute) * 60
-        + u32::from(now.wSecond)
-        + seconds)
-        % 86_400;
-    let st = windows::Win32::Foundation::SYSTEMTIME {
-        wYear: now.wYear,
-        wMonth: now.wMonth,
-        wDay: now.wDay,
-        wHour: (total / 3600) as u16,
-        wMinute: (total / 60 % 60) as u16,
-        wSecond: (total % 60) as u16,
-        ..Default::default()
-    };
-    let locale = wide(crate::i18n::locale());
-    let fmt = wide(if h24 { "HH':'mm" } else { "hh':'mm tt" });
-    let mut buf = [0u16; 64];
-    let n = unsafe {
-        GetTimeFormatEx(
-            PCWSTR(locale.as_ptr()),
-            Default::default(),
-            Some(&st),
-            PCWSTR(fmt.as_ptr()),
-            Some(&mut buf),
-        )
-    };
-    if n > 1 {
-        String::from_utf16_lossy(&buf[..n as usize - 1])
-    } else {
-        crate::notch::status::format_clock(st.wHour, st.wMinute, h24)
-    }
+    let t = clock::local_time().plus_seconds(seconds);
+    clock::format_time(Some(crate::i18n::locale()), &t, clock::clock_picture(h24))
+        .unwrap_or_else(|| crate::notch::status::format_clock(t.hour, t.minute, h24))
 }
 
 /// `calendarOffset`: blank cells before day 1.
