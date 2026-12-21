@@ -1099,6 +1099,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `preview.brightnessOff` | Brightness HUD is off |
 | `preview.sampleVolume` | Sample volume |
 | `preview.sampleBrightness` | Sample brightness |
+| `preview.dockLayout` | {{mode}} · {{layout}} · Extras {{position}} · Previews {{previews}} |
 
 ## Settings previews → Panels
 

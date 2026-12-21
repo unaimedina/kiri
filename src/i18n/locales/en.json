@@ -915,7 +915,8 @@
 			"light": "light",
 			"custom": "custom",
 			"adaptive": "adaptive"
-		}
+		},
+		"dockLayout": "{{mode}} · {{layout}} · Extras {{position}} · Previews {{previews}}"
 	},
 	"battery": {
 		"pluggedCharging": "{{percent}}% available (plugged in, charging)",

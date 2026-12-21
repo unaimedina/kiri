@@ -25,7 +25,7 @@ use std::sync::Mutex;
 
 use raw_window_handle::RawWindowHandle;
 use rune::{
-    Cx, El, KeyEvent, SharedWindowSpec, Tx, WindowBackdrop, WindowEvent, WindowHandle,
+    Cx, El, KeyEvent, SharedWindowSpec, Titlebar, Tx, WindowBackdrop, WindowEvent, WindowHandle,
     WindowOptions,
 };
 use windows::Win32::Foundation::HWND;
@@ -142,6 +142,7 @@ pub struct Surface {
     on_close: Option<Hook>,
     on_ready: Option<Hook>,
     on_dpi_change: Option<Hook>,
+    titlebar: Option<Titlebar>,
 }
 
 impl Surface {
@@ -161,6 +162,7 @@ impl Surface {
             on_close: None,
             on_ready: None,
             on_dpi_change: None,
+            titlebar: None,
         }
     }
 
@@ -233,6 +235,13 @@ impl Surface {
         self
     }
 
+    /// Panels: the view draws its own title bar `Titlebar::height` tall (no native caption;
+    /// `.window_drag()` regions move the window, resize edges and Aero Snap stay).
+    pub fn titlebar(mut self, titlebar: Titlebar) -> Self {
+        self.titlebar = Some(titlebar);
+        self
+    }
+
     fn window_options(&self) -> WindowOptions {
         let r = self.rect;
         let base = WindowOptions::default()
@@ -282,6 +291,9 @@ impl Surface {
         }
         if let Some(f) = self.on_focus {
             spec = spec.on_focus(f);
+        }
+        if let Some(t) = self.titlebar {
+            spec = spec.titlebar(t);
         }
         let entry = Entry {
             key: self.key.clone(),

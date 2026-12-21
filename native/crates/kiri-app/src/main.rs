@@ -36,5 +36,12 @@ fn main() {
         overlay::preview::run();
         return;
     }
+    // Development harness: the Settings tabs and the onboarding steps
+    // (settings_window/harness.rs).
+    #[cfg(debug_assertions)]
+    if settings_window::harness::requested() {
+        settings_window::harness::run();
+        return;
+    }
     app::run();
 }
