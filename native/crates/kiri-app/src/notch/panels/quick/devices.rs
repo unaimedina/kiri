@@ -614,6 +614,7 @@ pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
 }
 
 /// Sample devices: the PC, buds, a mouse and a USB headset.
+#[cfg(any(test, debug_assertions))]
 pub(super) fn mock(d: &mut Devices) {
     d.mocked = true;
     d.pc = Some(BatteryDetails {

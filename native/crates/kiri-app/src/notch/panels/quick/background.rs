@@ -326,6 +326,7 @@ pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
 }
 
 /// Sample apps (development harness; no icons, so the initials show).
+#[cfg(any(test, debug_assertions))]
 pub(super) fn mock(b: &mut Background) {
     let entry = |name: &str, tip: &str| Entry {
         name: name.into(),
