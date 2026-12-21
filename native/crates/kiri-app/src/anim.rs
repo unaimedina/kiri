@@ -1,14 +1,14 @@
-//! Small spring + tween engine (framer-motion replacement) for size/position/opacity morphs,
-//! and Kiri's motion tokens ([`motion`]).
+//! Kiri's motion tokens as Rune values ([`motion`]), and a small spring + tween engine for
+//! the few values Kiri needs as numbers while they move (window regions and frames that
+//! follow an animated shape). Element motion itself is Rune's (`El::motion`, transitions).
 //!
 //! Everything is target-based: calling `set_target` mid-flight keeps the current value and
-//! velocity, so interruptions retarget smoothly. Drive it from `render`:
+//! velocity, so interruptions retarget smoothly. Drive it from a feature's `poll`:
 //!
 //! ```ignore
-//! let dt = self.clock.tick();                 // FrameClock
-//! let moving = self.width.step(dt);           // SpringValue / Tween / SpringRect
-//! if moving { window.request_animation_frame(); }
-//! div().w(px(self.width.value()))
+//! let dt = s.notch.clock.tick();              // FrameClock
+//! let moving = s.notch.width.step(dt);        // SpringValue / Tween / SpringRect
+//! if moving { tx.wake_after(Duration::from_millis(16)); }
 //! ```
 use std::time::{Duration, Instant};
 
@@ -48,6 +48,10 @@ impl SpringConfig {
     pub const GENTLE: Self = Self::new(260.0, 33.0, 1.0);
     /// Fast with no overshoot.
     pub const STIFF: Self = Self::new(600.0, 50.0, 1.0);
+    /// [`motion::SETTLE`] for the engine.
+    pub const SETTLE: Self = Self::new(400.0, 40.0, 1.0);
+    /// [`motion::SETTLE_FAST`] for the engine.
+    pub const SETTLE_FAST: Self = Self::new(900.0, 60.0, 1.0);
 
     /// Whether this spring settles without overshooting (damping ≥ 2·√(k·m)).
     pub fn is_critically_damped(&self) -> bool {
@@ -322,28 +326,44 @@ impl FrameClock {
     }
 }
 
-/// Kiri's motion: one curve ([`Easing::KIRI`]) and three durations. Motion explains where
-/// something comes from (the notch opening from its tab, the dock rising from its edge, a menu
-/// rising a few px from where it opens); nothing loops, bounces or wobbles for decoration.
+/// Kiri's motion tokens: one curve (`cubic-bezier(0.22, 1, 0.36, 1)`), three durations and
+/// two critically damped springs. Motion explains where something comes from (the notch
+/// opening from its tab, the dock rising from its edge, a menu rising a few px from where it
+/// opens); nothing loops, bounces or wobbles for decoration.
+///
+/// The constants are Rune values: pass them to `El::motion` / `El::transition_motion` /
+/// `El::hover_motion` / `Tx::motion` / `Tx::motion_curve` / `WindowHandle::set_frame`. Use
+/// [`motion::dur`] for timers. The hand-written engine in this module (`SpringValue`,
+/// `Tween`, `SpringRect`) is for values Kiri needs as numbers while they move (window regions
+/// and window frames that follow an animated shape); its configs are
+/// [`SpringConfig::SETTLE`] and [`SpringConfig::SETTLE_FAST`].
 pub mod motion {
-    use std::time::Duration;
+    use rune::{Curve, Easing, Spring};
 
-    use super::{Easing, SpringConfig};
-
-    /// The curve every tween uses.
-    pub const EASE: Easing = Easing::KIRI;
+    /// The curve every tween uses (`Easing::KIRI` of the engine).
+    pub const EASE: Easing = Easing::cubic(0.22, 1.0, 0.36, 1.0);
     /// Hover, press, toggles, content cross-fades.
-    pub const FEEDBACK: Duration = Duration::from_millis(150);
+    pub const FEEDBACK: Curve = Curve::tween(0.150, EASE);
     /// Menus, popovers, tooltips, HUDs.
-    pub const MENU: Duration = Duration::from_millis(200);
+    pub const MENU: Curve = Curve::tween(0.200, EASE);
     /// Surfaces entering or changing shape.
-    pub const ENTER: Duration = Duration::from_millis(320);
+    pub const ENTER: Curve = Curve::tween(0.320, EASE);
     /// How far a menu or popup rises as it enters (px).
     pub const RISE: f32 = 8.;
-    /// Geometry springs (size/position that can be retargeted mid-flight): critically damped.
-    pub const SETTLE: SpringConfig = SpringConfig::new(400.0, 40.0, 1.0);
-    /// A quicker settle for small things (radius, indicators).
-    pub const SETTLE_FAST: SpringConfig = SpringConfig::new(900.0, 60.0, 1.0);
+    /// Geometry that can be retargeted mid-flight (size/position): critically damped
+    /// (stiffness 400, damping 40, mass 1).
+    pub const SETTLE: Spring = Spring::from_omega_zeta(20.0, 1.0);
+    /// A quicker settle for small things (radius, indicators): stiffness 900, damping 60.
+    pub const SETTLE_FAST: Spring = Spring::from_omega_zeta(30.0, 1.0);
+
+    /// The three durations, for timers (`Tx::wake_after`) and the engine's `Tween`.
+    pub mod dur {
+        use std::time::Duration;
+
+        pub const FEEDBACK: Duration = Duration::from_millis(150);
+        pub const MENU: Duration = Duration::from_millis(200);
+        pub const ENTER: Duration = Duration::from_millis(320);
+    }
 }
 
 /// Linear interpolation helper.
@@ -444,14 +464,23 @@ mod tests {
             SpringConfig::SNAPPY,
             SpringConfig::GENTLE,
             SpringConfig::STIFF,
-            motion::SETTLE,
-            motion::SETTLE_FAST,
+            SpringConfig::SETTLE,
+            SpringConfig::SETTLE_FAST,
         ] {
             assert!(c.is_critically_damped(), "{c:?}");
             let mut s = SpringValue::new(0.0, c);
             s.set_target(100.0);
             assert!(run(&mut s, 2.0).1 <= 100.0 + 1e-3, "{c:?} overshoots");
         }
+    }
+
+    #[test]
+    fn rune_tokens_match_the_engine() {
+        assert_eq!(
+            motion::SETTLE,
+            rune::Spring::from_stiffness_damping(400.0, 40.0, 1.0)
+        );
+        assert_eq!(motion::dur::MENU.as_secs_f32(), 0.2);
     }
 
     #[test]

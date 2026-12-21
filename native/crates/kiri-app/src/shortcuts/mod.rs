@@ -10,19 +10,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use gpui::{App, BorrowAppContext, Global};
 use kiri_logic::shortcuts::{self as logic, Hotkey, Problem, Shortcut, ShortcutFile, Step};
 
 use crate::platform;
 use crate::platform::bus::Event;
 use crate::platform::shortcuts::{self as win, HotkeySpec};
-use crate::state;
+use crate::state::Shell;
 use crate::t;
+use rune::Tx;
 
 pub mod toast;
 
-/// The loaded file, for Settings and the Start menu. Changes when the file does
-/// (`cx.observe_global::<ShortcutsState>`).
+/// The loaded file, for Settings and the Start menu (`Shell::shortcuts`).
 #[derive(Clone, Debug, Default)]
 pub struct ShortcutsState {
     pub file: ShortcutFile,
@@ -35,13 +34,7 @@ pub struct ShortcutsState {
     pub running: Vec<String>,
 }
 
-impl Global for ShortcutsState {}
-
 impl ShortcutsState {
-    pub fn global(cx: &App) -> &Self {
-        cx.global::<Self>()
-    }
-
     pub fn find(&self, id: &str) -> Option<&Shortcut> {
         self.file.shortcuts.iter().find(|s| s.id == id)
     }
@@ -56,37 +49,36 @@ static LOADING: Mutex<()> = Mutex::new(());
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Loads the file, registers its hotkeys and follows changes to it. Once, at startup.
-pub fn init(cx: &mut App) {
-    cx.set_global(ShortcutsState::default());
-    toast::init(cx);
-    state::on_event(cx, |event, cx| match event {
-        Event::ShortcutHotkey(id) => run(cx, id),
+pub fn init(s: &mut Shell, tx: &mut Tx) {
+    reload(s, tx);
+}
+
+/// Bus events: a shortcut's hotkey, and writes to the config folder.
+pub fn on_event(s: &mut Shell, event: &Event, tx: &mut Tx) {
+    match event {
+        Event::ShortcutHotkey(id) => run(s, tx, id),
         Event::ConfigDirChanged if stamp() != *STAMP.lock().unwrap_or_else(|e| e.into_inner()) => {
-            reload(cx)
+            reload(s, tx)
         }
         _ => {}
-    });
-    reload(cx);
+    }
 }
 
 /// How a shortcut is addressed among the Start menu's apps (`kiri-shortcut:<id>`).
 const START_PREFIX: &str = "kiri-shortcut:";
 
 /// The enabled shortcuts shown in Start, as Start menu entries (name, `kiri-shortcut:<id>`).
-pub fn start_entries(cx: &App) -> Vec<kiri_logic::start_menu::Pin> {
-    cx.try_global::<ShortcutsState>()
-        .map(|s| {
-            s.file
-                .shortcuts
-                .iter()
-                .filter(|s| s.enabled && s.show_in_start && !s.name.trim().is_empty())
-                .map(|s| kiri_logic::start_menu::Pin {
-                    name: s.name.clone(),
-                    path: format!("{START_PREFIX}{}", s.id),
-                })
-                .collect()
+pub fn start_entries(s: &Shell) -> Vec<kiri_logic::start_menu::Pin> {
+    s.shortcuts
+        .file
+        .shortcuts
+        .iter()
+        .filter(|s| s.enabled && s.show_in_start && !s.name.trim().is_empty())
+        .map(|s| kiri_logic::start_menu::Pin {
+            name: s.name.clone(),
+            path: format!("{START_PREFIX}{}", s.id),
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// The shortcut id of a Start menu entry's path, if it is one.
@@ -185,12 +177,10 @@ fn hotkey_specs(file: &ShortcutFile) -> Vec<(HotkeySpec, String)> {
     specs
 }
 
-/// Reads the file again now.
-pub fn reload(cx: &mut App) {
+/// Reads the file again now (off the UI thread).
+pub fn reload(_: &mut Shell, _: &mut Tx) {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    let task = cx.background_executor().spawn(async { load() });
-    cx.spawn(async move |cx| {
-        let loaded = task.await;
+    crate::app::spawn("shortcuts-load", load, move |s, loaded, _| {
         if GENERATION.load(Ordering::SeqCst) != generation {
             return;
         }
@@ -200,23 +190,17 @@ pub fn reload(cx: &mut App) {
         if let Some(error) = &loaded.error {
             eprintln!("kiri: shortcuts.json: {error}");
         }
-        cx.update(|cx| {
-            cx.update_global::<ShortcutsState, _>(|s, _| {
-                s.file = loaded.file;
-                s.error = loaded.error;
-                s.problems = loaded.problems;
-                s.unavailable = loaded.unavailable;
-            });
-            cx.refresh_windows();
-        });
-    })
-    .detach();
+        s.shortcuts.file = loaded.file;
+        s.shortcuts.error = loaded.error;
+        s.shortcuts.problems = loaded.problems;
+        s.shortcuts.unavailable = loaded.unavailable;
+    });
 }
 
 /// Opens `shortcuts.json` in the default editor, writing the example first if there is
 /// no file yet.
-pub fn open_file(cx: &mut App) {
-    let wrote = cx.background_executor().spawn(async {
+pub fn open_file(_: &mut Shell, _: &mut Tx) {
+    let write_example = || {
         let path = path();
         if !path.exists() {
             if let Some(dir) = path.parent() {
@@ -229,10 +213,10 @@ pub fn open_file(cx: &mut App) {
             return true;
         }
         false
-    });
-    cx.spawn(async move |cx| {
-        if wrote.await {
-            cx.update(reload);
+    };
+    crate::app::spawn("shortcuts-open", write_example, |s, wrote, tx| {
+        if wrote {
+            reload(s, tx);
         }
         let file = path().to_string_lossy().into_owned();
         std::thread::spawn(move || {
@@ -240,62 +224,52 @@ pub fn open_file(cx: &mut App) {
                 eprintln!("kiri: opening shortcuts.json: {e:?}");
             }
         });
-    })
-    .detach();
+    });
 }
 
 /// Runs the shortcut with this id in the background.
-pub fn run(cx: &mut App, id: &str) {
-    let state = ShortcutsState::global(cx);
+pub fn run(s: &mut Shell, _: &mut Tx, id: &str) {
+    let state = &s.shortcuts;
     let Some(shortcut) = state.find(id).cloned() else {
         return;
     };
     if !shortcut.enabled || state.running.contains(&shortcut.id) {
         return;
     }
-    set_running(cx, &shortcut.id, true);
-    let (done_tx, done_rx) = async_channel::bounded::<Result<(), String>>(1);
+    set_running(s, &shortcut.id, true);
     let worker = shortcut.clone();
-    std::thread::spawn(move || {
+    let work = move || {
         // A panic in a step still ends the run (and frees the shortcut to run again).
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             play(&worker, &|note| {
                 let _ = toast::send(note);
             })
         }))
-        .unwrap_or_else(|_| Err(t!("shortcuts.crashed")));
-        let _ = done_tx.send_blocking(result);
-    });
-    cx.spawn(async move |cx| {
-        // No result at all (the thread never ran): still not running any more.
-        let result = done_rx.recv().await.unwrap_or(Ok(()));
-        cx.update(|cx| {
-            set_running(cx, &shortcut.id, false);
-            // An empty error is a quiet stop (UAC cancelled).
-            if let Some(error) = result.err().filter(|e| !e.is_empty()) {
-                eprintln!("kiri: shortcut {}: {error}", shortcut.id);
-                toast::show(
-                    cx,
-                    toast::Note {
-                        title: t!("shortcuts.failed", name = shortcut.name),
-                        body: error,
-                        error: true,
-                    },
-                );
-            }
-        });
-    })
-    .detach();
-}
-
-fn set_running(cx: &mut App, id: &str, running: bool) {
-    cx.update_global::<ShortcutsState, _>(|s, _| {
-        s.running.retain(|r| r != id);
-        if running {
-            s.running.push(id.to_string());
+        .unwrap_or_else(|_| Err(t!("shortcuts.crashed")))
+    };
+    crate::app::spawn("shortcut", work, move |s, result, tx| {
+        set_running(s, &shortcut.id, false);
+        // An empty error is a quiet stop (UAC cancelled).
+        if let Some(error) = result.err().filter(|e| !e.is_empty()) {
+            eprintln!("kiri: shortcut {}: {error}", shortcut.id);
+            toast::show(
+                s,
+                tx,
+                toast::Note {
+                    title: t!("shortcuts.failed", name = shortcut.name),
+                    body: error,
+                    error: true,
+                },
+            );
         }
     });
-    cx.refresh_windows();
+}
+
+fn set_running(s: &mut Shell, id: &str, running: bool) {
+    s.shortcuts.running.retain(|r| r != id);
+    if running {
+        s.shortcuts.running.push(id.to_string());
+    }
 }
 
 // ---- running --------------------------------------------------------------------------------

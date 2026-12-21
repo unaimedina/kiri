@@ -1,5 +1,9 @@
-//! Kiri's native GPUI shell. See native/ARCHITECTURE.md for the module APIs.
+//! Kiri's native shell on Rune. See native/ARCHITECTURE.md and native/RUNE_PORT.md
+//! ("Foundation API") for the module APIs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The foundation exposes the API the feature ports build on (RUNE_PORT.md, "Foundation API");
+// much of it has no caller until those land. Remove once the features are ported.
+#![allow(dead_code)]
 
 pub mod anim;
 pub mod app;

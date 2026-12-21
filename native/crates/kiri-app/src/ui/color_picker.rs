@@ -1,17 +1,13 @@
 //! A colour input (`<input type="color">` replacement): a swatch button that opens a grid of
-//! preset colours. Pair it with a `TextInput` for free hex entry if needed. The open state is
-//! element-local (`window.use_keyed_state`).
+//! preset colours anchored under it (inside its window). The open flag lives in the owner's
+//! state (one `bool` per picker); pair it with a text input for free hex entry if needed.
 use std::rc::Rc;
 
-use gpui::{
-    anchored, deferred, div, prelude::*, px, Anchor, App, ElementId, Hsla, SharedString, Window,
-};
+use rune::{col, el, Align, El, Side, Tx};
 
 use super::{glass, kiri};
-use crate::state::theme::{ColorExt, Rgba};
-use crate::state::Theme;
-
-type ChangeHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+use crate::state::theme::{rgba, ColorExt, Palette};
+use crate::state::Shell;
 
 /// Hues × shades offered by the picker (`#rrggbb`).
 pub const PRESETS: [&str; 24] = [
@@ -36,128 +32,72 @@ pub fn parse_hex(input: &str) -> Option<String> {
     Some(format!("#{}", full.to_lowercase()))
 }
 
-fn color_of(hex: &str) -> Hsla {
+fn color_of(hex: &str) -> rune::Color {
     let (r, g, b) = kiri_logic::theme::hex_to_rgb(hex);
-    Rgba::new(r, g, b, 1.0).hsla()
+    rgba(r, g, b, 1.0)
 }
 
-struct PickerState {
+/// Swatch button + preset grid. `set_open(shell, open)` stores the owner's open flag;
+/// `on_change(shell, hex, tx)` fires with a lowercase `#rrggbb` (the grid closes first).
+pub fn color_picker(
+    p: &Palette,
+    key: &str,
+    value: &str,
     open: bool,
-}
-
-/// Swatch button + preset grid. `on_change(hex)` fires with a lowercase `#rrggbb`.
-#[derive(IntoElement)]
-pub struct ColorPicker {
-    id: ElementId,
-    value: SharedString,
-    on_change: Option<ChangeHandler>,
-}
-
-impl ColorPicker {
-    pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
-        Self {
-            id: id.into(),
-            value: value.into(),
-            on_change: None,
-        }
+    set_open: impl Fn(&mut Shell, bool) + 'static,
+    on_change: impl Fn(&mut Shell, &str, &mut Tx) + 'static,
+) -> El {
+    let current = parse_hex(value).unwrap_or_else(|| "#007aff".into());
+    let set_open = Rc::new(set_open);
+    let toggle = set_open.clone();
+    let swatch = el()
+        .key(key)
+        .role("button")
+        .w(40.)
+        .h(28.)
+        .radius(kiri::R_CONTROL)
+        .border(1., glass::text_mix(p, 0.16))
+        .fill(color_of(&current))
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut Shell| toggle(s, !open));
+    if !open {
+        return swatch;
     }
-    pub fn on_change(mut self, f: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(f));
-        self
-    }
-}
-
-impl RenderOnce for ColorPicker {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| PickerState { open: false });
-        let open = state.read(cx).open;
-        let current = parse_hex(&self.value).unwrap_or_else(|| "#007aff".into());
-        let toggle = state.clone();
-        let swatch = div()
-            .id(self.id.clone())
-            .w(px(40.))
-            .h(px(28.))
-            .rounded(px(kiri::R_CONTROL))
-            .border_1()
-            .border_color(glass::text_mix(&p, 0.16))
-            .bg(color_of(&current))
-            .cursor_pointer()
-            .on_click(move |_, _, cx| {
-                toggle.update(cx, |s, cx| {
-                    s.open = !s.open;
-                    cx.notify();
-                })
-            });
-
-        let grid = open.then(|| {
-            let close = state.clone();
-            let id = self.id.clone();
-            let cells = PRESETS.iter().enumerate().map(|(i, hex)| {
-                let selected = *hex == current;
-                let cb = self.on_change.clone();
-                let st = state.clone();
-                div()
-                    .id(ElementId::NamedChild(
-                        std::sync::Arc::new(id.clone()),
-                        format!("c-{i}").into(),
-                    ))
-                    .size(px(24.))
-                    .rounded(px(kiri::R_TAB))
-                    .bg(color_of(hex))
-                    .border_2()
-                    .border_color(if selected {
-                        p.text.hsla()
-                    } else {
-                        glass::text_mix(&p, 0.12)
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| s.border_color(glass::text_mix(&p, 0.6)))
-                    .on_click(move |_, window, cx| {
-                        st.update(cx, |s, cx| {
-                            s.open = false;
-                            cx.notify();
-                        });
-                        if let Some(cb) = &cb {
-                            cb(hex, window, cx);
-                        }
-                    })
-            });
-            deferred(
-                anchored().anchor(Anchor::TopRight).snap_to_window().child(
-                    div().pt(px(4.)).child(
-                        glass::panel(&p, kiri::R_INSET)
-                            .id(ElementId::NamedChild(
-                                std::sync::Arc::new(self.id.clone()),
-                                "grid".into(),
-                            ))
-                            .p(px(8.))
-                            .w(px(6. * 24. + 5. * 8. + 18.))
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .occlude()
-                            .on_mouse_down_out(move |_, _, cx| {
-                                close.update(cx, |s, cx| {
-                                    s.open = false;
-                                    cx.notify();
-                                })
-                            })
-                            .children(cells),
-                    ),
-                ),
+    let on_change = Rc::new(on_change);
+    let cells = PRESETS.iter().enumerate().map(|(i, hex)| {
+        let selected = *hex == current;
+        let cb = on_change.clone();
+        let close = set_open.clone();
+        el().key(format!("{key}/c-{i}"))
+            .size(24., 24.)
+            .radius(kiri::R_TAB)
+            .fill(color_of(hex))
+            .border(
+                2.,
+                if selected {
+                    p.text.color()
+                } else {
+                    glass::text_mix(p, 0.12)
+                },
             )
-            .with_priority(2)
-        });
-
-        div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .flex_none()
-            .child(swatch)
-            .children(grid)
-    }
+            .hover_border(glass::text_mix(p, 0.6))
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                close(s, false);
+                cb(s, hex, tx);
+            })
+    });
+    let close = set_open.clone();
+    let grid = glass::panel(rune::row(), p, kiri::R_INSET)
+        .key(format!("{key}/grid"))
+        .padding(8.)
+        .w(6. * 24. + 5. * 8. + 18.)
+        .flex_wrap()
+        .gap(8.)
+        .children(cells)
+        .anchored(key, Side::Bottom, Align::End, 4.)
+        .modal(true, move |s: &mut Shell| close(s, false));
+    col().child(swatch).child(grid)
 }
 
 #[cfg(test)]

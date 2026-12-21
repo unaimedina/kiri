@@ -1,25 +1,32 @@
-//! The `Theme` GPUI global, backed by `kiri_logic::theme` (port of src/theme.ts).
-use gpui::{App, Global, Hsla};
-
+//! `Shell::theme`: the active palette, backed by `kiri_logic::theme` (port of src/theme.ts).
+//!
+//! Views read `s.theme.palette` and convert colours with [`ColorExt::color`]; never hardcode
+//! a colour that the palette or `ui::kiri` already names.
 pub use kiri_logic::theme::{Palette, Rgba, ThemeMode, ThemeValues};
 
 use super::settings::Settings;
 
-/// GPUI conversions for `kiri_logic::theme::Rgba`.
+/// Rune conversions for `kiri_logic::theme::Rgba`.
 pub trait ColorExt {
-    /// For GPUI styling.
-    fn hsla(self) -> Hsla;
+    /// For Rune styling (straight-alpha sRGB).
+    fn color(self) -> rune::Color;
     /// The same colour at another alpha (CSS `color-mix(c a%, transparent)`).
     fn with_alpha(self, a: f32) -> Self;
 }
 
 impl ColorExt for Rgba {
-    fn hsla(self) -> Hsla {
-        gpui::rgba(self.to_u32()).into()
+    fn color(self) -> rune::Color {
+        let a = (self.a.clamp(0.0, 1.0) * 255.0).round() as u8;
+        rune::Color::srgba_u8(self.r, self.g, self.b, a)
     }
     fn with_alpha(self, a: f32) -> Self {
         Rgba::new(self.r, self.g, self.b, a as f64)
     }
+}
+
+/// `rgb(r g b / a)` as a Rune colour.
+pub fn rgba(r: u8, g: u8, b: u8, a: f32) -> rune::Color {
+    Rgba::new(r, g, b, a as f64).color()
 }
 
 /// The Windows accent colour as `#rrggbb`, used until the platform reports
@@ -28,15 +35,13 @@ pub fn system_accent() -> Option<String> {
     crate::platform::accent::system_accent_color().ok()
 }
 
-/// GPUI global: the active palette. Views observe it with `cx.observe_global::<Theme>`.
+/// The active palette and the accent it was built with.
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub palette: Palette,
     /// Last known Windows accent (`SystemAccentChanged`, or DWM at startup).
     pub accent: Option<String>,
 }
-
-impl Global for Theme {}
 
 impl Theme {
     pub fn from_settings(s: &Settings, accent: Option<String>) -> Self {
@@ -47,21 +52,14 @@ impl Theme {
         }
     }
 
-    pub fn global(cx: &App) -> &Self {
-        cx.global::<Self>()
-    }
-
-    /// Recomputes from the current `Settings` global (keeps the accent).
-    pub fn refresh(cx: &mut App) {
-        let accent = cx.try_global::<Self>().and_then(|t| t.accent.clone());
-        let next = Self::from_settings(Settings::global(cx), accent);
-        cx.set_global(next);
+    /// Recomputes from `settings` (keeps the accent).
+    pub fn refresh(&mut self, settings: &Settings) {
+        *self = Self::from_settings(settings, self.accent.take());
     }
 
     /// Records a new Windows accent and recomputes.
-    pub fn set_accent(cx: &mut App, accent: String) {
-        let next = Self::from_settings(Settings::global(cx), Some(accent));
-        cx.set_global(next);
+    pub fn set_accent(&mut self, settings: &Settings, accent: String) {
+        *self = Self::from_settings(settings, Some(accent));
     }
 
     /// Whether a settings key affects the palette.
@@ -82,17 +80,19 @@ mod tests {
         assert!(!dark.palette.is_light);
         assert_eq!(dark.palette.bg, Rgba::new(32, 32, 32, 0.8));
         map.insert("kiri-theme-mode".into(), "light".into());
-        let light = Theme::from_settings(&Settings::from_map(map), None);
+        let mut light = Theme::from_settings(&Settings::from_map(map.clone()), None);
         assert!(light.palette.is_light);
         assert!(Theme::is_theme_key("kiri-theme-opacity"));
         assert!(!Theme::is_theme_key("kiri-scale"));
+        map.insert("kiri-theme-mode".into(), "dark".into());
+        light.refresh(&Settings::from_map(map));
+        assert!(!light.palette.is_light);
     }
 
     #[test]
     fn color_ext() {
         let c = Rgba::new(255, 0, 0, 1.0).with_alpha(0.5);
         assert_eq!(c.a, 0.5);
-        let h = c.hsla();
-        assert!((h.a - 0.5).abs() < 0.01);
+        assert_eq!(c.color(), rune::Color::srgba_u8(255, 0, 0, 128));
     }
 }

@@ -1,27 +1,28 @@
 //! Dock images: app icons from `platform::apps::get_app_icon` (PNG bytes), window thumbnails
-//! and the Start button presets, decoded off the UI thread into small GPUI `RenderImage`s.
+//! and the Start button presets, decoded off the UI thread into small Rune [`Pixels`].
 //!
 //! An icon is decoded at the physical pixel size it is drawn at (icon size × `kiri-scale` ×
-//! display scale, [`super::layout::icon_pixels`]): GPUI then draws it pixel for pixel instead
-//! of resampling it, and the sprite atlas holds tiles of that size, not 256 px bitmaps. Large
-//! icons are shrunk with a Lanczos filter on premultiplied colour (no dark fringes); small
-//! icons are never enlarged (the dock draws them at their own size). Replaced images are
-//! retired and dropped from the atlas on the next frame ([`IconStore::drain_retired`]).
+//! display scale, [`super::layout::icon_pixels`]) so it is drawn pixel for pixel instead of
+//! resampled. Large icons are shrunk with a Lanczos filter on premultiplied colour (no dark
+//! fringes); small icons are never enlarged (the dock draws them at their own size). Rune
+//! frees an image's GPU copy once nothing draws it, so replaced images need no retiring.
+//!
+//! Rune port: copied from `legacy-gpui/src/dock/icons.rs` with `RenderImage` (BGRA) replaced
+//! by `Pixels` (straight RGBA).
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
-use gpui::RenderImage;
 use image::{Rgba, RgbaImage};
+use rune::Pixels;
 
-/// Decodes PNG/ICO/JPEG bytes into a BGRA `RenderImage` no larger than `max`×`max` (keeps the
-/// aspect ratio; never upscales).
-pub fn decode(bytes: &[u8], max: u32) -> Option<Arc<RenderImage>> {
+/// Decodes PNG/ICO/JPEG bytes into `Pixels` no larger than `max`×`max` (keeps the aspect
+/// ratio; never upscales).
+pub fn decode(bytes: &[u8], max: u32) -> Option<Pixels> {
     decode_inner(bytes, max, false)
 }
 
 /// Like [`decode`], with light mode's `.kiri-icon-img` filter applied
 /// (`invert(1) brightness(0.15) contrast(1.2)`): a white glyph becomes near black.
-pub fn decode_light_glyph(bytes: &[u8], max: u32) -> Option<Arc<RenderImage>> {
+pub fn decode_light_glyph(bytes: &[u8], max: u32) -> Option<Pixels> {
     decode_inner(bytes, max, true)
 }
 
@@ -73,18 +74,18 @@ pub fn shrink_to_fit(img: RgbaImage, max: u32) -> RgbaImage {
     })
 }
 
-fn decode_inner(bytes: &[u8], max: u32, light_glyph: bool) -> Option<Arc<RenderImage>> {
+fn decode_inner(bytes: &[u8], max: u32, light_glyph: bool) -> Option<Pixels> {
     let img = image::load_from_memory(bytes).ok()?;
     let mut rgba = shrink_to_fit(img.into_rgba8(), max);
-    for px in rgba.as_chunks_mut::<4>().0 {
-        if light_glyph {
+    if light_glyph {
+        for px in rgba.as_chunks_mut::<4>().0 {
             for c in &mut px[..3] {
                 *c = light_glyph_channel(*c);
             }
         }
-        px.swap(0, 2);
     }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
+    let (w, h) = rgba.dimensions();
+    Some(Pixels::from_rgba(w, h, rgba.into_raw()))
 }
 
 /// The Start preset a `kiri-start-icon` value shows. `kiri` and the presets of older
@@ -151,14 +152,13 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 /// generation that invalidates requests started before a cache clear.
 #[derive(Default)]
 pub struct IconStore {
-    map: HashMap<String, Arc<RenderImage>>,
+    map: HashMap<String, Pixels>,
     pending: HashSet<String>,
     generation: u64,
-    retired: Vec<Arc<RenderImage>>,
 }
 
 impl IconStore {
-    pub fn get(&self, key: &str) -> Option<&Arc<RenderImage>> {
+    pub fn get(&self, key: &str) -> Option<&Pixels> {
         self.map.get(key)
     }
 
@@ -176,7 +176,7 @@ impl IconStore {
     }
 
     /// A request finished. Stale generations are ignored.
-    pub fn finish(&mut self, generation: u64, key: &str, image: Option<Arc<RenderImage>>) {
+    pub fn finish(&mut self, generation: u64, key: &str, image: Option<Pixels>) {
         if generation != self.generation {
             return;
         }
@@ -186,38 +186,19 @@ impl IconStore {
         }
     }
 
-    pub fn insert(&mut self, key: String, image: Arc<RenderImage>) {
-        if let Some(old) = self.map.insert(key, image.clone()) {
-            if !Arc::ptr_eq(&old, &image) && !self.map.values().any(|v| Arc::ptr_eq(v, &old)) {
-                self.retired.push(old);
-            }
-        }
+    pub fn insert(&mut self, key: String, image: Pixels) {
+        self.map.insert(key, image);
     }
 
     pub fn remove(&mut self, key: &str) {
-        if let Some(old) = self.map.remove(key) {
-            if !self.map.values().any(|v| Arc::ptr_eq(v, &old)) {
-                self.retired.push(old);
-            }
-        }
+        self.map.remove(key);
     }
 
     /// Forgets everything (Clear Icon Cache).
     pub fn clear(&mut self) {
         self.generation += 1;
         self.pending.clear();
-        let mut seen: Vec<Arc<RenderImage>> = Vec::new();
-        for (_, img) in self.map.drain() {
-            if !seen.iter().any(|s| Arc::ptr_eq(s, &img)) {
-                seen.push(img);
-            }
-        }
-        self.retired.extend(seen);
-    }
-
-    /// Images to drop from the sprite atlas (call from render with the window).
-    pub fn drain_retired(&mut self) -> Vec<Arc<RenderImage>> {
-        std::mem::take(&mut self.retired)
+        self.map.clear();
     }
 }
 
@@ -233,15 +214,14 @@ mod tests {
     }
 
     #[test]
-    fn decodes_downscaled_bgra() {
+    fn decodes_downscaled_rgba() {
         let img = decode(&png(256, 128), 96).unwrap();
-        let size = img.size(0);
-        assert_eq!((size.width.0, size.height.0), (96, 48));
-        let bytes = img.as_bytes(0).unwrap();
-        assert_eq!(&bytes[..4], &[30, 20, 10, 255]);
+        assert_eq!(img.size(), (96, 48));
+        let (_, _, bytes) = img.to_rgba().unwrap();
+        assert_eq!(&bytes[..4], &[10, 20, 30, 255]);
         assert!(decode(b"nope", 96).is_none());
         let small = decode(&png(32, 32), 96).unwrap();
-        assert_eq!(small.size(0).width.0, 32);
+        assert_eq!(small.size().0, 32);
     }
 
     #[test]
@@ -312,6 +292,6 @@ mod tests {
         s.finish(s.generation(), "a", img);
         assert!(s.get("a").is_some());
         s.remove("a");
-        assert_eq!(s.drain_retired().len(), 1);
+        assert!(s.get("a").is_none());
     }
 }

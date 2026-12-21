@@ -1,136 +1,86 @@
 //! `.scale-button-container`: a "−  value  +" number stepper. The owner keeps the value and
-//! decides the bounds; the stepper only renders and reports clicks.
-use std::rc::Rc;
+//! decides the bounds; the stepper only renders and reports presses.
+use rune::{el, row, text, El, Tx};
 
-use gpui::{div, prelude::*, px, App, ClickEvent, ElementId, SharedString, Window};
-
-use super::controls::tooltip;
 use super::{glass, kiri};
-use crate::state::theme::ColorExt;
-use crate::state::Theme;
+use crate::state::theme::{ColorExt, Palette};
+use crate::state::Shell;
 
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+/// One step button (`−` or `+`), `title` as its tooltip.
+fn step_button(
+    p: &Palette,
+    key: String,
+    glyph: &'static str,
+    enabled: bool,
+    title: Option<String>,
+    on_press: impl Fn(&mut Shell, &mut Tx) + 'static,
+) -> El {
+    let mut e = el()
+        .key(key)
+        .role("button")
+        .size(28., 28.)
+        .center()
+        .radius(kiri::R_CONTROL)
+        .fill(glass::text_mix(p, 0.06))
+        .border(1., glass::text_mix(p, 0.10))
+        .child(
+            text(glyph)
+                .font(kiri::font(14., kiri::W_REGULAR))
+                .color(p.text.color()),
+        );
+    if let Some(t) = title {
+        e = e.label(t.clone()).help(t);
+    }
+    if enabled {
+        e.hover_fill(glass::text_mix(p, 0.10))
+            .cursor(rune::Cursor::Pointer)
+            .on_press(on_press)
+    } else {
+        e.opacity(0.35).disabled(true)
+    }
+}
 
-/// A compact − value + control.
-#[derive(IntoElement)]
-pub struct Stepper {
-    id: ElementId,
-    value: SharedString,
+/// A compact − value + control. `titles` are the tooltips of the − and + buttons.
+#[allow(clippy::too_many_arguments)]
+pub fn stepper(
+    p: &Palette,
+    key: &str,
+    value: impl Into<String>,
     can_decrement: bool,
     can_increment: bool,
-    decrement_title: Option<SharedString>,
-    increment_title: Option<SharedString>,
-    on_decrement: Option<ClickHandler>,
-    on_increment: Option<ClickHandler>,
-}
-
-impl Stepper {
-    pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
-        Self {
-            id: id.into(),
-            value: value.into(),
-            can_decrement: true,
-            can_increment: true,
-            decrement_title: None,
-            increment_title: None,
-            on_decrement: None,
-            on_increment: None,
-        }
-    }
-    pub fn can_decrement(mut self, yes: bool) -> Self {
-        self.can_decrement = yes;
-        self
-    }
-    pub fn can_increment(mut self, yes: bool) -> Self {
-        self.can_increment = yes;
-        self
-    }
-    /// Tooltips for the two buttons.
-    pub fn titles(
-        mut self,
-        decrement: impl Into<SharedString>,
-        increment: impl Into<SharedString>,
-    ) -> Self {
-        self.decrement_title = Some(decrement.into());
-        self.increment_title = Some(increment.into());
-        self
-    }
-    pub fn on_decrement(
-        mut self,
-        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_decrement = Some(Rc::new(f));
-        self
-    }
-    pub fn on_increment(
-        mut self,
-        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_increment = Some(Rc::new(f));
-        self
-    }
-}
-
-impl RenderOnce for Stepper {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = Theme::global(cx).palette;
-        let button = |suffix: &'static str,
-                      glyph: &'static str,
-                      enabled: bool,
-                      title: Option<SharedString>,
-                      handler: Option<ClickHandler>| {
-            div()
-                .id(ElementId::NamedChild(
-                    std::sync::Arc::new(self.id.clone()),
-                    suffix.into(),
-                ))
-                .size(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(kiri::R_CONTROL))
-                .bg(glass::text_mix(&p, 0.06))
-                .border_1()
-                .border_color(glass::text_mix(&p, 0.10))
-                .text_size(px(14.))
-                .text_color(p.text.hsla())
-                .child(glyph)
-                .when_some(title, |d, t| d.tooltip(tooltip(t)))
-                .when(!enabled, |d| d.opacity(0.35))
-                .when(enabled, move |d| {
-                    d.cursor_pointer()
-                        .hover(move |s| s.bg(glass::text_mix(&p, 0.10)))
-                        .when_some(handler, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
-                })
-        };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .child(button(
-                "dec",
-                "\u{2212}",
-                self.can_decrement,
-                self.decrement_title.clone(),
-                self.on_decrement.clone(),
-            ))
-            .child(
-                div()
-                    .min_w(px(44.))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(p.text.hsla())
-                    .child(self.value.clone()),
-            )
-            .child(button(
-                "inc",
-                "+",
-                self.can_increment,
-                self.increment_title.clone(),
-                self.on_increment.clone(),
-            ))
-    }
+    titles: Option<(String, String)>,
+    on_decrement: impl Fn(&mut Shell, &mut Tx) + 'static,
+    on_increment: impl Fn(&mut Shell, &mut Tx) + 'static,
+) -> El {
+    let (dec_title, inc_title) = match titles {
+        Some((d, i)) => (Some(d), Some(i)),
+        None => (None, None),
+    };
+    row()
+        .key(key)
+        .items_center()
+        .gap(8.)
+        .child(step_button(
+            p,
+            format!("{key}/dec"),
+            "\u{2212}",
+            can_decrement,
+            dec_title,
+            on_decrement,
+        ))
+        .child(
+            row().min_w(44.).justify_center().child(
+                text(value.into())
+                    .font(kiri::font(kiri::TEXT_CAPTION, kiri::W_MEDIUM))
+                    .color(p.text.color()),
+            ),
+        )
+        .child(step_button(
+            p,
+            format!("{key}/inc"),
+            "+",
+            can_increment,
+            inc_title,
+            on_increment,
+        ))
 }

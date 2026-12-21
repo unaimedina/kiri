@@ -2,14 +2,13 @@
 //! connecting: the same card, queue, peek and entrance, with a shortcut tile where the
 //! device drawing goes.
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
 use std::time::Duration;
 
-use gpui::App;
 use kiri_logic::devices::DeviceArtKey;
+use rune::Tx;
 
 use crate::notch::alerts::{AlertNote, DeviceAlert};
-use crate::notch::panels::{self, NotchSlots};
+use crate::state::Shell;
 
 /// A note to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,37 +25,23 @@ fn duration(note: &Note) -> Duration {
     Duration::from_millis((2500 + chars as u64 * 40).clamp(3000, 8000))
 }
 
-static SENDER: OnceLock<async_channel::Sender<Note>> = OnceLock::new();
-
-/// Shows `note` from any thread (once [`init`] ran). False if it couldn't be queued.
+/// Shows `note` from any thread. False if the app isn't running yet.
 pub fn send(note: Note) -> bool {
-    SENDER
-        .get()
-        .is_some_and(|tx| tx.send_blocking(note).is_ok())
-}
-
-/// Starts taking notes from [`send`]. Once.
-pub fn init(cx: &mut App) {
-    let (tx, rx) = async_channel::unbounded::<Note>();
-    if SENDER.set(tx).is_err() {
-        return;
+    if crate::app::handle().is_none() {
+        return false;
     }
-    cx.spawn(async move |cx| {
-        while let Ok(note) = rx.recv().await {
-            cx.update(|cx| show(cx, note));
-        }
-    })
-    .detach();
+    crate::app::update(move |s, tx| show(s, tx, note));
+    true
 }
 
 /// Shows `note` as a notch alert (queued behind one already showing).
-pub fn show(cx: &mut App, note: Note) {
-    if cx.try_global::<NotchSlots>().is_none() {
+pub fn show(s: &mut Shell, tx: &mut Tx, note: Note) {
+    if !crate::win::is_open(crate::notch::KEY) {
         // The notch is off: the log is all there is.
         eprintln!("kiri: shortcut note: {} {}", note.title, note.body);
         return;
     }
-    panels::alert(cx, alert(note));
+    crate::notch::alert(s, tx, alert(note));
 }
 
 /// The alert for a note. Each note gets its own id, so notes queue instead of replacing

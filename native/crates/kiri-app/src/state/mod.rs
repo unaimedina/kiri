@@ -1,86 +1,118 @@
-//! App-wide GPUI state: [`Settings`], [`Theme`], [`Locale`] globals and the bus [`EventHub`].
+//! The one app state, [`Shell`], shared by every window (`rune::SharedWindowSpec<Shell>`).
 //!
-//! `state::init(cx)` installs the globals; `state::dispatch(cx, &event)` (called by the bus
-//! pump in `app`) keeps them in sync with platform events and then fans the event out to
-//! handlers registered with [`on_event`]. Views react with `cx.observe_global::<T>(..)`.
+//! * `settings` (typed `kiri-*` settings), `theme` (palette) and `locale` replace the GPUI
+//!   globals of the old app. They are kept in sync by [`dispatch`].
+//! * Each feature owns one field (`notch`, `dock`, …) and a module with
+//!   `view(&Shell, &mut Cx<Shell>) -> El`, `on_event(&mut Shell, &Event, &mut Tx)` and, if it
+//!   animates or times things, `poll(&mut Shell, f64, &mut Tx) -> bool`.
+//! * [`dispatch`] (called for every platform bus event, see `app`) applies the event to the
+//!   shared fields, then lets `app` and every feature react, in a fixed order.
 pub mod settings;
 pub mod theme;
 
-use std::rc::Rc;
-
-use gpui::{App, BorrowAppContext, Global};
+use rune::Tx;
 
 pub use settings::Settings;
-pub use theme::{Palette, Theme};
+pub use theme::{ColorExt, Palette, Theme};
 
 use crate::i18n;
 use crate::platform::bus::Event;
+use crate::{
+    app, dock, notch, onboarding, overlay, run_dialog, settings_window, shell, shortcuts, start,
+};
 
-/// GPUI global: the active UI locale code (one of `i18n::LOCALES`). Observe it to re-render
-/// localized text on language changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Locale {
-    pub code: &'static str,
+/// Everything the windows draw from.
+pub struct Shell {
+    /// Typed settings (same getters as before the port; see `state::settings`).
+    pub settings: Settings,
+    /// Active palette (`theme.palette`), rebuilt on theme settings and accent changes.
+    pub theme: Theme,
+    /// Active UI locale (one of `i18n::LOCALES`); `t!` reads the same value.
+    pub locale: &'static str,
+    /// Shell surfaces: which monitor the notch/dock are on.
+    pub shell: shell::ShellState,
+    pub notch: notch::NotchState,
+    pub dock: dock::DockState,
+    pub overlay: overlay::OverlayState,
+    pub start: start::StartState,
+    pub run: run_dialog::RunState,
+    pub settings_win: settings_window::SettingsWindowState,
+    pub onboarding: onboarding::OnboardingState,
+    pub shortcuts: shortcuts::ShortcutsState,
 }
 
-impl Global for Locale {}
+impl Shell {
+    /// The state for `settings`, with the language applied to `i18n` and the system accent.
+    pub fn new(settings: Settings, accent: Option<String>) -> Self {
+        let locale = i18n::apply_language_setting(Some(settings.language()));
+        let theme = Theme::from_settings(&settings, accent);
+        Self {
+            settings,
+            theme,
+            locale,
+            shell: Default::default(),
+            notch: Default::default(),
+            dock: Default::default(),
+            overlay: Default::default(),
+            start: Default::default(),
+            run: Default::default(),
+            settings_win: Default::default(),
+            onboarding: Default::default(),
+            shortcuts: Default::default(),
+        }
+    }
 
-impl Locale {
-    pub fn global(cx: &App) -> Self {
-        *cx.global::<Self>()
+    /// From `platform::settings` (call after `platform::settings::init`).
+    pub fn load() -> Self {
+        Self::new(Settings::load(), theme::system_accent())
+    }
+
+    /// The active palette.
+    pub fn palette(&self) -> &Palette {
+        &self.theme.palette
     }
 }
 
-type Handler = Rc<dyn Fn(&Event, &mut App)>;
-
-/// GPUI global: subscribers to platform bus events (on the UI thread).
-#[derive(Default)]
-pub struct EventHub {
-    handlers: Vec<Handler>,
-}
-
-impl Global for EventHub {}
-
-/// Registers a handler for every bus event (after the globals were updated).
-pub fn on_event(cx: &mut App, f: impl Fn(&Event, &mut App) + 'static) {
-    cx.default_global::<EventHub>().handlers.push(Rc::new(f));
-}
-
-/// Installs the globals from `platform::settings` (call after `settings::init`).
-pub fn init(cx: &mut App) {
-    let settings = Settings::load();
-    let code = i18n::apply_language_setting(Some(settings.language()));
-    let accent = theme::system_accent();
-    cx.set_global(Theme::from_settings(&settings, accent));
-    cx.set_global(settings);
-    cx.set_global(Locale { code });
-    cx.default_global::<EventHub>();
-}
-
-/// Applies a bus event to the globals, then notifies [`on_event`] handlers.
-pub fn dispatch(cx: &mut App, event: &Event) {
-    match event {
+/// Applies a bus event to the shared fields, then lets `app` and each feature react.
+pub fn dispatch(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    match ev {
         Event::SettingChanged { key, value, .. } => {
-            let changed = cx.update_global::<Settings, _>(|s, _| s.apply(key, value.as_deref()));
-            if changed {
+            if s.settings.apply(key, value.as_deref()) {
                 if Theme::is_theme_key(key) {
-                    Theme::refresh(cx);
+                    s.theme.refresh(&s.settings);
                 }
                 if key == "kiri-language" {
-                    let code = i18n::apply_language_setting(value.as_deref());
-                    cx.set_global(Locale { code });
-                    cx.refresh_windows();
+                    s.locale = i18n::apply_language_setting(value.as_deref());
                 }
             }
         }
-        Event::SystemAccentChanged(hex) => Theme::set_accent(cx, hex.clone()),
+        Event::SystemAccentChanged(hex) => s.theme.set_accent(&s.settings, hex.clone()),
         _ => {}
     }
-    let handlers = cx
-        .try_global::<EventHub>()
-        .map(|h| h.handlers.clone())
-        .unwrap_or_default();
-    for h in handlers {
-        h(event, cx);
+    app::on_event(s, ev, tx);
+    shell::on_event(s, ev, tx);
+    notch::on_event(s, ev, tx);
+    dock::on_event(s, ev, tx);
+    overlay::on_event(s, ev, tx);
+    start::on_event(s, ev, tx);
+    run_dialog::on_event(s, ev, tx);
+    settings_window::on_event(s, ev, tx);
+    onboarding::on_event(s, ev, tx);
+    shortcuts::on_event(s, ev, tx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn shell_reads_theme_and_language_from_settings() {
+        let mut map = BTreeMap::new();
+        map.insert("kiri-theme-mode".to_string(), "light".to_string());
+        map.insert("kiri-language".to_string(), "en".to_string());
+        let s = Shell::new(Settings::from_map(map), None);
+        assert!(s.palette().is_light);
+        assert_eq!(s.locale, "en");
     }
 }

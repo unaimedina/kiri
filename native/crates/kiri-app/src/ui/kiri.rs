@@ -25,16 +25,15 @@
 //! for floating ones) with a hairline of the text colour at [`HAIRLINE`], and one of three
 //! [`Elevation`] steps. No gradients, sheens or glows.
 //!
-//! **Type** is Segoe UI Variable ([`super::FONT`], [`FONT_DISPLAY`] from 20 px) at the Settings
-//! sizes ([`TEXT_CAPTION`] … [`TEXT_DISPLAY`]), weights 400 and 500, 600 only for a title.
+//! **Type** is Segoe UI Variable ([`FONT`], [`FONT_DISPLAY`] from 20 px) at the Settings
+//! sizes ([`TEXT_CAPTION`] … [`TEXT_DISPLAY`]), weights 400 and 500, 600 only for a title:
+//! build styles with [`font`] (or the ready [`CAPTION`], [`BODY`], …).
 //!
 //! **Motion** is in [`crate::anim::motion`]: one curve, three durations, springs critically
 //! damped so geometry settles without bouncing.
-use gpui::{div, px, BoxShadow, Div, Hsla, ParentElement, Styled};
+use rune::{el, text, Color, El, Family, TextStyle};
 
-use super::glass::rgba;
-use crate::state::theme::ColorExt;
-use crate::state::Palette;
+use crate::state::theme::{rgba, ColorExt, Palette};
 
 /// Free corners of a surface (the screen corner, 3.5 × 4).
 pub const R_SCREEN: f32 = 14.;
@@ -55,11 +54,13 @@ pub const FILL_SELECTED: f32 = 0.08;
 
 /// Semantic colours, toned to sit inside the grey neutrals (never decoration): a good state
 /// (charging, connected, an update), a problem (low battery, an error, a finished timer), and
-/// a warning.
+/// a warning. `0xRRGGBB`; use [`semantic`].
 pub const POSITIVE: u32 = 0x4cc38a;
 pub const NEGATIVE: u32 = 0xe5484d;
 pub const CAUTION: u32 = 0xe5a50a;
 
+/// UI font: Segoe UI Variable, text optical size (the Windows 11 system font).
+pub const FONT: &str = "Segoe UI Variable Text";
 /// Display optical size of Segoe UI Variable, for text of 20 px and up.
 pub const FONT_DISPLAY: &str = "Segoe UI Variable Display";
 
@@ -70,9 +71,37 @@ pub const TEXT_TITLE: f32 = 16.;
 pub const TEXT_HEADER: f32 = 20.;
 pub const TEXT_DISPLAY: f32 = 24.;
 
+/// Weights: regular text, emphasis/labels, and titles only.
+pub const W_REGULAR: f32 = 400.;
+pub const W_MEDIUM: f32 = 500.;
+pub const W_TITLE: f32 = 600.;
+
+/// Kiri's text style at `size` px and `weight` (display optical size from 20 px).
+pub const fn font(size: f32, weight: f32) -> TextStyle {
+    let family = if size >= TEXT_HEADER {
+        FONT_DISPLAY
+    } else {
+        FONT
+    };
+    TextStyle::new(size, weight).family(Family::Named(family))
+}
+
+/// Ready-made styles.
+pub const CAPTION: TextStyle = font(TEXT_CAPTION, W_REGULAR);
+pub const BODY: TextStyle = font(TEXT_BODY, W_REGULAR);
+pub const BODY_MEDIUM: TextStyle = font(TEXT_BODY, W_MEDIUM);
+pub const TITLE: TextStyle = font(TEXT_TITLE, W_TITLE);
+pub const HEADER: TextStyle = font(TEXT_HEADER, W_TITLE);
+pub const DISPLAY: TextStyle = font(TEXT_DISPLAY, W_TITLE);
+
 /// Accent tab thickness and length.
 pub const TAB_THICKNESS: f32 = 3.;
 pub const TAB_LENGTH: f32 = 16.;
+
+/// A semantic colour constant ([`POSITIVE`], [`NEGATIVE`], [`CAUTION`]) as a Rune colour.
+pub fn semantic(hex: u32) -> Color {
+    rgba((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 1.0)
+}
 
 /// How far a surface stands off what is under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,46 +114,40 @@ pub enum Elevation {
     Floating,
 }
 
-/// The one shadow for each elevation. `away` is the direction away from the edge
+/// Applies the one shadow of `elevation`. `away` is the direction away from the edge
 /// (+1 down from the top edge, −1 up from the bottom edge); ignored when floating.
-pub fn shadow(p: &Palette, elevation: Elevation, away: f32) -> Vec<BoxShadow> {
+/// Shadows paint outside the box: keep window regions large enough to hold them.
+pub fn shadow(e: El, p: &Palette, elevation: Elevation, away: f32) -> El {
     match elevation {
-        Elevation::Flat => Vec::new(),
-        Elevation::Edge => vec![BoxShadow::new(
-            px(0.),
-            px(2. * away),
+        Elevation::Flat => e,
+        Elevation::Edge => e.shadow(
+            2. * away,
+            8.,
             rgba(0, 0, 0, if p.is_light { 0.10 } else { 0.24 }),
-        )
-        .blur_radius(px(8.))],
-        Elevation::Floating => vec![BoxShadow::new(
-            px(0.),
-            px(8.),
-            rgba(0, 0, 0, if p.is_light { 0.14 } else { 0.36 }),
-        )
-        .blur_radius(px(24.))],
+        ),
+        Elevation::Floating => {
+            e.shadow(8., 24., rgba(0, 0, 0, if p.is_light { 0.14 } else { 0.36 }))
+        }
     }
 }
 
 /// The hairline colour.
-pub fn hairline(p: &Palette) -> Hsla {
-    p.text.with_alpha(HAIRLINE).hsla()
+pub fn hairline(p: &Palette) -> Color {
+    p.text.with_alpha(HAIRLINE).color()
 }
 
-/// A floating surface: `bg_expanded`, a hairline all round, [`R_SCREEN`] (or `radius`), and
-/// the floating shadow.
-pub fn floating(p: &Palette, radius: f32) -> Div {
-    div()
-        .relative()
-        .rounded(px(radius))
-        .text_color(p.text.hsla())
-        .bg(p.bg_expanded.hsla())
-        .border_1()
-        .border_color(hairline(p))
-        .shadow(shadow(p, Elevation::Floating, 0.))
+/// Styles `e` as a floating surface: `bg_expanded`, a hairline all round, `radius` (usually
+/// [`R_SCREEN`]), and the floating shadow.
+pub fn floating(e: El, p: &Palette, radius: f32) -> El {
+    let e = e
+        .radius(radius)
+        .fill(p.bg_expanded.color())
+        .border(1., hairline(p));
+    shadow(e, p, Elevation::Floating, 0.)
 }
 
 /// Text and icons on an accent fill: white, or near-black on a light accent (4.5:1).
-pub fn on_accent(p: &Palette) -> Hsla {
+pub fn on_accent(p: &Palette) -> Color {
     let a = p.accent;
     let lin = |c: u8| {
         let c = c as f32 / 255.;
@@ -152,69 +175,59 @@ pub enum Edge {
     Right,
 }
 
-/// Rounds only the free corners of a tab attached to `edge`.
-pub fn tab_corners<E: Styled>(el: E, edge: Edge, radius: f32) -> E {
-    let r = px(radius);
+/// Corner radii `[top-left, top-right, bottom-right, bottom-left]` rounding only the free
+/// corners of a tab attached to `edge`.
+pub fn tab_radii(edge: Edge, r: f32) -> [f32; 4] {
     match edge {
-        Edge::Top => el.rounded_b(r),
-        Edge::Bottom => el.rounded_t(r),
-        Edge::Left => el.rounded_r(r),
-        Edge::Right => el.rounded_l(r),
+        Edge::Top => [0., 0., r, r],
+        Edge::Bottom => [r, r, 0., 0.],
+        Edge::Left => [0., r, r, 0.],
+        Edge::Right => [r, 0., 0., r],
     }
 }
 
+/// Rounds only the free corners of a tab attached to `edge`.
+pub fn tab_corners(e: El, edge: Edge, radius: f32) -> El {
+    e.corners(tab_radii(edge, radius))
+}
+
 /// The selection marker: a short accent bar hanging from `edge` of the element it marks,
-/// centred along that edge (place it inside a `relative()` parent). `length` runs along the
-/// edge.
-pub fn edge_tab(p: &Palette, edge: Edge, length: f32) -> Div {
-    let el = div().absolute().bg(p.accent.hsla());
-    let el = match edge {
+/// centred along that edge (add it as a child of the marked element). `length` runs along
+/// the edge.
+pub fn edge_tab(p: &Palette, edge: Edge, length: f32) -> El {
+    let e = el().fill(p.accent.color());
+    let e = match edge {
         Edge::Top | Edge::Bottom => {
-            let el = el
-                .w(px(length))
-                .h(px(TAB_THICKNESS))
-                .left(gpui::relative(0.5))
-                .ml(px(-length / 2.));
+            let e = e.w(length).h(TAB_THICKNESS).left_frac(0.5).ml(-length / 2.);
             if edge == Edge::Top {
-                el.top_0()
+                e.pin(None, Some(0.), None, None)
             } else {
-                el.bottom_0()
+                e.pin(None, None, None, Some(0.))
             }
         }
         Edge::Left | Edge::Right => {
-            let el = el
-                .w(px(TAB_THICKNESS))
-                .h(px(length))
-                .top(gpui::relative(0.5))
-                .mt(px(-length / 2.));
+            let e = e.w(TAB_THICKNESS).h(length).top_frac(0.5).mt(-length / 2.);
             if edge == Edge::Left {
-                el.left_0()
+                e.pin(Some(0.), None, None, None)
             } else {
-                el.right_0()
+                e.pin(None, None, Some(0.), None)
             }
         }
     };
-    tab_corners(el, edge, TAB_THICKNESS / 2. + 0.5)
+    tab_corners(e, edge, TAB_THICKNESS / 2. + 0.5)
 }
 
 /// A keyboard key, for shortcut hints: caption text in the muted role on a hairline
 /// [`R_TAB`] cap.
-pub fn keycap(p: &Palette, key: impl Into<gpui::SharedString>) -> Div {
-    div()
-        .flex_none()
-        .h(px(20.))
-        .min_w(px(20.))
-        .px(px(6.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(R_TAB))
-        .border_1()
-        .border_color(hairline(p))
-        .bg(p.text.with_alpha(FILL_REST).hsla())
-        .text_size(px(TEXT_CAPTION))
-        .text_color(p.text_muted.hsla())
-        .child(key.into())
+pub fn keycap(p: &Palette, key: impl Into<String>) -> El {
+    el().h(20.)
+        .min_w(20.)
+        .px(6.)
+        .center()
+        .radius(R_TAB)
+        .border(1., hairline(p))
+        .fill(p.text.with_alpha(FILL_REST).color())
+        .child(text(key.into()).font(CAPTION).color(p.text_muted.color()))
 }
 
 #[cfg(test)]
@@ -248,5 +261,13 @@ mod tests {
         assert_eq!(R_SCREEN - 6., R_INSET);
         assert_eq!(R_INSET - 2., R_CONTROL);
         assert_eq!(R_INSET - 4., R_TAB);
+    }
+
+    #[test]
+    fn tabs_round_only_free_corners() {
+        assert_eq!(tab_radii(Edge::Top, 14.), [0., 0., 14., 14.]);
+        assert_eq!(tab_radii(Edge::Bottom, 14.), [14., 14., 0., 0.]);
+        assert_eq!(font(24., W_TITLE).family, Family::Named(FONT_DISPLAY));
+        assert_eq!(BODY.family, Family::Named(FONT));
     }
 }

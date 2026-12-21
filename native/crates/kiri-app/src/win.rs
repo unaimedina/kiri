@@ -1,34 +1,58 @@
-//! GPUI-specific window helpers. Generic Win32
-//! work — regions, click-through, DWM backdrops, monitors, AppBars, placement of the notch and
-//! dock — lives in `kiri_platform` (`platform::windows`, `platform::monitor`,
-//! `platform::appbar`, `platform::shell`); this module only covers what GPUI needs on top:
+//! Kiri's windows on Rune. Every surface is a `rune::SharedWindowSpec<Shell>` built by
+//! [`Surface`] and kept in a small registry by window key, so any feature can place, show,
+//! focus, clip or close a window from a handler, a poll or another thread.
 //!
-//! * `WindowKind::PopUp` creates a captioned window whose client area is inset by a stale
-//!   frame, so surfaces are restyled to a real `WS_POPUP` and placed with `SetWindowPos` in
-//!   **physical** pixels.
-//! * GPUI answers `WM_MOUSEACTIVATE` with `MA_ACTIVATE`; non-activating surfaces are
-//!   subclassed to return `MA_NOACTIVATE`.
-//! * Never call `window.activate_window()`: it re-applies the creation-time size and injects
-//!   a synthetic Alt. Use [`focus`] plus `window.focus(&handle, cx)` instead.
-//! * Inactive windows are throttled to ~30 fps unless `inactive_frame_interval` is `None`.
-//! * Never change regions/styles/placement from inside `render`; defer with `cx.spawn`.
-use std::sync::OnceLock;
+//! * [`Surface::overlay`]: transparent, borderless, topmost, non-activating tool window
+//!   (notch, dock, HUDs, splash). Shown at creation unless `.shown(false)`.
+//! * [`Surface::popup`]: the same but it can take focus (Start menu, Run, onboarding,
+//!   dock popups). Created hidden unless `.shown(true)`; [`focus`] brings it forward.
+//! * [`Surface::panel`]: a normal resizable window with a taskbar button and a Mica backdrop
+//!   where Windows supports it (Settings).
+//!
+//! Geometry passed to [`Surface`] and [`place`] is in **physical** pixels (use [`to_px`],
+//! [`top_center`], [`bottom_center`], [`center`] with a `platform::monitor::Monitor`); regions
+//! ([`set_region`]) are **logical**, window-relative. Every surface sets `min_size((0, 0))`
+//! (Rune's default minimum is 420×400). A surface with a `Role` registers its HWND with
+//! `platform::windows::register` once created and unregisters it when closed. Placement is
+//! re-applied once the HWND exists (Rune may restore a remembered position), and
+//! [`Surface::on_dpi_change`] runs after Rune handled a DPI or screen change.
+//!
+//! Rules: never call these from `view` (it must stay pure); call them from handlers, `poll`,
+//! `on_event` or `app::update`. A region clips painting *and* hit-testing: keep shadows inside
+//! it, and for an edge-attached tab extend it past the screen edge by the radius so only the
+//! free corners are rounded.
+use std::sync::Mutex;
 
-use gpui::{
-    px, size, App, Bounds, Render, Task, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions,
+use raw_window_handle::RawWindowHandle;
+use rune::{
+    Cx, El, KeyEvent, SharedWindowSpec, Tx, WindowBackdrop, WindowEvent, WindowHandle,
+    WindowOptions,
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::*;
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_SHOW,
+};
 
+use crate::app;
 use crate::platform::monitor::Monitor;
 use crate::platform::types::IntRect;
-use crate::platform::windows::{self as registry, Backdrop, Role};
+use crate::platform::windows::{self as registry, Role};
+use crate::state::Shell;
 
-/// A rectangle in logical pixels (GPUI units) relative to a window's top-left, optionally
-/// rounded. Converted to the platform's physical [`IntRect`]s by [`region_rects`].
+/// A view function (Rune views are plain `fn` pointers; all state lives in [`Shell`]).
+pub type View = fn(&Shell, &mut Cx<Shell>) -> El;
+/// A poll hook: `now` in seconds; return whether state the views read changed.
+pub type Poll = fn(&mut Shell, f64, &mut Tx) -> bool;
+/// A key hook (window-level, after focused elements): return true when handled.
+pub type OnKey = fn(&mut Shell, &KeyEvent, &mut Tx) -> bool;
+/// A focus hook: the window gained (`true`) or lost focus.
+pub type OnFocus = fn(&mut Shell, bool, &mut Tx);
+/// A hook with only the shell state.
+pub type Hook = fn(&mut Shell, &mut Tx);
+
+/// A rectangle in logical pixels relative to a window's top-left, optionally rounded.
+/// Converted to the platform's physical [`IntRect`]s by [`region_rects`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LogicalRect {
     pub x: f32,
@@ -80,286 +104,471 @@ pub fn center(m: &Monitor, w: f32, h: f32) -> IntRect {
     )
 }
 
+/// The scale factor of the monitor holding the centre of a physical rect (1 if unknown).
+pub fn scale_at(r: IntRect) -> f64 {
+    crate::platform::monitor::monitor_from_point(r.x + r.width / 2, r.y + r.height / 2)
+        .map(|m| m.scale_factor)
+        .unwrap_or(1.0)
+        .max(0.5)
+}
+
 // ---- surfaces -------------------------------------------------------------------------------
 
-/// How a Kiri surface window is created.
-#[derive(Clone, Debug)]
-pub struct SurfaceOptions {
-    pub role: Role,
-    /// Initial placement in physical px (see [`top_center`] & co.).
-    pub rect: IntRect,
-    /// Per-pixel transparent background (overlays). False = opaque or `backdrop`.
-    pub transparent: bool,
-    pub topmost: bool,
-    /// Clicking never activates the window (notch, dock, HUDs).
-    pub non_activating: bool,
-    /// Can take keyboard focus via [`focus`] (Start menu, settings).
-    pub focusable: bool,
-    /// Shown right away (without activation).
-    pub show: bool,
-    /// No taskbar button / Alt+Tab entry.
-    pub tool_window: bool,
-    pub backdrop: Backdrop,
+/// What kind of window a [`Surface`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Transparent, topmost, non-activating, unfocusable tool window.
+    Overlay,
+    /// Transparent, topmost tool window that takes focus when asked.
+    Popup,
+    /// Normal-z, focusable, resizable window with a taskbar button and Mica.
+    Panel,
 }
 
-impl SurfaceOptions {
-    /// Transparent, topmost, non-activating, unfocusable overlay (notch, dock, HUD).
-    pub fn overlay(role: Role, rect: IntRect) -> Self {
+/// A Kiri window, built into a Rune `SharedWindowSpec<Shell>` by [`Surface::spec`] and opened
+/// by [`Surface::open`].
+pub struct Surface {
+    key: String,
+    title: String,
+    kind: Kind,
+    role: Option<Role>,
+    rect: IntRect,
+    view: View,
+    shown: bool,
+    min_size: (f32, f32),
+    poll: Option<Poll>,
+    on_key: Option<OnKey>,
+    on_focus: Option<OnFocus>,
+    on_close: Option<Hook>,
+    on_ready: Option<Hook>,
+    on_dpi_change: Option<Hook>,
+}
+
+impl Surface {
+    fn new(kind: Kind, key: &str, rect: IntRect, view: View) -> Self {
         Self {
-            role,
+            key: key.to_string(),
+            title: format!("Kiri {key}"),
+            kind,
+            role: None,
             rect,
-            transparent: true,
-            topmost: true,
-            non_activating: true,
-            focusable: false,
-            show: true,
-            tool_window: true,
-            backdrop: Backdrop::None,
+            view,
+            shown: kind == Kind::Overlay,
+            min_size: (0., 0.),
+            poll: None,
+            on_key: None,
+            on_focus: None,
+            on_close: None,
+            on_ready: None,
+            on_dpi_change: None,
         }
     }
 
-    /// Transparent, topmost popup that takes focus when shown (Start menu, popovers).
-    pub fn popup(role: Role, rect: IntRect) -> Self {
+    /// Transparent, topmost, non-activating overlay at physical `rect` (shown).
+    pub fn overlay(key: &str, rect: IntRect, view: View) -> Self {
+        Self::new(Kind::Overlay, key, rect, view)
+    }
+
+    /// Transparent, topmost popup at physical `rect` that can take focus (hidden).
+    pub fn popup(key: &str, rect: IntRect, view: View) -> Self {
+        Self::new(Kind::Popup, key, rect, view)
+    }
+
+    /// A normal window with a taskbar button and Mica at physical `rect` (shown).
+    pub fn panel(key: &str, rect: IntRect, view: View) -> Self {
         Self {
-            non_activating: false,
-            focusable: true,
-            show: false,
-            ..Self::overlay(role, rect)
+            shown: true,
+            ..Self::new(Kind::Panel, key, rect, view)
         }
     }
 
-    /// Normal-z, focusable window with a Mica backdrop and a taskbar entry (settings).
-    pub fn panel(role: Role, rect: IntRect) -> Self {
-        Self {
-            role,
-            rect,
-            transparent: false,
-            topmost: false,
-            non_activating: false,
-            focusable: true,
-            show: false,
-            tool_window: false,
-            backdrop: Backdrop::Mica,
-        }
+    /// Registers the HWND for `role` with `platform::windows` while the window lives.
+    pub fn role(mut self, role: Role) -> Self {
+        self.role = Some(role);
+        self
+    }
+    /// The window title (taskbar, Alt+Tab, accessibility).
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+    /// Whether the window is visible when created.
+    pub fn shown(mut self, shown: bool) -> Self {
+        self.shown = shown;
+        self
+    }
+    /// Minimum content size in logical px (panels; surfaces default to (0, 0)).
+    pub fn min_size(mut self, size: (f32, f32)) -> Self {
+        self.min_size = size;
+        self
+    }
+    /// This window's poll hook (`Tx::wake_after` from its handlers wakes it).
+    pub fn poll(mut self, f: Poll) -> Self {
+        self.poll = Some(f);
+        self
+    }
+    /// Window-level key hook.
+    pub fn on_key(mut self, f: OnKey) -> Self {
+        self.on_key = Some(f);
+        self
+    }
+    /// Focus gained/lost.
+    pub fn on_focus(mut self, f: OnFocus) -> Self {
+        self.on_focus = Some(f);
+        self
+    }
+    /// After the window closed (its role is already unregistered).
+    pub fn on_close(mut self, f: Hook) -> Self {
+        self.on_close = Some(f);
+        self
+    }
+    /// Once the HWND exists, is registered and placed (UI thread, via `app::update`).
+    pub fn on_ready(mut self, f: Hook) -> Self {
+        self.on_ready = Some(f);
+        self
+    }
+    /// After Rune handled a DPI or screen change of this window (re-place it here).
+    pub fn on_dpi_change(mut self, f: Hook) -> Self {
+        self.on_dpi_change = Some(f);
+        self
     }
 
-    /// The GPUI options for these surface options (bounds converted at `scale`).
-    pub fn window_options(&self, scale: f32) -> WindowOptions {
-        let s = scale.max(0.5);
+    fn window_options(&self) -> WindowOptions {
         let r = self.rect;
-        let bounds = Bounds::new(
-            gpui::point(px(r.x as f32 / s), px(r.y as f32 / s)),
-            size(px(r.width as f32 / s), px(r.height as f32 / s)),
+        let base = WindowOptions::default()
+            .position((r.x, r.y))
+            .physical_size((r.width.max(1) as u32, r.height.max(1) as u32))
+            .visible(self.shown)
+            .min_size(self.min_size);
+        match self.kind {
+            Kind::Overlay | Kind::Popup => {
+                let no_activate = self.kind == Kind::Overlay;
+                base.borderless(true)
+                    .transparent(true)
+                    .always_on_top(true)
+                    .resizable(false)
+                    .windows(move |w| {
+                        w.no_activate(no_activate)
+                            .tool_window(true)
+                            .skip_taskbar(true)
+                    })
+            }
+            Kind::Panel => base.resizable(true),
+        }
+    }
+
+    /// The Rune window spec (registers the window in this module's registry).
+    pub fn spec(self) -> SharedWindowSpec<Shell> {
+        let scale = scale_at(self.rect) as f32;
+        let size = (
+            self.rect.width as f32 / scale,
+            self.rect.height as f32 / scale,
         );
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: None,
-            focus: false,
-            // Windows created hidden keep a stale (CW_USEDEFAULT) viewport in GPUI even after
-            // SetWindowPos, so visible surfaces are created shown and restyled right after.
-            show: self.show,
-            kind: WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            inactive_frame_interval: None,
-            low_power_frame_interval: None,
-            window_background: match (self.transparent, self.backdrop) {
-                (true, _) => WindowBackgroundAppearance::Transparent,
-                // No system backdrops before Windows 11 22H2: an opaque window, not a see-through one.
-                (false, Backdrop::Mica | Backdrop::MicaAlt)
-                    if !registry::system_backdrop_supported() =>
-                {
-                    WindowBackgroundAppearance::Opaque
-                }
-                (false, Backdrop::Mica) => WindowBackgroundAppearance::MicaBackdrop,
-                (false, Backdrop::MicaAlt) => WindowBackgroundAppearance::MicaAltBackdrop,
-                (false, Backdrop::Acrylic) => WindowBackgroundAppearance::Blurred,
-                (false, Backdrop::None) => WindowBackgroundAppearance::Opaque,
-            },
-            ..Default::default()
+        let mut spec = SharedWindowSpec::new(self.key.clone(), self.title.clone(), size, self.view)
+            .options(self.window_options())
+            .on_close(closed)
+            .on_window_event(window_event);
+        if self.kind != Kind::Panel || !self.shown {
+            spec = spec.open_inactive();
+        }
+        if self.kind == Kind::Panel && registry::system_backdrop_supported() {
+            spec = spec.window_backdrop(WindowBackdrop::Mica);
+        }
+        if let Some(f) = self.poll {
+            spec = spec.poll(f);
+        }
+        if let Some(f) = self.on_key {
+            spec = spec.on_key(f);
+        }
+        if let Some(f) = self.on_focus {
+            spec = spec.on_focus(f);
+        }
+        let entry = Entry {
+            key: self.key.clone(),
+            role: self.role,
+            kind: self.kind,
+            handle: None,
+            hwnd: 0,
+            rect: self.rect,
+            on_close: self.on_close,
+            on_dpi_change: self.on_dpi_change,
+        };
+        with_registry(|r| {
+            r.retain(|e| e.key != entry.key);
+            r.push(entry);
+        });
+        let key = self.key;
+        let on_ready = self.on_ready;
+        spec.on_created(move |h: WindowHandle| created(&key, h, on_ready))
+    }
+
+    /// Opens the window (any thread; before `App::run` it opens at startup). Returns its handle.
+    pub fn open(self) -> Option<WindowHandle> {
+        let key = self.key.clone();
+        let spec = self.spec();
+        let h = app::handle()?.open_shared_window(spec);
+        with_registry(|r| {
+            if let Some(e) = r.iter_mut().find(|e| e.key == key) {
+                e.handle = Some(h.clone());
+            }
+        });
+        Some(h)
+    }
+}
+
+// ---- registry -----------------------------------------------------------------------------
+
+struct Entry {
+    key: String,
+    role: Option<Role>,
+    kind: Kind,
+    handle: Option<WindowHandle>,
+    /// 0 until the native window exists.
+    hwnd: isize,
+    /// Last placement (physical px).
+    rect: IntRect,
+    on_close: Option<Hook>,
+    on_dpi_change: Option<Hook>,
+}
+
+static REGISTRY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+
+fn with_registry<R>(f: impl FnOnce(&mut Vec<Entry>) -> R) -> R {
+    let mut guard = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut guard)
+}
+
+fn hwnd_of(h: &WindowHandle) -> Option<isize> {
+    h.with_raw_handle(|r| match r.as_raw() {
+        RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+        _ => None,
+    })
+    .ok()
+    .flatten()
+}
+
+fn created(key: &str, h: WindowHandle, on_ready: Option<Hook>) {
+    let Some(hwnd) = hwnd_of(&h) else {
+        eprintln!("kiri: window {key} has no HWND");
+        return;
+    };
+    let placed = with_registry(|r| {
+        let e = r.iter_mut().find(|e| e.key == key)?;
+        e.hwnd = hwnd;
+        e.handle = Some(h);
+        if let Some(role) = e.role {
+            registry::register(role, hwnd);
+        }
+        Some((e.rect, e.kind))
+    });
+    if let Some((rect, kind)) = placed {
+        let h = registry::to_hwnd(hwnd);
+        set_pos(h, rect, kind);
+        if kind == Kind::Panel {
+            registry::set_rounded_corners(h, true);
+        }
+    }
+    if let Some(f) = on_ready {
+        app::update(f);
+    }
+}
+
+fn closed(s: &mut Shell, tx: &mut Tx) {
+    let Some(key) = tx.window_key().map(str::to_string) else {
+        return;
+    };
+    let gone = with_registry(|r| {
+        let i = r.iter().position(|e| e.key == key)?;
+        Some(r.remove(i))
+    });
+    if let Some(e) = gone {
+        if let Some(role) = e.role {
+            if registry::hwnd(role) == Some(e.hwnd) {
+                registry::unregister(role);
+            }
+        }
+        if let Some(f) = e.on_close {
+            f(s, tx);
         }
     }
 }
 
-/// Opens a Kiri surface: creates the GPUI window, restyles it, registers its HWND for
-/// `opts.role` with the platform, places it exactly and shows it if requested.
-pub fn open_surface<V: Render + 'static>(
-    cx: &mut App,
-    opts: SurfaceOptions,
-    build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V> + 'static,
-) -> Task<anyhow::Result<WindowHandle<V>>> {
-    let r = opts.rect;
-    let scale = crate::platform::monitor::monitor_from_point(r.x + r.width / 2, r.y + r.height / 2)
-        .map(|m| m.scale_factor as f32)
-        .unwrap_or(1.0);
-    let open = cx.open_window(opts.window_options(scale), build);
-    cx.spawn(async move |cx| {
-        let handle = open.await?;
-        cx.update(|cx| {
-            handle.update(cx, |_, window, _| {
-                let h = hwnd_of(window);
-                style_surface(h, &opts);
-                registry::register(opts.role, h.0 as isize);
-                place(h, opts.rect, opts.topmost);
-                if opts.show {
-                    show(h, true, false);
-                }
-            })
-        })?;
-        Ok(handle)
+fn window_event(_: &mut Shell, ev: &WindowEvent, tx: &mut Tx) -> bool {
+    if matches!(
+        ev,
+        WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ScreenChanged
+    ) {
+        let key = tx.window_key().unwrap_or_default().to_string();
+        let hook = with_registry(|r| {
+            r.iter()
+                .find(|e| e.key == key)
+                .and_then(|e| e.on_dpi_change)
+        });
+        if let Some(f) = hook {
+            // After Rune finished resizing for the new DPI.
+            app::update(f);
+        }
+    }
+    false
+}
+
+fn set_pos(h: HWND, r: IntRect, kind: Kind) {
+    unsafe {
+        let _ = match kind {
+            Kind::Panel => SetWindowPos(
+                h,
+                None,
+                r.x,
+                r.y,
+                r.width,
+                r.height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            ),
+            _ => SetWindowPos(
+                h,
+                Some(HWND_TOPMOST),
+                r.x,
+                r.y,
+                r.width,
+                r.height,
+                SWP_NOACTIVATE,
+            ),
+        };
+    }
+}
+
+/// Whether a window with `key` is open (created or being created).
+pub fn is_open(key: &str) -> bool {
+    with_registry(|r| r.iter().any(|e| e.key == key))
+}
+
+/// The window's Rune handle.
+pub fn handle(key: &str) -> Option<WindowHandle> {
+    with_registry(|r| {
+        r.iter()
+            .find(|e| e.key == key)
+            .and_then(|e| e.handle.clone())
     })
 }
 
-/// The Win32 handle of a GPUI window.
-pub fn hwnd_of(window: &Window) -> HWND {
-    match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
-        Ok(RawWindowHandle::Win32(h)) => HWND(h.hwnd.get() as *mut _),
-        _ => HWND::default(),
-    }
+/// The window's HWND, once created.
+pub fn hwnd(key: &str) -> Option<HWND> {
+    with_registry(|r| {
+        r.iter()
+            .find(|e| e.key == key && e.hwnd != 0)
+            .map(|e| registry::to_hwnd(e.hwnd))
+    })
 }
 
-pub fn style(h: HWND) -> u32 {
-    unsafe { GetWindowLongPtrW(h, GWL_STYLE) as u32 }
+/// The window's last placement (physical px).
+pub fn rect(key: &str) -> Option<IntRect> {
+    with_registry(|r| r.iter().find(|e| e.key == key).map(|e| e.rect))
 }
 
-fn frame_changed(h: HWND) {
-    unsafe {
-        let _ = SetWindowPos(
-            h,
-            None,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        );
-    }
+/// The window's scale factor (physical px per logical px; 1 if unknown).
+pub fn scale(key: &str) -> f32 {
+    hwnd(key)
+        .map(|h| registry::scale_factor(h) as f32)
+        .unwrap_or(1.0)
+        .max(0.5)
 }
 
-/// Switches a GPUI PopUp window to a borderless `WS_POPUP` (client rect == window rect).
-pub fn make_popup_style(h: HWND) {
-    unsafe {
-        let keep = style(h) & (WS_VISIBLE.0 | WS_CLIPSIBLINGS.0 | WS_CLIPCHILDREN.0);
-        SetWindowLongPtrW(h, GWL_STYLE, (WS_POPUP.0 | keep) as isize);
-    }
-    frame_changed(h);
-}
-
-/// Applies a surface's styles, subclass and backdrop to an existing GPUI window.
-pub fn style_surface(h: HWND, opts: &SurfaceOptions) {
-    make_popup_style(h);
-    let mut add = 0u32;
-    let mut remove = 0u32;
-    if opts.tool_window {
-        add |= WS_EX_TOOLWINDOW.0;
-        remove |= WS_EX_APPWINDOW.0;
-    } else {
-        add |= WS_EX_APPWINDOW.0;
-        remove |= WS_EX_TOOLWINDOW.0;
-    }
-    if opts.non_activating {
-        add |= WS_EX_NOACTIVATE.0;
-    } else {
-        remove |= WS_EX_NOACTIVATE.0;
-    }
-    if opts.topmost {
-        add |= WS_EX_TOPMOST.0;
-    }
-    if registry::update_window_ex_style(h, |s| (s | add) & !remove) {
-        frame_changed(h);
-    }
-    subclass(h, opts.non_activating);
-    if !opts.transparent && opts.backdrop != Backdrop::None {
-        registry::set_backdrop(h, opts.backdrop, true);
-        registry::set_rounded_corners(h, true);
-    }
-}
-
-// ---- subclass: MA_NOACTIVATE + DPI notifications ----------------------------------------
-
-/// Window-level notifications forwarded to the GPUI thread. (Display/monitor changes come
-/// from the platform as `Event::DisplayChanged` / `ActiveMonitorChanged`.)
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WinEvent {
-    /// A surface moved to a monitor with a different DPI (GPUI already rescaled it; re-place).
-    DpiChanged { hwnd: isize, dpi: u32 },
-}
-
-type WinChannel = (
-    async_channel::Sender<WinEvent>,
-    async_channel::Receiver<WinEvent>,
-);
-
-fn win_channel() -> &'static WinChannel {
-    static CH: OnceLock<WinChannel> = OnceLock::new();
-    CH.get_or_init(async_channel::unbounded)
-}
-
-/// Receiver for [`WinEvent`]s from every subclassed surface (each event reaches one receiver).
-pub fn events() -> async_channel::Receiver<WinEvent> {
-    win_channel().1.clone()
-}
-
-const SUBCLASS_ID: usize = 0xB100;
-
-fn subclass(h: HWND, no_activate: bool) {
-    unsafe {
-        let _ = SetWindowSubclass(h, Some(subclass_proc), SUBCLASS_ID, no_activate as usize);
-    }
-}
-
-unsafe extern "system" fn subclass_proc(
-    h: HWND,
-    msg: u32,
-    w: WPARAM,
-    l: LPARAM,
-    _id: usize,
-    no_activate: usize,
-) -> LRESULT {
-    match msg {
-        WM_MOUSEACTIVATE if no_activate != 0 => LRESULT(MA_NOACTIVATE as isize),
-        WM_DPICHANGED => {
-            let r = unsafe { DefSubclassProc(h, msg, w, l) };
-            let _ = win_channel().0.try_send(WinEvent::DpiChanged {
-                hwnd: h.0 as isize,
-                dpi: (w.0 & 0xFFFF) as u32,
-            });
-            r
+/// Places the window at physical `r` without activating it (topmost surfaces stay topmost).
+/// Before the HWND exists the rect is stored and applied at creation.
+pub fn place(key: &str, r: IntRect) {
+    let target = with_registry(|reg| {
+        let e = reg.iter_mut().find(|e| e.key == key)?;
+        e.rect = r;
+        Some((e.hwnd, e.kind))
+    });
+    if let Some((hwnd, kind)) = target {
+        if hwnd != 0 {
+            set_pos(registry::to_hwnd(hwnd), r, kind);
         }
-        _ => unsafe { DefSubclassProc(h, msg, w, l) },
     }
 }
 
-// ---- placement / visibility / focus -----------------------------------------------------
-
-/// Places a window at physical coordinates without activating it.
-pub fn place(h: HWND, r: IntRect, topmost: bool) {
-    unsafe {
-        let after = if topmost { HWND_TOPMOST } else { HWND_TOP };
-        let _ = SetWindowPos(h, Some(after), r.x, r.y, r.width, r.height, SWP_NOACTIVATE);
+/// Shows the window without activating it.
+pub fn show(key: &str) {
+    if let Some(h) = handle(key) {
+        h.show();
     }
 }
 
-/// Shows or hides; `activate = false` never steals focus.
-pub fn show(h: HWND, visible: bool, activate: bool) {
-    let cmd = match (visible, activate) {
-        (false, _) => SW_HIDE,
-        (true, true) => SW_SHOW,
-        (true, false) => SW_SHOWNOACTIVATE,
+/// Hides the window.
+pub fn hide(key: &str) {
+    if let Some(h) = handle(key) {
+        h.hide();
+    }
+}
+
+/// Shows a focusable window and brings it to the foreground (popups, panels). Returns
+/// whether Windows granted the foreground (see `platform::start_menu::force_foreground` for
+/// the retry handshake). Then focus an element with `tx.focus(..)`.
+pub fn focus(key: &str) -> bool {
+    let Some(h) = hwnd(key) else {
+        return false;
     };
-    unsafe {
-        let _ = ShowWindow(h, cmd);
+    if let Some(handle) = handle(key) {
+        handle.show();
     }
-}
-
-/// Shows and brings a focusable surface to the foreground. Follow with
-/// `window.focus(&focus_handle, cx)` for GPUI keyboard focus. Returns whether Windows
-/// granted foreground rights.
-pub fn focus(h: HWND) -> bool {
     unsafe {
         let _ = ShowWindow(h, SW_SHOW);
         SetForegroundWindow(h).as_bool()
+    }
+}
+
+/// Raises the window to the top of its band without activating it.
+pub fn raise(key: &str) {
+    if let Some(h) = hwnd(key) {
+        unsafe {
+            let _ = SetWindowPos(
+                h,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
+            );
+        }
+    }
+}
+
+/// Closes the window (its role is unregistered and its `on_close` runs).
+pub fn close(key: &str) {
+    if let Some(h) = handle(key) {
+        h.close();
+    }
+}
+
+/// Restricts painting and hit-testing to the union of logical, window-relative `rects`
+/// (`platform::windows::set_window_region`, rounded corners as bands). An empty slice makes
+/// the window fully click-through and invisible.
+pub fn set_region(key: &str, rects: &[LogicalRect]) {
+    let Some(h) = hwnd(key) else {
+        return;
+    };
+    let scale = registry::scale_factor(h) as f32;
+    let physical: Vec<IntRect> = rects.iter().flat_map(|r| region_rects(r, scale)).collect();
+    registry::set_window_region(h, &physical);
+}
+
+/// Removes the window's region (the whole window paints and takes input again).
+pub fn clear_region(key: &str) {
+    if let Some(h) = hwnd(key) {
+        registry::clear_window_region(h);
+    }
+}
+
+/// Dark or light Mica for a panel (call on theme changes).
+pub fn set_panel_dark(key: &str, dark: bool) {
+    if let Some(h) = hwnd(key) {
+        if registry::system_backdrop_supported() {
+            registry::set_backdrop(h, registry::Backdrop::Mica, dark);
+        }
     }
 }
 
@@ -405,14 +614,6 @@ pub fn region_rects(r: &LogicalRect, scale: f32) -> Vec<IntRect> {
         push(bottom - row - 1, 1, inset(row));
     }
     out
-}
-
-/// Restricts painting and hit-testing to the union of logical `rects`
-/// (`platform::windows::set_window_region` with rounded corners). An empty slice hides the
-/// window's content entirely (fully click-through).
-pub fn set_region(h: HWND, rects: &[LogicalRect], scale: f32) {
-    let physical: Vec<IntRect> = rects.iter().flat_map(|r| region_rects(r, scale)).collect();
-    registry::set_window_region(h, &physical);
 }
 
 #[cfg(test)]
@@ -468,5 +669,17 @@ mod tests {
             IntRect::new(980, 1380, 600, 60)
         );
         assert_eq!(center(&m, 400.0, 40.0), IntRect::new(980, 666, 600, 60));
+    }
+
+    #[test]
+    fn surface_presets() {
+        fn view(_: &Shell, _: &mut Cx<Shell>) -> El {
+            rune::el()
+        }
+        let r = IntRect::new(0, 0, 100, 50);
+        assert!(Surface::overlay("t-o", r, view).shown);
+        assert!(!Surface::popup("t-p", r, view).shown);
+        let panel = Surface::panel("t-s", r, view).min_size((600., 420.));
+        assert_eq!((panel.kind, panel.min_size), (Kind::Panel, (600., 420.)));
     }
 }
