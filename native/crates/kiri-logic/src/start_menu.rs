@@ -468,7 +468,7 @@ pub fn move_selection(selected: usize, delta: isize, len: usize) -> usize {
 
 /// When the open menu closes on losing the focus.
 ///
-/// GPUI reports activation changes asynchronously, after the fact, and an open
+/// The UI reports activation changes asynchronously, after the fact, and an open
 /// goes through several of them: the window is shown, Windows may activate it in
 /// the background, the foreground handshake (`force_foreground`) can deactivate
 /// and reactivate it. Closing on the first "inactive" report closed a menu that
@@ -488,12 +488,12 @@ impl BlurGuard {
         self.was_active = false;
     }
 
-    /// The menu was seen active (GPUI's report, or the foreground handshake succeeded).
+    /// The menu was seen active (the UI's report, or the foreground handshake succeeded).
     pub fn activated(&mut self) {
         self.was_active = true;
     }
 
-    /// A GPUI activation report while the menu is open. Returns whether to schedule a
+    /// A UI activation report while the menu is open. Returns whether to schedule a
     /// [`BlurGuard::confirm`] check (an "inactive" report after the menu was active).
     pub fn on_activation(&mut self, active: bool, keep_open: bool) -> bool {
         if active {

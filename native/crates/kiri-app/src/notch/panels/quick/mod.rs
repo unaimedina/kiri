@@ -1,10 +1,10 @@
 //! The notch's connectivity and system panels: Wi-Fi and Bluetooth (sub-views of the Command
 //! Center's tiles), Connected devices and System (tabs), and Background apps (the Command
 //! Center's tray button). Ports of `src/components/{WifiPanel,BluetoothPanel,
-//! ConnectedDevicesPanel,SystemPanel}.tsx` by way of the GPUI app.
+//! ConnectedDevicesPanel,SystemPanel}.tsx`.
 //!
 //! The panels are state ([`State`], at `shell.notch.panels.quick`) and functions with the shape
-//! the notch's panel slots call (panels-contract.md): [`view`], [`preferred_size`],
+//! the notch's panel slots in `notch/panels.rs` call: [`view`], [`preferred_size`],
 //! [`on_open`]/[`on_close`] (the panel became visible / hidden: lists load and scans and timers
 //! run only while it shows), [`on_event`] and [`poll`]. Requests to the notch (back to the
 //! Command Center, keep it open while typing, close after a tray action) go through

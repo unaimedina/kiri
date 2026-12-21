@@ -1,4 +1,4 @@
-//! Pure settings-window logic (no GPUI): tabs, value formatting, the notch panel rules,
+//! Pure settings-window logic (no UI framework): tabs, value formatting, the notch panel rules,
 //! theme colour maths and status labels, mirroring `src/settings/useSettings.ts`.
 use crate::ui::IconName;
 

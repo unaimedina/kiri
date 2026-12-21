@@ -10,7 +10,7 @@
 //! image). Items persist across restarts when `kiri-shelf-persist` is on (a development
 //! instance keeps them in a temp file instead of the user's config folder).
 //!
-//! Shape for the notch (panels-contract.md): [`State`] at `shell.notch.panels.shelf`, [`view`],
+//! Shape for the panel slots in `notch/panels.rs`: [`State`] at `shell.notch.panels.shelf`, [`view`],
 //! [`preferred_size`], [`on_open`]/[`on_close`], [`on_event`], [`poll`], and the collapsed
 //! pill's [`bubble`] ([`bubble_width`] wide).
 pub mod model;

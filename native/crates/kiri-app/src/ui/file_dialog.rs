@@ -1,5 +1,5 @@
 //! Native "Open file" dialog (`IFileOpenDialog`). Blocking and modal: call it from a
-//! background thread (`cx.background_executor().spawn(..)`), never from the GPUI thread.
+//! background thread (e.g. `crate::app::spawn`), never from the UI thread.
 //!
 //! ```ignore
 //! let filter = [("Images", "*.png;*.ico;*.jpg;*.jpeg;*.svg;*.bmp")];

@@ -42,7 +42,7 @@ Search open and closed issues for the symptom, feature area, and likely tracker 
 
 ## Setup
 
-Windows 11, [rustup](https://rustup.rs/) and the Visual Studio C++ build tools are required. The Rust versions are pinned, so rustup installs the right one on first build. Kiri is the GPUI app in `native/`:
+Windows 11, [rustup](https://rustup.rs/) and the Visual Studio C++ build tools are required. The Rust versions are pinned, so rustup installs the right one on first build. Kiri is the Rune app in `native/`:
 
 ```bash
 cd native

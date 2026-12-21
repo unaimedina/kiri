@@ -1,6 +1,6 @@
 //! Remote announcement card, ported from `src/hooks/useAnnouncement.ts`.
 //!
-//! GPUI-free: [`fetch`] blocks (call it from a background task). The hook kept the payload and
+//! UI-free: [`fetch`] blocks (call it from a background task). The hook kept the payload and
 //! the last check time in `localStorage`; natively they live in `announcement-cache.json` next to
 //! `settings.json`, so the card survives restarts until dismissed and the hourly throttle holds
 //! across launches. Dismissal is the shared `kiri-announcement-dismissed` setting, as before.

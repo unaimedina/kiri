@@ -1,6 +1,6 @@
 //! The shelf's items (port of the `ShelfItem` state in src/App.tsx): files are kept as plain
 //! paths (references, never copies) and dropped text as its content; newest first, at most
-//! [`MAX_ITEMS`]. Pure: no GPUI, no platform.
+//! [`MAX_ITEMS`]. Pure: no UI framework, no platform.
 use serde::{Deserialize, Serialize};
 
 use crate::ui::IconName;

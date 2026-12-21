@@ -1,7 +1,7 @@
 //! The one app state, [`Shell`], shared by every window (`rune::SharedWindowSpec<Shell>`).
 //!
-//! * `settings` (typed `kiri-*` settings), `theme` (palette) and `locale` replace the GPUI
-//!   globals of the old app. They are kept in sync by [`dispatch`].
+//! * `settings` (typed `kiri-*` settings), `theme` (palette) and `locale` are
+//!   kept in sync by [`dispatch`].
 //! * Each feature owns one field (`notch`, `dock`, …) and a module with
 //!   `view(&Shell, &mut Cx<Shell>) -> El`, `on_event(&mut Shell, &Event, &mut Tx)` and, if it
 //!   animates or times things, `poll(&mut Shell, f64, &mut Tx) -> bool`.

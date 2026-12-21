@@ -8,7 +8,7 @@
 //!
 //! - build a full document: `<svg viewBox="0 0 100 100"><defs>DEFS</defs>
 //!   MARKUP</svg>` ([`device_art_document`] does this and substitutes the
-//!   tokens of a [`DeviceArtTokens`]), then rasterize it (resvg/usvg; GPUI's
+//!   tokens of a [`DeviceArtTokens`]), then rasterize it (resvg/usvg; the UI's
 //!   own `svg()` element only paints a single-colour mask, so it can't show
 //!   these gradients);
 //! - for the keyboard, add the keys from [`keyboard_keys`] into the

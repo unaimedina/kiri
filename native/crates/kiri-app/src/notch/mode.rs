@@ -1,5 +1,5 @@
 //! The notch's view state machine and target geometry (port of the `KiriMode` logic and
-//! `getDynamicWidth`/`getDynamicHeight` in src/App.tsx). Pure: no GPUI, no platform.
+//! `getDynamicWidth`/`getDynamicHeight` in src/App.tsx). Pure: no UI framework, no platform.
 
 /// What the notch shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
