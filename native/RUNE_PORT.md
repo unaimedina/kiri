@@ -130,7 +130,10 @@ Windows are addressed by a string key (`notch::KEY` = `"notch"`, `dock::KEY`, `s
   `.on_focus(fn)`, `.on_close(fn)`, `.on_ready(fn)` (HWND registered and placed),
   `.on_dpi_change(fn)` (Rune `ScaleFactorChanged`/`ScreenChanged`). Then `.open()` (or `.spec()`
   for a raw `SharedWindowSpec<Shell>`).
-* By key: `is_open`, `handle`, `hwnd`, `rect`, `scale`, `place(key, IntRect)`, `show`, `hide`,
+* By key: `is_open`, `handle`, `hwnd`, `rect`, `scale`, `place(key, IntRect)`,
+  `place_exact(key, IntRect)` (lands at exactly that rect when the move crosses into a monitor
+  with another DPI: re-placed after Windows' suggested rect and after Rune's DPI resize, until
+  the next `place`; Start and Run use it), `show`, `hide`,
   `focus` (restore + foreground; false when not open), `raise`, `close`,
   `set_region(key, &[LogicalRect])` (logical rects with corner radius; an empty slice makes the
   window fully click-through), `clear_region`, `set_panel_dark`.
@@ -202,9 +205,9 @@ file's sections above), make the gates pass, squash, merge. panels-1 must match 
 stub (`live_activity_size`, `has_clock_override`, `bubble_slots`; types `Bubble`, `LiveActivity`, `NotchRequest`).
 
 Then: merge `origin/main` (v1.0.0: Start reorder/label wrap — already ported —, Win key on the primary monitor in
-kiri-platform, i18n catalog fixes; GPUI-side changes land in `legacy-gpui` and can be dropped), port `status.rs`'s
-direct Win32 clock calls into kiri-platform, delete `legacy-gpui` and `main.rs`'s `allow(dead_code)`, update
-`ARCHITECTURE.md`/`AGENTS.md`/`SETTINGS.md`, run the gates and a full dev-instance smoke test.
+kiri-platform, i18n catalog fixes; GPUI-side changes land in `legacy-gpui` and can be dropped), delete
+`legacy-gpui` and `main.rs`'s `allow(dead_code)`, update `ARCHITECTURE.md`/`AGENTS.md`/`SETTINGS.md`, run the
+gates and a full dev-instance smoke test.
 
 Known Rune issues: debug builds need the 16 MiB stack; a debug-only panic while dragging ("shader-backed layer
 prepared without LAYER_SHADER_EFFECTS_HOOK registered") is avoided in Start by a 0.98 scale on its open animation.

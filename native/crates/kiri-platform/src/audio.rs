@@ -372,6 +372,23 @@ pub fn set_app_mute(pid: u32, muted: bool) -> Result<(), String> {
     }
 }
 
+// ---- Sounds --------------------------------------------------------------
+
+/// Plays an in-memory WAV file asynchronously (`PlaySoundW` with `SND_MEMORY | SND_ASYNC`), on
+/// the default output; silent if it cannot play (no default sound instead). The buffer must
+/// outlive the sound, hence `'static`.
+pub fn play_wav(wav: &'static [u8]) {
+    use windows::core::PCWSTR;
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    unsafe {
+        let _ = PlaySoundW(
+            PCWSTR(wav.as_ptr() as *const u16),
+            None,
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        );
+    }
+}
+
 // ---- Visualizer ----------------------------------------------------------
 
 /// Number of spectrum bands in `AudioVisualization`.

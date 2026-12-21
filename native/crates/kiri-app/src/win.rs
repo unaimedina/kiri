@@ -15,7 +15,8 @@
 //! (Rune's default minimum is 420×400). A surface with a `Role` registers its HWND with
 //! `platform::windows::register` once created and unregisters it when closed. Placement is
 //! re-applied once the HWND exists (Rune may restore a remembered position), and
-//! [`Surface::on_dpi_change`] runs after Rune handled a DPI or screen change.
+//! [`Surface::on_dpi_change`] runs after Rune handled a DPI or screen change. A window placed
+//! with [`place_exact`] keeps its exact physical rect across monitors with another DPI.
 //!
 //! Rules: never call these from `view` (it must stay pure); call them from handlers, `poll`,
 //! `on_event` or `app::update`. A region clips painting *and* hit-testing: keep shadows inside
@@ -28,10 +29,10 @@ use rune::{
     Cx, El, KeyEvent, SharedWindowSpec, Titlebar, Tx, WindowBackdrop, WindowEvent, WindowHandle,
     WindowOptions,
 };
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_SHOW,
+    GetWindowRect, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP, HWND_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
 };
 
 use crate::app;
@@ -302,6 +303,7 @@ impl Surface {
             handle: None,
             hwnd: 0,
             rect: self.rect,
+            exact: false,
             on_close: self.on_close,
             on_dpi_change: self.on_dpi_change,
         };
@@ -339,6 +341,8 @@ struct Entry {
     hwnd: isize,
     /// Last placement (physical px).
     rect: IntRect,
+    /// The last placement was [`place_exact`]: re-apply it after a DPI change.
+    exact: bool,
     on_close: Option<Hook>,
     on_dpi_change: Option<Hook>,
 }
@@ -411,11 +415,20 @@ fn window_event(_: &mut Shell, ev: &WindowEvent, tx: &mut Tx) -> bool {
         WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ScreenChanged
     ) {
         let key = tx.window_key().unwrap_or_default().to_string();
-        let hook = with_registry(|r| {
+        let (exact, hook) = with_registry(|r| {
             r.iter()
                 .find(|e| e.key == key)
-                .and_then(|e| e.on_dpi_change)
+                .map_or((false, None), |e| (e.exact, e.on_dpi_change))
         });
+        if exact {
+            // Rune resized the window for the new scale; once it is done, put it back at the
+            // rect it was asked for.
+            app::update(move |_, _| {
+                if let Some(r) = rect(&key) {
+                    place_exact(&key, r);
+                }
+            });
+        }
         if let Some(f) = hook {
             // After Rune finished resizing for the new DPI.
             app::update(f);
@@ -488,16 +501,49 @@ pub fn scale(key: &str) -> f32 {
 /// Places the window at physical `r` without activating it (topmost surfaces stay topmost).
 /// Before the HWND exists the rect is stored and applied at creation.
 pub fn place(key: &str, r: IntRect) {
-    let target = with_registry(|reg| {
+    place_as(key, r, false);
+}
+
+/// [`place`], exactly at `r` even when that moves the window onto a monitor with another DPI.
+/// In the middle of such a move Windows gives the window its suggested rect (`r` rescaled
+/// from the old DPI), so the window is placed once more when it did not land at `r` (now on
+/// the right monitor, the second call lands exactly), and again after Rune's own resize for
+/// the new scale (`ScaleFactorChanged`/`ScreenChanged`) until the next [`place`].
+pub fn place_exact(key: &str, r: IntRect) {
+    let Some(h) = place_as(key, r, true) else {
+        return;
+    };
+    if window_rect(h).is_some_and(|actual| actual != r) {
+        place_as(key, r, true);
+    }
+}
+
+/// Stores `r` (and whether it is exact) and applies it once the HWND exists; returns the HWND.
+fn place_as(key: &str, r: IntRect, exact: bool) -> Option<HWND> {
+    let (hwnd, kind) = with_registry(|reg| {
         let e = reg.iter_mut().find(|e| e.key == key)?;
         e.rect = r;
+        e.exact = exact;
         Some((e.hwnd, e.kind))
-    });
-    if let Some((hwnd, kind)) = target {
-        if hwnd != 0 {
-            set_pos(registry::to_hwnd(hwnd), r, kind);
-        }
+    })?;
+    if hwnd == 0 {
+        return None;
     }
+    let h = registry::to_hwnd(hwnd);
+    set_pos(h, r, kind);
+    Some(h)
+}
+
+/// The window's current rect on screen (physical px).
+fn window_rect(h: HWND) -> Option<IntRect> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r) }.ok()?;
+    Some(IntRect::new(
+        r.left,
+        r.top,
+        r.right - r.left,
+        r.bottom - r.top,
+    ))
 }
 
 /// Shows the window without activating it.

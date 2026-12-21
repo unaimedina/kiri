@@ -207,7 +207,8 @@ pub fn show(s: &mut Shell, tx: &mut Tx, anchor: Anchor) {
     tx.scroll_to_instant(view::SCROLL_KEY, 0., 0.);
     tx.animated();
     if let Some(rect) = platform::start_menu::placement(anchor) {
-        win::place(KEY, rect);
+        // Exact: the anchor's monitor may have another DPI than the last one.
+        win::place_exact(KEY, rect);
     }
     platform::start_menu::set_visible(true);
     win::show(KEY);

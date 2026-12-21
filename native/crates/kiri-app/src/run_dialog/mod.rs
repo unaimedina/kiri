@@ -6,8 +6,8 @@
 //! only hidden between opens. Win+R is swallowed by Kiri's hook, so the open takes the
 //! foreground with `start_menu::force_foreground` (retried once, off the UI thread like the
 //! Start menu's). Win+R while it is open brings it back to the front. It opens on the primary
-//! monitor (`platform::run_dialog::placement`) and is placed again when a move onto a monitor
-//! with another DPI left it at Windows' suggested rect.
+//! monitor (`platform::run_dialog::placement`) with `win::place_exact`, so a move onto a
+//! monitor with another DPI does not leave it at Windows' suggested rect.
 //!
 //! It closes on Escape, a click outside the panel, losing the focus (except while the Browse
 //! dialog or a UAC prompt is up) and after a command starts. Escape and a click outside give
@@ -159,13 +159,6 @@ fn create(s: &mut Shell) {
         .role(Role::Run)
         .title(t!("runDialog.title"))
         .on_focus(on_window_focus)
-        .on_dpi_change(|_, _| {
-            // After a cross-DPI move Rune resized the window for the new scale; put it back
-            // at the rect it was asked for.
-            if let Some(rect) = win::rect(KEY) {
-                place_exact(rect);
-            }
-        })
         .on_close(|s, _| {
             s.run.creating = false;
             s.run.open = false;
@@ -182,20 +175,9 @@ fn create(s: &mut Shell) {
 fn show(s: &mut Shell, tx: &mut Tx, rect: Option<IntRect>) {
     prepare_open(s);
     if let Some(rect) = rect {
-        place_exact(rect);
+        win::place_exact(KEY, rect);
     }
     focus(s, tx);
-}
-
-/// Places the window at `rect`, and once more when it did not end up there: moving a window
-/// onto a monitor with another DPI makes it take Windows' suggested rect (`rect` rescaled from
-/// the old DPI) in the middle of the move; the second call, now on the right monitor, lands
-/// exactly.
-fn place_exact(rect: IntRect) {
-    win::place(KEY, rect);
-    if platform::windows::window_rect(Role::Run).is_some_and(|actual| actual != rect) {
-        win::place(KEY, rect);
-    }
 }
 
 /// Resets the window for a new open: the last command, selected (typing replaces it, as in

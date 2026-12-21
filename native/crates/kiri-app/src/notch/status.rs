@@ -6,6 +6,7 @@ use rune::{el, row, text, El, Path, Shape};
 
 use super::mode::format_bytes;
 use super::weather::{self, WeatherData};
+use crate::platform::clock;
 use crate::platform::devices::battery::BatteryDetails as PlatformBatteryDetails;
 use crate::state::theme::{rgba, ColorExt, Palette};
 use crate::t;
@@ -18,61 +19,33 @@ pub fn clock_text(h24: bool) -> String {
     format_clock(h, m, h24)
 }
 
-fn now() -> windows::Win32::Foundation::SYSTEMTIME {
-    unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }
-}
-
 /// `(hour, minute, second)` local time.
 pub fn local_time() -> (u16, u16, u16) {
-    let t = now();
-    (t.wHour, t.wMinute, t.wSecond)
+    let t = clock::local_time();
+    (t.hour, t.minute, t.second)
 }
 
 /// `(year, month)` local date.
 pub fn local_month() -> (i32, u32) {
-    let t = now();
-    (t.wYear as i32, t.wMonth as u32)
+    let t = clock::local_time();
+    (t.year as i32, t.month as u32)
 }
 
 /// `hour:minute` as `HH:mm` or `hh:mm tt`, with the AM/PM designators of the app's
 /// language (then the user's Windows locale); plain `HH:mm` if Windows formats neither.
 pub fn format_clock(hour: u16, minute: u16, h24: bool) -> String {
-    let st = windows::Win32::Foundation::SYSTEMTIME {
-        wYear: 2000,
-        wMonth: 1,
-        wDay: 1,
-        wHour: hour,
-        wMinute: minute,
-        ..Default::default()
+    let t = clock::LocalTime {
+        year: 2000,
+        month: 1,
+        day: 1,
+        hour,
+        minute,
+        second: 0,
     };
-    let format = if h24 { "HH':'mm" } else { "hh':'mm tt" };
-    time_format(Some(crate::i18n::locale()), &st, format)
-        .or_else(|| time_format(None, &st, format))
-        .unwrap_or_else(|| format!("{hour:02}:{minute:02}"))
-}
-
-/// `GetTimeFormatEx` for `locale` (`None`: the user's default locale).
-fn time_format(
-    locale: Option<&str>,
-    st: &windows::Win32::Foundation::SYSTEMTIME,
-    format: &str,
-) -> Option<String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::Globalization::GetTimeFormatEx;
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let name = locale.map(wide);
-    let format = wide(format);
-    let mut buf = [0u16; 64];
-    let n = unsafe {
-        GetTimeFormatEx(
-            name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())),
-            Default::default(),
-            Some(st),
-            PCWSTR(format.as_ptr()),
-            Some(&mut buf),
-        )
-    };
-    (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
+    let picture = clock::clock_picture(h24);
+    clock::format_time(Some(crate::i18n::locale()), &t, picture)
+        .or_else(|| clock::format_time(None, &t, picture))
+        .unwrap_or_else(|| clock::plain_clock(hour, minute))
 }
 
 /// Battery reading for the pill.
