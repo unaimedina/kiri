@@ -260,8 +260,8 @@ unsafe fn is_in_front(hwnd: HWND, foreground: HWND) -> bool {
 /// foreground. Returns whether it ended up in front.
 unsafe fn raise(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, FlashWindow, GetForegroundWindow, IsIconic, IsWindowVisible,
-        SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        FlashWindow, GetForegroundWindow, GetLastActivePopup, IsIconic, IsWindowEnabled,
+        IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
     };
     if !IsWindowVisible(hwnd).as_bool() {
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -270,15 +270,22 @@ unsafe fn raise(hwnd: HWND) -> bool {
         bring_restore_position_on_screen(hwnd);
         let _ = ShowWindow(hwnd, SW_RESTORE);
     }
-    if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+    // A window disabled by a modal dialog it owns cannot be activated (Windows
+    // plays the error sound): activate that dialog instead, as the taskbar does.
+    let mut target = hwnd;
+    if !IsWindowEnabled(hwnd).as_bool() {
+        let popup = GetLastActivePopup(hwnd);
+        if popup != hwnd && IsWindowVisible(popup).as_bool() && IsWindowEnabled(popup).as_bool() {
+            target = popup;
+        }
+    }
+    if SetForegroundWindow(target).as_bool() && GetForegroundWindow() == target {
         return true;
     }
-    // Foreground activation is restricted by Windows. Uncover the window,
-    // retry once, then request attention instead of silently claiming focus.
-    let _ = BringWindowToTop(hwnd);
-    if GetForegroundWindow() == hwnd
-        || (SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd)
-    {
+    // Foreground activation is restricted by Windows: attach to the input
+    // queues and retry (the Start menu's `force_foreground`), then request
+    // attention instead of silently claiming focus.
+    if crate::start_menu::force_foreground(target.0 as isize) {
         return true;
     }
     let _ = FlashWindow(hwnd, true);
