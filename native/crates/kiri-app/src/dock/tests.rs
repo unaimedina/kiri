@@ -20,11 +20,17 @@ use crate::state::{Settings, Shell};
 thread_local! {
     static ACTIVATED: RefCell<Vec<(Item, bool)>> = const { RefCell::new(Vec::new()) };
     static CURSOR: RefCell<Option<(i32, i32)>> = const { RefCell::new(None) };
+    static CLOSED: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The screen cursor the dock sees in tests (`super::cursor`).
 pub(super) fn cursor() -> Option<(i32, i32)> {
     CURSOR.with(|c| *c.borrow())
+}
+
+/// Whether a window exists in tests (`lifetime::window_open`): all but the ones in `CLOSED`.
+pub(super) fn window_open(hwnd: i64) -> bool {
+    CLOSED.with(|c| !c.borrow().contains(&hwnd))
 }
 
 fn set_cursor(at: Option<(i32, i32)>) {
@@ -691,4 +697,120 @@ fn repairs_need_the_same_number_of_pins() {
     assert_eq!(pins[1].is_pinned, Some(true));
     saved.pop();
     assert!(!data::take_repairs(&mut pins, &saved));
+}
+
+// ---- popups that must not outlive their reason --------------------------------------------------
+
+/// The preview of Delta shows, with the pointer on its icon.
+fn runtime_with_preview() -> Runtime<Shell> {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "fixed")]);
+    hover_delta(&mut rt);
+    assert!(preview_open(&rt));
+    rt
+}
+
+/// The pointer rests on Delta's icon.
+fn hover_delta(rt: &mut Runtime<Shell>) {
+    let delta = Item::Running(rt.state.dock.running.shown()[0].clone());
+    let (x, y) = centre(rt, &delta);
+    let bar = rt.state.dock.bar_rect;
+    set_cursor(Some((bar.x + x as i32, bar.y + y as i32)));
+    rt.pointer_move(x, y);
+    frame(rt);
+    assert_eq!(rt.state.dock.hovered, Some(delta));
+    rt.state.dock.hover_since = long_ago();
+    poll(rt);
+}
+
+fn preview_open(rt: &Runtime<Shell>) -> bool {
+    matches!(
+        rt.state.dock.popup.as_ref().map(|p| &p.kind),
+        Some(Kind::Preview { .. })
+    )
+}
+
+#[test]
+fn a_preview_does_not_come_back_after_a_game() {
+    let mut rt = runtime_with_preview();
+    rt.update(|s, tx| super::on_event(s, &Event::VisibilityChange(false), tx));
+    assert!(rt.state.dock.popup.is_none());
+    // The game has the pointer, and a hidden dock draws no frame that would tell it so.
+    set_cursor(Some(AWAY));
+    poll(&mut rt);
+    rt.update(|s, tx| super::on_event(s, &Event::VisibilityChange(true), tx));
+    poll(&mut rt);
+    assert!(!preview_open(&rt), "nobody points at the dock");
+
+    // The next hover works as ever.
+    frame(&mut rt);
+    hover_delta(&mut rt);
+    assert!(preview_open(&rt));
+}
+
+#[test]
+fn a_preview_closes_when_the_leave_never_arrives() {
+    // On the desktop, and on the lock screen, which hides the pointer.
+    for at in [Some(AWAY), None] {
+        let mut rt = runtime_with_preview();
+        set_cursor(at);
+        poll(&mut rt);
+        assert!(preview_open(&rt), "the pointer may come back");
+        rt.state.dock.away_since = long_ago();
+        poll(&mut rt);
+        assert!(!preview_open(&rt));
+        assert!(rt.state.dock.hovered.is_none() && !rt.state.dock.inside);
+        poll(&mut rt);
+        assert!(!preview_open(&rt), "it stays closed");
+    }
+}
+
+/// The timer's check alone, as when the dock's frames (and so its poll) are held back.
+#[test]
+fn a_preview_closes_without_the_poll() {
+    let mut rt = runtime_with_preview();
+    set_cursor(Some(AWAY));
+    let check = |rt: &mut Runtime<Shell>| {
+        rt.update(|s, tx| {
+            super::lifetime::check(s, tx);
+        });
+    };
+    check(&mut rt);
+    assert!(rt.state.dock.away_since.is_some());
+    rt.state.dock.away_since = long_ago();
+    check(&mut rt);
+    assert!(!preview_open(&rt));
+}
+
+#[test]
+fn a_preview_closes_with_its_window_and_stays_closed() {
+    let mut rt = runtime_with_preview();
+    CLOSED.with(|c| c.borrow_mut().push(101));
+    poll(&mut rt);
+    assert!(!preview_open(&rt));
+    // The list of windows is older than that: still nothing to preview.
+    rt.state.dock.hover_since = long_ago();
+    poll(&mut rt);
+    assert!(!preview_open(&rt));
+}
+
+#[test]
+fn a_display_change_closes_the_preview_and_forgets_the_hover() {
+    let mut rt = runtime_with_preview();
+    rt.update(super::replace);
+    assert!(rt.state.dock.popup.is_none());
+    assert!(rt.state.dock.hovered.is_none());
+}
+
+#[test]
+fn a_press_the_game_swallowed_does_not_block_the_hover() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "fixed")]);
+    let alpha = Item::Pin(key_of(&rt.state, "Alpha"));
+    let (x, y) = centre(&rt, &alpha);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 30., y);
+    frame(&mut rt);
+    assert!(rt.state.dock.press.is_some() && rt.state.dock.drag.is_some());
+    rt.update(|s, tx| super::on_event(s, &Event::VisibilityChange(false), tx));
+    assert!(rt.state.dock.press.is_none() && rt.state.dock.drag.is_none());
 }

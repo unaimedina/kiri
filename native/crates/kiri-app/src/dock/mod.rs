@@ -21,6 +21,7 @@ mod bar;
 mod data;
 pub mod icons;
 pub mod items;
+mod lifetime;
 mod popup;
 #[cfg(debug_assertions)]
 pub mod preview;
@@ -181,7 +182,7 @@ pub struct DockState {
     dwell_since: Option<Instant>,
     /// The pointer left the bar and the popup (auto-hide).
     outside_since: Option<Instant>,
-    /// The pointer left the bar and a tooltip/preview popup.
+    /// The popup has gone without the pointer or the focus it needs ([`lifetime`]).
     away_since: Option<Instant>,
     // ---- feedback ----
     launching: HashMap<String, Instant>,
@@ -502,6 +503,8 @@ pub fn replace(s: &mut Shell, tx: &mut Tx) {
     platform::shell::set_dock_bar_rect(r);
     win::place(KEY, if s.dock.tucked { strip_rect(r) } else { r });
     popup::close(s, tx);
+    // The pointer isn't where it was on the bar.
+    lifetime::forget_hover(s);
     data::set_icon_px(s);
 }
 
@@ -545,6 +548,9 @@ fn update_visibility(s: &mut Shell, tx: &mut Tx) {
     if !show {
         if !s.dock.window_hidden {
             s.dock.window_hidden = true;
+            // Whatever took the screen may also take the pointer's leave and release.
+            lifetime::forget_hover(s);
+            lifetime::forget_press(s);
             popup::close(s, tx);
             win::hide(KEY);
         }
@@ -594,8 +600,7 @@ fn is_introduced(s: &Shell) -> bool {
 fn tuck(s: &mut Shell, tx: &mut Tx) {
     s.dock.tucked = true;
     s.dock.dwell_since = None;
-    s.dock.hovered = None;
-    s.dock.inside = false;
+    lifetime::forget_hover(s);
     popup::close(s, tx);
     win::place(KEY, strip_rect(s.dock.bar_rect));
 }
@@ -622,7 +627,6 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     let now = Instant::now();
     let mut wake = Duration::from_secs(1);
-    let fg = platform::windows_list::foreground_window();
 
     if s.dock.start_icon.is_none() && s.dock.icon_px > 0 {
         data::load_start_icon(s);
@@ -660,27 +664,11 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
         }
     }
 
-    // A tooltip or preview closes once the pointer is away from the bar and the popup.
-    if s.dock.popup.as_ref().is_some_and(|p| p.kind.transient()) {
-        if pointer_on_dock(s) {
-            s.dock.away_since = None;
-        } else if s.dock.away_since.get_or_insert(now).elapsed() >= POPUP_GRACE {
-            popup::close(s, tx);
-            changed = true;
-        }
-        wake = wake.min(TICK);
+    if !s.dock.tucked {
+        changed |= lifetime::drop_stale_hover(s);
     }
-    // A menu or Add App that never got the focus (another app kept it) or lost it without a
-    // blur event must not linger.
-    if let Some(p) = s.dock.popup.as_ref().filter(|p| p.kind.activating()) {
-        if popup::is_popup_window(fg) {
-            s.dock.away_since = None;
-        } else if p.opened.elapsed() >= POPUP_GRACE
-            && s.dock.away_since.get_or_insert(now).elapsed() >= POPUP_GRACE
-        {
-            popup::close(s, tx);
-            changed = true;
-        }
+    changed |= lifetime::check(s, tx);
+    if s.dock.popup.is_some() {
         wake = wake.min(TICK);
     }
 
@@ -740,15 +728,6 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
         if !s.dock.launching.is_empty() {
             wake = wake.min(Duration::from_millis(33));
             changed = true;
-        }
-    }
-
-    if let Some(until) = popup::toast_until(s) {
-        if now >= until {
-            popup::close(s, tx);
-            changed = true;
-        } else {
-            wake = wake.min(until - now);
         }
     }
 
