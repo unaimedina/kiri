@@ -668,9 +668,8 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 
 | Reference key | English text |
 | --- | --- |
-| `ui.bluetoothPanel.type` | Type  |
-| `ui.bluetoothPanel.onTheDeviceThenPressEnterOnIt` |  on the device, then press Enter on it. |
-| `ui.bluetoothPanel.doesTheDeviceShow` | Does the device show  |
+| `ui.bluetoothPanel.typePinOnTheDevice` | Type {{pin}} on the device, then press Enter on it. |
+| `ui.bluetoothPanel.doesTheDeviceShowPin` | Does the device show {{pin}}? |
 | `ui.bluetoothPanel.yesPair` | Yes, pair |
 | `ui.bluetoothPanel.no` | No |
 | `ui.bluetoothPanel.pinShownOnTheDevice` | PIN shown on the device |
@@ -835,6 +834,8 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | `ui.connectedDevices.accessories` | Accessories |
 | `ui.connectedDevices.drivesCameras` | Drives &amp; cameras |
 | `ui.connectedDevices.other` | Other |
+| `ui.connectedDevices.leftBud` | L |
+| `ui.connectedDevices.rightBud` | R |
 
 ## Device appearance
 

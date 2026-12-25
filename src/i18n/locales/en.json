@@ -535,9 +535,8 @@
 			"couldnTOpenTheFile": "Couldn't open the file"
 		},
 		"bluetoothPanel": {
-			"type": "Type ",
-			"onTheDeviceThenPressEnterOnIt": " on the device, then press Enter on it.",
-			"doesTheDeviceShow": "Does the device show ",
+			"typePinOnTheDevice": "Type {{pin}} on the device, then press Enter on it.",
+			"doesTheDeviceShowPin": "Does the device show {{pin}}?",
 			"yesPair": "Yes, pair",
 			"no": "No",
 			"pinShownOnTheDevice": "PIN shown on the device",
@@ -683,7 +682,9 @@
 			"phoneWatch": "Phone & watch",
 			"accessories": "Accessories",
 			"drivesCameras": "Drives & cameras",
-			"other": "Other"
+			"other": "Other",
+			"leftBud": "L",
+			"rightBud": "R"
 		},
 		"deviceLooks": {
 			"headphones": "Headphones",

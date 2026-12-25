@@ -1,82 +1,64 @@
-//! Bluetooth devices (`src/components/BluetoothPanel.tsx`), opened from the Command Center's
-//! Bluetooth tile: the radio switch, paired devices (connect/disconnect, battery, remove,
-//! "Looks like" for audio devices), and an add view that discovers nearby devices and pairs
-//! them, answering PIN prompts.
-use crate::notch::NotchPress;
+//! Bluetooth (`PanelId::Bluetooth`, from the Command Center's tile): the paired devices, and
+//! adding new ones.
+//!
+//! Looking for new devices takes radio time from the connected ones, so it runs only while the
+//! user has the add view in front.
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use kiri_logic::devices::{
-    device_art_for, parse_device_looks, DeviceArtKey, DeviceIdentity, DEVICE_LOOKS,
-};
-use rune::{row, text, text_input, Cx, El, Key, KeyEvent, TextEdit, Tx};
+use rune::{TextEdit, Tx};
 
-use super::{arm, device_looks_raw, due, request, save_device_look, style};
+use super::devices::ReadGate;
+use super::request;
 use crate::app;
-use crate::notch::mode::PanelId;
-use crate::notch::NotchRequest;
+use crate::notch::{self, NotchRequest};
 use crate::platform::bluetooth;
 use crate::platform::bus::Event;
 use crate::platform::types::{BtDevice, BtNearbyDevice, BtPairingRequest};
-use crate::state::theme::ColorExt;
 use crate::state::Shell;
 use crate::t;
-use crate::ui::IconName;
 
-/// The PIN field's key.
-pub const PIN_KEY: &str = "bt-pin";
+mod view;
 
-/// The text of a backend error code.
-pub fn error_text(code: &str) -> String {
-    let key = match code {
-        "not-found" => "ui.bluetoothPanel.refreshAndTryAgain",
-        "unsupported" => "ui.bluetoothPanel.canConnectHeadphonesAndSpeakersOnly",
-        "timeout" => "ui.bluetoothPanel.theDeviceDidnTAnswerInTime",
-        "cancelled" => "ui.bluetoothPanel.pairingWasCancelled",
-        "failed" => "ui.bluetoothPanel.couldnTPairWithThisDevice",
-        "not-ready" => "ui.bluetoothPanel.putTheDeviceInPairingModeFirst",
-        other => return other.to_owned(),
-    };
-    t!(key)
-}
+pub(super) use view::view;
 
-pub fn kind_icon(kind: &str) -> IconName {
-    match kind {
-        "audio" => IconName::Headphones,
-        "phone" => IconName::Smartphone,
-        "computer" => IconName::Laptop,
-        "keyboard" => IconName::Keyboard,
-        "mouse" => IconName::Mouse,
-        "gamepad" => IconName::Gamepad2,
-        "wearable" => IconName::Watch,
-        _ => IconName::Bluetooth,
-    }
-}
+/// A connecting device sends several events.
+const DEBOUNCE: Duration = Duration::from_millis(300);
+const PIN_FIELD: &str = "bt-pin";
 
-/// The drawing Kiri guesses for a paired device.
-pub fn guess(d: &BtDevice) -> DeviceArtKey {
-    device_art_for(DeviceIdentity {
-        kind: d.kind,
-        form: d.form,
-        name: &d.name,
-    })
+/// What is being done to a paired device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Connect,
+    Disconnect,
+    Remove,
 }
 
 /// The Bluetooth panel's state.
 #[derive(Default)]
 pub struct Bluetooth {
     shown: bool,
+    /// The radio; `None` until read.
     pub(super) enabled: Option<bool>,
+    /// The radio is being switched, so what is read about it may be old.
+    switching: bool,
     pub(super) devices: Option<Vec<BtDevice>>,
+    /// The id of the open row.
     pub(super) selected: Option<String>,
-    busy: Option<String>,
+    busy: HashMap<String, Action>,
+    /// The id of a device, paired or nearby, and what went wrong with it.
     error: Option<(String, String)>,
-    /// "Add device" mode lists nearby devices instead of paired ones.
+    /// The add view shows instead of the list.
     pub(super) adding: bool,
-    discovering: bool,
     pub(super) nearby: Vec<BtNearbyDevice>,
+    discovering: bool,
+    /// The id of the device being paired.
     pub(super) pairing: Option<String>,
     pub(super) prompt: Option<BtPairingRequest>,
     pin: TextEdit,
+    gate: ReadGate,
     debounce: Option<Instant>,
 }
 
@@ -84,654 +66,430 @@ fn st(s: &mut Shell) -> &mut Bluetooth {
     &mut s.notch.panels.quick.bluetooth
 }
 
-pub(super) fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
-    if !st(s).shown {
+impl Bluetooth {
+    /// An unknown radio counts as on: a machine with devices to list has one.
+    fn is_on(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+}
+
+/// The text of an error: the platform's codes translated, anything else as it is.
+fn error_text(code: String) -> String {
+    match code.as_str() {
+        "not-found" => t!("ui.bluetoothPanel.refreshAndTryAgain"),
+        "unsupported" => t!("ui.bluetoothPanel.canConnectHeadphonesAndSpeakersOnly"),
+        "timeout" => t!("ui.bluetoothPanel.theDeviceDidnTAnswerInTime"),
+        "cancelled" => t!("ui.bluetoothPanel.pairingWasCancelled"),
+        "failed" => t!("ui.bluetoothPanel.couldnTPairWithThisDevice"),
+        "not-ready" => t!("ui.bluetoothPanel.putTheDeviceInPairingModeFirst"),
+        _ => code,
+    }
+}
+
+// ---- lifecycle -----------------------------------------------------------------------------
+
+pub(super) fn set_shown(s: &mut Shell, shown: bool, tx: &mut Tx) {
+    st(s).shown = shown;
+    if shown {
+        if super::dev_mock() {
+            mock(st(s));
+        } else {
+            refresh(s);
+        }
         return;
     }
+    // The notch stays pinned for a running pairing, which unpins it at its end.
+    if st(s).pairing.is_none() {
+        request(s, NotchRequest::SetPinned(false), tx);
+    }
+    // Nobody can answer from here on; without an answer Windows would wait a minute.
+    if st(s).prompt.is_some() {
+        answer(s, false);
+    }
+    let b = st(s);
+    b.selected = None;
+    b.error = None;
+    b.adding = false;
+    b.debounce = None;
+    sync_discovery(b);
+}
+
+pub(super) fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
+    let b = st(s);
     match ev {
-        Event::BluetoothChanged => arm(&mut st(s).debounce, Duration::from_millis(300), tx),
-        Event::BluetoothNearby(list) => st(s).nearby = list.clone(),
-        Event::BluetoothPairingRequest(r) => {
-            let b = st(s);
-            b.pin.replace_text("");
-            b.prompt = Some(r.clone());
-            if r.kind == "provide" {
-                // Take the keyboard for the PIN field.
-                crate::win::focus(crate::notch::KEY);
-                tx.focus_when_shown(PIN_KEY, false);
-            }
-        }
+        Event::BluetoothChanged if b.shown => super::arm(&mut b.debounce, DEBOUNCE, tx),
+        Event::BluetoothNearby(list) if b.discovering => b.nearby = list.clone(),
+        Event::BluetoothPairingRequest(prompt) => on_prompt(s, prompt, tx),
         _ => {}
     }
 }
 
 pub(super) fn poll(s: &mut Shell, now: Instant, _: &mut Tx) -> bool {
-    if due(&mut st(s).debounce, now) {
+    if super::due(&mut st(s).debounce, now) && st(s).shown {
         refresh(s);
-        refresh_radio(s);
-        return true;
     }
+    // The read redraws when it ends.
     false
 }
 
-/// Sample devices (development).
-pub(super) fn mock(b: &mut Bluetooth) {
-    let device = |id: &str, name: &str, kind, form, connected, battery| BtDevice {
-        id: id.into(),
-        name: name.into(),
-        kind,
-        form,
-        connected,
-        battery,
-        can_connect: kind == "audio",
-    };
-    b.enabled = Some(true);
-    b.devices = Some(vec![
-        device(
-            "a",
-            "Galaxy Buds2",
-            "audio",
-            Some("earbuds"),
-            true,
-            Some(80),
-        ),
-        device("b", "MX Master 3", "mouse", None, true, None),
-        device("c", "Pixel 8", "phone", None, false, None),
-    ]);
-    b.selected = Some("a".into());
-}
-
-pub(super) fn set_shown(s: &mut Shell, shown: bool, tx: &mut Tx) {
-    st(s).shown = shown;
-    if shown && super::dev_mock() {
-        mock(st(s));
+/// Reads the radio and the paired devices.
+fn refresh(s: &mut Shell) {
+    if !st(s).gate.enter() {
         return;
     }
-    if shown {
-        refresh_radio(s);
-        refresh(s);
-    } else {
+    let read = || (bluetooth::radio_enabled(), bluetooth::list_devices());
+    app::spawn("bluetooth-list", read, |s, (radio, list), _| {
         let b = st(s);
-        b.selected = None;
-        b.error = None;
-        b.adding = false;
-        b.debounce = None;
-        if b.pairing.is_none() {
-            request(s, NotchRequest::SetPinned(false), tx);
+        match radio {
+            Ok(on) if !b.switching => b.enabled = Some(on),
+            Ok(_) => {}
+            Err(e) => eprintln!("kiri: reading the Bluetooth radio failed: {e}"),
         }
-    }
-    sync_discovery(s);
-}
-
-/// Looks for pairable devices only while the add view is showing.
-fn sync_discovery(s: &mut Shell) {
-    let b = st(s);
-    let want = b.shown && b.adding && b.enabled == Some(true);
-    if want == b.discovering {
-        return;
-    }
-    b.discovering = want;
-    if want {
-        b.nearby.clear();
-    }
-    crate::app::system_thread(move || {
-        if let Err(e) = bluetooth::discovery(want) {
-            eprintln!("kiri: bluetooth discovery failed: {e}");
+        match list {
+            Ok(list) => b.devices = Some(list),
+            Err(e) => {
+                eprintln!("kiri: listing Bluetooth devices failed: {e}");
+                b.devices.get_or_insert_default();
+            }
         }
-    });
-}
-
-fn refresh_radio(_: &mut Shell) {
-    app::spawn("bt-radio", bluetooth::radio_enabled, |s, on, _| {
-        if let Ok(on) = on {
-            st(s).enabled = Some(on);
-            sync_discovery(s);
+        sync_discovery(b);
+        if b.gate.leave() {
+            refresh(s);
         }
-    });
-}
-
-fn refresh(_: &mut Shell) {
-    app::spawn("bt-list", bluetooth::list_devices, |s, list, _| {
-        st(s).devices = Some(list.unwrap_or_else(|e| {
-            eprintln!("kiri: bluetooth list failed: {e}");
-            Vec::new()
-        }));
     });
 }
 
 fn toggle_radio(s: &mut Shell) {
-    let next = !st(s).enabled.unwrap_or(true);
-    st(s).enabled = Some(next);
-    sync_discovery(s);
-    app::spawn(
-        "bt-set-radio",
-        move || bluetooth::set_radio_enabled(next),
-        move |s, result, _| {
-            if let Err(e) = result {
-                eprintln!("kiri: bluetooth toggle failed: {e}");
-                st(s).enabled = Some(!next);
-                sync_discovery(s);
-            } else if next {
-                refresh(s);
-            }
-        },
-    );
-}
-
-fn set_adding(s: &mut Shell, adding: bool) {
-    st(s).adding = adding;
-    sync_discovery(s);
-}
-
-fn toggle_row(s: &mut Shell, id: &str) {
     let b = st(s);
-    b.error = None;
-    b.selected = if b.selected.as_deref() == Some(id) {
-        None
-    } else {
-        Some(id.to_owned())
-    };
-}
-
-fn set_connected(s: &mut Shell, id: String, connected: bool) {
-    st(s).busy = Some(id.clone());
-    st(s).error = None;
-    let target = id.clone();
-    app::spawn(
-        "bt-connect",
-        move || bluetooth::set_connected(target, connected),
-        move |s, result, _| {
-            if let Err(code) = result {
-                st(s).error = Some((id, error_text(&code)));
-            }
-            st(s).busy = None;
-            refresh(s);
-        },
-    );
-}
-
-fn remove(s: &mut Shell, id: String) {
-    st(s).busy = Some(id.clone());
-    let target = id.clone();
-    app::spawn(
-        "bt-unpair",
-        move || bluetooth::unpair(target),
-        move |s, result, _| {
-            match result {
-                Ok(()) => st(s).selected = None,
-                Err(code) => st(s).error = Some((id, error_text(&code))),
-            }
-            st(s).busy = None;
-            refresh(s);
-        },
-    );
-}
-
-fn pair(s: &mut Shell, id: String, tx: &mut Tx) {
-    if st(s).pairing.is_some() {
+    if b.switching {
         return;
     }
-    let b = st(s);
-    b.pairing = Some(id.clone());
-    b.prompt = None;
-    b.error = None;
-    request(s, NotchRequest::SetPinned(true), tx);
-    let target = id.clone();
+    let before = b.enabled;
+    let on = !b.is_on();
+    b.enabled = Some(on);
+    b.switching = true;
+    sync_discovery(b);
     app::spawn(
-        "bt-pair",
-        move || bluetooth::pair(target),
-        move |s, result, tx| {
+        "bluetooth-radio",
+        move || bluetooth::set_radio_enabled(on),
+        move |s, result, _| {
+            let b = st(s);
+            b.switching = false;
             match result {
-                Ok(()) => {
-                    set_adding(s, false);
-                    refresh(s);
+                Ok(()) if on && b.shown => refresh(s),
+                Ok(()) => {}
+                Err(e) => {
+                    eprintln!("kiri: switching the Bluetooth radio failed: {e}");
+                    b.enabled = before;
+                    sync_discovery(b);
                 }
-                Err(code) => st(s).error = Some((id, error_text(&code))),
             }
-            st(s).pairing = None;
-            st(s).prompt = None;
-            request(s, NotchRequest::SetPinned(false), tx);
         },
     );
 }
 
+// ---- paired devices ------------------------------------------------------------------------
+
+fn press_row(s: &mut Shell, id: &str) {
+    let b = st(s);
+    b.error = None;
+    b.selected = (b.selected.as_deref() != Some(id)).then(|| id.to_owned());
+}
+
+fn act(s: &mut Shell, id: &str, action: Action) {
+    let b = st(s);
+    if b.busy.contains_key(id) {
+        return;
+    }
+    b.busy.insert(id.to_owned(), action);
+    b.error = None;
+    let id = id.to_owned();
+    let device = id.clone();
+    let work = move || match action {
+        Action::Connect => bluetooth::set_connected(id, true),
+        Action::Disconnect => bluetooth::set_connected(id, false),
+        Action::Remove => bluetooth::unpair(id),
+    };
+    app::spawn("bluetooth-device", work, move |s, result, _| {
+        let b = st(s);
+        b.busy.remove(&device);
+        match result {
+            // The user may have opened another row meanwhile.
+            Ok(()) if action == Action::Remove && b.selected.as_ref() == Some(&device) => {
+                b.selected = None;
+            }
+            Ok(()) => {}
+            Err(e) if b.shown => b.error = Some((device, error_text(e))),
+            Err(e) => eprintln!("kiri: {action:?} of a Bluetooth device failed: {e}"),
+        }
+        if b.shown {
+            refresh(s);
+        }
+    });
+}
+
+// ---- adding a device -----------------------------------------------------------------------
+
+fn show_adding(s: &mut Shell, adding: bool) {
+    let b = st(s);
+    b.adding = adding;
+    b.error = None;
+    sync_discovery(b);
+}
+
+/// Starts or stops looking for new devices, whenever something it depends on changed.
+fn sync_discovery(b: &mut Bluetooth) {
+    let wanted = b.shown && b.adding && b.enabled == Some(true);
+    if b.discovering == wanted {
+        return;
+    }
+    b.discovering = wanted;
+    if wanted {
+        b.nearby.clear();
+    }
+    /// The last wish. Each thread obeys this one and not its own, so that the last to run
+    /// leaves the search as it should be whatever their order.
+    static WANTED: AtomicBool = AtomicBool::new(false);
+    static RUNNING: Mutex<bool> = Mutex::new(false);
+    WANTED.store(wanted, Ordering::SeqCst);
+    app::system_thread(|| {
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        let wanted = WANTED.load(Ordering::SeqCst);
+        if *running == wanted {
+            return;
+        }
+        let result = bluetooth::discovery(wanted);
+        *running = wanted && result.is_ok();
+        if let Err(e) = result {
+            eprintln!("kiri: looking for Bluetooth devices failed: {e}");
+        }
+    });
+}
+
+fn pair(s: &mut Shell, id: &str, tx: &mut Tx) {
+    let b = st(s);
+    if b.pairing.is_some() {
+        return;
+    }
+    b.pairing = Some(id.to_owned());
+    b.prompt = None;
+    b.error = None;
+    // The user may have to reach for the device, away from the mouse.
+    request(s, NotchRequest::SetPinned(true), tx);
+    let id = id.to_owned();
+    let device = id.clone();
+    app::spawn(
+        "bluetooth-pair",
+        move || bluetooth::pair(id),
+        move |s, result, tx| finish_pairing(s, device, result, tx),
+    );
+}
+
+fn finish_pairing(s: &mut Shell, device: String, result: Result<(), String>, tx: &mut Tx) {
+    let b = st(s);
+    b.pairing = None;
+    b.prompt = None;
+    b.pin = TextEdit::default();
+    match result {
+        Ok(()) => show_adding(s, false),
+        Err(e) if b.shown && b.adding => b.error = Some((device, error_text(e))),
+        Err(e) => eprintln!("kiri: pairing a Bluetooth device failed: {e}"),
+    }
+    request(s, NotchRequest::SetPinned(false), tx);
+    if st(s).shown {
+        refresh(s);
+    }
+}
+
+fn on_prompt(s: &mut Shell, prompt: &BtPairingRequest, tx: &mut Tx) {
+    let b = st(s);
+    b.prompt = Some(prompt.clone());
+    b.pin = TextEdit::default();
+    if !b.shown {
+        // There is no one to ask: the user left while it was pairing.
+        answer(s, false);
+    } else if asks_for_pin(prompt) {
+        crate::win::focus(notch::KEY);
+        tx.focus_when_shown(PIN_FIELD, false);
+    }
+}
+
+/// Whether the user has to type the PIN that the device shows.
+fn asks_for_pin(prompt: &BtPairingRequest) -> bool {
+    !matches!(prompt.kind, "display" | "confirm")
+}
+
+/// Answers the prompt, which the pairing is waiting for.
 fn answer(s: &mut Shell, accept: bool) {
-    let pin = accept.then(|| st(s).pin.text.clone());
-    crate::app::system_thread(move || bluetooth::pairing_respond(accept, pin));
-    st(s).prompt = None;
+    let b = st(s);
+    b.prompt = None;
+    let pin = std::mem::take(&mut b.pin).text.trim().to_owned();
+    app::system_thread(move || bluetooth::pairing_respond(accept, accept.then_some(pin)));
 }
 
-fn status_text(b: &Bluetooth, d: &BtDevice) -> String {
-    if b.busy.as_deref() == Some(&d.id) {
-        return if d.connected {
-            t!("ui.bluetoothPanel.disconnecting")
-        } else {
-            t!("ui.bluetoothPanel.connecting")
-        };
-    }
-    if !d.connected {
-        return t!("notch.commandCenter.notConnected");
-    }
-    match d.battery {
-        Some(level) => t!("ui.bluetoothPanel.connectedValue1", value1 = level),
-        None => t!("notch.commandCenter.connected"),
-    }
-}
-
-/// A note with the PIN in bold inside it.
-fn pin_note(s: &Shell, before: String, pin: &Option<String>, after: String) -> El {
-    let p = s.palette();
-    row()
-        .flex_wrap()
-        .items_baseline()
-        .gap(3.)
-        .child(style::note(p, before))
-        .child(
-            text(pin.clone().unwrap_or_default())
-                .font(style::medium(10.))
-                .color(p.text.color()),
-        )
-        .child(style::note(p, after))
-}
-
-fn prompt_view(s: &Shell, prompt: &BtPairingRequest) -> El {
-    let p = s.palette();
-    let b = &s.notch.panels.quick.bluetooth;
-    match prompt.kind {
-        "display" => style::row_actions().child(pin_note(
-            s,
-            t!("ui.bluetoothPanel.type"),
-            &prompt.pin,
-            t!("ui.bluetoothPanel.onTheDeviceThenPressEnterOnIt"),
-        )),
-        "confirm" => style::row_actions()
-            .child(pin_note(
-                s,
-                t!("ui.bluetoothPanel.doesTheDeviceShow"),
-                &prompt.pin,
-                "?".into(),
-            ))
-            .child(
-                style::button_row()
-                    .child(style::button(
-                        "bt-yes",
-                        p,
-                        t!("ui.bluetoothPanel.yesPair"),
-                        true,
-                        false,
-                        |s, _| answer(s, true),
-                    ))
-                    .child(style::button(
-                        "bt-no",
-                        p,
-                        t!("ui.bluetoothPanel.no"),
-                        false,
-                        false,
-                        |s, _| answer(s, false),
-                    )),
-            ),
-        _ => {
-            let typed = !b.pin.text.is_empty();
-            let field = text_input(&b.pin, style::input_font())
-                .key(PIN_KEY)
-                .single_line()
-                .grow(1.)
-                .shrink()
-                .color(p.text.color())
-                .placeholder(
-                    t!("ui.bluetoothPanel.pinShownOnTheDevice"),
-                    p.text_muted.color(),
-                )
-                .on_edit(|s: &mut Shell| &mut st(s).pin)
-                .on_submit(|s: &mut Shell, _: &mut Tx| {
-                    if !st(s).pin.text.is_empty() {
-                        answer(s, true);
-                    }
-                })
-                .on_key(|s: &mut Shell, ev: &KeyEvent, _: &mut Tx| {
-                    if ev.key == Key::Escape {
-                        answer(s, false);
-                        return true;
-                    }
-                    false
-                });
-            style::row_actions()
-                .child(style::input_box(p, field, b.pin.focused))
-                .child(
-                    style::button_row()
-                        .child(style::button(
-                            "bt-pin-pair",
-                            p,
-                            t!("ui.bluetoothPanel.pair"),
-                            true,
-                            !typed,
-                            |s, _| answer(s, true),
-                        ))
-                        .child(style::button(
-                            "bt-pin-cancel",
-                            p,
-                            t!("common.cancel"),
-                            false,
-                            false,
-                            |s, _| answer(s, false),
-                        )),
-                )
-        }
-    }
-}
-
-fn nearby_view(s: &Shell) -> El {
-    let p = s.palette();
-    let muted = p.text_muted.color();
-    let b = &s.notch.panels.quick.bluetooth;
-    if b.nearby.is_empty() {
-        return style::empty()
-            .child(style::spinner(18., muted))
-            .child(style::empty_text(
-                p,
-                t!("ui.bluetoothPanel.lookingForDevicesMakeSureYoursIsInPairingMode"),
-            ));
-    }
-    let rows = b.nearby.iter().map(|d| {
-        let is_pairing = b.pairing.as_deref() == Some(&d.id);
-        let free = b.pairing.is_none();
-        let mut main = style::row_main(
-            &crate::notch::stable_key("bt-near-main", &d.id),
-            p,
-            is_pairing,
-            free,
-        )
-        .child(style::row_icon(p, kind_icon(d.kind), false))
-        .child(style::row_text(
-            p,
-            d.name.clone(),
-            if is_pairing {
-                t!("ui.bluetoothPanel.pairing")
-            } else {
-                t!("ui.bluetoothPanel.clickToPair")
-            },
-        ));
-        if free {
-            let id = d.id.clone();
-            main = main.notch_press(move |s: &mut Shell, tx: &mut Tx| pair(s, id.clone(), tx));
-        }
-        if is_pairing {
-            main = main.child(style::spinner(11., muted));
-        }
-        let mut r =
-            style::row_box(&crate::notch::stable_key("bt-near", &d.id), p, is_pairing).child(main);
-        if let Some(prompt) = b.prompt.as_ref().filter(|pr| is_pairing && pr.id == d.id) {
-            r = r.child(prompt_view(s, prompt));
-        }
-        if let Some((_, text)) = b.error.as_ref().filter(|(id, _)| id == &d.id) {
-            r = r.child(style::error(text.clone()));
-        }
-        r
-    });
-    style::list("bt-nearby").children(rows)
-}
-
-/// "Looks like": the drawing the connection popup uses for an audio device. A neckband or a
-/// model-coded name can't be told from headphones, so it can be picked.
-fn looks_view(s: &Shell, d: &BtDevice) -> El {
-    let p = s.palette();
-    let guessed = guess(d);
-    let shown = parse_device_looks(device_looks_raw(s).as_deref())
-        .get(&d.name)
-        .copied()
-        .unwrap_or(guessed);
-    style::chips()
-        .child(style::note(p, t!("ui.bluetoothPanel.looksLike")))
-        .children(DEVICE_LOOKS.iter().enumerate().map(|(i, look)| {
-            let name = d.name.clone();
-            let art = look.art;
-            style::chip(
-                &format!("bt-look-{i}"),
-                p,
-                t!(look.label_key),
-                shown == art,
-                // Picking what Kiri would guess anyway clears the pick, so a later, better
-                // guess still applies.
-                move |s, _| save_device_look(s, &name, (art != guessed).then_some(art)),
-            )
-        }))
-}
-
-fn devices_view(s: &Shell) -> El {
-    let p = s.palette();
-    let muted = p.text_muted.color();
-    let b = &s.notch.panels.quick.bluetooth;
-    let Some(devices) = &b.devices else {
-        return style::empty().child(style::spinner(18., muted));
+/// Sample data (tests and the development harnesses).
+pub(super) fn mock(b: &mut Bluetooth) {
+    let device = |id: &str, name: &str, kind, connected| BtDevice {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        form: None,
+        connected,
+        battery: None,
+        can_connect: kind == "audio",
     };
-    if devices.is_empty() {
-        return style::empty()
-            .child(style::empty_text(
-                p,
-                t!("ui.bluetoothPanel.noPairedDevices"),
-            ))
-            .child(style::button(
-                "bt-add-empty",
-                p,
-                t!("ui.bluetoothPanel.addDevice"),
-                false,
-                false,
-                |s, _| set_adding(s, true),
-            ));
-    }
-    let rows = devices.iter().map(|d| {
-        let expanded = b.selected.as_deref() == Some(&d.id);
-        let busy = b.busy.as_deref() == Some(&d.id);
-        let id = d.id.clone();
-        let main = style::row_main(
-            &crate::notch::stable_key("bt-main", &d.id),
-            p,
-            expanded,
-            true,
-        )
-        .notch_press(move |s: &mut Shell| toggle_row(s, &id))
-        .child(style::row_icon(p, kind_icon(d.kind), d.connected))
-        .child(style::row_text(p, d.name.clone(), status_text(b, d)));
-        let mut r =
-            style::row_box(&crate::notch::stable_key("bt-row", &d.id), p, expanded).child(main);
-        if expanded {
-            let mut actions = style::row_actions();
-            if d.kind == "audio" {
-                actions = actions.child(looks_view(s, d));
-            }
-            if !d.can_connect {
-                actions = actions.child(style::note(
-                    p,
-                    t!("ui.bluetoothPanel.connectsOnItsOwnWhenItSTurnedOnAnd"),
-                ));
-            }
-            let mut buttons = style::button_row();
-            if d.can_connect {
-                let label = if busy {
-                    style::Label::Busy
-                } else if d.connected {
-                    style::Label::Text(t!("ui.bluetoothPanel.disconnect"))
-                } else {
-                    style::Label::Text(t!("ui.bluetoothPanel.connect"))
-                };
-                let (id, connected) = (d.id.clone(), d.connected);
-                buttons = buttons.child(style::button(
-                    "bt-connect",
-                    p,
-                    label,
-                    !d.connected,
-                    busy,
-                    move |s, _| set_connected(s, id.clone(), !connected),
-                ));
-            }
-            let id = d.id.clone();
-            buttons = buttons.child(style::button(
-                "bt-remove",
-                p,
-                t!("common.remove"),
-                false,
-                busy,
-                move |s, _| remove(s, id.clone()),
-            ));
-            r = r.child(actions.child(buttons));
-        }
-        if let Some((_, text)) = b.error.as_ref().filter(|(id, _)| id == &d.id) {
-            r = r.child(style::error(text.clone()));
-        }
-        r
-    });
-    style::list("bt-list").children(rows)
-}
-
-pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
-    let p = s.palette();
-    let muted = p.text_muted.color();
-    let b = &s.notch.panels.quick.bluetooth;
-    let enabled = b.enabled.unwrap_or(true);
-    let adding = b.adding;
-    let body = if !enabled {
-        style::empty().child(style::empty_text(p, t!("ui.bluetoothPanel.bluetoothIsOff")))
-    } else if adding {
-        nearby_view(s)
-    } else {
-        devices_view(s)
-    };
-    let mut header = style::header()
-        .child(style::icon_button(
-            "bt-back",
-            p,
-            style::icon(IconName::ChevronLeft, 14., muted),
-            false,
-            |s, tx| {
-                if st(s).adding {
-                    set_adding(s, false);
-                } else {
-                    request(s, NotchRequest::Show(PanelId::CommandCenter), tx);
-                }
-            },
-        ))
-        .child(style::title(
-            p,
-            if adding {
-                t!("ui.bluetoothPanel.addADevice")
-            } else {
-                t!("notch.commandCenter.bluetooth")
-            },
-        ));
-    if !adding {
-        header = header.child(
-            style::icon_button(
-                "bt-add",
-                p,
-                style::icon(IconName::Plus, 14., muted),
-                !enabled,
-                |s, _| set_adding(s, true),
-            )
-            .help(t!("ui.bluetoothPanel.addADevice")),
-        );
-    }
-    header = header.child(style::switch("bt-switch", p, enabled, |s, _| {
-        toggle_radio(s)
-    }));
-    style::panel()
-        .child(header)
-        .child(style::body(body))
-        .child(style::footer(
-            "bt-more",
-            p,
-            t!("ui.bluetoothPanel.moreBluetoothSettings"),
-            |_, _| {
-                crate::app::system_thread(|| {
-                    if let Err(e) = bluetooth::open_settings() {
-                        eprintln!("kiri: opening Bluetooth settings failed: {e}");
-                    }
-                });
-            },
-        ))
+    b.enabled = Some(true);
+    b.devices = Some(vec![
+        BtDevice {
+            form: Some("earbuds"),
+            battery: Some(80),
+            ..device("a", "Galaxy Buds", "audio", true)
+        },
+        device("b", "Travel Mouse", "mouse", true),
+        device("c", "Pocket Phone", "phone", false),
+    ]);
+    b.selected = Some("a".into());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notch::mode::PanelId;
+    use crate::notch::panels::quick::device_looks_raw;
     use crate::notch::panels::quick::test_util::{runtime, settle, shell};
+    use crate::notch::stable_key;
 
-    #[test]
-    fn kind_icons() {
-        assert_eq!(kind_icon("audio"), IconName::Headphones);
-        assert_eq!(kind_icon("gamepad"), IconName::Gamepad2);
-        assert_eq!(kind_icon("other"), IconName::Bluetooth);
-    }
+    const SIZE: (f32, f32) = (300., 264.);
 
-    #[test]
-    fn unknown_error_codes_pass_through() {
-        assert_eq!(error_text("xyz"), "xyz");
-    }
-
-    fn panel_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
-        view(s, cx)
-    }
-
-    #[test]
-    fn audio_rows_offer_looks_and_a_pick_is_kept() {
+    fn mocked() -> Shell {
         let mut s = shell();
-        mock(&mut s.notch.panels.quick.bluetooth);
-        let mut rt = runtime(s, panel_view, (300., 264.));
-        assert!(rt.find("bt-connect").is_some(), "the buds are expanded");
-        assert!(rt.find("bt-look-0").is_some(), "with their looks");
-        // The chip that is not the guess saves a pick.
-        let guessed = guess(
-            &rt.state
-                .notch
-                .panels
-                .quick
-                .bluetooth
-                .devices
-                .as_ref()
-                .unwrap()[0],
-        );
-        let other = DEVICE_LOOKS.iter().position(|l| l.art != guessed).unwrap();
-        rt.click(&format!("bt-look-{other}"));
-        settle(&mut rt);
-        let looks = parse_device_looks(device_looks_raw(&rt.state).as_deref());
-        assert_eq!(
-            looks.get("Galaxy Buds2"),
-            Some(&DEVICE_LOOKS[other].art),
-            "the pick is saved"
-        );
-        // Another row collapses the buds.
-        rt.click(&crate::notch::stable_key("bt-main", "b"));
-        settle(&mut rt);
-        assert_eq!(
-            rt.state.notch.panels.quick.bluetooth.selected.as_deref(),
-            Some("b")
-        );
+        mock(st(&mut s));
+        st(&mut s).shown = true;
+        s
     }
 
-    #[test]
-    fn a_pin_prompt_shows_a_field_and_cancel_answers_no() {
-        let mut s = shell();
-        let b = &mut s.notch.panels.quick.bluetooth;
-        b.enabled = Some(true);
+    fn prompt(kind: &'static str) -> BtPairingRequest {
+        BtPairingRequest {
+            id: "k".into(),
+            kind,
+            pin: Some("123456".into()),
+        }
+    }
+
+    /// Adding, with a keyboard nearby that is being paired.
+    fn pairing(kind: &'static str) -> Shell {
+        let mut s = mocked();
+        let b = st(&mut s);
         b.adding = true;
         b.nearby = vec![BtNearbyDevice {
-            id: "x".into(),
-            name: "Keyboard K3".into(),
+            id: "k".into(),
+            name: "Desk Keyboard".into(),
             kind: "keyboard",
         }];
-        b.pairing = Some("x".into());
-        b.prompt = Some(BtPairingRequest {
-            id: "x".into(),
-            kind: "provide",
-            pin: None,
-        });
-        let mut rt = runtime(s, panel_view, (300., 264.));
-        assert!(rt.find(PIN_KEY).is_some());
-        assert!(rt
-            .find(&crate::notch::stable_key("bt-near-main", "x"))
-            .is_some());
-        // Back leaves the add view.
+        b.pairing = Some("k".into());
+        b.prompt = Some(prompt(kind));
+        s
+    }
+
+    #[test]
+    fn unknown_errors_are_shown_as_they_are() {
+        assert_eq!(error_text("Odd (12)".into()), "Odd (12)");
+        assert_eq!(error_text("cancelled".into()), "Pairing was cancelled");
+    }
+
+    #[test]
+    fn an_open_row_offers_its_actions_and_one_opens_at_a_time() {
+        let mut rt = runtime(mocked(), view, SIZE);
+        settle(&mut rt);
+        assert!(rt.find("bt-connect").is_some() && rt.find("bt-look-0").is_some());
+        rt.click(&format!("{}/bt-main", stable_key("bt-row", "b")));
+        settle(&mut rt);
+        assert_eq!(st(&mut rt.state).selected.as_deref(), Some("b"));
+        assert!(rt.find("bt-look-0").is_none(), "a mouse has one look");
+        assert!(
+            rt.find("bt-connect").is_none(),
+            "a mouse connects by itself"
+        );
+        assert!(rt.find("bt-remove").is_some());
+    }
+
+    #[test]
+    fn a_look_is_saved_under_the_name() {
+        let mut rt = runtime(mocked(), view, SIZE);
+        settle(&mut rt);
+        rt.click("bt-look-0");
+        settle(&mut rt);
+        let raw = device_looks_raw(&rt.state);
+        assert_eq!(raw.as_deref(), Some(r#"{"Galaxy Buds":"headphones"}"#));
+    }
+
+    #[test]
+    fn two_devices_can_be_busy() {
+        let mut s = mocked();
+        act(&mut s, "a", Action::Disconnect);
+        act(&mut s, "b", Action::Remove);
+        act(&mut s, "a", Action::Remove);
+        let b = st(&mut s);
+        assert_eq!(b.busy["a"], Action::Disconnect);
+        assert_eq!(b.busy["b"], Action::Remove);
+    }
+
+    #[test]
+    fn the_pin_prompt_shows_under_its_device() {
+        let mut rt = runtime(pairing("provide"), view, SIZE);
+        settle(&mut rt);
+        assert!(rt.find(&stable_key("bt-near", "k")).is_some());
+        assert!(rt.find(PIN_FIELD).is_some());
+        rt.click("bt-pin-cancel");
+        settle(&mut rt);
+        assert!(st(&mut rt.state).prompt.is_none());
         rt.click("bt-back");
         settle(&mut rt);
-        assert!(!rt.state.notch.panels.quick.bluetooth.adding);
+        assert!(!st(&mut rt.state).adding);
+        assert!(rt.state.notch.requests.is_empty());
+        rt.click("bt-back");
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.notch.requests,
+            [NotchRequest::Show(PanelId::CommandCenter)]
+        );
+    }
+
+    #[test]
+    fn the_other_prompts() {
+        let mut rt = runtime(pairing("confirm"), view, SIZE);
+        settle(&mut rt);
+        assert!(rt.find("bt-yes").is_some() && rt.find("bt-no").is_some());
+        let mut rt = runtime(pairing("display"), view, SIZE);
+        settle(&mut rt);
+        assert!(rt.find("bt-yes").is_none() && rt.find(PIN_FIELD).is_none());
+    }
+
+    #[test]
+    fn discovery_follows_the_add_view_the_radio_and_the_panel() {
+        let mut s = mocked();
+        show_adding(&mut s, true);
+        assert!(st(&mut s).discovering);
+        toggle_radio(&mut s);
+        assert!(!st(&mut s).discovering);
+        st(&mut s).switching = false;
+        toggle_radio(&mut s);
+        assert!(st(&mut s).discovering);
+        set_shown(&mut s, false, &mut Tx::default());
+        assert!(!st(&mut s).discovering && !st(&mut s).adding);
+    }
+
+    #[test]
+    fn hiding_refuses_the_prompt_and_the_pairing_unpins_when_it_ends() {
+        let mut s = pairing("provide");
+        let mut tx = Tx::default();
+        set_shown(&mut s, false, &mut tx);
+        assert!(st(&mut s).prompt.is_none());
+        on_prompt(&mut s, &prompt("confirm"), &mut tx);
+        assert!(st(&mut s).prompt.is_none(), "a late one is refused too");
+        assert!(s.notch.requests.is_empty(), "still pinned");
+        finish_pairing(&mut s, "k".into(), Err("cancelled".into()), &mut tx);
+        assert_eq!(s.notch.requests, [NotchRequest::SetPinned(false)]);
+        assert!(st(&mut s).error.is_none());
     }
 }

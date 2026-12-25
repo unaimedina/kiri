@@ -1,6 +1,5 @@
-//! The System panel (`src/components/SystemPanel.tsx`, `SystemPanel.css`): a quiet grid of
-//! metric tiles (processor, memory, storage, network, graphics), sampled once a second only
-//! while the panel shows.
+//! The System panel: processor, memory, storage, network and graphics, read once a second
+//! while it shows.
 use std::time::{Duration, Instant};
 
 use rune::{col, el, row, text, Cx, El, Tx};
@@ -10,44 +9,38 @@ use crate::app;
 use crate::platform::system::{self, SystemSnapshot};
 use crate::state::theme::{ColorExt, Palette};
 use crate::state::Shell;
-use crate::t;
 use crate::ui::{kiri, IconName};
+use crate::{i18n, t};
 
 const SAMPLE: Duration = Duration::from_secs(1);
 
-/// `formatBytes`: binary units, one decimal under 100.
-pub fn format_bytes(bytes: u64, digits: usize) -> String {
-    if bytes == 0 {
-        return "0 B".into();
-    }
+/// Shown before the first sample, and for what the PC doesn't report.
+const UNKNOWN: &str = "\u{2014}";
+
+/// A size in the largest unit that leaves a number, with a decimal while it is short.
+fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
     let mut unit = 0;
-    while value >= 1024. && unit < UNITS.len() - 1 {
+    while value >= 1024. && unit + 1 < UNITS.len() {
         value /= 1024.;
         unit += 1;
     }
-    let places = if unit == 0 || value >= 100. {
-        0
-    } else {
-        digits
-    };
-    format!("{value:.places$} {}", UNITS[unit])
+    let decimals = usize::from(unit > 0 && value < 100.);
+    format!("{value:.decimals$} {}", UNITS[unit])
 }
 
 fn format_rate(bytes_per_second: u64) -> String {
-    format!("{}/s", format_bytes(bytes_per_second, 1))
+    format!("{}/s", format_bytes(bytes_per_second))
 }
 
-fn gpu_detail(percent: Option<u32>) -> Option<String> {
-    let percent = percent?;
-    Some(if percent < 15 {
-        t!("notch.system.quiet")
-    } else if percent < 60 {
-        t!("notch.system.active")
-    } else {
-        t!("notch.system.busy")
-    })
+/// How hard the graphics card works, in a word.
+fn load_key(percent: u32) -> &'static str {
+    match percent {
+        0..15 => "notch.system.quiet",
+        15..60 => "notch.system.active",
+        _ => "notch.system.busy",
+    }
 }
 
 /// The System panel's state.
@@ -96,6 +89,62 @@ struct Tile {
     label: String,
     value: String,
     detail: Option<String>,
+}
+
+/// The five tiles, in order; the first two are the large ones.
+fn tiles(snap: Option<&SystemSnapshot>) -> [Tile; 5] {
+    let tile = |icon, label, reading: Option<(String, Option<String>)>| {
+        let (value, detail) = reading.unwrap_or_else(|| (UNKNOWN.to_owned(), None));
+        Tile {
+            icon,
+            label,
+            value,
+            detail,
+        }
+    };
+    [
+        tile(
+            IconName::Cpu,
+            t!("notch.system.processor"),
+            snap.map(|s| {
+                let cores = i18n::t_count("notch.system.coreCount", i64::from(s.cpu_cores), &[]);
+                (format!("{}%", s.cpu_percent), Some(cores))
+            }),
+        ),
+        tile(
+            IconName::MemoryStick,
+            t!("notch.system.memory"),
+            snap.map(|s| {
+                let total = format_bytes(s.memory_total_bytes);
+                let detail = t!("notch.system.ofTotal", total = total);
+                (format_bytes(s.memory_used_bytes), Some(detail))
+            }),
+        ),
+        tile(
+            IconName::HardDrive,
+            t!("notch.system.storage"),
+            snap.map(|s| {
+                let total = format_bytes(s.disk_total_bytes);
+                let detail = t!("notch.system.freeOfTotal", total = total);
+                (format_bytes(s.disk_free_bytes), Some(detail))
+            }),
+        ),
+        tile(
+            IconName::ArrowUpDown,
+            t!("notch.system.network"),
+            snap.map(|s| {
+                let down = t!("notch.system.download", value = format_rate(s.net_down_bps));
+                let up = t!("notch.system.upload", value = format_rate(s.net_up_bps));
+                (down, Some(up))
+            }),
+        ),
+        tile(
+            IconName::MonitorCog,
+            t!("notch.system.graphics"),
+            snap.and_then(|s| s.gpu_percent)
+                .map(|load| (format!("{load}%"), Some(t!(load_key(load))))),
+        ),
+    ]
 }
 
 fn tile(t: Tile, compact: bool, height: f32, p: &Palette) -> El {
@@ -166,58 +215,8 @@ fn tile(t: Tile, compact: bool, height: f32, p: &Palette) -> El {
 pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
     let p = s.palette();
     let snap = s.notch.panels.quick.system.snapshot.as_ref();
-    let dash = || "\u{2014}".to_string();
-    let tiles = [
-        Tile {
-            icon: IconName::Cpu,
-            label: t!("notch.system.processor"),
-            value: snap.map_or_else(dash, |s| format!("{}%", s.cpu_percent)),
-            detail: snap.map(|s| {
-                crate::i18n::t_count("notch.system.coreCount", i64::from(s.cpu_cores), &[])
-            }),
-        },
-        Tile {
-            icon: IconName::MemoryStick,
-            label: t!("notch.system.memory"),
-            value: snap.map_or_else(dash, |s| format_bytes(s.memory_used_bytes, 1)),
-            detail: snap.map(|s| {
-                t!(
-                    "notch.system.ofTotal",
-                    total = format_bytes(s.memory_total_bytes, 1)
-                )
-            }),
-        },
-        Tile {
-            icon: IconName::HardDrive,
-            label: t!("notch.system.storage"),
-            value: snap.map_or_else(dash, |s| format_bytes(s.disk_free_bytes, 1)),
-            detail: snap.map(|s| {
-                t!(
-                    "notch.system.freeOfTotal",
-                    total = format_bytes(s.disk_total_bytes, 1)
-                )
-            }),
-        },
-        Tile {
-            icon: IconName::ArrowUpDown,
-            label: t!("notch.system.network"),
-            value: snap.map_or_else(dash, |s| {
-                t!("notch.system.download", value = format_rate(s.net_down_bps))
-            }),
-            detail: snap.map(|s| t!("notch.system.upload", value = format_rate(s.net_up_bps))),
-        },
-        Tile {
-            icon: IconName::MonitorCog,
-            label: t!("notch.system.graphics"),
-            value: snap
-                .and_then(|s| s.gpu_percent)
-                .map_or_else(dash, |g| format!("{g}%")),
-            detail: gpu_detail(snap.and_then(|s| s.gpu_percent)),
-        },
-    ];
-    let mut tiles = tiles.into_iter();
+    let mut tiles = tiles(snap).into_iter();
     let mut next = || tiles.next().expect("five tiles");
-    // The grid: 6 columns, rows 1.12fr / 1fr in 160 px with a 6 px gap.
     let (top, bottom) = (81.4, 72.6);
     col()
         .key("system-grid")
@@ -255,21 +254,32 @@ mod tests {
     use crate::notch::panels::quick::test_util::{runtime, shell};
 
     #[test]
-    fn formats_bytes_like_the_web_panel() {
-        assert_eq!(format_bytes(0, 1), "0 B");
-        assert_eq!(format_bytes(512, 1), "512 B");
-        assert_eq!(format_bytes(1536, 1), "1.5 KB");
-        assert_eq!(format_bytes(150 * 1024 * 1024, 1), "150 MB");
-        assert_eq!(format_bytes(16 * 1024 * 1024 * 1024, 1), "16.0 GB");
-        assert_eq!(format_rate(2048), "2.0 KB/s");
+    fn sizes_and_rates() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(150 << 20), "150 MB");
+        assert_eq!(format_bytes(16 << 30), "16.0 GB");
+        assert_eq!(format_bytes(5000 << 40), "5000 TB");
+        assert_eq!(format_rate(2 << 20), "2.0 MB/s");
     }
 
     #[test]
-    fn graphics_detail_by_load() {
-        assert_eq!(gpu_detail(None), None);
-        assert_eq!(gpu_detail(Some(5)), Some(t!("notch.system.quiet")));
-        assert_eq!(gpu_detail(Some(30)), Some(t!("notch.system.active")));
-        assert_eq!(gpu_detail(Some(90)), Some(t!("notch.system.busy")));
+    fn graphics_load_words() {
+        assert_eq!([0, 14].map(load_key), ["notch.system.quiet"; 2]);
+        assert_eq!([15, 59].map(load_key), ["notch.system.active"; 2]);
+        assert_eq!([60, 100].map(load_key), ["notch.system.busy"; 2]);
+    }
+
+    #[test]
+    fn unknown_readings_have_a_dash_and_no_detail() {
+        let unread = tiles(None);
+        assert!(unread
+            .iter()
+            .all(|t| t.value == UNKNOWN && t.detail.is_none()));
+        let no_gpu = tiles(Some(&SystemSnapshot::default()));
+        assert_eq!(no_gpu[4].value, UNKNOWN);
+        assert!(no_gpu[4].detail.is_none());
     }
 
     fn panel_view(s: &Shell, cx: &mut Cx<Shell>) -> El {

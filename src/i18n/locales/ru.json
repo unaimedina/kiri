@@ -543,9 +543,8 @@
 			"couldnTOpenTheFile": "Не удалось открыть файл"
 		},
 		"bluetoothPanel": {
-			"type": "Введите ",
-			"onTheDeviceThenPressEnterOnIt": " на устройстве, затем нажмите на нём Enter.",
-			"doesTheDeviceShow": "Устройство показывает ",
+			"typePinOnTheDevice": "Введите {{pin}} на устройстве, затем нажмите на нём Enter.",
+			"doesTheDeviceShowPin": "Устройство показывает {{pin}}?",
 			"yesPair": "Да, связать",
 			"no": "Нет",
 			"pinShownOnTheDevice": "PIN-код на устройстве",

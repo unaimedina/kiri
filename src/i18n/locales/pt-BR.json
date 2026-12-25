@@ -538,9 +538,8 @@
 			"couldnTOpenTheFile": "Não foi possível abrir o arquivo"
 		},
 		"bluetoothPanel": {
-			"type": "Digite ",
-			"onTheDeviceThenPressEnterOnIt": " no dispositivo e pressione Enter nele.",
-			"doesTheDeviceShow": "O dispositivo mostra ",
+			"typePinOnTheDevice": "Digite {{pin}} no dispositivo e pressione Enter nele.",
+			"doesTheDeviceShowPin": "O dispositivo mostra {{pin}}?",
 			"yesPair": "Sim, parear",
 			"no": "Não",
 			"pinShownOnTheDevice": "PIN exibido no dispositivo",

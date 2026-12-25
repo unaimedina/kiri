@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path class="line wire" d="M20 38 C20 52 50 42 50 60"/>
+  <path class="line wire" d="M80 38 C80 52 50 42 50 60"/>
+  <ellipse class="shade" cx="34" cy="16" rx="7" ry="9"/>
+  <ellipse class="shade" cx="66" cy="16" rx="7" ry="9"/>
+  <rect class="body" x="14" y="16" width="12" height="28" rx="6"/>
+  <rect class="body" x="74" y="16" width="12" height="28" rx="6"/>
+  <circle class="body" cx="22" cy="17" r="13"/>
+  <circle class="body" cx="78" cy="17" r="13"/>
+  <rect class="shade" x="36" y="76" width="28" height="20" rx="9"/>
+  <path class="line on-body" d="M44 88 H56"/>
+  <rect class="body" x="31" y="58" width="38" height="22" rx="7"/>
+</svg>

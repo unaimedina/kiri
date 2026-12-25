@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path class="shade" d="M34 28 L37 5 H63 L66 28 Z"/>
+  <path class="shade" d="M34 72 L37 95 H63 L66 72 Z"/>
+  <rect class="shade" x="76" y="42" width="7" height="14" rx="3"/>
+  <rect class="body" x="22" y="22" width="56" height="56" rx="16"/>
+  <rect class="glass" x="29" y="29" width="42" height="42" rx="10"/>
+  <path class="line on-glass" d="M50 38 V50 L58 55"/>
+</svg>

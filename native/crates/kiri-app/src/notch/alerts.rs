@@ -1,18 +1,15 @@
-//! Device connect/disconnect alerts (src/App.tsx `DeviceAlert`): a device connecting or
-//! disconnecting takes the pill for a few seconds with its drawing, name and battery.
-//! Alerts for other devices queue (three at most); a newer alert for the device on screen
-//! replaces it. Plus the shared device drawing cache and the battery ring.
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+//! Device alerts: a device that connects or disconnects takes the pill for a few seconds. The
+//! notes of shortcuts use the same place and queue.
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::{Duration, Instant};
 
 use kiri_logic::devices::{
-    device_art_document, device_art_for, is_wired_audio, parse_device_looks, usb_art_for,
-    usb_display_name, DeviceArtKey, DeviceIdentity, UsbIdentity, DEVICE_ART_GRAPHITE,
-    DEVICE_ART_LIGHT, DEVICE_LOOKS_KEY,
+    device_art_for, is_wired_audio, parse_device_looks, usb_art_for, usb_display_name,
+    DeviceArtKey, DeviceIdentity, UsbIdentity, DEVICE_LOOKS_KEY,
 };
-use rune::{col, el, row, text, El, LineCap, Path, Pixels, Shape};
+use rune::{col, el, row, text, El, LineCap, Path, Shape};
 
+use super::panels::quick::art::notch_art;
 use crate::platform::types::{
     BtConnectionEvent, BudLevel, BudsBattery, UsbConnection, WiredAudioConnection,
 };
@@ -21,26 +18,31 @@ use crate::state::Settings;
 use crate::t;
 use crate::ui::{glass, icon, kiri, IconName};
 
-/// How long an alert stays (`DEVICE_ALERT_MS`).
+/// How long a device stays on screen after connecting and after disconnecting.
 pub const CONNECTED_MS: u64 = 4200;
 pub const DISCONNECTED_MS: u64 = 2600;
-/// Alerts for other devices that can wait behind the one showing.
-pub const QUEUE: usize = 3;
-/// The clock row comes back after the alert's exit animation.
+/// How many alerts can wait behind the one on screen.
+const MAX_WAITING: usize = 3;
+/// The time an alert needs to fade before the clock row comes back.
 pub const EXIT: Duration = Duration::from_millis(400);
+/// The size of the drawing.
+const ART: f32 = 60.;
 
+/// Something to show in the pill: a device, or a shortcut's note.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceAlert {
+    /// The device: a newer alert with the same id replaces this one.
     pub id: String,
+    /// Unused in a note.
     pub art: DeviceArtKey,
+    /// The device's name, or the note's title.
     pub name: String,
     pub connected: bool,
+    /// Percent.
     pub battery: Option<u8>,
     pub buds: Option<BudsBattery>,
-    /// Wired (USB/jack): no device list to open on click.
+    /// It came by cable (USB or jack), so there is no Bluetooth page to open for it.
     pub usb: bool,
-    /// Not a device: a shortcut's note (`name` is its title). Drawn with a shortcut tile
-    /// instead of device art, and nothing to open on click.
     pub note: Option<AlertNote>,
 }
 
@@ -54,73 +56,58 @@ pub struct AlertNote {
     pub duration: Duration,
 }
 
+/// The drawing the user picked for a device, by its name.
+fn picked(settings: &Settings, name: &str) -> Option<DeviceArtKey> {
+    parse_device_looks(settings.raw(DEVICE_LOOKS_KEY)).remove(name)
+}
+
 impl DeviceAlert {
-    pub fn duration(&self) -> Duration {
-        if let Some(note) = &self.note {
-            return note.duration;
-        }
-        Duration::from_millis(if self.connected {
-            CONNECTED_MS
-        } else {
-            DISCONNECTED_MS
-        })
-    }
-
-    /// `deviceAlertStatus`: inserted/removed, plugged/unplugged or connected/disconnected.
-    pub fn status_key(&self) -> &'static str {
-        let plugged = matches!(
-            self.art,
-            DeviceArtKey::HeadphonesWired
-                | DeviceArtKey::EarbudsUsbc
-                | DeviceArtKey::EarbudsJack
-                | DeviceArtKey::FlashDrive
-                | DeviceArtKey::Ssd
-                | DeviceArtKey::Hub
-                | DeviceArtKey::Webcam
-                | DeviceArtKey::Microphone
-        );
-        match (self.art, self.connected) {
-            (DeviceArtKey::SdCard, true) => "ui.app.inserted",
-            (DeviceArtKey::SdCard, false) => "ui.app.removed",
-            _ if (self.usb || plugged) && self.connected => "ui.featurePreview.pluggedIn",
-            _ if self.usb || plugged => "ui.app.unplugged",
-            (_, true) => "notch.commandCenter.connected",
-            (_, false) => "ui.app.disconnected",
-        }
-    }
-
-    pub fn bluetooth(ev: &BtConnectionEvent, settings: &Settings) -> Self {
-        let looks = parse_device_looks(settings.raw(DEVICE_LOOKS_KEY));
-        let art = looks.get(&ev.name).copied().unwrap_or_else(|| {
+    pub fn bluetooth(event: &BtConnectionEvent, settings: &Settings) -> Self {
+        let guess = || {
             device_art_for(DeviceIdentity {
-                kind: ev.kind,
-                form: ev.form,
-                name: &ev.name,
+                kind: event.kind,
+                form: event.form,
+                name: &event.name,
             })
-        });
+        };
         Self {
-            id: ev.id.clone(),
-            art,
-            name: ev.name.clone(),
-            connected: ev.connected,
-            battery: ev.battery,
+            id: event.id.clone(),
+            art: picked(settings, &event.name).unwrap_or_else(guess),
+            name: event.name.clone(),
+            connected: event.connected,
+            battery: event.battery,
             buds: None,
             usb: false,
             note: None,
         }
     }
 
-    fn wired(id: &str, name: &str, class: &str, connected: bool, settings: &Settings) -> Self {
-        let identity = UsbIdentity { class, name };
-        let display = usb_display_name(identity);
-        let looks = parse_device_looks(settings.raw(DEVICE_LOOKS_KEY));
-        let picked = is_wired_audio(class)
-            .then(|| looks.get(&display).copied())
+    pub fn usb(event: &UsbConnection, settings: &Settings) -> Self {
+        let device = UsbIdentity {
+            class: event.class,
+            name: &event.name,
+        };
+        Self::wired(&event.id, device, event.connected, settings)
+    }
+
+    pub fn jack(event: &WiredAudioConnection, settings: &Settings) -> Self {
+        let device = UsbIdentity {
+            class: event.class,
+            name: event.name,
+        };
+        Self::wired(event.id, device, event.connected, settings)
+    }
+
+    fn wired(id: &str, device: UsbIdentity<'_>, connected: bool, settings: &Settings) -> Self {
+        let name = usb_display_name(device);
+        // Only audio devices offer a choice; a drive may share its name with one.
+        let picked = is_wired_audio(device.class)
+            .then(|| picked(settings, &name))
             .flatten();
         Self {
             id: id.to_owned(),
-            art: picked.unwrap_or_else(|| usb_art_for(identity)),
-            name: display,
+            art: picked.unwrap_or_else(|| usb_art_for(device)),
+            name,
             connected,
             battery: None,
             buds: None,
@@ -129,12 +116,25 @@ impl DeviceAlert {
         }
     }
 
-    pub fn usb(ev: &UsbConnection, settings: &Settings) -> Self {
-        Self::wired(&ev.id, &ev.name, ev.class, ev.connected, settings)
+    /// How long it stays on screen.
+    pub fn duration(&self) -> Duration {
+        match &self.note {
+            Some(note) => note.duration,
+            None if self.connected => Duration::from_millis(CONNECTED_MS),
+            None => Duration::from_millis(DISCONNECTED_MS),
+        }
     }
 
-    pub fn jack(ev: &WiredAudioConnection, settings: &Settings) -> Self {
-        Self::wired(ev.id, ev.name, ev.class, ev.connected, settings)
+    /// The line under a device's name.
+    pub fn status_key(&self) -> &'static str {
+        match (self.usb, self.connected) {
+            (false, true) => "notch.commandCenter.connected",
+            (false, false) => "ui.app.disconnected",
+            (true, true) if self.art == DeviceArtKey::SdCard => "ui.app.inserted",
+            (true, false) if self.art == DeviceArtKey::SdCard => "ui.app.removed",
+            (true, true) => "ui.featurePreview.pluggedIn",
+            (true, false) => "ui.app.unplugged",
+        }
     }
 }
 
@@ -152,196 +152,154 @@ pub struct AlertQueue {
 }
 
 impl AlertQueue {
-    /// Offers an alert. `blocked`: the notch is open, or on the announcement or shelf.
-    /// Returns true when it is shown now.
+    /// Shows `alert` now (`true`) or after the ones before it. While the notch is `blocked` by
+    /// something else, the alert is dropped: it would be old news afterwards.
     pub fn offer(&mut self, alert: DeviceAlert, blocked: bool, now: Instant) -> bool {
         if blocked {
             return false;
         }
-        if let Some(current) = &self.current {
-            if current.id != alert.id {
-                self.waiting.retain(|q| q.id != alert.id);
-                self.waiting.push(alert);
-                let excess = self.waiting.len().saturating_sub(QUEUE);
-                self.waiting.drain(..excess);
-                return false;
-            }
+        self.waiting.retain(|other| other.id != alert.id);
+        let other_showing = self.current.as_ref().is_some_and(|c| c.id != alert.id);
+        if other_showing {
+            self.waiting.push(alert);
+            let extra = self.waiting.len().saturating_sub(MAX_WAITING);
+            self.waiting.drain(..extra);
+        } else {
+            self.present(alert, now);
         }
-        self.present(alert, now);
-        true
+        !other_showing
     }
 
     fn present(&mut self, alert: DeviceAlert, now: Instant) {
         self.until = Some(now + alert.duration());
-        self.current = Some(alert);
-        self.ended_at = None;
         self.started_at = Some(now);
+        self.ended_at = None;
+        self.current = Some(alert);
     }
 
-    /// Advances to the next alert when the current one is over. `open`: the user opened
-    /// the notch meanwhile (the queue is dropped). Returns true if something changed.
+    /// Moves on when the current alert's time is up. If the user has `open`ed the notch
+    /// meanwhile, the waiting ones are dropped. `true` if something changed.
     pub fn tick(&mut self, now: Instant, open: bool) -> bool {
-        match self.until {
-            Some(until) if now >= until => {
-                if !self.waiting.is_empty() && !open {
-                    let next = self.waiting.remove(0);
-                    self.present(next, now);
-                } else {
-                    self.clear(now);
-                }
-                true
-            }
-            _ => false,
+        if self.until.is_none_or(|until| now < until) {
+            return false;
         }
+        if open || self.waiting.is_empty() {
+            self.clear(now);
+        } else {
+            let next = self.waiting.remove(0);
+            self.present(next, now);
+        }
+        true
     }
 
+    /// Ends the current alert and forgets the waiting ones.
     pub fn clear(&mut self, now: Instant) {
         self.waiting.clear();
+        self.until = None;
         if self.current.take().is_some() {
             self.ended_at = Some(now);
         }
-        self.until = None;
     }
 
-    /// An alert is showing or still fading out (`deviceAlertOnScreen`).
+    /// Whether an alert shows or is still fading.
     pub fn on_screen(&self, now: Instant) -> bool {
-        self.current.is_some() || self.ended_at.is_some_and(|t| now < t + EXIT)
+        self.current.is_some() || self.ended_at.is_some_and(|ended| now < ended + EXIT)
     }
 
-    /// The next moment the queue needs attention.
+    /// When [`tick`](Self::tick) or [`on_screen`](Self::on_screen) will next change.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.until.or(self.ended_at.map(|t| t + EXIT))
+        self.until
+            .or_else(|| self.ended_at.map(|ended| ended + EXIT))
     }
 
-    /// A late battery report for the device showing.
-    pub fn set_battery(&mut self, id: &str, battery: u8) -> bool {
-        match &mut self.current {
-            Some(a) if a.id == id && a.connected => {
-                a.battery = Some(battery);
-                true
-            }
-            _ => false,
-        }
+    /// The alert, showing or waiting, that says this device connected.
+    fn connected(&mut self, id: &str) -> Option<&mut DeviceAlert> {
+        self.current
+            .iter_mut()
+            .chain(&mut self.waiting)
+            .find(|alert| alert.id == id && alert.connected)
     }
 
+    /// Adds a level that arrived some seconds after the device connected.
+    pub fn set_battery(&mut self, id: &str, percent: u8) -> bool {
+        let alert = self.connected(id);
+        alert.map(|alert| alert.battery = Some(percent)).is_some()
+    }
+
+    /// As [`set_battery`](Self::set_battery), for earbuds.
     pub fn set_buds(&mut self, id: &str, buds: &BudsBattery) -> bool {
-        match &mut self.current {
-            Some(a) if a.id == id && a.connected => {
-                a.buds = Some(buds.clone());
-                true
-            }
-            _ => false,
-        }
+        let alert = self.connected(id);
+        alert.map(|alert| alert.buds = Some(buds.clone())).is_some()
     }
 }
 
-// ---- drawings ------------------------------------------------------------------------------
+// ---- view ----------------------------------------------------------------------------------
 
-/// Pixel size the device drawings are rasterised at (they show at 60 px, up to 2× DPI).
-const ART_PX: u32 = 160;
-
-/// A device drawing as pixels (rasterised once per drawing and palette). Shared with the
-/// Connected devices panel. The CSS connect animations are not reproduced; the still
-/// drawing is their end state.
-pub fn device_art_pixels(key: DeviceArtKey, graphite: bool) -> Pixels {
-    type Cache = Mutex<HashMap<(DeviceArtKey, bool), Pixels>>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    cache
-        .entry((key, graphite))
-        .or_insert_with(|| {
-            let tokens = if graphite {
-                &DEVICE_ART_GRAPHITE
-            } else {
-                &DEVICE_ART_LIGHT
-            };
-            let svg = device_art_document(key, tokens);
-            match rune::svg_rgba_with_options(svg.as_bytes(), &rune::SvgRasterOptions::new(ART_PX))
-            {
-                Ok((w, h, rgba)) => Pixels::from_rgba(w, h, rgba),
-                Err(e) => {
-                    eprintln!("kiri: device drawing {key:?}: {e:?}");
-                    Pixels::from_rgba(1, 1, vec![0; 4])
-                }
-            }
-        })
-        .clone()
-}
-
-/// `DeviceBatteryRing`: a 28px ring with the level in the middle.
-pub fn battery_ring(level: u8, charging: bool, p: &Palette) -> El {
-    let low = level <= 20 && !charging;
-    let color = kiri::semantic(if low { kiri::NEGATIVE } else { kiri::POSITIVE });
-    let track = rgba(255, 255, 255, 0.14);
-    let fraction = level.min(100) as f32 / 100.;
-    let start = -std::f32::consts::FRAC_PI_2;
-    let mut shape = Shape::new().stroke_path(
-        &Path::arc(
-            [14., 14.],
-            10.5,
-            start,
-            start + std::f32::consts::TAU * 0.9999,
-        ),
-        2.6,
-        LineCap::Butt,
-        track,
-    );
-    if fraction > 0. {
-        shape = shape.stroke_path(
-            &Path::arc(
-                [14., 14.],
-                10.5,
-                start,
-                start + std::f32::consts::TAU * fraction.min(0.9999),
-            ),
-            2.6,
-            LineCap::Butt,
-            color,
+/// A battery level as a ring with the number inside.
+fn battery_ring(charge: BudLevel, low: u32, p: &Palette) -> El {
+    const SIZE: f32 = 28.;
+    const RADIUS: f32 = 10.5;
+    const STROKE: f32 = 2.6;
+    // An arc that ends where it starts is no arc.
+    const FULL: f32 = TAU - 0.001;
+    let arc = |fraction: f32, color| {
+        let path = Path::arc(
+            [SIZE / 2.; 2],
+            RADIUS,
+            -FRAC_PI_2,
+            fraction * FULL - FRAC_PI_2,
         );
+        Shape::new().stroke_path(&path, STROKE, LineCap::Butt, color)
+    };
+    let layer = |shape| el().absolute(0., 0.).size(SIZE, SIZE).shape(shape);
+    let color = if !charge.charging && u32::from(charge.level) <= low {
+        kiri::semantic(kiri::NEGATIVE)
+    } else {
+        kiri::semantic(kiri::POSITIVE)
+    };
+    let mut ring = el()
+        .size(SIZE, SIZE)
+        .center()
+        .child(layer(arc(1., glass::text_mix(p, 0.14))));
+    if charge.level > 0 {
+        let fraction = f32::from(charge.level.min(100)) / 100.;
+        // Rune draws an opaque stroke piece by piece, with visible seams, and one that is
+        // the least bit translucent in one go.
+        ring = ring.child(layer(arc(fraction, color.alpha(0.99))));
     }
-    el().size(28., 28.).center().shape(shape).child(
-        text(level.to_string())
+    ring.child(
+        text(charge.level.to_string())
             .font(kiri::font(9.5, kiri::W_MEDIUM))
             .color(p.text.color()),
     )
 }
 
-/// `DeviceBudsBattery`: a ring per part with its label underneath.
-fn buds_battery(buds: &BudsBattery, p: &Palette) -> El {
-    let mut parts: Vec<(String, BudLevel)> = Vec::new();
-    if let Some(l) = buds.left {
-        parts.push(("L".into(), l));
-    }
-    if let Some(r) = buds.right {
-        parts.push(("R".into(), r));
-    }
-    if let Some(c) = buds.case {
-        parts.push((t!("ui.app.case"), c));
-    }
-    let muted = p.text_muted.color();
-    row()
-        .gap(7.)
-        .children(parts.into_iter().map(|(label, part)| {
-            let mut caption = row().items_center().gap(1.).child(
-                text(label)
-                    .font(kiri::font(9., kiri::W_MEDIUM))
-                    .color(muted),
-            );
-            if part.charging {
-                caption = caption.child(icon(IconName::Zap, 9., kiri::semantic(kiri::POSITIVE)));
-            }
-            col()
-                .items_center()
-                .gap(2.)
-                .child(battery_ring(part.level, part.charging, p))
-                .child(caption)
-        }))
+/// A ring for each part that reported its level.
+fn buds_battery(buds: &BudsBattery, low: u32, p: &Palette) -> El {
+    let parts = [
+        (buds.left, t!("ui.connectedDevices.leftBud")),
+        (buds.right, t!("ui.connectedDevices.rightBud")),
+        (buds.case, t!("ui.app.case")),
+    ];
+    let rings = parts.into_iter().filter_map(|(charge, label)| {
+        let charge = charge?;
+        let mut caption = row().items_center().gap(1.).child(
+            text(label)
+                .font(kiri::font(9., kiri::W_MEDIUM))
+                .color(p.text_muted.color()),
+        );
+        if charge.charging {
+            caption = caption.child(icon(IconName::Zap, 9., kiri::semantic(kiri::POSITIVE)));
+        }
+        let part = col().items_center().gap(2.);
+        Some(part.child(battery_ring(charge, low, p)).child(caption))
+    });
+    row().items_center().gap(7.).children(rings)
 }
 
-/// `.device-alert`: drawing (60px), name + status, battery. `entrance`: 0..1. A shortcut's
-/// note takes the same shape: a tile with the shortcut mark, its title and its line.
-pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette) -> El {
+/// The alert's card, `entrance` (0 to 1) into its entrance: a connecting device grows and
+/// appears, one that leaves shrinks and fades a little.
+pub fn alert_view(alert: &DeviceAlert, entrance: f32, settings: &Settings, p: &Palette) -> El {
     let (scale, opacity) = if alert.connected {
         (0.85 + 0.15 * entrance, entrance)
     } else {
@@ -356,10 +314,13 @@ pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette) -> El {
             .border(1., rgba(255, 255, 255, 0.08))
             .opacity(opacity)
             .child(icon(IconName::Zap, 22., p.text.color())),
-        None => el()
-            .size(60. * scale, 60. * scale)
-            .opacity(opacity)
-            .pixels(&device_art_pixels(alert.art, false)),
+        None => {
+            let art = el().size(ART * scale, ART * scale).opacity(opacity);
+            match notch_art(alert.art, ART, settings, p) {
+                Some(image) => art.pixels(&image),
+                None => art,
+            }
+        }
     };
     let status = match &alert.note {
         Some(note) => note.body.clone(),
@@ -390,12 +351,19 @@ pub fn alert_view(alert: &DeviceAlert, entrance: f32, p: &Palette) -> El {
         .gap(12.)
         .pl(14.)
         .pr(18.)
-        .child(el().size(60., 60.).center().child(art))
+        .child(el().size(ART, ART).center().child(art))
         .child(info);
     if alert.connected {
+        let low = settings.low_battery_threshold();
         match (&alert.buds, alert.battery) {
-            (Some(buds), _) if buds.is_split() => card = card.child(buds_battery(buds, p)),
-            (_, Some(level)) => card = card.child(battery_ring(level, false, p)),
+            (Some(buds), _) if buds.is_split() => card = card.child(buds_battery(buds, low, p)),
+            (_, Some(level)) => {
+                let charge = BudLevel {
+                    level,
+                    charging: false,
+                };
+                card = card.child(battery_ring(charge, low, p));
+            }
             _ => {}
         }
     }
@@ -461,5 +429,81 @@ mod tests {
         a.art = DeviceArtKey::SdCard;
         a.connected = false;
         assert_eq!(a.status_key(), "ui.app.removed");
+    }
+
+    #[test]
+    fn only_the_newest_alerts_wait() {
+        let now = Instant::now();
+        let mut q = AlertQueue::default();
+        for id in ["a", "b", "c", "d", "e"] {
+            q.offer(alert(id, true), false, now);
+        }
+        let ids: Vec<_> = q.waiting.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["c", "d", "e"]);
+    }
+
+    #[test]
+    fn late_reports_reach_waiting_alerts_and_leave_the_time_alone() {
+        let now = Instant::now();
+        let mut q = AlertQueue::default();
+        q.offer(alert("a", true), false, now);
+        q.offer(alert("b", true), false, now);
+        q.offer(alert("c", false), false, now);
+        let until = q.until;
+        let buds = BudsBattery::default();
+        assert!(q.set_buds("b", &buds) && q.set_battery("b", 5));
+        assert!(!q.set_battery("c", 5), "a device that left has no level");
+        assert_eq!(q.waiting[0].battery, Some(5));
+        assert_eq!(q.until, until);
+    }
+
+    #[test]
+    fn pressing_an_alert_ends_it_and_the_waiting_ones() {
+        let now = Instant::now();
+        let mut q = AlertQueue::default();
+        q.clear(now);
+        assert!(!q.on_screen(now) && q.next_deadline().is_none());
+        q.offer(alert("a", true), false, now);
+        q.offer(alert("b", true), false, now);
+        assert_eq!(
+            q.next_deadline(),
+            Some(now + Duration::from_millis(CONNECTED_MS))
+        );
+        q.clear(now);
+        assert!(q.current.is_none() && q.waiting.is_empty());
+        assert_eq!(q.next_deadline(), Some(now + EXIT));
+    }
+
+    #[test]
+    fn picks_apply_to_audio_devices_by_their_shown_name() {
+        let looks = r#"{"Acme":"speaker","Buds":"stem-buds"}"#;
+        let saved = [(DEVICE_LOOKS_KEY.to_owned(), looks.to_owned())];
+        let settings = Settings::from_map(saved.into_iter().collect());
+        let usb = |class| {
+            let event = UsbConnection {
+                id: "1".into(),
+                name: "Acme USB Device".into(),
+                class,
+                connected: true,
+            };
+            DeviceAlert::usb(&event, &settings)
+        };
+        assert_eq!(usb("audio-out").name, "Acme");
+        assert_eq!(usb("audio-out").art, DeviceArtKey::Speaker);
+        assert_eq!(usb("disk").art, DeviceArtKey::FlashDrive);
+        let event = BtConnectionEvent {
+            id: "2".into(),
+            name: "Buds".into(),
+            kind: "audio",
+            form: Some("earbuds"),
+            connected: true,
+            battery: Some(80),
+        };
+        let alert = DeviceAlert::bluetooth(&event, &settings);
+        assert_eq!(
+            (alert.art, alert.battery),
+            (DeviceArtKey::StemBuds, Some(80))
+        );
+        assert_eq!(alert.status_key(), "notch.commandCenter.connected");
     }
 }

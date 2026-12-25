@@ -538,9 +538,8 @@
       "couldnTOpenTheFile": "Impossible d’ouvrir le fichier"
     },
     "bluetoothPanel": {
-      "type": "Saisissez ",
-      "onTheDeviceThenPressEnterOnIt": " sur l’appareil, puis appuyez sur Entrée.",
-      "doesTheDeviceShow": "L’appareil affiche-t-il ",
+      "typePinOnTheDevice": "Saisissez {{pin}} sur l’appareil, puis appuyez sur Entrée.",
+      "doesTheDeviceShowPin": "L’appareil affiche-t-il {{pin}} ?",
       "yesPair": "Oui, associer",
       "no": "Non",
       "pinShownOnTheDevice": "Code PIN affiché sur l’appareil",

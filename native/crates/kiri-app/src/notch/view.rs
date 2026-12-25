@@ -410,7 +410,7 @@ fn body(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> Option<El> {
         KiriMode::Device => n.alerts.current.as_ref().map(|a| {
             // Wired devices and shortcut notes have no device list to open.
             let usb = a.usb || a.note.is_some();
-            alerts::alert_view(a, f.alert_entrance, p)
+            alerts::alert_view(a, f.alert_entrance, &s.settings, p)
                 .key("notch/device-alert")
                 .size(w.max(0.), h.max(0.))
                 .cursor(Cursor::Pointer)
