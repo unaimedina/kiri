@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::identity::is_shared_host;
 use super::recency::Uses;
 use super::{App, Listed};
-use crate::types::AppInfo;
+use crate::types::{AppInfo, BrowserProfile};
 
 /// What two windows of one app have in common. The dock works out a key of its own from the result
 /// (`kiri_logic::dock_items::app_identity`) and keeps one item for each, so two groups must never
@@ -26,21 +26,26 @@ fn key(app: &App) -> (String, Option<String>) {
     )
 }
 
+/// An app with its windows and the profiles they belong to.
+type Group = (App, Vec<(isize, String)>, Vec<(isize, BrowserProfile)>);
+
 /// The apps in the order in which their first window comes. The windows of each are sorted by their
 /// last use; those never used while Kiri runs stay as they come, at the end.
 pub(super) fn by_app(windows: Vec<Listed>, uses: &Uses) -> Vec<AppInfo> {
     let mut places = HashMap::new();
-    let mut groups: Vec<(App, Vec<(isize, String)>)> = Vec::new();
-    for Listed { hwnd, title, app } in windows {
-        let place = *places.entry(key(&app)).or_insert(groups.len());
+    let mut groups: Vec<Group> = Vec::new();
+    for window in windows {
+        let place = *places.entry(key(&window.app)).or_insert(groups.len());
         if place == groups.len() {
-            groups.push((app, Vec::new()));
+            groups.push((window.app, Vec::new(), Vec::new()));
         }
-        groups[place].1.push((hwnd, title));
+        let (_, windows, profiles) = &mut groups[place];
+        windows.push((window.hwnd, window.title));
+        profiles.extend(window.profile.map(|profile| (window.hwnd, profile)));
     }
     groups
         .into_iter()
-        .map(|(app, mut windows)| {
+        .map(|(app, mut windows, profiles)| {
             windows.sort_by_key(|(hwnd, _)| Reverse(uses.get(hwnd).copied()));
             AppInfo {
                 name: app.name,
@@ -51,6 +56,7 @@ pub(super) fn by_app(windows: Vec<Listed>, uses: &Uses) -> Vec<AppInfo> {
                 hwnd: windows.iter().map(|(hwnd, _)| *hwnd).min(),
                 executable: app.executable,
                 all_hwnds: Some(windows),
+                profiles,
             }
         })
         .collect()
@@ -69,6 +75,7 @@ mod tests {
                 executable: Some(executable.into()),
                 name: name.into(),
             },
+            profile: None,
         }
     }
 
@@ -98,6 +105,31 @@ mod tests {
             Some(vec![(9, "Title 9".into()), (3, "Title 3".into())])
         );
         assert_eq!((apps[1].name.as_str(), apps[1].hwnd), ("A", Some(5)));
+    }
+
+    #[test]
+    fn profiles_go_with_their_windows() {
+        let of = |hwnd, folder: &str| Listed {
+            profile: Some(BrowserProfile {
+                folder: folder.into(),
+                data_dir: None,
+                name: String::new(),
+            }),
+            ..window(hwnd, "C:\\chrome.exe", "chrome.exe", "Chrome")
+        };
+        let windows = vec![
+            of(1, "Default"),
+            window(2, "C:\\a.exe", "a.exe", "A"),
+            of(3, "Profile 1"),
+        ];
+        let apps = by_app(windows, &Uses::new());
+        let folders: Vec<_> = apps[0]
+            .profiles
+            .iter()
+            .map(|(hwnd, profile)| (*hwnd, profile.folder.as_str()))
+            .collect();
+        assert_eq!(folders, [(1, "Default"), (3, "Profile 1")]);
+        assert!(apps[1].profiles.is_empty());
     }
 
     #[test]

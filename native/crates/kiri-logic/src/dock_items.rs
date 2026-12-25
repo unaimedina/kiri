@@ -6,7 +6,7 @@ mod merge;
 pub use add_app::{add_app_sections, Section};
 pub use merge::{build_dock_items, merge_active_order, DockItems, ItemFilter};
 
-use crate::dock_apps::identity::{is_window_host, key};
+use crate::dock_apps::identity::is_window_host;
 use crate::dock_apps::AppInfo;
 
 /// Path of the item of Kiri's own Settings window.
@@ -19,7 +19,7 @@ pub fn is_browser_host(path: &str) -> bool {
 
 /// Identity of an item on the bar. Not saved.
 pub fn item_key(app: &AppInfo) -> String {
-    key(&app.name, &app.path, app.executable.as_deref())
+    app.key()
 }
 
 /// Whether two records stand for the same app, even if one is a shortcut and the other an id,

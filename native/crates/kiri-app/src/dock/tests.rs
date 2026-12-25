@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use kiri_logic::dock_apps::{AppInfo, TrayApp};
+use kiri_logic::dock_apps::{AppInfo, BrowserProfile, TrayApp};
 use kiri_logic::dock_menu::{self, Action, Row};
 use rune::{Env, PointerButton, Runtime};
 
@@ -583,6 +583,109 @@ fn start_button_does_not_reopen_a_menu_that_closed_during_the_press() {
         super::actions::start_click(s, tx, true);
     });
     assert!(!rt.state.start.open);
+}
+
+// ---- browser profiles ---------------------------------------------------------------------------
+
+const BROWSER: &str = "C:\\B\\chrome.exe";
+
+/// A browser with one window for each profile (folder and name), the last one used first.
+fn browser(profiles: &[(&str, &str)]) -> AppInfo {
+    let windows = || (1..).zip(profiles);
+    AppInfo {
+        path: BROWSER.into(),
+        executable: Some("chrome.exe".into()),
+        all_hwnds: Some(windows().map(|(h, _)| (h, format!("Page {h}"))).collect()),
+        window_profiles: windows()
+            .map(|(h, (folder, name))| {
+                let profile = BrowserProfile {
+                    folder: (*folder).into(),
+                    data_dir: None,
+                    name: (*name).into(),
+                };
+                (h, profile)
+            })
+            .collect(),
+        ..running("Browser", 1)
+    }
+}
+
+#[test]
+fn a_browser_has_an_item_for_each_profile() {
+    let mut s = shell();
+    s.dock.pins = vec![
+        pin("Alpha"),
+        AppInfo {
+            path: BROWSER.into(),
+            ..pin("Browser")
+        },
+    ];
+    let icon = TrayApp {
+        path: BROWSER.into(),
+        window_handles: vec![1],
+        ..tray("Browser", "b")
+    };
+    let show = |s: &mut Shell, profiles: &[(&str, &str)]| {
+        let windows = [browser(profiles), running("Delta", 101)];
+        data::apply_windows(s, &windows, vec![icon.clone()]);
+    };
+    let label = |s: &Shell, item: Item| popup::tooltip_label(s, &item);
+    let key = {
+        show(&mut s, &[("Profile 1", "Work")]);
+        items::item_key(&s.dock.items.pinned[1])
+    };
+    // One profile: as any other app.
+    assert_eq!(s.dock.items.unpinned.len(), 1);
+    assert_eq!(label(&s, Item::Pin(key.clone())), "Browser");
+    assert_eq!(data::profile_of_window(&s, 1), None);
+
+    // Two: the pin takes the first profile, and keeps its key and the tray icon.
+    show(&mut s, &[("Profile 1", "Work"), ("Default", "Home")]);
+    let main = s.dock.items.pinned[1].clone();
+    assert_eq!((items::item_key(&main), main.hwnd), (key.clone(), Some(2)));
+    assert_eq!(main.tray_ids, Some(vec!["b".into()]));
+    assert_eq!(s.dock.items.unpinned.len(), 2);
+    // Delta was there before.
+    let work = s.dock.items.unpinned[1].clone();
+    assert_eq!(work.hwnd, Some(1));
+    assert_eq!(work.tray_ids, None);
+    assert_eq!(label(&s, Item::Pin(key)), "Browser (Home)");
+    assert_eq!(
+        label(&s, Item::Running(items::item_key(&work))),
+        "Browser (Work)"
+    );
+    assert_eq!(data::profile_of_window(&s, 1), Some("Work"));
+    assert_eq!(data::profile_of_window(&s, 2), Some("Home"));
+    // The same icon for both, and nothing about the profile in the saved pins.
+    s.dock
+        .custom_icons
+        .insert(format!("{BROWSER}:browser"), image());
+    assert!(data::app_image(&s, &main).is_some() && data::app_image(&s, &work).is_some());
+    let saved = items::to_platform_pin(&actions::pin_record(&main, &[]));
+    assert!(saved.profiles.is_empty() && saved.all_hwnds.is_none());
+}
+
+#[test]
+fn previews_say_the_profile_of_each_window() {
+    let mut s = shell();
+    let long = "A profile with a name that is far too long for one line of the preview";
+    data::apply_windows(
+        &mut s,
+        &[browser(&[("Default", "Home"), ("Profile 1", long)])],
+        Vec::new(),
+    );
+    let windows = vec![(1, "Page 1".to_owned()), (2, "Page 2".to_owned())];
+    let anchor = Item::Running(items::item_key(&s.dock.items.unpinned[0]));
+    s.dock.popup = Some(popup::Popup::test(Kind::Preview { anchor, windows }));
+    let mut rt = Runtime::new(s, popup::view, (600., 300.), Env::new(true, 1.0));
+    rt.frame(0.0);
+    frame(&mut rt);
+    for hwnd in [1, 2] {
+        assert!(rt.find(&format!("dock-popup/cell/{hwnd}")).is_some());
+        let at = rt.find(&format!("dock-popup/profile/{hwnd}"));
+        let close = rt.find(&format!("dock-popup/close/{hwnd}")).unwrap();
+        assert!(at.expect("the profile is drawn").0 < close.0);
+    }
 }
 
 // ---- windows, tray icons and pins ---------------------------------------------------------------

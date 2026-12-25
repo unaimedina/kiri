@@ -297,7 +297,8 @@
 		},
 		"tooltip": {
 			"start": "Start",
-			"closeWindow": "Close window"
+			"closeWindow": "Close window",
+			"withProfile": "{{name}} ({{profile}})"
 		},
 		"toast": {
 			"setIconFailed": "That icon couldn't be used",

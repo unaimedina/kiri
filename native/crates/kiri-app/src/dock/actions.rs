@@ -179,6 +179,17 @@ pub(super) fn close_preview_window(s: &mut Shell, tx: &mut Tx, hwnd: i64) {
 }
 
 fn launch_new_instance(app: &AppInfo) {
+    if let Some(profile) = &app.profile {
+        // A pin may be a shortcut: the windows know the program.
+        let program = app.icon_path.as_ref().unwrap_or(&app.path).clone();
+        let profile = items::to_platform_profile(profile);
+        spawn(
+            "dock-new-instance",
+            move || platform::apps::launch_profile_window(&program, &profile),
+            |_, _, _| {},
+        );
+        return;
+    }
     let (path, name) = (app.path.clone(), app.name.clone());
     spawn(
         "dock-new-instance",

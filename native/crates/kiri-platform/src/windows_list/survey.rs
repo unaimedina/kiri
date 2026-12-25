@@ -12,6 +12,7 @@ use super::identity::{self, file_name};
 use super::{native, processes, App, Listed};
 use crate::app_names::process_image_path;
 use crate::apps::SETTINGS_ITEM;
+use crate::browser_profiles;
 use crate::windows::Role;
 
 /// The windows for the dock, from front to back. Needs COM on this thread.
@@ -88,6 +89,7 @@ fn own_window(hwnd: isize, settings: Option<isize>) -> Option<Listed> {
                 executable: None,
                 name: name.into(),
             },
+            profile: None,
         }
     })
 }
@@ -112,6 +114,7 @@ fn window_of_app(hwnd: HWND) -> Option<Listed> {
     Some(Listed {
         hwnd: hwnd.0 as isize,
         title,
+        profile: browser_profiles::of_window(hwnd, pid, &app.path),
         app,
     })
 }

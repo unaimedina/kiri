@@ -53,6 +53,20 @@ pub struct AppInfo {
     pub executable: Option<String>,
     /// All its windows with their titles, the last one used first.
     pub all_hwnds: Option<Vec<(isize, String)>>,
+    /// The profile of each window, if it is a browser with windows of several. Never saved.
+    #[serde(skip)]
+    pub profiles: Vec<(isize, BrowserProfile)>,
+}
+
+/// A profile of a Chromium browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserProfile {
+    /// Its folder in the browser's data.
+    pub folder: String,
+    /// Where that data is, if the browser was started with another place for it.
+    pub data_dir: Option<String>,
+    /// What the user calls it, or the folder if that isn't known.
+    pub name: String,
 }
 
 // ---- Media -----------------------------------------------------------------------------------
@@ -272,6 +286,29 @@ mod tests {
         assert!(rect.contains(-100, 20) && rect.contains(-51, 29));
         assert!(!rect.contains(-50, 25) && !rect.contains(-75, 30) && !rect.contains(-101, 25));
         assert!(!IntRect::new(3, 3, 0, 0).contains(3, 3));
+    }
+
+    #[test]
+    fn saved_apps_say_nothing_of_profiles() {
+        let app = AppInfo {
+            name: "Browser".into(),
+            profiles: vec![(
+                1,
+                BrowserProfile {
+                    folder: "Default".into(),
+                    data_dir: None,
+                    name: "Ana".into(),
+                },
+            )],
+            ..AppInfo::default()
+        };
+        let saved = serde_json::to_string(&app).unwrap();
+        assert_eq!(
+            saved,
+            r#"{"name":"Browser","path":"","is_running":false,"hwnd":null,"executable":null,"all_hwnds":null}"#
+        );
+        let read: AppInfo = serde_json::from_str(&saved).unwrap();
+        assert!(read.profiles.is_empty());
     }
 
     #[test]
