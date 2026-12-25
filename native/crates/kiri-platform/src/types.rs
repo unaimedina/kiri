@@ -1,14 +1,11 @@
-//! Data shared across modules and carried by [`crate::bus::Event`] payloads.
-//!
-//! Field names and meanings match the JSON payloads the Tauri app sent to its
-//! webviews; `Serialize` is kept so the same shapes can still be logged or
-//! persisted.
+//! Plain data that the services hand to the app.
 
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// A rectangle in physical (device) pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+use serde::{Deserialize, Serialize};
+
+/// A rectangle in physical pixels. Monitors left of or above the primary have negative corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IntRect {
     pub x: i32,
     pub y: i32,
@@ -25,25 +22,49 @@ impl IntRect {
             height,
         }
     }
-    pub fn right(&self) -> i32 {
+
+    pub const fn right(&self) -> i32 {
         self.x + self.width
     }
-    pub fn bottom(&self) -> i32 {
+
+    pub const fn bottom(&self) -> i32 {
         self.y + self.height
     }
+
+    /// The right and bottom edges are outside, as in Windows.
     pub fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+        (self.x..self.right()).contains(&x) && (self.y..self.bottom()).contains(&y)
     }
 }
 
-/// Encoded album art (usually JPEG or PNG) as Windows delivered it.
+/// An app that is installed, pinned or running. The pinned ones are saved as JSON in this order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppInfo {
+    pub name: String,
+    /// A program, a shortcut, an AppUserModelID or [`crate::apps::SETTINGS_ITEM`].
+    pub path: String,
+    /// PNG. Never saved: it is found again from the path.
+    #[serde(skip)]
+    pub icon: Option<Arc<[u8]>>,
+    pub is_running: bool,
+    /// One of its windows.
+    pub hwnd: Option<isize>,
+    /// The file name of the program.
+    pub executable: Option<String>,
+    /// All its windows with their titles, the last one used first.
+    pub all_hwnds: Option<Vec<(isize, String)>>,
+}
+
+// ---- Media -----------------------------------------------------------------------------------
+
+/// The cover as the player gave it, still encoded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Artwork {
-    /// MIME type reported by the media session ("image/jpeg").
     pub mime: String,
     pub bytes: Arc<[u8]>,
 }
 
+/// What is playing, and who else could be shown.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaInfo {
     pub title: String,
@@ -54,83 +75,65 @@ pub struct MediaInfo {
     pub position_ms: i64,
     pub duration_ms: i64,
     pub seek_enabled: bool,
-    /// Unix ms at which `position_ms` was sampled.
+    /// Unix ms when `position_ms` was true; 0 if unknown.
     pub position_updated_at: u64,
-    /// [`MediaSource::key`] of the session shown, which the transport commands control.
+    /// The [`MediaSource::key`] of the session these data and the controls belong to.
     pub source: String,
-    /// Every session with a track, in the order Windows lists them.
+    /// Every session with a track, in Windows' order.
     pub sources: Vec<MediaSource>,
 }
 
-/// One app's media session, for choosing which one the Music panel shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MediaSource {
-    /// The session's app id (`Spotify.exe`), with `#2`, `#3`… on later sessions of the
-    /// same app (one per browser tab).
+    /// The app's id; further sessions of one app end in `#2`, `#3`...
     pub key: String,
-    /// The app's name as the Start menu shows it.
+    /// The app's name.
     pub name: String,
     pub title: String,
     pub is_playing: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct AppInfo {
-    pub name: String,
-    /// Executable path, shortcut path, or AppUserModelID (`shell:AppsFolder\…`).
-    pub path: String,
-    /// PNG bytes of the icon, when already resolved. Not persisted: pinned
-    /// apps store their icons in the icon cache instead.
-    #[serde(skip)]
-    pub icon: Option<Arc<[u8]>>,
-    pub is_running: bool,
-    pub hwnd: Option<isize>,
-    pub executable: Option<String>,
-    /// (hwnd, title) of every top-level window of the app.
-    pub all_hwnds: Option<Vec<(isize, String)>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct WifiStatus {
-    pub enabled: bool,
-    pub connected: bool,
-    /// The connected network's name, for the controls tile.
-    pub ssid: Option<String>,
-    /// The machine has a Wi-Fi radio at all.
-    pub available: bool,
-    /// A physical Ethernet port has a live link (desktops are often wired).
-    pub ethernet: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// An app in the volume mixer.
+#[derive(Clone, Debug, PartialEq)]
 pub struct AudioSessionInfo {
     pub pid: u32,
     pub name: String,
     pub process_path: Option<String>,
+    /// From 0 to 1.
     pub volume: f32,
     pub is_muted: bool,
 }
 
-// ---- Bluetooth ---------------------------------------------------------
+// ---- Networks and devices ----------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WifiStatus {
+    pub enabled: bool,
+    pub connected: bool,
+    pub ssid: Option<String>,
+    /// The PC has a Wi-Fi adapter.
+    pub available: bool,
+    /// A network cable is plugged in and working.
+    pub ethernet: bool,
+}
+
+/// A paired Bluetooth device.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BtDevice {
     pub id: String,
     pub name: String,
-    /// "audio", "phone", "computer", "keyboard", "mouse", "gamepad",
-    /// "wearable" or "other".
+    /// `audio`, `phone`, `computer`, `keyboard`, `mouse`, `gamepad`, `wearable` or `other`.
     pub kind: &'static str,
-    /// For audio devices, the form their class or appearance reports:
-    /// "earbuds", "headphones", "headset", "neckband" or "speaker".
+    /// For audio: `earbuds`, `headphones`, `headset`, `neckband` or `speaker`.
     pub form: Option<&'static str>,
     pub connected: bool,
-    /// Percent, when the device reports it.
+    /// Percent.
     pub battery: Option<u8>,
-    /// Kiri can connect and disconnect it (headphones and speakers).
     pub can_connect: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// A paired device connected or left. Its fields mean the same as in [`BtDevice`].
+#[derive(Clone, Debug, PartialEq)]
 pub struct BtConnectionEvent {
     pub id: String,
     pub name: String,
@@ -140,38 +143,40 @@ pub struct BtConnectionEvent {
     pub battery: Option<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// A device that could be paired.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BtNearbyDevice {
     pub id: String,
     pub name: String,
     pub kind: &'static str,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Pairing waits for the user.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BtPairingRequest {
     pub id: String,
-    /// "confirm" (does this PIN match the device?), "display" (type this PIN
-    /// on the device) or "provide" (enter the PIN shown by the device).
+    /// `confirm`: compare the PIN; `display`: type it on the device; `provide`: type here the one
+    /// that the device shows.
     pub kind: &'static str,
     pub pin: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BtBatteryEvent {
     pub id: String,
+    /// Percent.
     pub battery: u8,
 }
 
-/// One part's battery.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+/// The charge of one earbud, or of their case.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BudLevel {
     /// Percent.
     pub level: u8,
     pub charging: bool,
 }
 
-/// Each bud's and the case's battery, where known.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BudsBattery {
     pub left: Option<BudLevel>,
     pub right: Option<BudLevel>,
@@ -179,96 +184,107 @@ pub struct BudsBattery {
 }
 
 impl BudsBattery {
-    /// Worth showing as separate levels: at least two parts are known.
-    /// (Headphones that use the same messages report one level.)
+    /// Whether it says more than a single percentage would.
     pub fn is_split(&self) -> bool {
-        [self.left, self.right, self.case]
-            .iter()
-            .filter(|l| l.is_some())
-            .count()
-            >= 2
+        [self.left, self.right, self.case].iter().flatten().count() > 1
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BtBudsEvent {
     pub id: String,
-    #[serde(flatten)]
     pub battery: BudsBattery,
 }
 
-// ---- Wired devices -----------------------------------------------------
-
-/// A USB device plugged in or removed.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Something was plugged into USB or removed.
+#[derive(Clone, Debug, PartialEq)]
 pub struct UsbConnection {
-    /// The device's container, the same for all of its interfaces.
+    /// The container Windows groups the parts of the device in.
     pub id: String,
     pub name: String,
-    /// "camera", "audio-out", "disk" or "audio-in".
+    /// `camera`, `audio-out`, `audio-in` or `disk`.
     pub class: &'static str,
     pub connected: bool,
 }
 
-/// A device plugged into or out of the headphone jack; the same shape as
-/// [`UsbConnection`].
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Something was plugged into an audio jack or removed.
+#[derive(Clone, Debug, PartialEq)]
 pub struct WiredAudioConnection {
     pub id: &'static str,
     pub name: &'static str,
-    /// "jack-headphones" or "jack-headset".
+    /// `jack-headphones` or `jack-headset`.
     pub class: &'static str,
     pub connected: bool,
 }
 
-// ---- Updates -----------------------------------------------------------
+// ---- Updates and the shelf -----------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct UpdateCheckResult {
     pub available: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
 }
 
-/// What the startup update card shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateNoticeKind {
-    /// A newer version can be installed.
+    /// There is a newer version.
     Available,
-    /// The first start of a version Kiri just installed.
+    /// The first run of a version that was just installed.
     WhatsNew,
 }
 
-/// The update card offered at startup (`updater::notice`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateNotice {
     pub kind: UpdateNoticeKind,
     pub version: String,
-    /// Release notes (Markdown subset, see `kiri_logic::release_notes`); may be empty.
+    /// Markdown; may be empty.
     pub notes: String,
-    /// The release page on GitHub.
+    /// The page of the release.
     pub url: String,
 }
 
-/// Progress of an automatic update (`auto-update-status`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AutoUpdateStatus {
     Checking,
-    /// Percent downloaded, 0–100.
+    /// Percent.
     Downloading(u8),
     Installing,
     Done,
 }
 
-// ---- Shelf drag and drop ----------------------------------------------
-
-/// What is being dragged onto (or dropped on) the notch shelf.
+/// What is dragged over the shelf.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DragPayload {
     Paths(Vec<String>),
     Text(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangles_leave_out_their_far_edges() {
+        let rect = IntRect::new(-100, 20, 50, 10);
+        assert_eq!((rect.right(), rect.bottom()), (-50, 30));
+        assert!(rect.contains(-100, 20) && rect.contains(-51, 29));
+        assert!(!rect.contains(-50, 25) && !rect.contains(-75, 30) && !rect.contains(-101, 25));
+        assert!(!IntRect::new(3, 3, 0, 0).contains(3, 3));
+    }
+
+    #[test]
+    fn a_split_battery_has_several_parts() {
+        let part = Some(BudLevel {
+            level: 80,
+            charging: false,
+        });
+        let mut battery = BudsBattery::default();
+        assert!(!battery.is_split());
+        battery.case = part;
+        assert!(!battery.is_split());
+        battery.left = part;
+        assert!(battery.is_split());
+    }
 }

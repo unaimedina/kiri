@@ -381,7 +381,7 @@ fn created(key: &str, h: WindowHandle, on_ready: Option<Hook>) {
         let h = registry::to_hwnd(hwnd);
         set_pos(h, rect, kind);
         if kind == Kind::Panel {
-            registry::set_rounded_corners(h, true);
+            registry::round_corners(h);
         }
     }
     if let Some(f) = on_ready {
@@ -625,7 +625,7 @@ pub fn clear_region(key: &str) {
 pub fn set_panel_dark(key: &str, dark: bool) {
     if let Some(h) = hwnd(key) {
         if registry::system_backdrop_supported() {
-            registry::set_backdrop(h, registry::Backdrop::Mica, dark);
+            registry::set_mica(h, dark);
         }
     }
 }

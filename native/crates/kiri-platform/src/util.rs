@@ -5,20 +5,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-};
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowLongPtrW, IsZoomed, GWL_STYLE, SW_SHOWNORMAL, WS_CAPTION, WS_MAXIMIZE,
-};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 mod images;
 mod programs;
 
-pub(crate) use images::{capture_hwnd_png, hbitmap_to_png, icon_to_png};
 pub(crate) use images::{data_url_bytes, image_file_to_png, png_data_url};
+pub(crate) use images::{hbitmap_to_png, icon_to_png};
 pub(crate) use programs::{
     get_shortcut_icon_location, get_window_app_user_model_id, get_window_relaunch_command,
     moved_squirrel_exe, process_app_user_model_id, property_text, relaunch_executable,
@@ -111,40 +105,6 @@ pub fn open_path(target: &str) -> Result<(), String> {
         .map_err(|code| format!("Could not open {target} (code {code})"))
 }
 
-/// Whether the window covers its whole monitor, and not just because it is maximized.
-pub fn is_window_fullscreen(hwnd: HWND) -> bool {
-    let mut client = RECT::default();
-    let mut origin = POINT::default();
-    let mut monitor = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: plain queries, which fail for a window that is gone.
-    let style = unsafe {
-        if GetClientRect(hwnd, &mut client).is_err()
-            || !ClientToScreen(hwnd, &mut origin).as_bool()
-            || !GetMonitorInfoW(
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            )
-            .as_bool()
-        {
-            return false;
-        }
-        GetWindowLongPtrW(hwnd, GWL_STYLE) as u32
-    };
-    // SAFETY: as above.
-    let zoomed = style & WS_MAXIMIZE.0 != 0 || unsafe { IsZoomed(hwnd) }.as_bool();
-    if zoomed && style & WS_CAPTION.0 != 0 {
-        return false;
-    }
-    let screen = monitor.rcMonitor;
-    origin.x <= screen.left
-        && origin.y <= screen.top
-        && origin.x + client.right >= screen.right
-        && origin.y + client.bottom >= screen.bottom
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,10 +146,5 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_window_that_is_gone_is_not_fullscreen() {
-        assert!(!is_window_fullscreen(HWND::default()));
     }
 }

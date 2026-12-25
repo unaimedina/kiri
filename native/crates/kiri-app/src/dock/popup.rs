@@ -283,7 +283,7 @@ fn place_thumbnails(s: &mut Shell, popup: isize, windows: &[(i64, String)], card
             (b[2] * k).round() as i32,
             (b[3] * k).round() as i32,
         );
-        t.place(r, true);
+        t.place(r);
         s.dock.thumbs.push(t);
     }
 }

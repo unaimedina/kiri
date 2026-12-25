@@ -42,8 +42,8 @@ awareness, common controls v6 for rfd's dialogs and the tray menu, `asInvoker`).
 `main.rs` has `use kiri_platform as platform;`; always go through `crate::platform::…`. Reuse it
 instead of duplicating Win32 code: `windows` (the window registry: `register`, `unregister`,
 `hwnd`, `handle`, `set_click_through`, `set_window_region` (physical `IntRect`s),
-`clear_window_region`, `set_backdrop`, `set_rounded_corners`, `scale_factor`),
-`monitor::{active_monitor, available_monitors, monitor_from_point, cursor_position}`,
+`clear_window_region`, `set_mica`, `round_corners`, `scale_factor`),
+`monitor::{active_monitor, primary_monitor, monitor_from_point, cursor_position}`,
 `appbar`, `memory::trim`, `shell::{init_dock, toggle_dock, change_dock_mode, sync_appbar, set_dock_bar_rect,
 change_notch_mode, update_notch_rect, set_notch_visible, set_notch_hovered, prepare_exit,
 relaunch, …}`, `settings`, `bus`, `app_tray`, `accent`. Match on `bus::Event` with a `_ => {}` arm.

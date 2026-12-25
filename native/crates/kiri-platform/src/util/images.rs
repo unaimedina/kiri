@@ -1,19 +1,13 @@
-//! Icons, bitmaps, image files and windows as PNG.
+//! Icons, bitmaps and image files as PNG.
 
 use std::io::Cursor;
 use std::sync::Arc;
 
 use base64::prelude::{Engine, BASE64_STANDARD};
-use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat, RgbaImage};
-use windows::core::{Result, BOOL};
-use windows::Win32::Foundation::{HGLOBAL, HWND, RECT};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
-    HPALETTE,
-};
+use image::{DynamicImage, ImageFormat};
+use windows::core::Result;
+use windows::Win32::Foundation::HGLOBAL;
+use windows::Win32::Graphics::Gdi::{HBITMAP, HPALETTE};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA, IWICBitmap,
     IWICImagingFactory, WICBitmapEncoderNoCache, WICBitmapUsePremultipliedAlpha,
@@ -22,9 +16,7 @@ use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{
     CoCreateInstance, CLSCTX_INPROC_SERVER, STREAM_SEEK_END, STREAM_SEEK_SET,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowPlacement, GetWindowRect, IsWindow, HICON, WINDOWPLACEMENT,
-};
+use windows::Win32::UI::WindowsAndMessaging::HICON;
 
 type Png = Arc<[u8]>;
 
@@ -108,164 +100,11 @@ pub unsafe fn hbitmap_to_png(hbitmap: HBITMAP) -> Option<Png> {
     .ok()
 }
 
-/// A bitmap that windows can be drawn on.
-struct Canvas {
-    screen: HDC,
-    context: HDC,
-    bitmap: HBITMAP,
-    width: i32,
-    height: i32,
-}
-
-impl Canvas {
-    unsafe fn new(width: i32, height: i32) -> Self {
-        let screen = GetDC(None);
-        Self {
-            screen,
-            context: CreateCompatibleDC(Some(screen)),
-            bitmap: CreateCompatibleBitmap(screen, width, height),
-            width,
-            height,
-        }
-    }
-
-    unsafe fn draw(&self, hwnd: HWND) -> bool {
-        // Its feature of the `windows` crate brings all of XPS printing with it.
-        windows::core::link!("user32.dll" "system" fn PrintWindow(hwnd: HWND, hdc: HDC, flags: u32) -> BOOL);
-        /// `PW_RENDERFULLCONTENT`: without it, windows drawn by the GPU come out black.
-        const FULL_CONTENT: u32 = 2;
-        let previous = SelectObject(self.context, self.bitmap.into());
-        let drawn = PrintWindow(hwnd, self.context, FULL_CONTENT).as_bool();
-        // The pixels can only be read once the bitmap is out of the context.
-        SelectObject(self.context, previous);
-        drawn
-    }
-
-    unsafe fn read(&self) -> Option<RgbaImage> {
-        let (width, height) = (self.width as u32, self.height as u32);
-        let mut info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: self.width,
-                // Negative: the first row is the top one.
-                biHeight: -self.height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut pixels = vec![0_u8; width as usize * height as usize * 4];
-        let rows = GetDIBits(
-            self.context,
-            self.bitmap,
-            0,
-            height,
-            Some(pixels.as_mut_ptr().cast()),
-            &mut info,
-            DIB_RGB_COLORS,
-        );
-        if rows != self.height {
-            return None;
-        }
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-            pixel[3] = u8::MAX;
-        }
-        RgbaImage::from_raw(width, height, pixels)
-    }
-}
-
-impl Drop for Canvas {
-    fn drop(&mut self) {
-        // SAFETY: all three are owned, and nothing is selected any more.
-        unsafe {
-            let _ = DeleteObject(self.bitmap.into());
-            let _ = DeleteDC(self.context);
-            ReleaseDC(None, self.screen);
-        }
-    }
-}
-
-fn size(rect: &RECT) -> (i32, i32) {
-    (rect.right - rect.left, rect.bottom - rect.top)
-}
-
-/// The size Windows draws the window at, and the part of it that is visible: around it there is
-/// an invisible border for resizing.
-unsafe fn measure(hwnd: HWND) -> Option<((i32, i32), RECT)> {
-    let mut outer = RECT::default();
-    GetWindowRect(hwnd, &mut outer).ok()?;
-    let mut visible = RECT::default();
-    let framed = DwmGetWindowAttribute(
-        hwnd,
-        DWMWA_EXTENDED_FRAME_BOUNDS,
-        (&raw mut visible).cast(),
-        size_of::<RECT>() as u32,
-    );
-    if framed.is_err() || size(&visible) == (0, 0) {
-        visible = outer;
-    }
-    let (width, height) = size(&visible);
-    if width <= 10 || height <= 10 {
-        // Minimized: as big as it will be when restored.
-        let mut placement = WINDOWPLACEMENT {
-            length: size_of::<WINDOWPLACEMENT>() as u32,
-            ..Default::default()
-        };
-        GetWindowPlacement(hwnd, &mut placement).ok()?;
-        outer = placement.rcNormalPosition;
-        visible = outer;
-    }
-    Some((
-        size(&outer),
-        RECT {
-            left: (visible.left - outer.left).max(0),
-            top: (visible.top - outer.top).max(0),
-            right: visible.right.min(outer.right) - outer.left,
-            bottom: visible.bottom.min(outer.bottom) - outer.top,
-        },
-    ))
-}
-
-/// A picture of a window that fits the given size, even if others cover it. Blocks until the
-/// window has drawn itself.
-pub fn capture_hwnd_png(hwnd: HWND, max_width: u32, max_height: u32) -> Option<Png> {
-    // SAFETY: plain queries and drawing; every GDI object belongs to the canvas.
-    let (picture, visible) = unsafe {
-        if !IsWindow(Some(hwnd)).as_bool() {
-            return None;
-        }
-        let ((outer_width, outer_height), visible) = measure(hwnd)?;
-        let (width, height) = size(&visible);
-        if !(101..=7680).contains(&width) || !(101..=4320).contains(&height) {
-            return None;
-        }
-        let canvas = Canvas::new(outer_width, outer_height);
-        if !canvas.draw(hwnd) {
-            return None;
-        }
-        (canvas.read()?, visible)
-    };
-    let (width, height) = size(&visible);
-    let mut picture = DynamicImage::from(picture).crop_imm(
-        visible.left as u32,
-        visible.top as u32,
-        width as u32,
-        height as u32,
-    );
-    if picture.width() > max_width || picture.height() > max_height {
-        picture = picture.resize(max_width, max_height, FilterType::Triangle);
-    }
-    encode(&picture)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::com::ComScope;
-    use windows::Win32::UI::WindowsAndMessaging::{GetDesktopWindow, LoadIconW, IDI_APPLICATION};
+    use windows::Win32::UI::WindowsAndMessaging::{LoadIconW, IDI_APPLICATION};
 
     #[test]
     fn data_urls_round_trip() {
@@ -308,15 +147,5 @@ mod tests {
         );
         std::fs::remove_file(&path).unwrap();
         assert_eq!(image_file_to_png(name), None);
-    }
-
-    #[test]
-    fn only_windows_are_captured() {
-        assert_eq!(capture_hwnd_png(HWND::default(), 320, 200), None);
-        // Whatever comes out of the desktop, it has to fit.
-        if let Some(png) = capture_hwnd_png(unsafe { GetDesktopWindow() }, 320, 200) {
-            let picture = image::load_from_memory(&png).unwrap();
-            assert!(picture.width() <= 320 && picture.height() <= 200);
-        }
     }
 }

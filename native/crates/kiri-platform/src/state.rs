@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use crate::types::{AppInfo, IntRect};
 
@@ -53,11 +53,6 @@ pub static CURRENT_FOREGROUND_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 pub static START_OPEN_AT_PRESS: AtomicBool = AtomicBool::new(false);
 /// Windows came or went: look for a screen capture tool again.
 pub static CAPTURE_RECHECK: AtomicBool = AtomicBool::new(true);
-/// The picture (PNG) of each window, and when it was taken in Unix ms.
-pub type ThumbnailCache = HashMap<isize, (Arc<[u8]>, i64)>;
-pub static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
-/// When each window was last in front, in Unix ms.
-pub static FOCUS_TIMESTAMPS: OnceLock<Mutex<HashMap<isize, i64>>> = OnceLock::new();
 
 // ---- Installed apps ----
 
