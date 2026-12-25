@@ -6,10 +6,11 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{LPARAM, POINT, RECT, TRUE};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MONITORINFOF_PRIMARY};
@@ -35,10 +36,10 @@ pub struct Monitor {
 
 /// The top-left corner. It identifies a monitor better than its handle, which Windows replaces
 /// whenever the displays change.
-type Corner = (i32, i32);
+pub(crate) type Corner = (i32, i32);
 
 impl Monitor {
-    fn corner(&self) -> Corner {
+    pub(crate) fn corner(&self) -> Corner {
         (self.rect.x, self.rect.y)
     }
 }
@@ -71,6 +72,27 @@ pub fn monitor_info(handle: HMONITOR) -> Option<Monitor> {
         scale_factor: if has_dpi { f64::from(dpi) / 96.0 } else { 1.0 },
         is_primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
     })
+}
+
+/// Every monitor, in no particular order.
+pub(crate) fn all_monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        // SAFETY: `list` is the vector below, which nothing else uses during the enumeration.
+        let list = unsafe { &mut *(list.0 as *mut Vec<HMONITOR>) };
+        list.push(monitor);
+        TRUE
+    }
+    let mut handles = Vec::<HMONITOR>::new();
+    // SAFETY: the callback is only called before this returns, while `handles` is alive.
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(add),
+            LPARAM(std::ptr::from_mut(&mut handles) as isize),
+        )
+    };
+    handles.into_iter().filter_map(monitor_info).collect()
 }
 
 pub fn primary_monitor() -> Option<Monitor> {
@@ -160,6 +182,9 @@ mod tests {
         assert!(primary.rect.width > 0 && primary.work_area.width <= primary.rect.width);
         assert_eq!(monitor_at(primary.corner()), Some(primary));
         assert_eq!(monitor_from_point(1, 1), Some(primary));
+        let all = all_monitors();
+        assert_eq!(all.iter().filter(|monitor| monitor.is_primary).count(), 1);
+        assert!(all.contains(&primary));
         // Inside of it, but not its corner.
         assert_eq!(monitor_at((1, 1)), None);
     }

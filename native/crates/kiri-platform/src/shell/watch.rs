@@ -12,7 +12,6 @@ use crate::bus::{self, Event};
 use crate::state::{
     CURRENT_DOCK_OVERLAP, CURRENT_FOREGROUND_FULLSCREEN, CURRENT_FOREGROUND_MAXIMIZED,
     CURRENT_NOTCH_OVERLAP, DOCK_OVERLAP_RECT, NATIVE_TASKBAR_HIDDEN, NOTCH_RECT, SHUTTING_DOWN,
-    TASKBAR_SHOWN_FOR_TRAY,
 };
 use crate::types::IntRect;
 use crate::windows::{is_visible, Role};
@@ -119,18 +118,11 @@ impl Reports<'_> {
 
 // ---- the taskbar -------------------------------------------------------------------------------
 
-/// Whether the taskbar has to be hidden, from what is known without looking at it. A first hide
-/// can fail because Explorer was busy, so a dock in sight is reason enough; one that isn't there
-/// never is.
-fn wants_taskbar_hidden(hidden: bool, dock_visible: bool, shown_for_tray: bool) -> bool {
-    hidden || (dock_visible && !shown_for_tray)
-}
-
 /// Explorer shows its taskbar again whenever it likes.
 fn keep_taskbar_hidden(dock_visible: bool) {
     let hidden = NATIVE_TASKBAR_HIDDEN.load(Ordering::SeqCst);
-    let shown_for_tray = TASKBAR_SHOWN_FOR_TRAY.load(Ordering::Relaxed);
-    if !wants_taskbar_hidden(hidden, dock_visible, shown_for_tray) {
+    // A first hide can fail because Explorer was busy, so a dock in sight is reason enough.
+    if !hidden && !dock_visible {
         return;
     }
     let renewed = taskbar::refresh_taskbar_owner();
@@ -236,24 +228,6 @@ mod tests {
             [Event::DockMaximized(true)]
         );
         assert_eq!(dock.load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
-    fn only_a_dock_in_sight_takes_the_taskbar_away() {
-        for (hidden, dock_visible, shown_for_tray, expected) in [
-            (false, false, false, false),
-            (false, true, false, true),
-            (false, true, true, false),
-            (false, false, true, false),
-            // Already hidden: it stays so behind a full-screen game too.
-            (true, false, false, true),
-            (true, true, true, true),
-        ] {
-            assert_eq!(
-                wants_taskbar_hidden(hidden, dock_visible, shown_for_tray),
-                expected
-            );
-        }
     }
 
     #[test]

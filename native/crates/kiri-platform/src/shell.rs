@@ -6,17 +6,17 @@ use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard, Once, PoisonError, TryLockError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::bus::{self, Event};
 use crate::state::{
     CURRENT_DOCK_OVERLAP, CURRENT_FOREGROUND_MAXIMIZED, CURRENT_NOTCH_OVERLAP, DOCK_OVERLAP_RECT,
     MAIN_APPBAR_REGISTERED, NATIVE_TASKBAR_HIDDEN, NOTCH_IS_HOVERED, NOTCH_IS_VISIBLE, NOTCH_RECT,
-    SHUTTING_DOWN, TRAY_INTERACTION_ACTIVE,
+    SHUTTING_DOWN,
 };
 use crate::types::IntRect;
 use crate::windows::{handle, re_assert_topmost, Role};
-use crate::{appbar, diagnostics, display, hooks, osd, settings, taskbar, updater, watchdog};
+use crate::{appbar, diagnostics, display, hooks, osd, settings, taskbar, tray, updater, watchdog};
 
 mod front;
 mod overlap;
@@ -25,8 +25,6 @@ mod watch;
 const SCALE_KEY: &str = "kiri-scale";
 /// How long the layout takes to settle after a change of mode.
 const SETTLE_TIME: Duration = Duration::from_millis(500);
-/// What a tray operation gets to put the taskbar back as it found it.
-const TRAY_PATIENCE: Duration = Duration::from_millis(300);
 
 /// Starts the hooks, the display watcher and the overlap loop, once.
 pub fn start() {
@@ -248,9 +246,7 @@ pub fn prepare_exit() {
     // Before anything else: nothing hides or registers any more.
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
     appbar::release_all();
-    let tray_active = !wait_until_idle(TRAY_PATIENCE, || {
-        TRAY_INTERACTION_ACTIVE.load(Ordering::SeqCst)
-    });
+    let tray_active = !tray::wait_for_interaction_end();
     let restored = taskbar::restore_before_exit(tray_active);
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::SeqCst);
     let hung = taskbar::explorer_is_hung();
@@ -264,18 +260,6 @@ pub fn prepare_exit() {
         "taskbar_restore",
         &format!("restored={restored} tray_active={tray_active} explorer_hung={hung}"),
     );
-}
-
-/// Whether `busy` ended within `limit`.
-fn wait_until_idle(limit: Duration, busy: impl Fn() -> bool) -> bool {
-    let start = Instant::now();
-    while busy() {
-        if start.elapsed() >= limit {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    true
 }
 
 /// Starts Kiri again, after [`prepare_exit`] and with the single-instance handles closed. If the
@@ -293,22 +277,4 @@ pub fn relaunch() -> std::io::Result<()> {
         diagnostics::record("relaunch", &format!("rolled back: {error}"));
         start(&exe)
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::Cell;
-
-    #[test]
-    fn the_exit_waits_for_a_tray_operation_but_not_for_ever() {
-        let looks = Cell::new(0);
-        let ends = || {
-            looks.set(looks.get() + 1);
-            looks.get() < 3
-        };
-        assert!(wait_until_idle(Duration::from_secs(20), ends));
-        assert_eq!(looks.get(), 3);
-        assert!(!wait_until_idle(Duration::from_millis(20), || true));
-    }
 }

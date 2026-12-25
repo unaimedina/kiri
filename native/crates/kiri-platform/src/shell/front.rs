@@ -215,7 +215,7 @@ fn describe(window: HWND, maximized: bool, is_shell: bool) -> Option<Front> {
         screen: Screen {
             area: on.rect,
             scale: on.scale_factor,
-            is_active: monitor::origin_is_active(on.origin()).unwrap_or(on.is_primary),
+            is_active: monitor::origin_is_active(on.corner()).unwrap_or(on.is_primary),
         },
         maximized,
         has_caption: style_of(window) & WS_CAPTION.0 == WS_CAPTION.0,

@@ -26,8 +26,6 @@ pub static NATIVE_TASKBAR_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// A tray operation needs Explorer's own interface: the taskbar can't be hidden. Swapping it is
 /// also how those operations take turns.
 pub static TRAY_INTERACTION_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// The taskbar is visible on purpose, for the hidden tray icons.
-pub static TASKBAR_SHOWN_FOR_TRAY: AtomicBool = AtomicBool::new(false);
 
 // ---- Notch and dock ----
 

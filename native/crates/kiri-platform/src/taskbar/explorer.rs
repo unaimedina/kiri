@@ -134,7 +134,7 @@ impl Desktop for Explorer {
     }
 
     fn screens(&self) -> Vec<Screen> {
-        monitor::available_monitors()
+        monitor::all_monitors()
             .iter()
             .map(|monitor| Screen {
                 area: RECT {
