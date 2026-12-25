@@ -1,6 +1,4 @@
 //! Pure Kiri logic shared by the native UI. No Win32, no UI framework, no I/O.
-//!
-//! Ported from the TypeScript frontend with its `scripts/*.test.ts` cases.
 
 pub mod battery_tooltip;
 pub mod devices;
@@ -19,6 +17,5 @@ pub mod run_dialog;
 pub mod shortcuts;
 pub mod start_menu;
 pub mod theme;
-pub mod window_region;
 
 pub use message::{Arg, Message};

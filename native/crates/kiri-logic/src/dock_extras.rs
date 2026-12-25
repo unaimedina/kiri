@@ -1,337 +1,258 @@
-//! Dock extras: drives, special and custom folders, the Recycle Bin
-//! (port of `src/dockExtras.ts`). Settings are the raw setting strings.
+//! The settings behind the drives and folders of the dock. Everything works on the stored
+//! text, and the functions that change something return the new one.
 
-use std::collections::BTreeSet;
+use serde::Serialize;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DockExtraKind {
-    Drive,
-    Folder,
-    RecycleBin,
-    Custom,
+pub struct FolderOption {
+    pub id: &'static str,
+    /// Message key of its name.
+    pub label_key: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DockExtra {
-    pub id: String,
-    pub kind: DockExtraKind,
-    pub name: String,
-    pub path: String,
-    pub icon: Option<String>,
-    pub removable: bool,
+/// The folders of the user that can be shown, in the order they are.
+pub const KNOWN_FOLDER_OPTIONS: [FolderOption; 6] = {
+    const fn folder(id: &'static str, label_key: &'static str) -> FolderOption {
+        FolderOption { id, label_key }
+    }
+    [
+        folder("desktop", "ui.dockExtras.desktop"),
+        folder("downloads", "ui.dockExtras.downloads"),
+        folder("documents", "ui.dockExtras.documents"),
+        folder("pictures", "ui.dockExtras.pictures"),
+        folder("music", "ui.dockExtras.music"),
+        folder("videos", "ui.dockExtras.videos"),
+    ]
+};
+
+const DEFAULT_FOLDERS: &str = "downloads";
+/// No folders. An empty text would look like a setting that was never saved.
+const NO_FOLDERS: &str = "none";
+
+// ---- Known folders ----
+
+/// `kiri-dock-extras-folders`: comma-separated ids.
+pub fn parse_enabled_folders(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or(DEFAULT_FOLDERS)
+        .split(',')
+        .map(|id| id.trim().to_lowercase())
+        .filter(|id| !id.is_empty() && id != NO_FOLDERS)
+        .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub fn toggle_enabled_folder(raw: Option<&str>, id: &str) -> String {
+    let id = id.trim().to_lowercase();
+    let mut enabled = parse_enabled_folders(raw);
+    if enabled.contains(&id) {
+        enabled.retain(|other| *other != id);
+    } else {
+        enabled.push(id);
+    }
+    let known: Vec<&str> = KNOWN_FOLDER_OPTIONS
+        .iter()
+        .map(|folder| folder.id)
+        .filter(|id| enabled.iter().any(|other| other == id))
+        .collect();
+    if known.is_empty() {
+        NO_FOLDERS.to_owned()
+    } else {
+        known.join(",")
+    }
+}
+
+// ---- Drives ----
+
+fn single_letter(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(letter), None) if letter.is_ascii_alphabetic() => Some(letter.to_ascii_uppercase()),
+        _ => None,
+    }
+}
+
+/// The letter of a drive's id, `drive:<letter>`.
+pub fn drive_letter(id: &str) -> Option<char> {
+    single_letter(id.strip_prefix("drive:")?)
+}
+
+/// `kiri-dock-extras-hidden-drives`: comma-separated letters. The hidden ones are stored so
+/// that a new drive shows up by itself.
+pub fn parse_hidden_drives(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or_default()
+        .split(',')
+        .filter_map(|item| single_letter(item.trim()))
+        .map(String::from)
+        .collect()
+}
+
+pub fn toggle_hidden_drive(raw: Option<&str>, letter: &str) -> String {
+    let hidden = single_letter(letter.trim())
+        .is_some_and(|letter| parse_hidden_drives(raw).contains(&letter.to_string()));
+    set_drive_hidden(raw, letter, !hidden)
+}
+
+pub fn hide_drive(raw: Option<&str>, letter: &str) -> String {
+    set_drive_hidden(raw, letter, true)
+}
+
+fn set_drive_hidden(raw: Option<&str>, letter: &str, hide: bool) -> String {
+    let mut hidden = parse_hidden_drives(raw);
+    if let Some(letter) = single_letter(letter.trim()).map(String::from) {
+        hidden.retain(|other| *other != letter);
+        if hide {
+            hidden.push(letter);
+        }
+    }
+    hidden.sort();
+    hidden.dedup();
+    hidden.join(",")
+}
+
+// ---- Custom folders ----
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CustomFolder {
     pub name: String,
     pub path: String,
 }
 
-/// A special folder the user can enable, with its label's i18n key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KnownFolder {
-    pub id: &'static str,
-    pub label_key: &'static str,
-}
-
-/// In the backend's canonical order.
-pub const KNOWN_FOLDER_OPTIONS: [KnownFolder; 6] = [
-    KnownFolder {
-        id: "desktop",
-        label_key: "ui.dockExtras.desktop",
-    },
-    KnownFolder {
-        id: "downloads",
-        label_key: "ui.dockExtras.downloads",
-    },
-    KnownFolder {
-        id: "documents",
-        label_key: "ui.dockExtras.documents",
-    },
-    KnownFolder {
-        id: "pictures",
-        label_key: "ui.dockExtras.pictures",
-    },
-    KnownFolder {
-        id: "music",
-        label_key: "ui.dockExtras.music",
-    },
-    KnownFolder {
-        id: "videos",
-        label_key: "ui.dockExtras.videos",
-    },
-];
-
-pub const DEFAULT_ENABLED_FOLDERS: &str = "downloads";
-
-/// `None` (setting absent) means the defaults; `"none"` an explicitly empty list.
-pub fn parse_enabled_folders(raw: Option<&str>) -> Vec<String> {
-    let Some(raw) = raw else {
-        return vec![DEFAULT_ENABLED_FOLDERS.to_owned()];
-    };
-    raw.split(',')
-        .map(|id| id.trim().to_lowercase())
-        .filter(|id| !id.is_empty() && id != "none")
-        .collect()
-}
-
-/// Re-serializes in the backend's canonical order so the dock and settings agree.
-pub fn serialize_enabled_folders(ids: &[String]) -> String {
-    KNOWN_FOLDER_OPTIONS
-        .iter()
-        .map(|option| option.id)
-        .filter(|id| ids.iter().any(|x| x == id))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-pub fn toggle_enabled_folder(raw: Option<&str>, id: &str) -> String {
-    let enabled = parse_enabled_folders(raw);
-    let next: Vec<String> = if enabled.iter().any(|x| x == id) {
-        enabled.into_iter().filter(|x| x != id).collect()
-    } else {
-        let mut next = enabled;
-        next.push(id.to_owned());
-        next
-    };
-    // "none" keeps an explicitly empty selection distinct from the key being
-    // absent (which means the default folders).
-    if next.is_empty() {
-        "none".to_owned()
-    } else {
-        serialize_enabled_folders(&next)
-    }
-}
-
-/// A drive extra's letter, from its `drive:D` id.
-pub fn drive_letter(extra: &DockExtra) -> Option<char> {
-    let rest = extra.id.strip_prefix("drive:")?;
-    let mut chars = rest.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_uppercase()),
-        _ => None,
-    }
-}
-
-/// Hidden drive letters, e.g. `"D,E"`; matches the backend's parsing.
-pub fn parse_hidden_drives(raw: Option<&str>) -> Vec<String> {
-    let Some(raw) = raw.filter(|r| !r.is_empty()) else {
-        return Vec::new();
-    };
-    raw.split(',')
-        .map(|letter| letter.trim().to_uppercase())
-        .filter(|letter| letter.len() == 1 && letter.as_bytes()[0].is_ascii_uppercase())
-        .collect()
-}
-
-fn serialize_hidden_drives(letters: Vec<String>) -> String {
-    letters
-        .into_iter()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-pub fn toggle_hidden_drive(raw: Option<&str>, letter: &str) -> String {
-    let hidden = parse_hidden_drives(raw);
-    let upper = letter.to_uppercase();
-    if hidden.contains(&upper) {
-        serialize_hidden_drives(hidden.into_iter().filter(|x| *x != upper).collect())
-    } else {
-        let mut hidden = hidden;
-        hidden.push(upper);
-        serialize_hidden_drives(hidden)
-    }
-}
-
-pub fn hide_drive(raw: Option<&str>, letter: &str) -> String {
-    let mut hidden = parse_hidden_drives(raw);
-    hidden.push(letter.to_uppercase());
-    serialize_hidden_drives(hidden)
-}
-
+/// `kiri-dock-extras-custom-folders`: a JSON array of names and paths.
 pub fn parse_custom_folders(raw: Option<&str>) -> Vec<CustomFolder> {
-    let Some(raw) = raw.filter(|r| !r.is_empty()) else {
-        return Vec::new();
-    };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) else {
-        return Vec::new();
-    };
-    items
+    let entries: Vec<serde_json::Value> = raw
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    entries
         .iter()
-        .filter_map(|item| {
+        .filter_map(|entry| {
+            let field = |name| Some(entry.get(name)?.as_str()?.to_owned());
             Some(CustomFolder {
-                name: item.get("name")?.as_str()?.to_owned(),
-                path: item.get("path")?.as_str()?.to_owned(),
+                name: field("name")?,
+                path: field("path")?,
             })
         })
         .collect()
 }
 
-pub fn serialize_custom_folders(folders: &[CustomFolder]) -> String {
+fn without_end_separators(path: &str) -> &str {
+    path.trim_end_matches(['\\', '/'])
+}
+
+fn is_same_folder(a: &str, b: &str) -> bool {
+    without_end_separators(a).to_lowercase() == without_end_separators(b).to_lowercase()
+}
+
+fn custom_folders_text(folders: &[CustomFolder]) -> String {
     serde_json::to_string(folders).unwrap_or_else(|_| "[]".to_owned())
 }
 
-pub fn folder_name_from_path(path: &str) -> String {
-    let trimmed = path.trim_end_matches(['\\', '/']);
-    let last = trimmed.split(['\\', '/']).next_back().unwrap_or("");
-    if last.is_empty() {
-        path.to_owned()
-    } else {
-        last.to_owned()
-    }
-}
-
+/// Adds a folder, named after its last part, unless it is already there.
 pub fn add_custom_folder(raw: Option<&str>, path: &str) -> String {
     let mut folders = parse_custom_folders(raw);
-    let lower = path.to_lowercase();
-    if !folders.iter().any(|f| f.path.to_lowercase() == lower) {
+    if !folders
+        .iter()
+        .any(|folder| is_same_folder(&folder.path, path))
+    {
+        let name = without_end_separators(path)
+            .rsplit(['\\', '/'])
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(path);
         folders.push(CustomFolder {
-            name: folder_name_from_path(path),
+            name: name.to_owned(),
             path: path.to_owned(),
         });
     }
-    serialize_custom_folders(&folders)
+    custom_folders_text(&folders)
 }
 
 pub fn remove_custom_folder(raw: Option<&str>, path: &str) -> String {
-    let lower = path.to_lowercase();
-    let folders: Vec<_> = parse_custom_folders(raw)
-        .into_iter()
-        .filter(|f| f.path.to_lowercase() != lower)
-        .collect();
-    serialize_custom_folders(&folders)
+    let mut folders = parse_custom_folders(raw);
+    folders.retain(|folder| !is_same_folder(&folder.path, path));
+    custom_folders_text(&folders)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn s(v: &[&str]) -> Vec<String> {
-        v.iter().map(|x| x.to_string()).collect()
-    }
+    use crate::message::Message;
 
     #[test]
-    fn hidden_drives_parse_loosely() {
-        assert!(parse_hidden_drives(None).is_empty());
-        assert!(parse_hidden_drives(Some("")).is_empty());
-        assert_eq!(parse_hidden_drives(Some("d, E,,c")), s(&["D", "E", "C"]));
-        assert_eq!(parse_hidden_drives(Some("D:,EF,1,z")), s(&["Z"]));
-    }
-
-    #[test]
-    fn toggling_and_hiding_keep_sorted_unique_list() {
-        assert_eq!(toggle_hidden_drive(None, "e"), "E");
-        assert_eq!(toggle_hidden_drive(Some("E"), "d"), "D,E");
-        assert_eq!(toggle_hidden_drive(Some("D,E"), "D"), "E");
-        assert_eq!(toggle_hidden_drive(Some("E"), "e"), "");
-        assert_eq!(hide_drive(Some("E"), "d"), "D,E");
-        assert_eq!(hide_drive(Some("D,E"), "e"), "D,E");
-    }
-
-    #[test]
-    fn reads_letter_from_drive_extra_id_only() {
-        let extra = |id: &str| DockExtra {
-            id: id.into(),
-            kind: DockExtraKind::Drive,
-            name: String::new(),
-            path: String::new(),
-            icon: None,
-            removable: false,
-        };
-        assert_eq!(drive_letter(&extra("drive:D")), Some('D'));
-        assert_eq!(drive_letter(&extra("folder:downloads")), None);
-    }
-
-    #[test]
-    fn enabled_folders_default_to_downloads() {
-        assert_eq!(parse_enabled_folders(None), s(&["downloads"]));
+    fn folders_that_are_on() {
+        assert_eq!(parse_enabled_folders(None), ["downloads"]);
         assert!(parse_enabled_folders(Some("")).is_empty());
-        assert!(parse_enabled_folders(Some("none")).is_empty());
+        assert!(parse_enabled_folders(Some(" None ")).is_empty());
         assert_eq!(
-            parse_enabled_folders(Some("Downloads, documents ,pictures")),
-            s(&["downloads", "documents", "pictures"])
+            parse_enabled_folders(Some(" Music,,DESKTOP ")),
+            ["music", "desktop"]
         );
     }
 
     #[test]
-    fn serialize_keeps_canonical_order_and_drops_unknown() {
-        assert_eq!(
-            serialize_enabled_folders(&s(&["videos", "downloads", "bogus"])),
-            "downloads,videos"
-        );
-    }
-
-    #[test]
-    fn toggle_adds_and_removes_folder() {
-        assert_eq!(
-            toggle_enabled_folder(Some("downloads"), "pictures"),
-            "downloads,pictures"
-        );
-        assert_eq!(
-            toggle_enabled_folder(Some("downloads,pictures"), "downloads"),
-            "pictures"
-        );
-        assert_eq!(toggle_enabled_folder(Some("pictures"), "pictures"), "none");
+    fn switching_a_folder() {
+        assert_eq!(toggle_enabled_folder(None, "desktop"), "desktop,downloads");
+        assert_eq!(toggle_enabled_folder(None, "downloads"), "none");
         assert_eq!(toggle_enabled_folder(Some("none"), "music"), "music");
         assert_eq!(toggle_enabled_folder(Some(""), "music"), "music");
-    }
-
-    #[test]
-    fn custom_folders_round_trip_and_reject_junk() {
-        assert!(parse_custom_folders(None).is_empty());
-        assert!(parse_custom_folders(Some("not json")).is_empty());
-        assert!(parse_custom_folders(Some(r#"{"name":"x"}"#)).is_empty());
-        let folders = vec![CustomFolder {
-            name: "Projects".into(),
-            path: r"D:\Projects".into(),
-        }];
         assert_eq!(
-            parse_custom_folders(Some(&serialize_custom_folders(&folders))),
-            folders
+            toggle_enabled_folder(Some("videos,old,music"), "pictures"),
+            "pictures,music,videos"
         );
+        assert_eq!(toggle_enabled_folder(Some("old,music"), "music"), "none");
     }
 
     #[test]
-    fn add_keeps_order_dedupes_and_names_from_path() {
-        let raw = add_custom_folder(None, r"D:\Projects");
-        let raw = add_custom_folder(Some(&raw), r"E:\Media\");
-        let raw = add_custom_folder(Some(&raw), r"d:\projects");
+    fn folder_names_are_in_the_catalog() {
+        for folder in KNOWN_FOLDER_OPTIONS {
+            assert_eq!(folder.label_key, format!("ui.dockExtras.{}", folder.id));
+            assert_ne!(Message::new(folder.label_key).english(), folder.label_key);
+        }
+    }
+
+    #[test]
+    fn hidden_drives() {
+        assert!(parse_hidden_drives(None).is_empty());
+        assert_eq!(parse_hidden_drives(Some("g, F,,c")), ["G", "F", "C"]);
+        assert_eq!(parse_hidden_drives(Some("G:,HI,2,y")), ["Y"]);
+        assert_eq!(toggle_hidden_drive(None, "f"), "F");
+        assert_eq!(toggle_hidden_drive(Some("F"), "c"), "C,F");
+        assert_eq!(toggle_hidden_drive(Some("C,F"), "c"), "F");
+        assert_eq!(toggle_hidden_drive(Some("F"), "f"), "");
+        assert_eq!(toggle_hidden_drive(Some("F"), "nope"), "F");
+        assert_eq!(hide_drive(Some("H,C,H"), "f"), "C,F,H");
+        assert_eq!(hide_drive(Some("F"), "f"), "F");
+    }
+
+    #[test]
+    fn drive_ids() {
+        assert_eq!(drive_letter("drive:f"), Some('F'));
+        for other in ["drive:", "drive:FG", "drive:1", "folder:f", "f"] {
+            assert_eq!(drive_letter(other), None);
+        }
+    }
+
+    #[test]
+    fn custom_folders() {
+        let one = add_custom_folder(None, r"E:\Media\");
+        assert_eq!(one, r#"[{"name":"Media","path":"E:\\Media\\"}]"#);
+        assert_eq!(add_custom_folder(Some(&one), r"e:\MEDIA"), one);
+        let two = add_custom_folder(Some(&one), "C:/work/Plans");
+        let names: Vec<_> = parse_custom_folders(Some(&two))
+            .into_iter()
+            .map(|folder| folder.name)
+            .collect();
+        assert_eq!(names, ["Media", "Plans"]);
+        assert_eq!(remove_custom_folder(Some(&two), "c:/WORK/plans/"), one);
+        assert_eq!(remove_custom_folder(Some(&one), r"E:\Media"), "[]");
         assert_eq!(
-            parse_custom_folders(Some(&raw)),
-            vec![
-                CustomFolder {
-                    name: "Projects".into(),
-                    path: r"D:\Projects".into()
-                },
-                CustomFolder {
-                    name: "Media".into(),
-                    path: r"E:\Media\".into()
-                },
-            ]
+            parse_custom_folders(Some(&add_custom_folder(None, "/")))[0].name,
+            "/"
         );
-    }
-
-    #[test]
-    fn remove_matches_case_insensitively() {
-        let raw = r#"[{"name":"Projects","path":"D:\\Projects"}]"#;
-        assert!(
-            parse_custom_folders(Some(&remove_custom_folder(Some(raw), r"d:\projects"))).is_empty()
-        );
-    }
-
-    #[test]
-    fn folder_name_handles_separators() {
-        assert_eq!(folder_name_from_path(r"D:\Projects"), "Projects");
-        assert_eq!(folder_name_from_path(r"E:\Media\"), "Media");
-        assert_eq!(
-            folder_name_from_path("C:/Users/sehaj/Documents"),
-            "Documents"
-        );
+        for junk in [
+            "",
+            "{",
+            r#"{"name":"a","path":"b"}"#,
+            r#"[1,["a","b"],{"name":"a"}]"#,
+        ] {
+            assert!(parse_custom_folders(Some(junk)).is_empty());
+        }
     }
 }

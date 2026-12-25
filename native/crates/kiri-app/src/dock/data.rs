@@ -1,6 +1,6 @@
 //! What the dock shows: pins, running windows, tray icons, extras and their icons, loaded off
 //! the UI thread. Dev instances read the shared data folder but never write it.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kiri_logic::dock_apps::{
     merge_tray_apps, parse_hidden_background_paths_str, select_dock_tray_apps, AppInfo, TrayApp,
@@ -88,22 +88,31 @@ pub(super) fn load_pins(_: &mut Shell) {
     });
 }
 
-/// The installed-apps scan finished: pins saved under their executable's name get their
-/// Start menu name, and web apps pinned as their browser get the web app's id.
-pub(super) fn refresh_pin_names(_: &mut Shell) {
-    spawn("dock-pins", load_pinned, |s, fresh, _| {
-        if fresh.len() != s.dock.pins.len() {
+/// Loads the pins again once Windows' apps are known: the platform then repairs the ones that
+/// were named after their file or that open a browser instead of a web app.
+pub(super) fn refresh_pin_names(s: &mut Shell) {
+    if read_only() {
+        // Nothing repairs them, and the file doesn't have the changes made here.
+        return;
+    }
+    if s.dock.pin_saves > 0 || s.dock.drag.is_some() {
+        s.dock.repair_pins_later = true;
+        return;
+    }
+    s.dock.repair_pins_later = false;
+    let asked = s.dock.pins.clone();
+    spawn("dock-pin-names", load_pinned, move |s, loaded, _| {
+        let same_pins = s.dock.pins.len() == asked.len()
+            && s.dock
+                .pins
+                .iter()
+                .zip(&asked)
+                .all(|(now, then)| now.name == then.name && now.path == then.path);
+        if !same_pins || s.dock.drag.is_some() {
+            refresh_pin_names(s);
             return;
         }
-        let mut changed = false;
-        for (pin, fresh) in s.dock.pins.iter_mut().zip(&fresh) {
-            if pin.name != fresh.name || pin.path != fresh.path {
-                pin.name = fresh.name.clone();
-                pin.path = fresh.path.clone();
-                changed = true;
-            }
-        }
-        if changed {
+        if take_repairs(&mut s.dock.pins, &loaded) {
             for p in s.dock.pins.clone() {
                 fetch_icon(s, &p.path, Some(&p.name), None);
             }
@@ -113,17 +122,56 @@ pub(super) fn refresh_pin_names(_: &mut Shell) {
     });
 }
 
-pub(super) fn save_pins(s: &Shell) {
+/// Copies the names and paths of the saved pins to the ones in use; whether any changed.
+pub(super) fn take_repairs(pins: &mut [AppInfo], saved: &[platform::types::AppInfo]) -> bool {
+    if pins.len() != saved.len() {
+        return false;
+    }
+    let mut changed = false;
+    for (pin, saved) in pins.iter_mut().zip(saved) {
+        if pin.name != saved.name || pin.path != saved.path {
+            pin.name.clone_from(&saved.name);
+            pin.path.clone_from(&saved.path);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A pin was dropped, or its drag cancelled: does what had to wait for it.
+pub(super) fn drag_ended(s: &mut Shell) {
+    refresh_windows(s);
+    if s.dock.repair_pins_later {
+        refresh_pin_names(s);
+    }
+}
+
+/// Adds a pin at the end.
+pub(super) fn add_pin(s: &mut Shell, pin: AppInfo) {
+    fetch_icon(s, &pin.path, Some(&pin.name), None);
+    s.dock.pins.push(pin);
+    save_pins(s);
+    refresh_items(s, true);
+    // Its tray icon may show now.
+    refresh_windows(s);
+}
+
+pub(super) fn save_pins(s: &mut Shell) {
     if read_only() {
         return;
     }
     let pins: Vec<_> = s.dock.pins.iter().map(items::to_platform_pin).collect();
+    s.dock.pin_saves += 1;
     spawn(
         "dock-save-pins",
         move || platform::apps::save_pinned_apps(&pins),
-        |_, r, _| {
+        |s, r, _| {
             if let Err(e) = r {
                 eprintln!("kiri dock: saving pins failed: {e}");
+            }
+            s.dock.pin_saves = s.dock.pin_saves.saturating_sub(1);
+            if s.dock.pin_saves == 0 && s.dock.repair_pins_later {
+                refresh_pin_names(s);
             }
         },
     );
@@ -142,13 +190,13 @@ pub(super) fn load_installed(_: &mut Shell) {
 
 // ---- windows ------------------------------------------------------------------------------------
 
-/// Refreshes running windows and tray icons. Out-of-order results are dropped.
+/// Reads the open windows and the tray icons again.
 pub(super) fn refresh_windows(s: &mut Shell) {
     if s.dock.drag.is_some() {
         return;
     }
     s.dock.poll_seq += 1;
-    let seq = s.dock.poll_seq;
+    let request = s.dock.poll_seq;
     spawn(
         "dock-windows",
         || {
@@ -158,33 +206,52 @@ pub(super) fn refresh_windows(s: &mut Shell) {
             )
         },
         move |s, (windows, tray), _| {
-            if seq != s.dock.poll_seq {
-                return;
+            // An older answer would bring back apps that were closed since.
+            if s.dock.poll_seq == request && s.dock.drag.is_none() {
+                let windows: Vec<AppInfo> = windows.iter().map(items::from_platform).collect();
+                let tray = tray.iter().map(items::tray_from_platform).collect();
+                apply_windows(s, &windows, tray);
             }
-            let windows: Vec<AppInfo> = windows.iter().map(items::from_platform).collect();
-            let tray: Vec<TrayApp> = tray.iter().map(items::tray_from_platform).collect();
-            let pins = s.dock.pins.clone();
-            let selected = select_dock_tray_apps(&windows, &tray, &s.dock.observed_tray, |t| {
-                let probe = AppInfo {
-                    name: t.name.clone(),
-                    path: t.path.clone(),
-                    is_running: true,
-                    executable: Some(dock_items::file_of(&t.path)),
-                    ..AppInfo::default()
-                };
-                pins.iter().any(|p| dock_items::is_same_app(p, &probe))
-            });
-            s.dock.observed_tray = selected.observed;
-            let running = merge_tray_apps(&windows, &selected.visible);
-            s.dock.active_order = dock_items::merge_active_order(&s.dock.active_order, &running);
-            s.dock.tray = tray;
-            s.dock.active = running;
-            for a in s.dock.active.clone() {
-                fetch_icon(s, &a.path, Some(&a.name), a.hwnd);
-            }
-            refresh_items(s, false);
         },
     );
+}
+
+pub(super) fn apply_windows(s: &mut Shell, windows: &[AppInfo], tray: Vec<TrayApp>) {
+    let pins = &s.dock.pins;
+    let is_pinned = |app: &TrayApp| {
+        let item = app.background_item();
+        pins.iter().any(|pin| items::is_same_app(pin, &item))
+    };
+    let shown = select_dock_tray_apps(windows, &tray, &s.dock.observed_tray, is_pinned);
+    let active = merge_tray_apps(windows, &shown.visible);
+    forget_closed_windows(s, &active);
+    s.dock.observed_tray = shown.observed;
+    s.dock.active_order = items::merge_active_order(&s.dock.active_order, &active);
+    s.dock.tray = tray;
+    s.dock.active = active;
+    for a in s.dock.active.clone() {
+        fetch_icon(s, &a.path, Some(&a.name), a.hwnd);
+    }
+    refresh_items(s, false);
+}
+
+fn handles(app: &AppInfo) -> impl Iterator<Item = i64> + '_ {
+    let all = app.all_hwnds.iter().flatten().map(|(h, _)| *h);
+    all.chain(app.hwnd)
+}
+
+/// Drops the icons of windows that are gone: nothing asks for them again.
+fn forget_closed_windows(s: &mut Shell, active: &[AppInfo]) {
+    let open: HashSet<i64> = active.iter().flat_map(handles).collect();
+    for app in &s.dock.active {
+        if items::is_browser_host(&app.path) {
+            continue;
+        }
+        for hwnd in handles(app).filter(|h| *h != 0 && !open.contains(h)) {
+            let key = items::fetch_key(&app.path, None, Some(hwnd));
+            s.dock.icons.remove(&key);
+        }
+    }
 }
 
 /// Merges pins and running apps. `now` applies the running apps at once (user actions);
@@ -241,13 +308,15 @@ pub(super) fn hidden_tray_apps(s: &Shell) -> Vec<TrayApp> {
 
 // ---- extras -------------------------------------------------------------------------------------
 
+/// Reads the drives, folders and Recycle Bin the settings ask for.
 pub(super) fn load_extras(s: &mut Shell) {
+    // Also when they are off, so that an answer on its way doesn't bring them back.
+    s.dock.extras_seq += 1;
+    let request = s.dock.extras_seq;
     if s.settings.dock_extras_position() == DockExtrasPosition::Off {
         s.dock.extras.clear();
         return;
     }
-    s.dock.extras_seq += 1;
-    let seq = s.dock.extras_seq;
     let px = s.dock.icon_px.max(16);
     spawn(
         "dock-extras",
@@ -255,7 +324,7 @@ pub(super) fn load_extras(s: &mut Shell) {
             platform::dock_extras::get_dock_extras()
                 .into_iter()
                 .map(|e| Extra {
-                    image: e.icon.as_deref().and_then(|b| icons::decode(b, px)),
+                    image: e.icon.and_then(|png| icons::decode(&png, px)),
                     id: e.id,
                     kind: e.kind,
                     name: e.name,
@@ -265,8 +334,7 @@ pub(super) fn load_extras(s: &mut Shell) {
                 .collect::<Vec<_>>()
         },
         move |s, extras, _| {
-            // A slow load must never overwrite a newer one.
-            if seq == s.dock.extras_seq {
+            if s.dock.extras_seq == request {
                 s.dock.extras = extras;
                 super::sync_rect(s);
             }
@@ -310,62 +378,63 @@ fn app_icon_png(path: &str, name: Option<&str>, hwnd: Option<isize>) -> Option<V
         .map(|png| png.to_vec())
 }
 
-/// `fetchIcon`: resolves an app icon once per key (generation-guarded).
+/// Asks for an app's icon unless it is known or on its way.
 pub(super) fn fetch_icon(s: &mut Shell, path: &str, name: Option<&str>, hwnd: Option<i64>) {
-    if path == dock_items::KIRI_SETTINGS || path.is_empty() || s.dock.icon_px == 0 {
+    let px = s.dock.icon_px;
+    if path.is_empty() || path == items::KIRI_SETTINGS || px == 0 {
         return;
     }
-    let key = dock_items::fetch_key(path, name, hwnd);
+    let key = items::fetch_key(path, name, hwnd);
     if !s.dock.icons.begin(&key) {
         return;
     }
     let generation = s.dock.icons.generation();
-    let (p, n) = (path.to_owned(), name.map(str::to_owned));
-    let is_host = dock_items::is_browser_host(path);
-    let px = s.dock.icon_px;
+    let (path, name) = (path.to_owned(), name.map(str::to_owned));
+    let asked = path.clone();
     spawn(
         "dock-icon",
         move || {
-            app_icon_png(&p, n.as_deref(), hwnd.map(|h| h as isize))
-                .and_then(|png| icons::decode(&png, px))
-                .map(|img| (p, img))
+            let hwnd = hwnd.filter(|h| *h != 0).map(|h| h as isize);
+            app_icon_png(&asked, name.as_deref(), hwnd).and_then(|png| icons::decode(&png, px))
         },
-        move |s, result, _| {
-            let image = result.as_ref().map(|(_, img)| img.clone());
-            s.dock.icons.finish(generation, &key, image);
-            if let Some((path, img)) = result {
-                if generation == s.dock.icons.generation() && !is_host {
-                    s.dock.icons.insert(path, img);
+        move |s, image, _| {
+            // The tray, Add App and a pin that doesn't run look it up without a window. For a
+            // host the path alone would show the icon of one app for another.
+            if s.dock.icons.generation() == generation && !items::is_browser_host(&path) {
+                if let Some(image) = &image {
+                    s.dock.icons.insert(path, image.clone());
                 }
             }
+            // Without an image too: the next refresh may then ask again.
+            s.dock.icons.finish(generation, &key, image);
         },
     );
 }
 
-/// The image of an app (custom icon first, then the resolved icons).
+/// The icon to draw for an app: the user's own first, then the one of its window.
 pub(super) fn app_image<'a>(s: &'a Shell, app: &AppInfo) -> Option<&'a rune::Pixels> {
-    let is_host = dock_items::is_browser_host(&app.path);
-    let cache_key = dock_items::fetch_key(&app.path, Some(&app.name), app.hwnd);
-    // Running host items must not use the shared path fallback.
-    let path_fallback = !is_host || !app.is_running;
     let d = &s.dock;
-    d.custom_icons
-        .get(&cache_key)
+    let own = items::fetch_key(&app.path, Some(&app.name), app.hwnd);
+    // A running host's path could give the icon of another of its apps.
+    let by_path = !app.is_running || !items::is_browser_host(&app.path);
+    let custom = || {
+        let found = d.custom_icons.get(&own);
+        found.or_else(|| d.custom_icons.get(&app.path).filter(|_| by_path))
+    };
+    // The icon of a running pin was asked for with the name and path of its window.
+    let live = || {
+        let path = app.icon_path.as_ref().unwrap_or(&app.path);
+        let name = app.icon_name.as_ref().unwrap_or(&app.name);
+        d.icons.get(&items::fetch_key(path, Some(name), app.hwnd))
+    };
+    custom()
+        .or_else(live)
+        .or_else(|| d.icons.get(&own))
+        .or_else(|| d.icons.get(&app.path).filter(|_| by_path))
         .or_else(|| {
-            path_fallback
-                .then(|| d.custom_icons.get(&app.path))
-                .flatten()
-        })
-        .or_else(|| {
-            d.icons
-                .get(&kiri_logic::dock_apps::dock_icon_key(app, is_host))
-        })
-        .or_else(|| d.icons.get(&cache_key))
-        .or_else(|| path_fallback.then(|| d.icons.get(&app.path)).flatten())
-        .or_else(|| {
-            (app.path == dock_items::KIRI_SETTINGS)
-                .then_some(d.settings_icon.as_ref())
-                .flatten()
+            d.settings_icon
+                .as_ref()
+                .filter(|_| app.path == items::KIRI_SETTINGS)
         })
 }
 

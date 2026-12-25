@@ -1,7 +1,13 @@
-//! First-run setup choices (port of `src/onboardingState.ts`).
+//! What the setup tour offers and how each answer is saved. The tour saves live, and it can be
+//! repeated later: an answer writes its own setting and nothing else.
 
 use std::collections::HashMap;
 
+const ISLAND_MODE: &str = "kiri-notch-mode";
+const DOCK_MODE: &str = "kiri-dock-mode";
+const AUTO_UPDATE: &str = "kiri-auto-update";
+
+/// How the island or the dock shares the screen with windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceMode {
     Fixed,
@@ -12,23 +18,24 @@ pub enum SurfaceMode {
 impl SurfaceMode {
     pub fn as_str(self) -> &'static str {
         match self {
-            SurfaceMode::Fixed => "fixed",
-            SurfaceMode::Smart => "smart",
-            SurfaceMode::Peek => "peek",
+            Self::Fixed => "fixed",
+            Self::Smart => "smart",
+            Self::Peek => "peek",
         }
     }
 
-    /// A saved mode; the legacy `auto-hide` is `smart`.
-    pub fn parse(value: Option<&str>, fallback: SurfaceMode) -> SurfaceMode {
+    fn parse(value: &str) -> Option<Self> {
         match value {
-            Some("auto-hide") | Some("smart") => SurfaceMode::Smart,
-            Some("fixed") => SurfaceMode::Fixed,
-            Some("peek") => SurfaceMode::Peek,
-            _ => fallback,
+            "fixed" => Some(Self::Fixed),
+            // Smart was called auto-hide.
+            "smart" | "auto-hide" => Some(Self::Smart),
+            "peek" => Some(Self::Peek),
+            _ => None,
         }
     }
 }
 
+/// The current answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OnboardingChoices {
     pub island: SurfaceMode,
@@ -37,21 +44,7 @@ pub struct OnboardingChoices {
     pub auto_update: bool,
 }
 
-/// The choices to show, from the saved settings (absent keys use defaults).
-pub fn onboarding_choices(
-    settings: &HashMap<String, String>,
-    autostart: bool,
-) -> OnboardingChoices {
-    let get = |key: &str| settings.get(key).map(String::as_str);
-    OnboardingChoices {
-        island: SurfaceMode::parse(get("kiri-notch-mode"), SurfaceMode::Fixed),
-        dock: SurfaceMode::parse(get("kiri-dock-mode"), SurfaceMode::Smart),
-        autostart,
-        auto_update: get("kiri-auto-update") == Some("true"),
-    }
-}
-
-/// One live choice made on a setup page.
+/// One answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnboardingChoice {
     Island(SurfaceMode),
@@ -60,41 +53,38 @@ pub enum OnboardingChoice {
     AutoUpdate(bool),
 }
 
-/// What saving a choice does: write one setting, or toggle startup.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SaveOperation {
-    SaveSetting { key: &'static str, value: String },
-    SetAutostart(bool),
-}
-
-pub fn save_operation(choice: OnboardingChoice) -> SaveOperation {
-    match choice {
-        OnboardingChoice::Autostart(enabled) => SaveOperation::SetAutostart(enabled),
-        OnboardingChoice::Island(mode) => SaveOperation::SaveSetting {
-            key: "kiri-notch-mode",
-            value: mode.as_str().to_owned(),
-        },
-        OnboardingChoice::Dock(mode) => SaveOperation::SaveSetting {
-            key: "kiri-dock-mode",
-            value: mode.as_str().to_owned(),
-        },
-        OnboardingChoice::AutoUpdate(enabled) => SaveOperation::SaveSetting {
-            key: "kiri-auto-update",
-            value: enabled.to_string(),
-        },
+/// Reads the answers from the settings. `autostart` is not one: Windows has it.
+pub fn onboarding_choices(
+    settings: &HashMap<String, String>,
+    autostart: bool,
+) -> OnboardingChoices {
+    let mode = |key, default| {
+        settings
+            .get(key)
+            .and_then(|value| SurfaceMode::parse(value))
+            .unwrap_or(default)
+    };
+    OnboardingChoices {
+        island: mode(ISLAND_MODE, SurfaceMode::Fixed),
+        dock: mode(DOCK_MODE, SurfaceMode::Smart),
+        autostart,
+        auto_update: settings.get(AUTO_UPDATE).is_some_and(|on| on == "true"),
     }
 }
 
-/// Saves only the choice's own setting; startup goes through `set_autostart`.
-/// Errors propagate unchanged.
+/// Saves one answer, with `save_setting(key, value)` or `set_autostart(wanted)`.
 pub fn save_onboarding_choice<E>(
     choice: OnboardingChoice,
     save_setting: impl FnOnce(&str, &str) -> Result<(), E>,
     set_autostart: impl FnOnce(bool) -> Result<(), E>,
 ) -> Result<(), E> {
-    match save_operation(choice) {
-        SaveOperation::SetAutostart(enabled) => set_autostart(enabled),
-        SaveOperation::SaveSetting { key, value } => save_setting(key, &value),
+    match choice {
+        OnboardingChoice::Island(mode) => save_setting(ISLAND_MODE, mode.as_str()),
+        OnboardingChoice::Dock(mode) => save_setting(DOCK_MODE, mode.as_str()),
+        OnboardingChoice::AutoUpdate(on) => {
+            save_setting(AUTO_UPDATE, if on { "true" } else { "false" })
+        }
+        OnboardingChoice::Autostart(on) => set_autostart(on),
     }
 }
 
@@ -103,107 +93,86 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    fn settings(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
+    fn read(settings: &[(&str, &str)]) -> OnboardingChoices {
+        let settings = settings
             .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        onboarding_choices(&settings, false)
     }
 
     #[test]
-    fn new_installs_select_fixed_island_and_smart_dock() {
-        assert_eq!(
-            onboarding_choices(&HashMap::new(), false),
-            OnboardingChoices {
-                island: SurfaceMode::Fixed,
-                dock: SurfaceMode::Smart,
-                autostart: false,
-                auto_update: false
-            }
-        );
-    }
-
-    #[test]
-    fn replaying_setup_keeps_choices_and_handles_legacy_modes() {
-        assert_eq!(
-            onboarding_choices(
-                &settings(&[
-                    ("kiri-notch-mode", "peek"),
-                    ("kiri-dock-mode", "auto-hide"),
-                    ("kiri-auto-update", "true")
-                ]),
-                true
-            ),
-            OnboardingChoices {
-                island: SurfaceMode::Peek,
-                dock: SurfaceMode::Smart,
-                autostart: true,
-                auto_update: true
-            }
-        );
-        // A null dock mode is an absent key here.
-        assert_eq!(
-            onboarding_choices(&settings(&[("kiri-notch-mode", "invalid")]), false).island,
-            SurfaceMode::Fixed
-        );
-    }
-
-    #[test]
-    fn each_live_choice_saves_only_its_setting() {
-        let writes = RefCell::new(Vec::<(String, String)>::new());
-        let run = |choice| {
-            save_onboarding_choice::<()>(
-                choice,
-                |k, v| {
-                    writes.borrow_mut().push((k.into(), v.into()));
-                    Ok(())
-                },
-                |v| {
-                    writes
-                        .borrow_mut()
-                        .push(("autostart-plugin".into(), v.to_string()));
-                    Ok(())
-                },
-            )
-            .unwrap()
+    fn a_new_install() {
+        let new = OnboardingChoices {
+            island: SurfaceMode::Fixed,
+            dock: SurfaceMode::Smart,
+            autostart: false,
+            auto_update: false,
         };
-        run(OnboardingChoice::Dock(SurfaceMode::Peek));
-        assert_eq!(
-            *writes.borrow(),
-            vec![("kiri-dock-mode".to_string(), "peek".to_string())]
-        );
-        run(OnboardingChoice::Island(SurfaceMode::Smart));
-        run(OnboardingChoice::AutoUpdate(true));
-        run(OnboardingChoice::Autostart(true));
-        let pairs: Vec<(String, String)> = [
-            ("kiri-notch-mode", "smart"),
-            ("kiri-auto-update", "true"),
-            ("autostart-plugin", "true"),
-        ]
-        .iter()
-        .map(|(a, b)| (a.to_string(), b.to_string()))
-        .collect();
-        assert_eq!(writes.borrow()[1..], pairs[..]);
+        assert_eq!(read(&[]), new);
+        let unknown = [
+            ("kiri-notch-mode", "Peek"),
+            ("kiri-dock-mode", ""),
+            ("kiri-auto-update", "TRUE"),
+        ];
+        assert_eq!(read(&unknown), new);
+        assert!(onboarding_choices(&HashMap::new(), true).autostart);
     }
 
     #[test]
-    fn live_save_errors_propagate_without_other_writes() {
-        let mut called_plugin = false;
-        let result = save_onboarding_choice(
-            OnboardingChoice::Dock(SurfaceMode::Fixed),
-            |_, _| Err("read-only settings"),
-            |_| {
-                called_plugin = true;
-                Ok(())
-            },
+    fn what_was_saved_is_read_back() {
+        for mode in [SurfaceMode::Fixed, SurfaceMode::Smart, SurfaceMode::Peek] {
+            let choices = read(&[
+                ("kiri-notch-mode", mode.as_str()),
+                ("kiri-dock-mode", mode.as_str()),
+                ("kiri-auto-update", "true"),
+            ]);
+            assert_eq!((choices.island, choices.dock), (mode, mode));
+            assert!(choices.auto_update);
+        }
+        assert_eq!(
+            read(&[("kiri-notch-mode", "auto-hide")]).island,
+            SurfaceMode::Smart
         );
-        assert_eq!(result, Err("read-only settings"));
-        assert!(!called_plugin);
-        let result = save_onboarding_choice(
-            OnboardingChoice::Autostart(true),
-            |_, _| Err("unexpected setting write"),
-            |_| Err("startup denied"),
+    }
+
+    #[test]
+    fn an_answer_saves_only_itself() {
+        let saved = |choice| {
+            let log = RefCell::new(Vec::new());
+            let result: Result<(), ()> = save_onboarding_choice(
+                choice,
+                |key, value| {
+                    log.borrow_mut().push(format!("{key}={value}"));
+                    Ok(())
+                },
+                |on| {
+                    log.borrow_mut().push(format!("autostart {on}"));
+                    Ok(())
+                },
+            );
+            assert_eq!(result, Ok(()));
+            log.into_inner()
+        };
+        assert_eq!(
+            saved(OnboardingChoice::Island(SurfaceMode::Peek)),
+            ["kiri-notch-mode=peek"]
         );
-        assert_eq!(result, Err("startup denied"));
+        assert_eq!(
+            saved(OnboardingChoice::Dock(SurfaceMode::Fixed)),
+            ["kiri-dock-mode=fixed"]
+        );
+        assert_eq!(
+            saved(OnboardingChoice::AutoUpdate(false)),
+            ["kiri-auto-update=false"]
+        );
+        assert_eq!(saved(OnboardingChoice::Autostart(true)), ["autostart true"]);
+    }
+
+    #[test]
+    fn errors_come_back() {
+        let save = |choice| save_onboarding_choice(choice, |_, _| Err("disk"), |_| Err("registry"));
+        assert_eq!(save(OnboardingChoice::AutoUpdate(true)), Err("disk"));
+        assert_eq!(save(OnboardingChoice::Autostart(false)), Err("registry"));
     }
 }

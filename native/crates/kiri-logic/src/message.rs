@@ -1,7 +1,5 @@
-//! A localizable message: an i18next key from `src/i18n/locales/*.json` and
-//! its `{{name}}` arguments. Logic returns these instead of English text so
-//! the UI can render them through its catalog; [`Message::english`] renders
-//! the English source text for the keys this crate produces (and for tests).
+//! A text to translate: its key in `src/i18n/locales/*.json` and its `{{name}}` arguments. The
+//! logic returns these, and the app renders them in the current language.
 
 use crate::js;
 
@@ -40,73 +38,63 @@ impl Message {
         self.arg(name, Arg::Text(value.into()))
     }
 
-    /// Renders through `lookup` (key to template), falling back to the
-    /// built-in English template, then to the key itself.
+    /// The text, with `lookup` giving the template of a key. An unknown key shows as itself.
     pub fn render(&self, lookup: &dyn Fn(&str) -> Option<String>) -> String {
-        let template = lookup(self.key)
-            .or_else(|| english_template(self.key).map(str::to_owned))
-            .unwrap_or_else(|| self.key.to_owned());
-        let mut out = template;
-        for (name, value) in &self.args {
-            let rendered = match value {
-                Arg::Text(text) => text.clone(),
-                Arg::Number(n) => js::num(*n),
-                Arg::Message(message) => message.render(lookup),
-            };
-            out = out.replace(&format!("{{{{{name}}}}}"), &rendered);
+        let template = lookup(self.key).unwrap_or_else(|| self.key.to_owned());
+        let mut text = String::with_capacity(template.len());
+        let mut rest = template.as_str();
+        // In one pass, so that braces inside a value stay as they are.
+        while let Some((before, after)) = rest.split_once("{{") {
+            text.push_str(before);
+            let value = after
+                .split_once("}}")
+                .and_then(|(name, end)| Some((self.value(name.trim(), lookup)?, end)));
+            match value {
+                Some((value, end)) => {
+                    text.push_str(&value);
+                    rest = end;
+                }
+                None => {
+                    text.push_str("{{");
+                    rest = after;
+                }
+            }
         }
-        out
+        text.push_str(rest);
+        text
     }
 
-    pub fn english(&self) -> String {
-        self.render(&|_| None)
+    fn value(&self, name: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        let (_, value) = self.args.iter().find(|(arg, _)| *arg == name)?;
+        Some(match value {
+            Arg::Text(text) => text.clone(),
+            Arg::Number(number) => js::num(*number),
+            Arg::Message(message) => message.render(lookup),
+        })
+    }
+
+    /// See [`english`].
+    #[cfg(test)]
+    pub(crate) fn english(&self) -> String {
+        english(self)
     }
 }
 
-/// English source text for every key this crate emits (from `en.json`).
-pub fn english_template(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "ui.batteryTooltip.restMin" => "{{rest}} min",
-        "ui.batteryTooltip.hoursHr" => "{{hours}} hr",
-        "ui.batteryTooltip.hoursHrRestMin" => "{{hours}} hr {{rest}} min",
-        "ui.batteryTooltip.fullyChargedPercent" => "Fully charged ({{percent}}%)",
-        "ui.batteryTooltip.value1PercentRemaining" => "{{value1}} ({{percent}}%) remaining",
-        "ui.batteryTooltip.percentRemaining" => "{{percent}}% remaining",
-        "ui.batteryTooltip.aboutValue1UntilFull" => "About {{value1}} until full",
-        "ui.batteryTooltip.powerModeValue1" => "Power mode: {{value1}}",
-        "ui.batteryTooltip.energySaverIsOn" => "Energy saver is on",
-        "ui.batteryTooltip.batteryHealthValue1OfOriginalCapacity" => {
-            "Battery health: {{value1}}% of original capacity"
-        }
-        "battery.pluggedCharging" => "{{percent}}% available (plugged in, charging)",
-        "battery.pluggedNotCharging" => "{{percent}}% available (plugged in, not charging)",
-        "ui.connectedDevices.needsCharging" => "Needs charging",
-        "ui.connectedDevices.thisPc" => "This PC",
-        "ui.connectedDevices.audio" => "Audio",
-        "ui.connectedDevices.phoneWatch" => "Phone & watch",
-        "ui.connectedDevices.accessories" => "Accessories",
-        "ui.connectedDevices.drivesCameras" => "Drives & cameras",
-        "ui.connectedDevices.other" => "Other",
-        "ui.deviceLooks.headphones" => "Headphones",
-        "ui.deviceLooks.earbuds" => "Earbuds",
-        "ui.deviceLooks.stemBuds" => "Stem buds",
-        "ui.deviceLooks.neckband" => "Neckband",
-        "ui.deviceLooks.speaker" => "Speaker",
-        "ui.deviceLooks.earbudsUsbC" => "Earbuds (USB-C)",
-        "ui.deviceLooks.earbuds35Mm" => "Earbuds (3.5 mm)",
-        "ui.deviceLooks.microphone" => "Microphone",
-        "ui.dockExtras.desktop" => "Desktop",
-        "ui.dockExtras.downloads" => "Downloads",
-        "ui.dockExtras.documents" => "Documents",
-        "ui.dockExtras.pictures" => "Pictures",
-        "ui.dockExtras.music" => "Music",
-        "ui.dockExtras.videos" => "Videos",
-        "startMenu.lock" => "Lock",
-        "startMenu.sleep" => "Sleep",
-        "startMenu.signOut" => "Sign out",
-        "startMenu.restart" => "Restart",
-        "startMenu.shutdown" => "Shut down",
-        _ => return None,
+/// The message with the texts of the real catalog. Tests that compare it notice a key that is
+/// missing there: it comes out as the key.
+#[cfg(test)]
+pub(crate) fn english(message: &Message) -> String {
+    use serde_json::Value;
+    use std::sync::LazyLock;
+    static CATALOG: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../../src/i18n/locales/en.json"))
+            .expect("en.json is valid")
+    });
+    message.render(&|key| {
+        let text = key
+            .split('.')
+            .try_fold(&*CATALOG, |level, part| level.get(part))?;
+        text.as_str().map(str::to_owned)
     })
 }
 
@@ -115,15 +103,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_nested_arguments_and_catalog_overrides() {
-        let inner = Message::new("ui.batteryTooltip.restMin").num("rest", 25.0);
-        let outer = Message::new("ui.batteryTooltip.aboutValue1UntilFull")
-            .arg("value1", Arg::Message(Box::new(inner)));
-        assert_eq!(outer.english(), "About 25 min until full");
-        let es = outer.render(&|key| {
-            (key == "ui.batteryTooltip.aboutValue1UntilFull")
-                .then(|| "Unos {{value1}} hasta completar".to_owned())
+    fn nested_messages_use_the_same_language() {
+        let inner = Message::new("time").num("minutes", 25.0);
+        let outer = Message::new("left")
+            .arg("time", Arg::Message(Box::new(inner)))
+            .num("percent", 7.5);
+        let text = outer.render(&|key| {
+            let template = match key {
+                "left" => "Quedan {{time}} ({{ percent }} %)",
+                "time" => "{{minutes}} min",
+                _ => return None,
+            };
+            Some(template.to_owned())
         });
-        assert_eq!(es, "Unos 25 min hasta completar");
+        assert_eq!(text, "Quedan 25 min (7.5 %)");
+        assert_eq!(outer.render(&|_| None), "left");
+    }
+
+    #[test]
+    fn braces_that_are_no_argument_stay() {
+        let message = Message::new("k").text("a", "{{b}}").text("b", "x");
+        let render = |template: &str| message.render(&|_| Some(template.to_owned()));
+        assert_eq!(render("{{a}} {{b}} {{c}} {{"), "{{b}} x {{c}} {{");
+    }
+
+    #[test]
+    fn english_comes_from_the_catalog() {
+        let row = Message::new("ui.dock.trayMenuValue1").num("value1", 2.0);
+        assert_eq!(row.english(), "Tray menu 2");
+        assert_eq!(Message::new("ui.dock").english(), "ui.dock");
+        assert_eq!(Message::new("no.such.key").english(), "no.such.key");
     }
 }

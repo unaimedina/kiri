@@ -1,6 +1,6 @@
 //! The dock: Kiri's pill at the bottom of the active monitor that replaces Windows' taskbar.
 //!
-//! The pill (`src/Dock.css`) rises from the bottom edge, centred and as wide as its content:
+//! The pill rises from the bottom edge, centred and as wide as its content:
 //! Start, Task View, extras, pinned apps, running apps, extras, the hidden-tray chevron
 //! (`kiri_logic::dock_layout`). The window is exactly the pill: no region, no hook-driven
 //! click-through, so every pixel of it is the dock's and every pixel beside or above it
@@ -79,12 +79,7 @@ pub struct Extra {
 
 impl Extra {
     fn drive_letter(&self) -> Option<char> {
-        let rest = self.id.strip_prefix("drive:")?;
-        let mut chars = rest.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_uppercase()),
-            _ => None,
-        }
+        kiri_logic::dock_extras::drive_letter(&self.id)
     }
 }
 
@@ -146,6 +141,11 @@ pub struct DockState {
     items: DockItems,
     /// The running apps' keys as the bar shows them (held while the pointer is on it).
     running: Held<String>,
+    /// Pins on their way to the file. Until they arrive it may hold another order.
+    pin_saves: u32,
+    /// The pins should be loaded again to repair them, after a drag or a save.
+    repair_pins_later: bool,
+    /// Number of the last request of windows and of extras: only its answer counts.
     poll_seq: u64,
     extras_seq: u64,
     // ---- images ----
@@ -171,8 +171,8 @@ pub struct DockState {
     /// False while a fullscreen app is in front.
     system_visible: bool,
     start_menu_open: bool,
-    /// A native tray menu opened from the dock is up.
-    native_menu_open: bool,
+    /// Native tray menus opened from the dock that are up.
+    native_menus: u32,
     /// The window is hidden (fullscreen app).
     window_hidden: bool,
     /// Smart/peek: the window is the strip on the bottom edge.
@@ -213,6 +213,8 @@ impl Default for DockState {
             installed: None,
             items: DockItems::default(),
             running: Held::default(),
+            pin_saves: 0,
+            repair_pins_later: false,
             poll_seq: 0,
             extras_seq: 0,
             icons: icons::IconStore::default(),
@@ -230,7 +232,7 @@ impl Default for DockState {
             maximized: false,
             system_visible: true,
             start_menu_open: false,
-            native_menu_open: false,
+            native_menus: 0,
             window_hidden: false,
             tucked: false,
             dwell_since: None,
@@ -531,7 +533,7 @@ fn interacting(s: &Shell) -> bool {
     s.dock.press.is_some()
         || s.dock.drag.is_some()
         || s.dock.popup.is_some()
-        || s.dock.native_menu_open
+        || s.dock.native_menus > 0
         || pointer_on_dock(s)
 }
 

@@ -99,6 +99,7 @@ pub fn battery_tooltip(
     lines
 }
 
+#[cfg(test)]
 pub fn battery_tooltip_english(
     details: Option<&BatteryDetails>,
     fallback_level: f64,

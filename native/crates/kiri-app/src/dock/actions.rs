@@ -2,7 +2,7 @@
 //! Blocking platform calls run off the UI thread; failures show a short toast.
 use std::time::Instant;
 
-use kiri_logic::dock_apps::{pinnable_app, AppInfo};
+use kiri_logic::dock_apps::{parse_hidden_background_paths_str, pinnable_app, AppInfo};
 use kiri_logic::dock_items;
 use kiri_logic::dock_menu::{Action, Tool};
 use rune::Tx;
@@ -15,6 +15,8 @@ use crate::platform::bus::{emit, Event};
 use crate::platform::system::SystemAction;
 use crate::state::{Settings, Shell};
 use crate::t;
+
+const HIDDEN_BACKGROUND: &str = "kiri-dock-hidden-background-paths";
 
 /// `Settings::set` that dev instances skip.
 fn set_setting(key: &str, value: Option<&str>) -> Result<(), String> {
@@ -185,33 +187,33 @@ fn launch_new_instance(app: &AppInfo) {
     );
 }
 
-/// Opens a tray app: tries each tray id until one activates (stale registry entries
-/// reject), then falls back to showing or starting the app itself.
+/// Clicks a tray icon: the first of `ids` that answers, or else shows or starts the app.
 pub(super) fn activate_tray(_: &mut Shell, ids: Vec<String>, path: String) {
     try_bg("dock-tray", move || {
         platform::tray::open_tray_app(&ids, &path)
     });
 }
 
-/// Opens an app's native tray menu (the first id that works). The bar stays up meanwhile.
+/// Opens the native menu of a tray icon: the first of `ids` that answers.
 pub(super) fn open_tray_menu(s: &mut Shell, ids: Vec<String>) {
-    s.dock.native_menu_open = true;
+    // Keeps the bar up; the call below ends when the menu closes.
+    s.dock.native_menus += 1;
     spawn(
         "dock-tray-menu",
         move || {
-            let mut last = None;
+            let mut result = Err(String::new());
             for id in &ids {
-                match platform::tray::show_tray_context_menu(id) {
-                    Ok(()) => return None,
-                    Err(e) => last = Some(e),
+                result = platform::tray::show_tray_context_menu(id);
+                if result.is_ok() {
+                    break;
                 }
             }
-            Some(last)
+            result
         },
-        |s, err, tx| {
-            s.dock.native_menu_open = false;
-            if let Some(e) = err {
-                fail(s, tx, e);
+        |s, result, tx| {
+            s.dock.native_menus = s.dock.native_menus.saturating_sub(1);
+            if let Err(e) = result {
+                fail(s, tx, Some(e));
             }
         },
     );
@@ -242,17 +244,16 @@ fn open_tool(tool: Tool) {
 
 // ---- pins ---------------------------------------------------------------------------------------
 
-/// Pins `app` (once, under its installed entry when there is one) or unpins it.
+/// Unpins a pinned app, or pins another one.
 pub(super) fn toggle_pin(s: &mut Shell, _: &mut Tx, app: &AppInfo) {
     if app.is_pinned == Some(true) {
         let key = items::item_key(app);
-        s.dock.pins.retain(|p| items::item_key(p) != key);
+        s.dock.pins.retain(|pin| items::item_key(pin) != key);
         data::save_pins(s);
         data::refresh_items(s, true);
         return;
     }
-    // The same app pinned via another entry shape must never be pinned twice.
-    if s.dock.pins.iter().any(|p| items::is_same_app(p, app)) {
+    if has_pin(&s.dock.pins, app) {
         return;
     }
     let app = app.clone();
@@ -261,35 +262,34 @@ pub(super) fn toggle_pin(s: &mut Shell, _: &mut Tx, app: &AppInfo) {
         platform::apps::get_installed_apps,
         move |s, installed, _| {
             let installed: Vec<AppInfo> = installed.iter().map(items::from_platform).collect();
-            let pin = pinnable_app(&app, &installed);
-            if pin == app && dock_items::is_browser_host(&app.path) && !read_only() {
-                spawn(
-                    "dock-refresh-apps",
-                    platform::apps::refresh_installed_apps,
-                    |_, _, _| {},
-                );
-            }
-            if s.dock.pins.iter().any(|p| items::is_same_app(p, &pin)) {
+            let pin = pin_record(&app, &installed);
+            // The pins may have changed while the apps were read.
+            if has_pin(&s.dock.pins, &pin) {
                 return;
             }
-            let pin = AppInfo {
-                is_pinned: Some(true),
-                is_running: false,
-                hwnd: None,
-                all_hwnds: None,
-                tray_ids: None,
-                is_background: None,
-                icon_name: None,
-                icon_path: None,
-                ..pin
-            };
-            data::fetch_icon(s, &pin.path, Some(&pin.name), None);
-            s.dock.pins.push(pin);
-            data::save_pins(s);
-            data::refresh_items(s, true);
-            data::refresh_windows(s);
+            // A web app installed a moment ago isn't in the list. The pin is repaired when the
+            // new scan ends.
+            let maybe_new = items::is_browser_host(&app.path) && pin.path == app.path;
+            data::add_pin(s, pin);
+            if maybe_new && !read_only() {
+                platform::apps::refresh_installed_apps();
+            }
         },
     );
+}
+
+pub(super) fn has_pin(pins: &[AppInfo], app: &AppInfo) -> bool {
+    pins.iter().any(|pin| items::is_same_app(pin, app))
+}
+
+/// The pin to add for an app: what starts it, without anything about its windows.
+pub(super) fn pin_record(app: &AppInfo, installed: &[AppInfo]) -> AppInfo {
+    let app = pinnable_app(app, installed);
+    AppInfo {
+        is_pinned: Some(true),
+        executable: app.executable,
+        ..AppInfo::new(app.name, app.path)
+    }
 }
 
 /// A drag ended: the pins take `order`.
@@ -426,20 +426,19 @@ fn open_extra(e: &Extra) {
     });
 }
 
+/// Saves the apps that the dock hides while they only have a tray icon.
 fn save_hidden_background(s: &mut Shell, tx: &mut Tx, paths: Vec<String>) {
-    let value = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
-    if let Err(e) = set_setting("kiri-dock-hidden-background-paths", Some(&value)) {
+    let value = serde_json::Value::from(paths).to_string();
+    if let Err(e) = set_setting(HIDDEN_BACKGROUND, Some(&value)) {
         fail(s, tx, Some(e));
     }
 }
 
 fn toggle_hidden_background(s: &mut Shell, tx: &mut Tx, app: &AppInfo) {
     let path = app.path.to_lowercase();
-    let mut paths = kiri_logic::dock_apps::parse_hidden_background_paths_str(
-        s.settings.raw("kiri-dock-hidden-background-paths"),
-    );
+    let mut paths = parse_hidden_background_paths_str(s.settings.raw(HIDDEN_BACKGROUND));
     if paths.contains(&path) {
-        paths.retain(|p| *p != path);
+        paths.retain(|other| *other != path);
     } else {
         paths.push(path);
     }
@@ -481,30 +480,42 @@ fn change_icon(s: &mut Shell, app: &AppInfo) {
     );
 }
 
+/// Goes back to the app's own icon.
 fn reset_icon(_: &mut Shell, app: &AppInfo) {
     if read_only() {
         return;
     }
-    let app = app.clone();
     let (path, name) = (app.path.clone(), app.name.clone());
+    let app = app.clone();
     spawn(
         "dock-reset-icon",
         move || platform::apps::remove_custom_icon(&path, Some(&name)),
-        move |s, result, _| {
-            if result.is_err() {
+        move |s, result, tx| {
+            if let Err(e) = result {
+                fail(s, tx, Some(e));
                 return;
             }
-            let ck = dock_items::fetch_key(&app.path, Some(&app.name), app.hwnd);
-            for k in [ck, app.path.clone(), dock_items::custom_icon_key(&app)] {
-                s.dock.custom_icons.remove(&k);
-                s.dock.icons.remove(&k);
-            }
-            if let Some(h) = app.hwnd {
-                s.dock.icons.remove(&format!("{}-{h}", app.path));
+            for key in icon_keys(&app) {
+                s.dock.custom_icons.remove(&key);
+                s.dock.icons.remove(&key);
             }
             data::fetch_icon(s, &app.path, Some(&app.name), app.hwnd);
         },
     );
+}
+
+/// Every key an image of this app can be under, and of no other app.
+fn icon_keys(app: &AppInfo) -> Vec<String> {
+    let windows = app.all_hwnds.iter().flatten().map(|(h, _)| *h);
+    let mut keys = vec![
+        app.path.clone(),
+        dock_items::custom_icon_key(app),
+        dock_items::fetch_key(&app.path, Some(&app.name), None),
+    ];
+    for hwnd in windows.chain(app.hwnd) {
+        keys.push(dock_items::fetch_key(&app.path, None, Some(hwnd)));
+    }
+    keys
 }
 
 /// The Start button: Kiri's Start menu on the dock's monitor, or the native one when Kiri's
