@@ -76,7 +76,7 @@ jobs:
               exit 1
             fi
             if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-              echo "::error::Release tags must point to a commit on main."
+              echo "::error::$GITHUB_REF_NAME is not on main, and only main is released."
               exit 1
             fi
             printf 'release=true\nversion=%s\ntag=%s\nprevious=\nbump=tag\n' \

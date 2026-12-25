@@ -1,21 +1,20 @@
-# Licences in this repository
+# Notices
 
-Kiri is licensed under the MIT License (see `LICENSE`), except for the files below.
+Kiri is licensed under the MIT License (see `LICENSE`). This page says what comes from others.
 
-## Files under GPL-3.0
+## Bloom
 
-Kiri started from [Bloom](https://github.com/little-systems/bloom), which is licensed under the GNU General Public License, version 3. Its code has been rewritten for Kiri, but these files still contain work by Bloom's authors and translators. They stay under GPL-3.0 (see `LICENSES/GPL-3.0.txt`) until they are replaced:
+Kiri started from [Bloom](https://github.com/little-systems/bloom), by its authors, which is licensed under the GNU General Public License, version 3. Kiri's code, texts and documents have been rewritten since then.
 
-- `src/i18n/locales/`: the texts of the app and their translations
-- `docs/TRANSLATION_REFERENCE.md`, which is generated from them
-- `scripts/i18n-reference.ts`: its table of section names
-- `SETTINGS.md`, `TRAY_INTEGRATION.md`, `docs/ONBOARDING.md` and `docs/TRAY_TESTING.md`
+Kiri 1.1.2 and every version before it contain code by Bloom's authors and stay under GPL-3.0. So do the older commits in this repository, whatever the `LICENSE` file says today.
 
-`kiri.exe` includes the texts in `src/i18n/locales/`. While it does, the built program and its installer as a whole are distributed under GPL-3.0. The source of each release is at <https://github.com/unaimedina/kiri> under its tag.
+## Work included in the program
 
-## Earlier versions
+`LICENSES/THIRD-PARTY.txt` has the licences of the Rust crates, the Lucide icons and the fonts in `kiri.exe`. The zip and the installer carry them in their `LICENSE` file.
 
-Kiri 1.1.2 and every version before it are licensed under GPL-3.0 and contain code by Bloom's authors.
+## Weather
+
+The weather comes from [Open-Meteo.com](https://open-meteo.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Kiri rounds the temperature and turns the weather code into an icon and a word.
 
 ## Trademarks
 

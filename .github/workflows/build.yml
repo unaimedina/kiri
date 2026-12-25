@@ -196,7 +196,7 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/dist"
           cp "${exes[@]}" "$RUNNER_TEMP/dist/"
-          cat ../LICENSE ../NOTICE.md ../LICENSES/GPL-3.0.txt ../LICENSES/THIRD-PARTY.txt > "$RUNNER_TEMP/dist/LICENSE"
+          cat ../LICENSE ../NOTICE.md ../LICENSES/THIRD-PARTY.txt > "$RUNNER_TEMP/dist/LICENSE"
           {
             echo "## Native build"
             echo
