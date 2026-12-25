@@ -85,8 +85,7 @@ fn known_apps() -> Vec<AppInfo> {
     let _ = apps_folder::for_each(|item| {
         if let (Some(name), Some(mut path)) = (item.name(), item.path()) {
             if path.starts_with('{') {
-                // SAFETY: it only reads the text.
-                let file = unsafe { crate::tray::resolve_path(&path) };
+                let file = crate::tray::resolve_path(&path);
                 if let Some(file) = file.filter(|file| Path::new(file).exists()) {
                     path = file;
                 }

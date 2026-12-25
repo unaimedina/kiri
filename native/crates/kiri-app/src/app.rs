@@ -205,9 +205,10 @@ fn at_rest(s: &Shell) -> bool {
 /// App-level reactions to bus events (called by `state::dispatch` before the features).
 pub fn on_event(_: &mut Shell, ev: &Event, tx: &mut Tx) {
     match ev {
-        Event::SettingChanged { key, value, .. } if key == "kiri-language" => {
+        // `state::dispatch` has already resolved it ("system" is no locale).
+        Event::SettingChanged { key, .. } if key == "kiri-language" => {
             if dev_instance().is_none() {
-                platform::app_tray::set_language(value.as_deref().unwrap_or(""));
+                platform::app_tray::set_language(crate::i18n::locale());
             }
         }
         Event::QuitRequested => shutdown(tx, false),
@@ -239,6 +240,9 @@ fn on_panic(_: &mut Shell, report: &PanicReport, tx: &mut Tx) {
 /// Opens the surfaces and starts the features, on the UI thread once the app runs.
 fn startup(s: &mut Shell, tx: &mut Tx) {
     let services = dev_instance().is_none();
+    if services {
+        platform::app_tray::set_language(s.locale);
+    }
     settings_window::init(s, tx);
     shell::open(s, tx, services);
     crate::notch::init(s, tx);

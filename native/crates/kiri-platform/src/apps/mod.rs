@@ -95,8 +95,7 @@ fn shell_target(path: &str, app_id: impl FnOnce(&str) -> Option<String>) -> Stri
     }
     let mut path = path.to_owned();
     if path.starts_with('{') {
-        // SAFETY: it only reads the text.
-        let known = unsafe { crate::tray::resolve_path(&path) };
+        let known = crate::tray::resolve_path(&path);
         if let Some(known) = known.filter(|known| Path::new(known).exists()) {
             path = known;
         }
