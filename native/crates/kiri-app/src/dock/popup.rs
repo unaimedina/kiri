@@ -13,7 +13,7 @@ use kiri_logic::dock_layout::{self as geo, PreviewLayout};
 use kiri_logic::dock_menu::{self, Action, MenuCtx, Row};
 use rune::{col, el, row, text, Cx, El, Key, KeyEvent, PointerPress, ScrollSpec, Tx};
 
-use super::{actions, app_of, bar, data, Extra, Item};
+use super::{actions, app_of, bar, data, lifetime, Extra, Item};
 use crate::platform;
 use crate::platform::types::IntRect;
 use crate::state::theme::ColorExt;
@@ -153,13 +153,6 @@ pub(super) fn anchored_on(s: &Shell, item: &Item) -> bool {
         .is_some_and(|p| p.kind.anchor() == Some(item))
 }
 
-pub(super) fn toast_until(s: &Shell) -> Option<Instant> {
-    match s.dock.popup.as_ref().map(|p| &p.kind) {
-        Some(Kind::Toast { until, .. }) => Some(*until),
-        _ => None,
-    }
-}
-
 /// Closes the popup (if any).
 pub(super) fn close(s: &mut Shell, _: &mut Tx) {
     if s.dock.popup.take().is_none() {
@@ -264,6 +257,7 @@ fn show(s: &mut Shell, tx: &mut Tx, kind: Kind, anchor_x: i32) {
     if let (Some(windows), Some(h)) = (preview, hwnd) {
         place_thumbnails(s, h.0 as isize, &windows, size.0, k);
     }
+    lifetime::watch(s.dock.popup_gen);
     tx.wake_after(super::TICK);
 }
 
@@ -299,6 +293,13 @@ fn preview_layout(s: &Shell, n: usize, _: f32) -> PreviewLayout {
 
 // ---- opening ------------------------------------------------------------------------------------
 
+/// The app's windows for a preview, without those that closed since the list was read.
+fn preview_windows(app: &AppInfo) -> Vec<(i64, String)> {
+    let mut windows = bar::window_list(app);
+    windows.retain(|(hwnd, _)| lifetime::window_open(*hwnd));
+    windows
+}
+
 /// The hover popup for `item`: a window preview of a running app, else a tooltip.
 pub(super) fn hover_popup(s: &mut Shell, tx: &mut Tx, item: &Item) {
     if s.dock.popup.as_ref().is_some_and(|p| !p.kind.transient()) {
@@ -309,8 +310,8 @@ pub(super) fn hover_popup(s: &mut Shell, tx: &mut Tx, item: &Item) {
     }
     let x = anchor_x(s, Some(item), None);
     if bar::shows_preview(s, item) {
-        if let Some(app) = app_of(s, item) {
-            let windows = bar::window_list(&app);
+        let windows = app_of(s, item).map_or_else(Vec::new, |app| preview_windows(&app));
+        if !windows.is_empty() {
             show(
                 s,
                 tx,
@@ -352,13 +353,17 @@ fn tooltip_label(s: &Shell, item: &Item) -> String {
 /// The window preview opened by a click on an app with several windows, one of them in
 /// front: the user picks one.
 pub(super) fn open_preview_pinned(s: &mut Shell, tx: &mut Tx, item: &Item, app: &AppInfo) {
+    let windows = preview_windows(app);
+    if windows.is_empty() {
+        return;
+    }
     let x = anchor_x(s, Some(item), None);
     show(
         s,
         tx,
         Kind::Preview {
             anchor: item.clone(),
-            windows: bar::window_list(app),
+            windows,
         },
         x,
     );
