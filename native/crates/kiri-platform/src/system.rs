@@ -1,14 +1,25 @@
-//! Live system usage for the notch's System panel.
-//!
-//! Everything here samples on demand: the frontend polls only while the panel
-//! is open. CPU and GPU come from PDH counters; memory, disk and network come
-//! from the Win32 calls the status widgets already use. No hardware-monitor
-//! driver or new dependency is involved.
+//! Usage numbers of the computer, and shortcuts to Windows' own tools.
 
-use serde::Serialize;
-use std::sync::{Mutex, OnceLock};
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-#[derive(Clone, Serialize, Default, Debug)]
+use windows::core::{Result, HSTRING};
+use windows::Win32::Foundation::FILETIME;
+use windows::Win32::NetworkManagement::IpHelper::{
+    FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
+};
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::System::SystemInformation::{
+    GetSystemDirectoryW, GetWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
+use windows::Win32::System::Threading::GetSystemTimes;
+
+use crate::util::{open_path, shell_execute};
+
+mod counters;
+
+#[derive(Clone, Default, Debug)]
 pub struct SystemSnapshot {
     pub cpu_percent: u32,
     pub cpu_cores: u32,
@@ -16,426 +27,221 @@ pub struct SystemSnapshot {
     pub memory_total_bytes: u64,
     pub disk_free_bytes: u64,
     pub disk_total_bytes: u64,
+    /// Bytes per second.
     pub net_down_bps: u64,
+    /// Bytes per second.
     pub net_up_bps: u64,
-    /// The busiest GPU engine, the way Task Manager reports overall GPU use.
-    /// `None` when Windows exposes no GPU performance counters on this machine.
+    /// `None` without a GPU that reports its use.
     pub gpu_percent: Option<u32>,
 }
 
-// PDH handles are raw pointers, so keep them as `usize` in the static. Only the
-// System panel queries them, and they live for the process lifetime.
-#[derive(Default)]
-struct PdhCounters {
-    query: usize,
-    cpu_total: usize,
-    gpu: usize,
+// ---- Processor ----
+
+/// Processor time since the computer started, in 100 ns units.
+#[derive(Clone, Copy, Default)]
+struct CpuTimes {
+    idle: u64,
+    /// Kernel (which includes the idle time) and user.
+    total: u64,
 }
 
-static PDH: Mutex<Option<PdhCounters>> = Mutex::new(None);
-
-fn windows_directory() -> &'static str {
-    static DIRECTORY: OnceLock<String> = OnceLock::new();
-    DIRECTORY.get_or_init(|| unsafe {
-        use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
-        let mut buffer = [0u16; 260];
-        let length = GetWindowsDirectoryW(Some(&mut buffer));
-        if length == 0 || length as usize >= buffer.len() {
-            "C:\\Windows".to_string()
-        } else {
-            String::from_utf16_lossy(&buffer[..length as usize])
-        }
-    })
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-unsafe fn add_counter(query: usize, path: &str) -> usize {
-    use windows::core::PCWSTR;
-    use windows::Win32::System::Performance::{PdhAddEnglishCounterW, PDH_HCOUNTER, PDH_HQUERY};
-
-    let path = wide(path);
-    let mut counter = PDH_HCOUNTER::default();
-    if PdhAddEnglishCounterW(
-        PDH_HQUERY(query as *mut _),
-        PCWSTR(path.as_ptr()),
-        0,
-        &mut counter,
-    ) == 0
-    {
-        counter.0 as usize
-    } else {
-        0
-    }
-}
-
-unsafe fn open_pdh() -> PdhCounters {
-    use windows::core::PCWSTR;
-    use windows::Win32::System::Performance::{PdhOpenQueryW, PDH_HQUERY};
-
-    let mut query = PDH_HQUERY::default();
-    if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
-        return PdhCounters::default();
-    }
-    let query = query.0 as usize;
-
-    let mut cpu_total = add_counter(query, r"\Processor Information(_Total)\% Processor Utility");
-    if cpu_total == 0 {
-        // Older builds only expose the classic processor object.
-        cpu_total = add_counter(query, r"\Processor(_Total)\% Processor Time");
-    }
-
-    PdhCounters {
-        query,
-        cpu_total,
-        gpu: add_counter(query, r"\GPU Engine(*)\Utilization Percentage"),
-    }
-}
-
-unsafe fn read_scalar(handle: usize) -> Option<f64> {
-    use windows::Win32::System::Performance::{
-        PdhGetFormattedCounterValue, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER,
-    };
-
-    if handle == 0 {
-        return None;
-    }
-    let mut value = PDH_FMT_COUNTERVALUE::default();
-    if PdhGetFormattedCounterValue(
-        PDH_HCOUNTER(handle as *mut _),
-        PDH_FMT_DOUBLE,
-        None,
-        &mut value,
-    ) != 0
-    {
-        return None;
-    }
-    if value.CStatus != 0 && value.CStatus != 1 {
-        return None;
-    }
-    let value = unsafe { value.Anonymous.doubleValue };
-    value.is_finite().then_some(value.max(0.0))
-}
-
-unsafe fn read_array(handle: usize) -> Vec<(String, f64)> {
-    use windows::Win32::System::Performance::{
-        PdhGetFormattedCounterArrayW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER,
-        PDH_MORE_DATA,
-    };
-
-    if handle == 0 {
-        return Vec::new();
-    }
-
-    let mut size = 0u32;
-    let mut count = 0u32;
-    let status = PdhGetFormattedCounterArrayW(
-        PDH_HCOUNTER(handle as *mut _),
-        PDH_FMT_DOUBLE,
-        &mut size,
-        &mut count,
-        None,
-    );
-    if status != PDH_MORE_DATA || size == 0 {
-        return Vec::new();
-    }
-
-    let item_size = std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-    let capacity = (size as usize).div_ceil(item_size);
-    let mut buffer = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); capacity];
-    let status = PdhGetFormattedCounterArrayW(
-        PDH_HCOUNTER(handle as *mut _),
-        PDH_FMT_DOUBLE,
-        &mut size,
-        &mut count,
-        Some(buffer.as_mut_ptr()),
-    );
-    if status != 0 || count as usize > capacity {
-        return Vec::new();
-    }
-
-    let items = unsafe { std::slice::from_raw_parts(buffer.as_ptr(), count as usize) };
-    items
-        .iter()
-        .filter_map(|item| {
-            let name = unsafe { item.szName.to_string() }.ok()?;
-            if item.FmtValue.CStatus != 0 && item.FmtValue.CStatus != 1 {
-                return None;
-            }
-            let value = unsafe { item.FmtValue.Anonymous.doubleValue };
-            value.is_finite().then_some((name, value.max(0.0)))
+impl CpuTimes {
+    fn now() -> Result<Self> {
+        let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
+        // SAFETY: plain out parameters.
+        unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }?;
+        let ticks =
+            |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+        Ok(Self {
+            idle: ticks(idle),
+            total: ticks(kernel).saturating_add(ticks(user)),
         })
-        .collect()
-}
-
-fn fallback_cpu_percent() -> u32 {
-    use windows::Win32::Foundation::FILETIME;
-    use windows::Win32::System::Threading::GetSystemTimes;
-
-    static LAST: Mutex<Option<(u64, u64, u64)>> = Mutex::new(None);
-
-    let mut idle = FILETIME::default();
-    let mut kernel = FILETIME::default();
-    let mut user = FILETIME::default();
-    unsafe {
-        if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_err() {
-            return 0;
-        }
     }
-    let ticks = |time: FILETIME| ((time.dwHighDateTime as u64) << 32) | time.dwLowDateTime as u64;
-    let current = (ticks(idle), ticks(kernel), ticks(user));
-    let mut last = match LAST.lock() {
-        Ok(last) => last,
-        Err(_) => return 0,
-    };
-    let Some((idle, kernel, user)) = *last else {
-        *last = Some(current);
-        return 0;
-    };
-    *last = Some(current);
 
-    let idle = current.0.saturating_sub(idle);
-    let total = current
-        .1
-        .saturating_sub(kernel)
-        .saturating_add(current.2.saturating_sub(user));
-    if total == 0 {
-        return 0;
+    fn percent_since(self, before: Self) -> u32 {
+        let total = self.total.saturating_sub(before.total);
+        let busy = total.saturating_sub(self.idle.saturating_sub(before.idle));
+        let percent = u128::from(busy) * 100 / u128::from(total.max(1));
+        percent.min(100) as u32
     }
-    (((total.saturating_sub(idle)) * 100) / total).min(100) as u32
 }
 
-fn round_percent(value: f64) -> u32 {
-    value.round().clamp(0.0, 100.0) as u32
+/// Measures between one call and the next.
+struct CpuMeter(Mutex<CpuTimes>);
+
+impl CpuMeter {
+    const fn new() -> Self {
+        Self(Mutex::new(CpuTimes { idle: 0, total: 0 }))
+    }
+
+    fn percent(&self) -> Result<u32> {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = CpuTimes::now()?;
+        Ok(now.percent_since(std::mem::replace(&mut *last, now)))
+    }
 }
 
-fn sample_metrics() -> SystemSnapshot {
-    use windows::Win32::System::Performance::{PdhCollectQueryData, PDH_HQUERY};
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+/// Percent since the previous call; the first time, since the computer started.
+pub fn cpu_usage() -> std::result::Result<u32, String> {
+    static METER: CpuMeter = CpuMeter::new();
+    METER
+        .percent()
+        .map_err(|error| format!("GetSystemTimes failed: {error}"))
+}
 
-    let mut snapshot = SystemSnapshot::default();
+// ---- Memory and disk ----
 
-    let (cpu_total, gpu) = {
-        let mut guard = match PDH.lock() {
-            Ok(guard) => guard,
-            Err(_) => return snapshot,
-        };
-        if guard.is_none() {
-            *guard = Some(unsafe { open_pdh() });
-        }
-        let counters = guard.as_ref().expect("PDH counters were just initialized");
-        if counters.query == 0
-            || unsafe { PdhCollectQueryData(PDH_HQUERY(counters.query as *mut _)) } != 0
-        {
-            (None, None)
-        } else {
-            let cpu_total = unsafe { read_scalar(counters.cpu_total) };
-            let gpu = if counters.gpu == 0 {
-                None
-            } else {
-                let busiest = unsafe { read_array(counters.gpu) }
-                    .into_iter()
-                    .filter(|(name, _)| !name.ends_with("_Total"))
-                    .map(|(_, value)| value)
-                    .fold(0.0, f64::max);
-                Some(round_percent(busiest))
-            };
-            (cpu_total, gpu)
-        }
-    };
-
-    snapshot.cpu_percent = cpu_total
-        .map(round_percent)
-        .unwrap_or_else(fallback_cpu_percent);
-    snapshot.cpu_cores = std::thread::available_parallelism()
-        .map(|count| count.get() as u32)
-        .unwrap_or(1);
-    snapshot.gpu_percent = gpu;
-
-    let mut memory = MEMORYSTATUSEX {
-        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+fn memory() -> Result<MEMORYSTATUSEX> {
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
-    if unsafe { GlobalMemoryStatusEx(&mut memory) }.is_ok() {
-        snapshot.memory_total_bytes = memory.ullTotalPhys;
-        let available = memory.ullAvailPhys.min(memory.ullTotalPhys);
-        snapshot.memory_used_bytes = memory.ullTotalPhys.saturating_sub(available);
-    }
-
-    let windows = windows_directory();
-    let root = format!("{}\\", windows.chars().take(2).collect::<String>());
-    let root = wide(&root);
-    let mut free = 0u64;
-    let mut total = 0u64;
-    unsafe {
-        use windows::core::PCWSTR;
-        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-        if GetDiskFreeSpaceExW(
-            PCWSTR(root.as_ptr()),
-            Some(&mut free),
-            Some(&mut total),
-            None,
-        )
-        .is_ok()
-        {
-            snapshot.disk_free_bytes = free;
-            snapshot.disk_total_bytes = total;
-        }
-    }
-
-    if let Ok((up, down)) = network_speed() {
-        snapshot.net_up_bps = up;
-        snapshot.net_down_bps = down;
-    }
-    snapshot
+    // SAFETY: `dwLength` is set.
+    unsafe { GlobalMemoryStatusEx(&mut status) }?;
+    Ok(status)
 }
 
-/// One sample of CPU, GPU, memory, disk and network usage. Blocking (PDH).
-pub fn snapshot() -> SystemSnapshot {
-    sample_metrics()
+/// Percent of the physical memory in use.
+pub fn ram_usage() -> std::result::Result<f32, String> {
+    memory()
+        .map(|status| status.dwMemoryLoad as f32)
+        .map_err(|error| format!("GlobalMemoryStatusEx failed: {error}"))
 }
 
-// --- Metrics for the status widgets ---
-
-/// Total CPU use since the previous call, percent.
-pub fn cpu_usage() -> Result<u32, String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static LAST_IDLE: AtomicU64 = AtomicU64::new(0);
-    static LAST_KERNEL: AtomicU64 = AtomicU64::new(0);
-    static LAST_USER: AtomicU64 = AtomicU64::new(0);
-
-    unsafe {
-        let mut idle = windows::Win32::Foundation::FILETIME::default();
-        let mut kernel = windows::Win32::Foundation::FILETIME::default();
-        let mut user = windows::Win32::Foundation::FILETIME::default();
-        windows::Win32::System::Threading::GetSystemTimes(
-            Some(&mut idle),
-            Some(&mut kernel),
-            Some(&mut user),
-        )
-        .map_err(|e| format!("GetSystemTimes failed: {e}"))?;
-
-        let idle_u64 = (idle.dwHighDateTime as u64) << 32 | idle.dwLowDateTime as u64;
-        let kernel_u64 = (kernel.dwHighDateTime as u64) << 32 | kernel.dwLowDateTime as u64;
-        let user_u64 = (user.dwHighDateTime as u64) << 32 | user.dwLowDateTime as u64;
-
-        let prev_idle = LAST_IDLE.swap(idle_u64, Ordering::Relaxed);
-        let prev_kernel = LAST_KERNEL.swap(kernel_u64, Ordering::Relaxed);
-        let prev_user = LAST_USER.swap(user_u64, Ordering::Relaxed);
-
-        let idle_delta = idle_u64.saturating_sub(prev_idle);
-        let kernel_delta = kernel_u64.saturating_sub(prev_kernel);
-        let user_delta = user_u64.saturating_sub(prev_user);
-        let total = kernel_delta + user_delta;
-
-        if total == 0 {
-            return Ok(0);
-        }
-        let usage = ((total - idle_delta) * 100) / total;
-        Ok(usage as u32)
-    }
+/// Free (for this user) and total bytes of the drive of a folder.
+fn disk(folder: &HSTRING) -> Result<(u64, u64)> {
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: plain out parameters.
+    unsafe { GetDiskFreeSpaceExW(folder, Some(&mut free), Some(&mut total), None) }?;
+    Ok((free, total))
 }
 
-/// Memory load, percent.
-pub fn ram_usage() -> Result<f32, String> {
-    unsafe {
-        let mut mem = windows::Win32::System::SystemInformation::MEMORYSTATUSEX::default();
-        mem.dwLength =
-            std::mem::size_of::<windows::Win32::System::SystemInformation::MEMORYSTATUSEX>() as u32;
-        windows::Win32::System::SystemInformation::GlobalMemoryStatusEx(&mut mem)
-            .map_err(|e| format!("GlobalMemoryStatusEx failed: {e}"))?;
-        Ok(mem.dwMemoryLoad as f32)
-    }
+/// Free space in `C:`, in whole GiB.
+pub fn disk_space() -> std::result::Result<u64, String> {
+    disk(&HSTRING::from("C:\\"))
+        .map(|(free, _)| free >> 30)
+        .map_err(|error| format!("GetDiskFreeSpaceEx failed: {error}"))
 }
 
-/// Free space on C:, GiB.
-pub fn disk_space() -> Result<u64, String> {
-    unsafe {
-        let mut free_bytes = 0u64;
-        let mut total_bytes = 0u64;
-        let mut total_free = 0u64;
-        windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            windows::core::w!("C:\\"),
-            Some(&mut free_bytes),
-            Some(&mut total_bytes),
-            Some(&mut total_free),
-        )
-        .map_err(|e| format!("GetDiskFreeSpaceEx failed: {e}"))?;
-        Ok(free_bytes / (1024 * 1024 * 1024))
-    }
+fn directory(ask: impl Fn(&mut [u16]) -> u32) -> Option<PathBuf> {
+    let mut path = [0; 1024];
+    let length = ask(&mut path) as usize;
+    (1..path.len())
+        .contains(&length)
+        .then(|| String::from_utf16_lossy(&path[..length]).into())
 }
 
-/// (upload, download) bytes per second since the previous call.
-pub fn network_speed() -> Result<(u64, u64), String> {
-    use std::sync::{Mutex, OnceLock};
-    use std::time::Instant;
-    static LAST_SAMPLE: OnceLock<Mutex<Option<(Instant, u64, u64)>>> = OnceLock::new();
+fn windows_drive() -> HSTRING {
+    // SAFETY: writes within the buffer.
+    directory(|buffer| unsafe { GetWindowsDirectoryW(Some(buffer)) })
+        .and_then(|path| Some(path.ancestors().last()?.as_os_str().into()))
+        .unwrap_or_else(|| "C:\\".into())
+}
 
-    let (mut total_in, mut total_out) = (0u64, 0u64);
-    unsafe {
-        // GetIfTable2 allocates the table and writes its address here.
-        let mut out = std::mem::MaybeUninit::<
-            *mut windows::Win32::NetworkManagement::IpHelper::MIB_IF_TABLE2,
-        >::uninit();
-        let ret = windows::Win32::NetworkManagement::IpHelper::GetIfTable2(out.as_mut_ptr());
-        if !ret.is_ok() {
-            return Err(format!("GetIfTable2 failed: {ret:?}"));
-        }
-        let Some(table) = std::ptr::NonNull::new(out.assume_init()) else {
-            return Err("GetIfTable2 returned no table".to_string());
-        };
-        let table_ptr = table.as_ptr();
-        // `Table` is declared with one element but holds `NumEntries` rows, so
-        // read them through a pointer to the whole allocation, not the array.
-        let rows = std::slice::from_raw_parts(
-            std::ptr::addr_of!((*table_ptr).Table)
-                .cast::<windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>(),
-            table.as_ref().NumEntries as usize,
-        );
-        for row in rows {
-            total_in = total_in.saturating_add(row.InOctets);
-            total_out = total_out.saturating_add(row.OutOctets);
-        }
-        windows::Win32::NetworkManagement::IpHelper::FreeMibTable(table_ptr as *const _);
-    }
+// ---- Network ----
 
-    let now = Instant::now();
-    let mut last = LAST_SAMPLE
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .map_err(|e| e.to_string())?;
-    let speed = if let Some((previous, sent, recv)) = *last {
-        let elapsed_ms = now.duration_since(previous).as_millis().max(1);
-        let rate = |current: u64, previous: u64| {
-            ((current.saturating_sub(previous) as u128 * 1000) / elapsed_ms).min(u64::MAX as u128)
-                as u64
-        };
-        (rate(total_out, sent), rate(total_in, recv))
-    } else {
-        (0, 0)
+/// Bytes sent and received so far.
+type Traffic = (u64, u64);
+
+/// Adds up the network cards. Windows also lists the filters and virtual adapters on top of them,
+/// which see the same bytes again.
+fn count<'a>(rows: impl Iterator<Item = &'a MIB_IF_ROW2> + Clone) -> Traffic {
+    const HARDWARE: u8 = 1;
+    const FILTER: u8 = 2;
+    let is_card = |row: &&MIB_IF_ROW2| {
+        row.InterfaceAndOperStatusFlags._bitfield & (HARDWARE | FILTER) == HARDWARE
     };
-    *last = Some((now, total_out, total_in));
-    Ok(speed)
+    let add = |(sent, received): Traffic, row: &MIB_IF_ROW2| {
+        (
+            sent.saturating_add(row.OutOctets),
+            received.saturating_add(row.InOctets),
+        )
+    };
+    if rows.clone().any(|row| is_card(&row)) {
+        rows.filter(is_card).fold((0, 0), add)
+    } else {
+        rows.fold((0, 0), add)
+    }
 }
 
-fn open_uri(uri: &str) {
-    let _ = crate::util::open_path(uri);
+/// Shows every network interface of Windows, physical or not, to `look`.
+pub(crate) fn with_interfaces<T>(
+    look: impl FnOnce(&[MIB_IF_ROW2]) -> T,
+) -> std::result::Result<T, String> {
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    // SAFETY: the table holds `NumEntries` rows, although it is declared with one, until it is
+    // freed; the pointer to the rows comes from the whole allocation.
+    unsafe {
+        GetIfTable2(&mut table)
+            .ok()
+            .map_err(|error| format!("GetIfTable2 failed: {error}"))?;
+        if table.is_null() {
+            return Err("GetIfTable2 returned no table".into());
+        }
+        let rows = (&raw const (*table).Table).cast::<MIB_IF_ROW2>();
+        let answer = look(std::slice::from_raw_parts(
+            rows,
+            (*table).NumEntries as usize,
+        ));
+        FreeMibTable(table.cast_const().cast());
+        Ok(answer)
+    }
 }
 
-/// Windows' Sound settings.
+fn per_second(before: u64, now: u64, elapsed: Duration) -> u64 {
+    let bytes = u128::from(now.saturating_sub(before));
+    u64::try_from(bytes * 1000 / elapsed.as_millis().max(1)).unwrap_or(u64::MAX)
+}
+
+/// Bytes per second sent and received since the previous call, whoever made it.
+pub fn network_speed() -> std::result::Result<(u64, u64), String> {
+    static LAST: Mutex<Option<(Instant, Traffic)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let (sent, received) = with_interfaces(|rows| count(rows.iter()))?;
+    let now = Instant::now();
+    let previous = last.replace((now, (sent, received)));
+    Ok(previous.map_or((0, 0), |(at, (sent_then, received_then))| {
+        let elapsed = now - at;
+        (
+            per_second(sent_then, sent, elapsed),
+            per_second(received_then, received, elapsed),
+        )
+    }))
+}
+
+/// Everything at once. What can't be read is zero.
+pub fn snapshot() -> SystemSnapshot {
+    static FALLBACK: CpuMeter = CpuMeter::new();
+    let counters = counters::sample();
+    let memory = memory().unwrap_or_default();
+    let (disk_free_bytes, disk_total_bytes) = disk(&windows_drive()).unwrap_or_default();
+    let (net_up_bps, net_down_bps) = network_speed().unwrap_or_default();
+    SystemSnapshot {
+        cpu_percent: counters
+            .cpu
+            .unwrap_or_else(|| FALLBACK.percent().unwrap_or(0)),
+        cpu_cores: std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32),
+        memory_used_bytes: memory.ullTotalPhys.saturating_sub(memory.ullAvailPhys),
+        memory_total_bytes: memory.ullTotalPhys,
+        disk_free_bytes,
+        disk_total_bytes,
+        net_down_bps,
+        net_up_bps,
+        gpu_percent: counters.gpu,
+    }
+}
+
+// ---- Windows' tools ----
+
 pub fn open_sound_settings() {
-    open_uri("ms-settings:sound");
+    let _ = open_path("ms-settings:sound");
 }
 
-/// Windows' notification center.
 pub fn open_notification_center() {
-    open_uri("ms-actioncenter:");
+    let _ = open_path("ms-actioncenter:");
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemAction {
     TaskManager,
     DiskManagement,
@@ -449,81 +255,158 @@ pub enum SystemAction {
     TaskView,
 }
 
-/// Opens a Windows system tool or settings page.
-pub fn open_system_action(action: SystemAction) -> Result<(), String> {
-    unsafe {
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let mut directory = [0u16; 32768];
-        let length =
-            windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut directory));
-        if length == 0 || length as usize >= directory.len() {
-            return Err("Windows system directory is unavailable.".into());
-        }
-        let system = String::from_utf16_lossy(&directory[..length as usize]);
-        let (file, args) = match action {
-            SystemAction::TaskManager => (format!("{system}\\Taskmgr.exe"), String::new()),
-            SystemAction::DiskManagement => (
-                format!("{system}\\mmc.exe"),
-                format!("\"{system}\\diskmgmt.msc\""),
-            ),
-            SystemAction::DeviceManager => (
-                format!("{system}\\mmc.exe"),
-                format!("\"{system}\\devmgmt.msc\""),
-            ),
-            SystemAction::ComputerManagement => (
-                format!("{system}\\mmc.exe"),
-                format!("\"{system}\\compmgmt.msc\""),
-            ),
-            SystemAction::Settings => ("ms-settings:".into(), String::new()),
-            SystemAction::TaskbarSettings => ("ms-settings:taskbar".into(), String::new()),
-            SystemAction::InstalledApps => ("ms-settings:appsfeatures".into(), String::new()),
-            SystemAction::PowerOptions => ("ms-settings:powersleep".into(), String::new()),
-            SystemAction::NetworkConnections => ("ms-settings:network".into(), String::new()),
-            // Task View's shell folder opens Task View like the taskbar's
-            // button, without sending Win+Tab, which a held Ctrl or Shift
-            // would turn into a different shortcut.
-            SystemAction::TaskView => (
-                "explorer.exe".into(),
-                "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}".into(),
-            ),
-        };
-        let file: Vec<u16> = file.encode_utf16().chain(Some(0)).collect();
-        let args: Vec<u16> = args.encode_utf16().chain(Some(0)).collect();
-        let result = ShellExecuteW(
-            None,
-            windows::core::w!("open"),
-            windows::core::PCWSTR(file.as_ptr()),
-            windows::core::PCWSTR(args.as_ptr()),
-            windows::core::PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-        if result.0 as usize <= 32 {
-            Err("Windows could not open this system tool.".into())
-        } else {
-            Ok(())
+/// What to launch for each action.
+enum Launch {
+    Page(&'static str),
+    /// A program in the system folder; its full path keeps another with that name from running.
+    Tool(&'static str),
+    /// A snap-in of the management console, in the system folder.
+    Console(&'static str),
+    Explorer(&'static str),
+}
+
+impl SystemAction {
+    fn launch(self) -> Launch {
+        match self {
+            Self::TaskManager => Launch::Tool("Taskmgr.exe"),
+            Self::DiskManagement => Launch::Console("diskmgmt.msc"),
+            Self::DeviceManager => Launch::Console("devmgmt.msc"),
+            Self::ComputerManagement => Launch::Console("compmgmt.msc"),
+            Self::Settings => Launch::Page("ms-settings:"),
+            Self::TaskbarSettings => Launch::Page("ms-settings:taskbar"),
+            Self::InstalledApps => Launch::Page("ms-settings:appsfeatures"),
+            Self::PowerOptions => Launch::Page("ms-settings:powersleep"),
+            Self::NetworkConnections => Launch::Page("ms-settings:network"),
+            // Simulating Win+Tab would mix with any key held down.
+            Self::TaskView => Launch::Explorer("shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}"),
         }
     }
+}
+
+impl Launch {
+    /// The file and its parameters. `system` is only asked for when needed.
+    fn command(
+        self,
+        system: impl FnOnce() -> Option<PathBuf>,
+    ) -> std::result::Result<(String, Option<String>), String> {
+        let in_system = |files: &[&str]| -> std::result::Result<Vec<String>, String> {
+            let folder = system().ok_or("Windows system directory is unavailable.")?;
+            let full = |file: &&str| folder.join(file).to_string_lossy().into_owned();
+            Ok(files.iter().map(full).collect())
+        };
+        Ok(match self {
+            Self::Page(uri) => (uri.into(), None),
+            Self::Explorer(folder) => ("explorer.exe".into(), Some(folder.into())),
+            Self::Tool(file) => (in_system(&[file])?.remove(0), None),
+            Self::Console(file) => {
+                let mut paths = in_system(&["mmc.exe", file])?;
+                let snap_in = format!("\"{}\"", paths.remove(1));
+                (paths.remove(0), Some(snap_in))
+            }
+        })
+    }
+}
+
+/// The error is shown to the user.
+pub fn open_system_action(action: SystemAction) -> std::result::Result<(), String> {
+    // SAFETY: writes within the buffer.
+    let system = || directory(|buffer| unsafe { GetSystemDirectoryW(Some(buffer)) });
+    let (file, parameters) = action.launch().command(system)?;
+    shell_execute("open", &file, parameters.as_deref())
+        .map_err(|_| "Windows could not open this system tool.".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
-    fn samples_system_usage() {
-        let _ = sample_metrics();
-        std::thread::sleep(Duration::from_millis(250));
-        let snapshot = sample_metrics();
+    fn processor_use_comes_from_the_time_not_idle() {
+        let percent = |idle: u64, kernel: u64, user: u64| {
+            let before = CpuTimes {
+                idle: 1000,
+                total: 5000,
+            };
+            let now = CpuTimes {
+                idle: 1000 + idle,
+                total: 5000 + kernel + user,
+            };
+            now.percent_since(before)
+        };
+        assert_eq!(percent(50, 80, 20), 50);
+        assert_eq!(percent(0, 50, 50), 100);
+        assert_eq!(percent(100, 100, 0), 0);
+        assert_eq!(percent(0, 0, 0), 0);
+        assert_eq!(percent(200, 100, 0), 0);
+        assert_eq!(
+            CpuTimes::default().percent_since(CpuTimes { idle: 9, total: 9 }),
+            0
+        );
+    }
 
-        assert!(snapshot.memory_total_bytes > 0);
-        assert!(snapshot.memory_used_bytes <= snapshot.memory_total_bytes);
-        assert!(snapshot.disk_total_bytes > 0);
-        assert!(snapshot.cpu_cores > 0);
-        assert!(snapshot.cpu_percent <= 100);
-        if let Some(gpu) = snapshot.gpu_percent {
-            assert!(gpu <= 100);
-        }
+    #[test]
+    fn rates_survive_odd_counters() {
+        let ms = Duration::from_millis;
+        assert_eq!(per_second(1000, 2000, ms(500)), 2000);
+        assert_eq!(per_second(2000, 1000, ms(500)), 0);
+        assert_eq!(per_second(0, 5, ms(0)), 5000);
+        assert_eq!(per_second(0, u64::MAX, ms(1)), u64::MAX);
+    }
+
+    #[test]
+    fn traffic_is_counted_once_per_card() {
+        let row = |flags, bytes| {
+            let mut row = MIB_IF_ROW2 {
+                OutOctets: bytes,
+                InOctets: bytes * 2,
+                ..Default::default()
+            };
+            row.InterfaceAndOperStatusFlags._bitfield = flags;
+            row
+        };
+        let (card, filter, tunnel) = (row(0b101, 10), row(0b111, 10), row(0, 7));
+        assert_eq!(count([card, filter, tunnel].iter()), (10, 20));
+        assert_eq!(count([tunnel].iter()), (7, 14));
+        assert_eq!(count([].iter()), (0, 0));
+    }
+
+    #[test]
+    fn tools_run_from_the_system_folder() {
+        let command = |action: SystemAction| action.launch().command(|| Some("X:\\sys".into()));
+        assert_eq!(
+            command(SystemAction::TaskManager),
+            Ok(("X:\\sys\\Taskmgr.exe".into(), None))
+        );
+        assert_eq!(
+            command(SystemAction::DeviceManager),
+            Ok((
+                "X:\\sys\\mmc.exe".into(),
+                Some("\"X:\\sys\\devmgmt.msc\"".into())
+            ))
+        );
+        assert_eq!(
+            command(SystemAction::TaskView),
+            Ok((
+                "explorer.exe".into(),
+                Some("shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}".into())
+            ))
+        );
+        let without_folder = |action: SystemAction| action.launch().command(|| None);
+        assert!(without_folder(SystemAction::TaskManager).is_err());
+        assert_eq!(
+            without_folder(SystemAction::Settings),
+            Ok(("ms-settings:".into(), None))
+        );
+    }
+
+    #[test]
+    fn a_second_snapshot_is_complete() {
+        snapshot();
+        std::thread::sleep(Duration::from_millis(250));
+        let now = snapshot();
+        assert!(now.cpu_percent <= 100 && now.cpu_cores > 0);
+        assert!(now.memory_total_bytes > 0 && now.memory_used_bytes <= now.memory_total_bytes);
+        assert!(now.disk_total_bytes > 0 && now.disk_free_bytes <= now.disk_total_bytes);
+        assert!(now.gpu_percent.is_none_or(|percent| percent <= 100));
     }
 }

@@ -1,6 +1,6 @@
 //! Windows services for Kiri: hooks, media, audio, radios, apps, settings IO.
 //!
-//! A plain Rust library with no Tauri and no UI-toolkit dependency. The app
+//! A plain Rust library without a UI-toolkit dependency. The app
 //! calls these functions (blocking ones off its UI thread) and receives
 //! [`bus::Event`]s through the sink it installs with [`bus::set_sink`].
 //!
@@ -17,11 +17,13 @@
 pub mod accent;
 pub mod app_names;
 pub mod bus;
+pub(crate) mod com;
 pub mod diagnostics;
 pub mod lifecycle;
 pub mod memory;
 pub mod modules;
 pub mod monitor;
+pub(crate) mod reg;
 pub mod settings;
 pub mod state;
 pub mod taskbar;
@@ -42,7 +44,7 @@ pub mod brightness;
 pub mod media;
 pub mod osd;
 // G2: misc
-pub mod agent_alerts;
+pub mod agent_cleanup;
 pub mod app_tray;
 pub mod autostart;
 pub mod dock_extras;

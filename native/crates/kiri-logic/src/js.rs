@@ -1,5 +1,5 @@
-//! Small helpers that reproduce JavaScript number semantics the ported code
-//! relied on, so outputs (rounding, `parseFloat`, number-to-string) match.
+//! Numbers read, rounded and written as JavaScript does. The settings file keeps every number as
+//! text in that form, so files from every version of Kiri mean the same.
 
 /// `Math.round`: halves round towards positive infinity.
 pub fn round(x: f64) -> f64 {

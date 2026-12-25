@@ -3,7 +3,7 @@
 //! Every name from before the rename lives in this module, so the rest of the
 //! code only knows Kiri's. Migrations only ever copy: the old folder, the old
 //! registry value and old agent hooks are read, never moved, and an existing
-//! Kiri file is never overwritten.
+//! Kiri file is never overwritten. (`agent_cleanup` removes old agent hooks.)
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -33,14 +33,8 @@ const SKIPPED_FILES: [&str; 1] = ["taskbar_hidden.flag"];
 
 /// OpenCode plugin file older builds installed (relative to OpenCode's config dir).
 pub const OPENCODE_PLUGIN_PATH: &str = "plugins/bloom-notifications.js";
-/// Placeholder older plugin templates used for the bridge file path.
-pub const OPENCODE_BRIDGE_PLACEHOLDER: &str = "\"__BLOOM_BRIDGE_FILE__\"";
-/// Every OpenCode plugin older builds could have written, byte for byte.
-pub const OPENCODE_PLUGINS: [&str; 3] = [
-    include_str!("../../../../integrations/legacy/opencode-plugin-v0.js"),
-    include_str!("../../../../integrations/legacy/opencode-plugin-v1.js"),
-    include_str!("../../../../integrations/legacy/opencode-plugin-v2.js"),
-];
+/// How that file starts.
+pub const OPENCODE_PLUGIN_MARK: &str = "// Bloom-owned OpenCode";
 
 /// Renames every `bloom-` key to its `kiri-` name. When both exist, the
 /// `kiri-` value wins and the old key is dropped. Returns whether anything changed.
@@ -161,17 +155,31 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn temp_root(name: &str) -> PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "kiri-legacy-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// Stands for `%APPDATA%` in one test, and goes with it.
+    struct Roaming(PathBuf);
+
+    impl Roaming {
+        fn new(test: &str) -> Self {
+            let name = format!("kiri {test} {}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            // It fails if another test has the same name.
+            std::fs::create_dir(&folder).unwrap();
+            Self(folder)
+        }
+    }
+
+    impl std::ops::Deref for Roaming {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Roaming {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     fn settings(pairs: &[(&str, &str)]) -> HashMap<String, Value> {
@@ -206,7 +214,7 @@ mod tests {
 
     #[test]
     fn copies_the_newest_legacy_folder_without_touching_it() {
-        let root = temp_root("copy");
+        let root = Roaming::new("copy");
         let old = root.join("com.unaimedina.bloom");
         let older = root.join("com.sehaz.bloom");
         for dir in [&old, &older] {
@@ -260,12 +268,11 @@ mod tests {
             std::fs::read_to_string(target.join("settings.json")).unwrap(),
             r#"{"bloom-scale":"2"}"#
         );
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn an_interrupted_copy_is_completed_without_overwriting() {
-        let root = temp_root("resume");
+        let root = Roaming::new("resume");
         let old = root.join("com.sehaz.bloom");
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("settings.json"), "{}").unwrap();
@@ -279,17 +286,15 @@ mod tests {
         assert_eq!(std::fs::read(target.join("shelf.json")).unwrap(), b"new");
         assert_eq!(std::fs::read(target.join("overlay.json")).unwrap(), b"old");
         assert!(target.join("settings.json").exists());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn nothing_happens_without_a_legacy_folder() {
-        let root = temp_root("none");
+        let root = Roaming::new("none");
         // A legacy folder without settings.json does not count.
         std::fs::create_dir_all(root.join("com.unaimedina.bloom")).unwrap();
         let target = root.join("com.unaimedina.kiri");
         assert_eq!(migrate_config_dir(&root, &target).unwrap(), None);
         assert!(!target.exists());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }

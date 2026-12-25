@@ -1,5 +1,5 @@
 //! Pure Start menu rules on top of `kiri_logic::start_menu`: the installed-apps list,
-//! what the grid shows, the context menu and the Escape chain (src/StartMenu.tsx).
+//! what the grid shows, the context menu and the Escape chain.
 use std::cmp::Ordering;
 
 use kiri_logic::start_menu::{self as logic, Pin, PinEntry, PinLocation, Tab};

@@ -1,5 +1,4 @@
-//! Start menu search, ranking, pins and keyboard movement (the pure parts of
-//! `src/StartMenu.tsx`).
+//! Start menu search, ranking, pins and keyboard movement (no UI).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

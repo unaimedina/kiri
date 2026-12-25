@@ -171,15 +171,16 @@ mod tests {
         }
     }
 
-    fn zip_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        for (name, data) in entries {
-            writer.start_file(*name, options).unwrap();
-            writer.write_all(data).unwrap();
-        }
-        writer.finish().unwrap().into_inner()
+    /// Creates a release at `path` with these files.
+    fn write_release(path: &Path, files: &[(&str, &str)]) {
+        let mut release = zip::ZipWriter::new(File::create(path).unwrap());
+        files.iter().for_each(|(name, content)| {
+            release
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .and_then(|()| Ok(release.write_all(content.as_bytes())?))
+                .unwrap();
+        });
+        release.finish().unwrap();
     }
 
     #[test]
@@ -215,14 +216,13 @@ mod tests {
     fn extracts_kiri_exe() {
         let dir = TempDir::new("extract");
         let zip = dir.0.join("update.zip");
-        std::fs::write(
+        write_release(
             &zip,
-            zip_with(&[("LICENSE", b"MIT"), ("kiri.exe", b"MZ\x90\0new")]),
-        )
-        .unwrap();
+            &[("LICENSE", "Terms"), ("kiri.exe", "MZ and the rest")],
+        );
         let dest = dir.0.join("kiri.exe.new");
         extract_exe(&zip, &dest).expect("extracts");
-        assert_eq!(std::fs::read(&dest).unwrap(), b"MZ\x90\0new");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"MZ and the rest");
     }
 
     #[test]
@@ -231,11 +231,11 @@ mod tests {
         let dest = dir.0.join("kiri.exe.new");
 
         let zip = dir.0.join("no-exe.zip");
-        std::fs::write(&zip, zip_with(&[("LICENSE", b"MIT")])).unwrap();
+        write_release(&zip, &[("LICENSE", "Terms")]);
         assert!(extract_exe(&zip, &dest).is_err());
 
         let zip = dir.0.join("not-pe.zip");
-        std::fs::write(&zip, zip_with(&[("kiri.exe", b"<html>")])).unwrap();
+        write_release(&zip, &[("kiri.exe", "#!/bin/sh")]);
         assert!(extract_exe(&zip, &dest).is_err());
         assert!(!dest.exists(), "a rejected exe is removed");
 

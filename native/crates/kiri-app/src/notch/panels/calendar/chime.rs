@@ -1,61 +1,83 @@
-//! The timer's completion chime (`playTimerChime` in src/App.tsx). The web UI synthesized
-//! it with Web Audio; here the same soft rising bell arpeggio (A5–C#6–E6 with a quiet
-//! octave harmonic) is rendered once into a WAV buffer and played with `PlaySoundW`.
+//! The sound of a finished timer: two taps on wooden bars falling a fourth, then a softer answer
+//! that starts lower and comes to rest on the same bar. Computed, so there is no file to ship.
+use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
 const RATE: u32 = 32_000;
-const MASTER: f32 = 0.45;
-const PEAK: f32 = 0.32;
-const FLOOR: f32 = 0.0001;
-/// (frequency, start offset in s).
-const NOTES: [(f32, f32); 3] = [(880.0, 0.0), (1108.73, 0.18), (1318.51, 0.36)];
-const ATTACK: f32 = 0.02;
-const DECAY_END: f32 = 1.4;
-const NOTE_END: f32 = 1.5;
-/// Web Audio started 20 ms after "now".
-const LEAD: f32 = 0.02;
+const LENGTH: f32 = 1.9;
+/// The end of the sound fades over this long, to stop without a click.
+const FADE_OUT: f32 = 0.3;
+const PEAK: f32 = 0.22;
 
-/// `exponentialRampToValueAtTime` envelope of one note at `t` s after its start.
-fn envelope(t: f32) -> f32 {
-    if !(0.0..NOTE_END).contains(&t) {
-        0.0
-    } else if t < ATTACK {
-        FLOOR * (PEAK / FLOOR).powf(t / ATTACK)
-    } else if t < DECAY_END {
-        PEAK * (FLOOR / PEAK).powf((t - ATTACK) / (DECAY_END - ATTACK))
-    } else {
-        FLOOR
+/// One tap: when (s), the pitch (Hz) and how hard (0..1).
+struct Tap {
+    at: f32,
+    pitch: f32,
+    force: f32,
+}
+
+const E5: f32 = 659.26;
+const D5: f32 = 587.33;
+const B4: f32 = 493.88;
+
+const TAPS: [Tap; 4] = [
+    Tap {
+        at: 0.,
+        pitch: E5,
+        force: 1.,
+    },
+    Tap {
+        at: 0.19,
+        pitch: B4,
+        force: 0.9,
+    },
+    Tap {
+        at: 0.68,
+        pitch: D5,
+        force: 0.55,
+    },
+    Tap {
+        at: 0.87,
+        pitch: B4,
+        force: 0.5,
+    },
+];
+
+impl Tap {
+    /// `t` seconds into the chime. Wood: a round body that dies away soon, and at the start a
+    /// little of the bar's second mode, which is not a harmonic of the first.
+    fn sample(&self, t: f32) -> f32 {
+        let t = t - self.at;
+        if t <= 0. {
+            return 0.;
+        }
+        let attack = (t / 0.004).min(1.);
+        let body = (TAU * self.pitch * t).sin() * (-t / 0.16).exp();
+        let knock = (TAU * self.pitch * 2.76 * t).sin() * (-t / 0.03).exp();
+        self.force * attack * (body + 0.3 * knock)
     }
 }
 
-/// Mono samples of the chime, -1..1.
-pub fn samples() -> Vec<f32> {
-    let total = LEAD + NOTES[NOTES.len() - 1].1 + NOTE_END;
-    let n = (total * RATE as f32) as usize;
-    let tau = std::f32::consts::TAU;
-    (0..n)
+/// The chime in -1..1. It starts and ends at rest.
+fn samples() -> Vec<f32> {
+    let count = (LENGTH * RATE as f32) as usize;
+    let mut out: Vec<f32> = (0..count)
         .map(|i| {
-            let t = i as f32 / RATE as f32 - LEAD;
-            let v: f32 = NOTES
-                .iter()
-                .map(|&(freq, at)| {
-                    let local = t - at;
-                    let env = envelope(local);
-                    if env == 0.0 {
-                        return 0.0;
-                    }
-                    let base = (tau * freq * local).sin();
-                    let harmonic = (tau * freq * 2.01 * local).sin() * 0.12;
-                    (base + harmonic) * env
-                })
-                .sum();
-            (v * MASTER).clamp(-1.0, 1.0)
+            let t = i as f32 / RATE as f32;
+            let left = (count - 1 - i) as f32 / RATE as f32;
+            let fade = (left / FADE_OUT).min(1.);
+            fade * TAPS.iter().map(|tap| tap.sample(t)).sum::<f32>()
         })
-        .collect()
+        .collect();
+    let loudest = out.iter().fold(0f32, |max, v| max.max(v.abs()));
+    for v in &mut out {
+        *v *= PEAK / loudest;
+    }
+    out
 }
 
 /// A 16-bit mono PCM WAV file of `samples`.
-pub fn wav(samples: &[f32]) -> Vec<u8> {
+fn wav(samples: &[f32]) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
     let mut out = Vec::with_capacity(44 + data_len as usize);
     out.extend_from_slice(b"RIFF");
@@ -76,9 +98,10 @@ pub fn wav(samples: &[f32]) -> Vec<u8> {
     out
 }
 
+/// Windows reads it while it plays, after the call returned: it must never be freed.
 static WAV: OnceLock<Vec<u8>> = OnceLock::new();
 
-/// Plays the chime asynchronously (the buffer lives for the process).
+/// Plays the chime without waiting for it.
 pub fn play() {
     crate::app::system_thread(|| {
         crate::platform::audio::play_wav(WAV.get_or_init(|| wav(&samples())));
@@ -89,19 +112,36 @@ pub fn play() {
 mod tests {
     use super::*;
 
+    fn rms(samples: &[f32]) -> f32 {
+        (samples.iter().map(|v| v * v).sum::<f32>() / samples.len() as f32).sqrt()
+    }
+
     #[test]
-    fn envelope_rises_then_decays() {
-        assert_eq!(envelope(-0.1), 0.0);
-        assert!((envelope(ATTACK) - PEAK).abs() < 1e-3);
-        assert!(envelope(0.5) < PEAK && envelope(0.5) > envelope(1.0));
-        assert_eq!(envelope(NOTE_END), 0.0);
+    fn it_is_short_and_not_loud() {
+        let s = samples();
+        let seconds = s.len() as f32 / RATE as f32;
+        assert!((1.5..=2.2).contains(&seconds));
+        let peak = s.iter().fold(0f32, |max, v| max.max(v.abs()));
+        assert!((0.15..=0.3).contains(&peak), "peak {peak}");
+        let tenth = RATE as usize / 10;
+        let loudest = s.windows(tenth).step_by(80).map(rms).fold(0., f32::max);
+        assert!((0.07..=0.09).contains(&loudest), "loudest {loudest}");
+        // Still there at the answer, a second in.
+        assert!(rms(&s[RATE as usize - tenth..RATE as usize]) > 0.015);
+    }
+
+    #[test]
+    fn it_starts_at_once_and_ends_in_silence() {
+        let s = samples();
+        assert!(s[0].abs() < 1e-4 && s[s.len() - 1].abs() < 1e-4);
+        let tenth = RATE as usize / 10;
+        assert!(rms(&s[..tenth / 2]) > 0.03);
+        assert!(rms(&s[s.len() - tenth..]) < 0.001);
     }
 
     #[test]
     fn wav_is_a_valid_pcm_file() {
         let s = samples();
-        assert!(s.iter().all(|v| v.abs() <= 1.0));
-        assert!(s.iter().any(|v| v.abs() > 0.05));
         let w = wav(&s);
         assert_eq!(&w[0..4], b"RIFF");
         assert_eq!(&w[8..16], b"WAVEfmt ");

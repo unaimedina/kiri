@@ -28,13 +28,14 @@ use std::time::{Duration, Instant};
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows::Win32::System::ProcessStatus::K32EnumProcesses;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
 use windows::Win32::System::Threading::{
-    OpenEventW, OpenMutexW, OpenProcess, QueryFullProcessImageNameW, ReleaseMutex, SetEvent,
-    TerminateProcess, WaitForSingleObject, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_TERMINATE, SYNCHRONIZATION_ACCESS_RIGHTS,
+    OpenEventW, OpenMutexW, OpenProcess, ReleaseMutex, SetEvent, TerminateProcess,
+    WaitForSingleObject, PROCESS_TERMINATE, SYNCHRONIZATION_ACCESS_RIGHTS,
 };
 
+use crate::app_names::process_image_path;
 use crate::util::wide;
 
 /// Key the MSI writes under `HKEY_CURRENT_USER`.
@@ -244,63 +245,34 @@ fn wait_for_others(exe: &Path, timeout: Duration) -> bool {
     }
 }
 
-/// Ids of the other processes whose image is `exe`.
+/// The other processes that run `exe`.
 fn other_processes(exe: &Path) -> Vec<u32> {
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
-    let own = std::process::id();
-    let target = normalize(&exe.to_string_lossy());
-    let file_name = exe
-        .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let mut found = Vec::new();
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return found;
-        };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        let mut ok = Process32FirstW(snapshot, &mut entry).is_ok();
-        while ok {
-            let len = entry
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
-            let pid = entry.th32ProcessID;
-            if pid != own
-                && name == file_name
-                && image_path(pid).is_some_and(|p| normalize(&p) == target)
-            {
-                found.push(pid);
-            }
-            ok = Process32NextW(snapshot, &mut entry).is_ok();
-        }
-        let _ = CloseHandle(snapshot);
-    }
-    found
+    let wanted = normalize(&exe.to_string_lossy());
+    let mut processes = process_ids();
+    processes.retain(|pid| {
+        *pid != std::process::id()
+            // SAFETY: no precondition.
+            && unsafe { process_image_path(*pid) }.is_some_and(|image| normalize(&image) == wanted)
+    });
+    processes
 }
 
-fn image_path(pid: u32) -> Option<String> {
-    unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buffer = [0u16; 1024];
-        let mut size = buffer.len() as u32;
-        let result = QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            windows::core::PWSTR(buffer.as_mut_ptr()),
-            &mut size,
-        );
-        let _ = CloseHandle(process);
-        result.ok()?;
-        Some(String::from_utf16_lossy(&buffer[..size as usize]))
+/// Every process there is now.
+fn process_ids() -> Vec<u32> {
+    let mut ids = vec![0u32; 1024];
+    loop {
+        let size = size_of_val(ids.as_slice()) as u32;
+        let mut written = 0;
+        // SAFETY: `size` is the size of the buffer in bytes.
+        if !unsafe { K32EnumProcesses(ids.as_mut_ptr(), size, &mut written) }.as_bool() {
+            return Vec::new();
+        }
+        // A full buffer may have left some out: Windows doesn't tell.
+        if written < size {
+            ids.truncate(written as usize / size_of::<u32>());
+            return ids;
+        }
+        ids.resize(ids.len() * 2, 0);
     }
 }
 
@@ -384,65 +356,88 @@ pub fn spawn_msi_helper(helper: &Path, msi: &Path, log: &Path, exe: &Path) -> st
 mod tests {
     use super::*;
 
-    #[test]
-    fn msi_installs_are_found_by_folder() {
-        let dir = Some(r"C:\Users\Ana\AppData\Local\Programs\Kiri\");
-        let exe = Path::new(r"C:\Users\Ana\AppData\Local\Programs\Kiri\kiri.exe");
-        assert_eq!(kind_of(exe, dir), InstallKind::Msi);
-        // Case, slashes, the extended-length prefix and the trailing separator don't matter.
-        assert_eq!(
-            kind_of(
-                Path::new(r"\\?\c:\users\ana\appdata\local\programs\KIRI\kiri.exe"),
-                Some("C:/Users/Ana/AppData/Local/Programs/Kiri")
-            ),
-            InstallKind::Msi
-        );
-    }
+    const FOLDER: &str = r"D:\Perfil\Marta\Local\Programs\Kiri";
 
     #[test]
-    fn other_copies_are_portable() {
-        let dir = Some(r"C:\Users\Ana\AppData\Local\Programs\Kiri\");
-        for exe in [
-            r"C:\Users\Ana\Downloads\kiri.exe",
-            r"C:\Users\Ana\AppData\Local\Programs\Kiri\old\kiri.exe",
-            r"C:\Users\Ana\AppData\Local\Programs\Kiri2\kiri.exe",
-            r"D:\Codigo\kiri\native\target\release\kiri.exe",
-        ] {
-            assert_eq!(kind_of(Path::new(exe), dir), InstallKind::Portable, "{exe}");
+    fn an_msi_install_is_the_exe_in_its_folder() {
+        let in_folder = format!(r"{FOLDER}\kiri.exe");
+        let upper = in_folder.to_uppercase();
+        let long = format!(r"\\?\{in_folder}");
+        // The same folder in every way it can be written.
+        let recorded = [
+            FOLDER.to_owned(),
+            format!(r"{FOLDER}\"),
+            format!(" {FOLDER} "),
+            FOLDER.replace('\\', "/"),
+            FOLDER.to_lowercase(),
+        ];
+        for exe in [&in_folder, &upper, &long] {
+            for folder in &recorded {
+                let kind = kind_of(Path::new(exe), Some(folder));
+                assert_eq!(kind, InstallKind::Msi, "{exe} in {folder:?}");
+            }
         }
-        // Without the MSI's registry value every copy is portable.
-        let exe = Path::new(r"C:\Users\Ana\AppData\Local\Programs\Kiri\kiri.exe");
-        assert_eq!(kind_of(exe, None), InstallKind::Portable);
-        assert_eq!(kind_of(exe, Some("")), InstallKind::Portable);
-        assert_eq!(kind_of(exe, Some("  ")), InstallKind::Portable);
     }
 
     #[test]
-    fn builds_the_msiexec_command() {
-        let args = msiexec_args(
-            Path::new(r"C:\Temp\kiri-update-0.4.0\kiri-0.4.0-x64.msi"),
-            Path::new(r"C:\Temp\kiri-update-0.4.0\install.log"),
-        );
-        assert_eq!(
-            args,
-            [
-                "/i",
-                r"C:\Temp\kiri-update-0.4.0\kiri-0.4.0-x64.msi",
-                "/qb!",
-                "/norestart",
-                "/l*v",
-                r"C:\Temp\kiri-update-0.4.0\install.log",
-            ]
-            .map(OsString::from)
-        );
+    fn any_other_exe_is_portable() {
+        for exe in [
+            r"D:\Perfil\Marta\Local\Programs\kiri.exe",
+            r"D:\Perfil\Marta\Local\Programs\Kiri Beta\kiri.exe",
+            r"D:\Perfil\Marta\Local\Programs\Kiri\backup\kiri.exe",
+            r"E:\kiri.exe",
+            "kiri.exe",
+        ] {
+            let kind = kind_of(Path::new(exe), Some(FOLDER));
+            assert_eq!(kind, InstallKind::Portable, "{exe}");
+        }
+        // Nothing recorded, or nothing useful.
+        let exe = format!(r"{FOLDER}\kiri.exe");
+        for folder in [None, Some(""), Some("\t"), Some(r"\")] {
+            let kind = kind_of(Path::new(&exe), folder);
+            assert_eq!(kind, InstallKind::Portable, "{folder:?}");
+        }
     }
 
     #[test]
-    fn reads_msiexec_exit_codes() {
-        assert!(msiexec_succeeded(0));
-        assert!(msiexec_succeeded(3010));
-        assert!(!msiexec_succeeded(1602));
-        assert!(!msiexec_succeeded(1603));
-        assert!(!msiexec_succeeded(ERROR_INSTALL_ALREADY_RUNNING));
+    fn msiexec_gets_the_paths_untouched() {
+        let (msi, log) = (r"T:\a folder\kiri-2.7.1-x64.msi", r"T:\a folder\msi.log");
+        let line = msiexec_args(Path::new(msi), Path::new(log)).join(OsStr::new("|"));
+        let expected = format!("/i|{msi}|/qb!|/norestart|/l*v|{log}");
+        assert_eq!(line, OsString::from(expected));
+    }
+
+    #[test]
+    fn a_pending_reboot_is_a_success() {
+        // The others: cancelled, failed, busy and unknown.
+        let good: Vec<i32> = [0, 3010, 1602, 1603, ERROR_INSTALL_ALREADY_RUNNING, -1]
+            .into_iter()
+            .filter(|code| msiexec_succeeded(*code))
+            .collect();
+        assert_eq!(good, [0, 3010]);
+    }
+
+    #[test]
+    fn processes_are_told_by_the_file_they_run() {
+        let own = std::env::current_exe().unwrap();
+        assert!(process_ids().contains(&std::process::id()));
+        assert!(!other_processes(&own).contains(&std::process::id()));
+
+        // A program nobody else has.
+        let copy = std::env::temp_dir().join(format!("kiri-other-{}.exe", std::process::id()));
+        let ping = Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\PING.EXE");
+        std::fs::copy(ping, &copy).unwrap();
+        let mut child = std::process::Command::new(&copy)
+            .args(["-n", "20", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let found = other_processes(&copy);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let ended = wait_for_others(&copy, Duration::from_secs(5));
+        let _ = std::fs::remove_file(&copy);
+        assert_eq!(found, [child.id()]);
+        assert!(ended);
     }
 }

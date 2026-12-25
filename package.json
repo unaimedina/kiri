@@ -2,49 +2,23 @@
   "name": "kiri",
   "version": "1.1.2",
   "private": true,
-  "license": "GPL-3.0-only",
+  "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview",
-    "tauri": "tauri",
     "version": "bun scripts/version.mjs",
     "bump": "bun scripts/version.mjs",
     "changelog": "bun scripts/changelog.mjs",
     "next-version": "bun scripts/next-version.mjs",
     "release": "bun scripts/release.mjs",
     "installer": "powershell -NoProfile -ExecutionPolicy Bypass -File installer/build.ps1",
-    "format": "oxfmt && cd src-tauri && cargo fmt",
+    "format": "oxfmt && cd native && cargo fmt --all",
     "i18n:check": "bun scripts/i18n-check.ts",
     "i18n:test": "bun test scripts/i18n.test.ts",
-    "i18n:reference": "bun scripts/i18n-reference.ts"
-  },
-  "dependencies": {
-    "@crabnebula/tauri-plugin-drag": "^2.1.0",
-    "@dnd-kit/core": "^6.3.1",
-    "@dnd-kit/sortable": "^10.0.0",
-    "@dnd-kit/utilities": "^3.2.2",
-    "@tauri-apps/api": "~2.13.0",
-    "@tauri-apps/plugin-autostart": "^2.7.0",
-    "@tauri-apps/plugin-clipboard-manager": "~2.5.0",
-    "@tauri-apps/plugin-dialog": "^2.9.0",
-    "@tauri-apps/plugin-opener": "^2.7.3",
-    "framer-motion": "^12.43.0",
-    "i18next": "^27.2.13",
-    "lucide-react": "^1.92.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-i18next": "^18.0.3"
+    "i18n:reference": "bun scripts/i18n-reference.ts",
+    "third-party": "bun scripts/third-party.ts"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "~2.13.1",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^4.7.0",
-    "oxfmt": "0.83.0",
-    "typescript": "~5.9.3",
-    "vite": "^7.3.8",
-    "vite-plugin-svgr": "^5.2.0"
+    "lucide-react": "^1.92.0",
+    "oxfmt": "0.83.0"
   }
 }

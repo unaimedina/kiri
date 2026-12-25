@@ -64,9 +64,14 @@ $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 $obj = Join-Path $OutDir 'obj'
 New-Item -ItemType Directory -Force -Path $obj | Out-Null
 
-# The license page shows LICENSE as RTF; generated so it never drifts.
-$license = Join-Path $root 'LICENSE'
-$text = [IO.File]::ReadAllText($license)
+# The installed LICENSE joins the licence, the notices and the licences of the crates, icons and
+# fonts. The license page leaves out those last ones: they are long.
+$license = Join-Path $obj 'LICENSE'
+$text = ('LICENSE', 'NOTICE.md' |
+    ForEach-Object { [IO.File]::ReadAllText((Join-Path $root $_)).Trim() }) -join "`n`n----`n`n"
+$thirdParty = [IO.File]::ReadAllText((Join-Path $root 'LICENSES\THIRD-PARTY.txt'))
+[IO.File]::WriteAllText($license, "$text`n`n----`n`n$thirdParty")
+# The license page is RTF; generated so it never drifts.
 $rtf = New-Object System.Text.StringBuilder
 [void]$rtf.Append('{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fmodern Consolas;}}\f0\fs16 ')
 foreach ($ch in $text.ToCharArray()) {
@@ -87,7 +92,7 @@ $licenseRtf = Join-Path $obj 'license.rtf'
 $name = "kiri-$Version-x64.msi"
 $msi = Join-Path $OutDir $name
 $wxs = Join-Path $PSScriptRoot 'kiri.wxs'
-$icon = Join-Path $root 'src-tauri\icons\icon.ico'
+$icon = Join-Path $root 'public\kiri.ico'
 
 & $Wix build $wxs `
     -arch x64 `

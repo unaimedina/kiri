@@ -86,8 +86,7 @@ pub enum Step {
     },
     /// Waits.
     Delay { ms: u64 },
-    /// Starts a coding agent with a prompt; its activity shows in the notch's agents
-    /// panel. With `wait`, runs it headless and passes its answer on.
+    /// Starts a coding agent with a prompt. With `wait`, runs it headless and passes its answer on.
     #[serde(rename_all = "camelCase")]
     RunAgent {
         agent: AgentCli,

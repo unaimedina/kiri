@@ -1,8 +1,5 @@
-//! Shared pieces of the edge HUDs (volume on the left screen edge, brightness on the right):
-//! geometry from src/Overlay.css, the edge surface (a tab hanging from the side edge, like the
-//! tabs of the Kiri mark: square on the screen edge, rounded free corners, a hairline along the
-//! free sides, drawn as a Rune path) and the enter/exit presence (`motion.div` in
-//! src/Overlay.tsx) expressed as Rune motion.
+//! What the volume and brightness HUDs share: the card's geometry, the surface that hangs from
+//! a side edge of the screen, and how a card comes and goes.
 //!
 //! Presence is a small state machine: [`Pose::Gone`] (window hidden, card collapsed into its
 //! edge) → [`Pose::Shown`] (the card grows out of the edge on [`ENTER`], the content fades in
@@ -20,47 +17,49 @@ use crate::state::theme::{ColorExt, Palette};
 use crate::ui::{glass, kiri};
 use crate::win::{self, LogicalRect};
 
-/// A HUD card before `kiri-scale` (`.volume-notch` / `.brightness-notch`). The platform's
-/// edge hit-testing (`hooks::edge_card`) uses the same 42×196.
+/// The card, in logical px. The mouse hook tests the pointer against the same size
+/// (`hooks::edge_card` in kiri-platform), so change both together.
 pub const CARD_W: f32 = 42.;
 pub const CARD_H: f32 = 196.;
 /// Free-corner radius of a card (the screen corner, `kiri::R_SCREEN`).
 pub const RADIUS: f32 = kiri::R_SCREEN;
 
-/// `.volume-mixer-list` geometry: one narrow column per app, up to four.
+/// An app's column in the mixer, and the gap between columns and between rows.
 pub const MIXER_COLUMN_W: f32 = 44.;
 pub const MIXER_COLUMN_GAP: f32 = 4.;
+/// Room at each side of the columns.
 pub const MIXER_PADDING: f32 = 8.;
-pub const MIXER_MAX_COLUMNS: usize = 4;
-pub const MIXER_EMPTY_COLUMNS: usize = 2;
-/// `grid-auto-rows: minmax(70px, 1fr)`.
-pub const MIXER_MIN_ROW_H: f32 = 70.;
-/// `.volume-mixer-list` vertical padding (aligns tile sliders with the main bar).
+/// Room above and below the rows; it lines the app bars up with the main one.
 pub const MIXER_PAD_TOP: f32 = 16.;
 pub const MIXER_PAD_BOTTOM: f32 = 14.;
+/// A lower row would leave no usable bar.
+pub const MIXER_MIN_ROW_H: f32 = 70.;
+const MIXER_MAX_COLUMNS: usize = 4;
+/// Width, in columns, of an empty mixer: its message needs the room.
+const MIXER_EMPTY_COLUMNS: usize = 2;
 
-/// Columns the mixer shows for `sessions` apps (the empty state keeps room for its text).
+/// Columns of the mixer for this many apps; further apps go to a new row.
 pub fn mixer_columns(sessions: usize) -> usize {
-    if sessions == 0 {
-        MIXER_EMPTY_COLUMNS
-    } else {
-        sessions.min(MIXER_MAX_COLUMNS)
+    match sessions {
+        0 => MIXER_EMPTY_COLUMNS,
+        n => n.min(MIXER_MAX_COLUMNS),
     }
 }
 
-/// Width of the mixer panel next to the card for `columns` columns.
+/// Width of the mixer beside the main column.
 pub fn mixer_panel_width(columns: usize) -> f32 {
-    let c = columns.max(1) as f32;
-    MIXER_PADDING * 2. + c * MIXER_COLUMN_W + (c - 1.) * MIXER_COLUMN_GAP
+    let columns = columns.max(1) as f32;
+    columns * MIXER_COLUMN_W + (columns - 1.) * MIXER_COLUMN_GAP + 2. * MIXER_PADDING
 }
 
-/// The widest mixer panel (four columns).
+/// The widest mixer. The window always has room for it, so opening the mixer only changes the
+/// region.
 pub fn mixer_max_panel_width() -> f32 {
     mixer_panel_width(MIXER_MAX_COLUMNS)
 }
 
-/// Height of one mixer row for `rows` rows (rows share the height down to 70px, then the
-/// list scrolls).
+/// Height of one of `rows` rows: they share the card's inner height down to
+/// [`MIXER_MIN_ROW_H`]; with more rows the list scrolls.
 pub fn mixer_row_height(rows: usize) -> f32 {
     let rows = rows.max(1) as f32;
     let inner = CARD_H - MIXER_PAD_TOP - MIXER_PAD_BOTTOM;
@@ -83,8 +82,9 @@ pub fn brightness_window_w() -> f32 {
     CARD_W + OVERSHOOT_W
 }
 
-/// Physical window rect for a HUD on `m`: flush with the left (or right) monitor edge,
-/// vertically centred like the cards (`top: 50%` on the full monitor).
+/// Physical rect of a HUD window of logical size `w`×`h` on `m`: flush with the left (or
+/// right) screen edge and centred on the whole monitor's height. The work area would shift it
+/// whenever a bar at the top or bottom appears.
 pub fn window_rect(m: &Monitor, w: f32, h: f32, right: bool) -> IntRect {
     let (pw, ph) = (win::to_px(m, w), win::to_px(m, h));
     let x = if right { m.rect.right() - pw } else { m.rect.x };
@@ -147,9 +147,8 @@ fn edge_path(w: f32, h: f32, r: f32, right: bool, inset: f32, closed: bool) -> P
     }
 }
 
-/// Styles `e` as an edge surface (EdgeSurface.tsx, `edge="left"`/`"right"`): the card on the
-/// theme background with the material's hairline along its free sides, drawn from the
-/// element's laid-out (animated) size so the corners keep their radius while it grows.
+/// The card's background and hairline on `e`. Both are drawn from the size `e` is laid out at,
+/// so the corners keep their radius while the card grows and shrinks.
 pub fn edge_surface(e: El, p: &Palette, scale: f32, right: bool) -> El {
     let bg = p.bg.color();
     let rim = glass::text_mix(p, kiri::HAIRLINE);
@@ -273,8 +272,8 @@ pub struct Look {
     pub content: Anim,
 }
 
-/// The look of `pose`. `settle` is the spring the card's frame follows once shown (the mixer
-/// width spring for the volume HUD).
+/// The look of a card in `pose`: the values to reach and the curves to get there. `settle` is
+/// the spring of the frame once the card is shown.
 pub fn look(pose: Pose, settle: Spring) -> Look {
     let exit = |secs: f32| Anim::from(Curve::tween(secs, motion::EASE));
     match pose {
@@ -355,12 +354,12 @@ pub fn level_bar(p: &Palette, scale: f32, fill: f32, spring: Spring) -> El {
 
 /// How long the percentage replaces an icon while a value changes.
 pub const PERCENT_FLASH: Duration = Duration::from_millis(1200);
-/// `transition: opacity 0.16s ease` of the icon/percentage swap.
+/// Cross-fade between an icon and the percentage in its place.
 pub const SWAP: Curve = Curve::tween(0.16, motion::EASE);
 
-/// Fill bar spring: `{ type: "spring", stiffness: 300, damping: 35 }`.
+/// A bar's fill following its level: critically damped, or a level would overshoot.
 pub const FILL_SPRING: Spring = Spring::from_omega_zeta(17.3, 1.0);
-/// Mixer width: `{ type: "spring", bounce: 0, duration: 0.35 }` (critically damped).
+/// The card's width as the mixer opens and closes: about 0.35 s without a bounce.
 pub const WIDTH_SPRING: Spring = Spring::from_omega_zeta(17.9, 1.0);
 
 #[cfg(test)]
@@ -368,12 +367,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mixer_width_follows_app_count() {
-        assert_eq!(mixer_columns(0), 2);
-        assert_eq!(mixer_columns(1), 1);
-        assert_eq!(mixer_columns(9), 4);
-        assert_eq!(mixer_panel_width(1), 60.);
-        assert_eq!(mixer_panel_width(2), 108.);
+    fn the_mixer_is_as_wide_as_its_columns() {
+        for (apps, columns) in [(0, 2), (1, 1), (3, 3), (4, 4), (9, 4)] {
+            assert_eq!(mixer_columns(apps), columns, "{apps} apps");
+        }
+        for (columns, width) in [(0, 60.), (1, 60.), (2, 108.), (4, 204.)] {
+            assert_eq!(mixer_panel_width(columns), width, "{columns} columns");
+        }
         assert_eq!(mixer_max_panel_width(), 204.);
     }
 
@@ -449,7 +449,5 @@ mod tests {
         for s in [ENTER, FILL_SPRING, WIDTH_SPRING] {
             assert!(s.zeta() >= 1.0, "{s:?}");
         }
-        // Stiffness 450, damping 36, mass 0.7 (the web overlay's enter spring).
-        assert!((ENTER.omega() - (450f32 / 0.7).sqrt()).abs() < 0.1);
     }
 }

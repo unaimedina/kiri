@@ -1,10 +1,11 @@
-//! Odometer-style text (the `RollDigit` of src/App.tsx): when a character changes, the old
-//! one rolls up and out while the new one rolls in from below (0.4 s, Kiri's curve).
-//! Characters are matched from the right, so digits keep their slot when the text grows
-//! (`9:59` → `10:00`). Reusable by the timer.
+//! A line of text, such as the clock, that rolls the characters that change like the wheels of a
+//! counter: the new one comes up from below while the old one leaves through the top.
 //!
-//! The roll is driven by hand from a poll ([`RollText::step`]): the text changes from a timer,
-//! and Rune only animates commits an input caused.
+//! Characters are paired from the end, so that in `9:59` → `10:00` the minutes stay minutes and the
+//! new character is the first.
+//!
+//! Whoever owns it has to call [`RollText::step`]: Rune animates what an input changed, and this
+//! text changes with time.
 use std::time::Duration;
 
 use rune::{el, row, text, Anim, El, TextStyle};

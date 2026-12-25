@@ -1,7 +1,7 @@
 /**
  * Kiri's version tool. The root `VERSION` file is the single source of truth;
- * every other version field (npm, Tauri, both Cargo workspaces and their
- * lockfiles) is a copy kept in sync by this script.
+ * every other version field (npm, the Cargo workspace and its
+ * lockfile) is a copy kept in sync by this script.
  *
  * Usage:
  *   bun run version                      # print the current version
@@ -57,9 +57,6 @@ function lockField(path, names) {
 
 export const FIELDS = [
 	jsonField("package.json"),
-	jsonField("src-tauri/tauri.conf.json"),
-	tomlField("src-tauri/Cargo.toml", "package"),
-	...lockField("src-tauri/Cargo.lock", ["kiri"]),
 	tomlField("native/Cargo.toml", "workspace.package"),
 	...lockField("native/Cargo.lock", NATIVE_CRATES)
 ];

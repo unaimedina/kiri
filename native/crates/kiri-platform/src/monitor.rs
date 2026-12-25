@@ -1,251 +1,169 @@
-//! Kiri's notch, dock and overlays live on one monitor at a time: the
-//! "active" monitor. It starts as the primary monitor; with
-//! `kiri-follow-cursor-monitor` on (the default) it follows the mouse, so
-//! resting the pointer on another screen moves every Kiri window there.
+//! The monitors, and which one Kiri is on.
 //!
-//! Everything that used to ask Tauri for the primary monitor asks
-//! [`active_monitor`] instead. A switch emits
-//! [`Event::ActiveMonitorChanged`](crate::bus::Event::ActiveMonitorChanged).
+//! Kiri shows itself on a single monitor, the active one: the primary, or the one the pointer
+//! rests on if the user lets Kiri follow it ([`follow`]). Nothing about them is cached, because
+//! work areas change with every AppBar.
 
-use crate::bus::{emit, Event};
-use crate::types::IntRect;
-use std::sync::atomic::Ordering;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{LPARAM, POINT, RECT};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use windows::core::BOOL;
+use windows::Win32::Foundation::{LPARAM, POINT, RECT, TRUE};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MONITORINFOF_PRIMARY};
 
-pub const FOLLOW_KEY: &str = "kiri-follow-cursor-monitor";
+use crate::bus::{self, Event};
+use crate::types::IntRect;
 
-/// How long the pointer must rest on another monitor before Kiri moves there.
-const DWELL: Duration = Duration::from_millis(400);
-const POLL: Duration = Duration::from_millis(100);
+mod follow;
 
-/// A display, in physical pixels.
+pub use follow::start_follow_cursor;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Monitor {
+    /// Its `HMONITOR`, which only lasts until the displays change.
     pub handle: isize,
-    /// Full monitor bounds.
     pub rect: IntRect,
-    /// Work area (bounds minus AppBars such as the taskbar).
+    /// `rect` without the space of AppBars and taskbars.
     pub work_area: IntRect,
-    /// DPI scale (1.0 = 96 DPI).
+    /// 1.0 at 96 dpi.
     pub scale_factor: f64,
     pub is_primary: bool,
 }
 
+/// The top-left corner. It identifies a monitor better than its handle, which Windows replaces
+/// whenever the displays change.
+pub(crate) type Corner = (i32, i32);
+
 impl Monitor {
-    /// Physical top-left corner, which identifies a monitor across calls.
-    pub fn origin(&self) -> (i32, i32) {
+    pub(crate) fn corner(&self) -> Corner {
         (self.rect.x, self.rect.y)
     }
 }
 
-fn rect_of(r: RECT) -> IntRect {
-    IntRect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
+fn int_rect(rect: RECT) -> IntRect {
+    IntRect::new(
+        rect.left,
+        rect.top,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+    )
 }
 
-/// Information about one monitor handle.
+/// `None` if the monitor is gone.
 pub fn monitor_info(handle: HMONITOR) -> Option<Monitor> {
-    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    unsafe {
-        if !GetMonitorInfoW(handle, &mut info).as_bool() {
-            return None;
-        }
-        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
-        let _ = GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-        Some(Monitor {
-            handle: handle.0 as isize,
-            rect: rect_of(info.rcMonitor),
-            work_area: rect_of(info.rcWork),
-            scale_factor: dpi_x.max(1) as f64 / 96.0,
-            is_primary: info.dwFlags
-                & windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY
-                != 0,
-        })
-    }
+    let (mut dpi, mut same) = (0, 0);
+    // SAFETY: both calls check the handle and write to live variables of the size they expect.
+    let has_dpi = unsafe {
+        GetMonitorInfoW(handle, &mut info).ok().ok()?;
+        GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut same).is_ok()
+    };
+    Some(Monitor {
+        handle: handle.0 as isize,
+        rect: int_rect(info.rcMonitor),
+        work_area: int_rect(info.rcWork),
+        scale_factor: if has_dpi { f64::from(dpi) / 96.0 } else { 1.0 },
+        is_primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+    })
 }
 
-/// Every connected monitor.
-pub fn available_monitors() -> Vec<Monitor> {
-    unsafe extern "system" fn collect(
-        handle: HMONITOR,
-        _: HDC,
-        _: *mut RECT,
-        lparam: LPARAM,
-    ) -> windows::core::BOOL {
-        let list = &mut *(lparam.0 as *mut Vec<Monitor>);
-        if let Some(monitor) = monitor_info(handle) {
-            list.push(monitor);
-        }
-        windows::core::BOOL(1)
+/// Every monitor, in no particular order.
+pub(crate) fn all_monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        // SAFETY: `list` is the vector below, which nothing else uses during the enumeration.
+        let list = unsafe { &mut *(list.0 as *mut Vec<HMONITOR>) };
+        list.push(monitor);
+        TRUE
     }
-    let mut list: Vec<Monitor> = Vec::new();
-    unsafe {
-        let _ = EnumDisplayMonitors(
+    let mut handles = Vec::<HMONITOR>::new();
+    // SAFETY: the callback is only called before this returns, while `handles` is alive.
+    let _ = unsafe {
+        EnumDisplayMonitors(
             None,
             None,
-            Some(collect),
-            LPARAM(&mut list as *mut Vec<Monitor> as isize),
-        );
-    }
-    list
+            Some(add),
+            LPARAM(std::ptr::from_mut(&mut handles) as isize),
+        )
+    };
+    handles.into_iter().filter_map(monitor_info).collect()
 }
 
 pub fn primary_monitor() -> Option<Monitor> {
-    unsafe {
-        monitor_info(MonitorFromPoint(
-            POINT { x: 0, y: 0 },
-            MONITOR_DEFAULTTOPRIMARY,
-        ))
-    }
+    // SAFETY: no precondition. The primary monitor always starts at the origin.
+    monitor_info(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) })
 }
 
-/// The monitor containing (or nearest to) a physical point.
+/// The monitor at a point of the screen, or the nearest one.
 pub fn monitor_from_point(x: i32, y: i32) -> Option<Monitor> {
-    unsafe { monitor_info(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)) }
+    // SAFETY: no precondition.
+    monitor_info(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
 }
 
-/// The active monitor's origin, or `None` while it is simply the primary one.
-static ACTIVE: Mutex<Option<(i32, i32)>> = Mutex::new(None);
-
-fn active_origin() -> Option<(i32, i32)> {
-    *ACTIVE.lock().ok()?
+fn monitor_at((x, y): Corner) -> Option<Monitor> {
+    // SAFETY: no precondition; no monitor there gives a null handle, which has no information.
+    monitor_info(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) })
+        .filter(|monitor| monitor.corner() == (x, y))
 }
 
-/// The monitor Kiri's windows are on (fresh geometry).
-pub fn active_monitor() -> Option<Monitor> {
-    if let Some(origin) = active_origin() {
-        if let Some(monitor) = available_monitors()
-            .into_iter()
-            .find(|m| m.origin() == origin)
-        {
-            return Some(monitor);
-        }
-    }
-    primary_monitor()
-}
-
-/// Whether the monitor whose top-left corner is `origin` is the active one;
-/// `None` while the active monitor is simply the primary one.
-pub fn origin_is_active(origin: (i32, i32)) -> Option<bool> {
-    active_origin().map(|active| active == origin)
-}
-
-fn follow_enabled() -> bool {
-    crate::settings::get(FOLLOW_KEY).as_deref() != Some("false")
-}
-
-/// Re-reads the active monitor after a display change: if it was unplugged
-/// Kiri falls back to the primary monitor.
-pub fn refresh() {
-    let Some(origin) = active_origin() else {
-        return;
-    };
-    let found = available_monitors().iter().any(|m| m.origin() == origin);
-    if let Ok(mut guard) = ACTIVE.lock() {
-        *guard = if follow_enabled() && found {
-            Some(origin)
-        } else {
-            None
-        };
-    }
-}
-
-/// Moves Kiri to the monitor at `origin` (physical top-left corner).
-pub fn switch_to(origin: (i32, i32)) {
-    let Some(target) = available_monitors()
-        .into_iter()
-        .find(|m| m.origin() == origin)
-    else {
-        return;
-    };
-    if let Ok(mut guard) = ACTIVE.lock() {
-        *guard = if target.is_primary {
-            None
-        } else {
-            Some(origin)
-        };
-    }
-    emit(Event::ActiveMonitorChanged {
-        x: origin.0,
-        y: origin.1,
-    });
-}
-
-/// The real cursor position (physical screen px, `GetCursorPos`); `None` when Windows will not
-/// say (secure desktop, …).
+/// `None` while Windows keeps it to itself, as on the lock screen.
 pub fn cursor_position() -> Option<(i32, i32)> {
-    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
     let mut point = POINT::default();
+    // SAFETY: it writes to a live variable.
     unsafe { GetCursorPos(&mut point) }.ok()?;
     Some((point.x, point.y))
 }
 
-fn cursor_monitor_origin() -> Option<(i32, i32)> {
-    let (x, y) = cursor_position()?;
-    unsafe { monitor_info(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)) }
-        .map(|m| m.origin())
+// ---- The active monitor ------------------------------------------------------------------------
+
+/// Where Kiri is. `None` is the primary monitor, whichever that is at the moment.
+static ACTIVE: Mutex<Option<Corner>> = Mutex::new(None);
+
+fn active() -> MutexGuard<'static, Option<Corner>> {
+    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn mouse_button_down() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+/// The monitor Kiri is on. The primary stands in for one that was unplugged.
+pub fn active_monitor() -> Option<Monitor> {
+    let corner = *active();
+    corner.and_then(monitor_at).or_else(primary_monitor)
+}
+
+/// Whether Kiri is on the monitor with that corner, or `None` if it is on the primary, wherever
+/// that is.
+pub fn origin_is_active(origin: (i32, i32)) -> Option<bool> {
+    active().map(|corner| corner == origin)
+}
+
+/// Goes back to the primary if the active monitor is gone or may not be used any more. Reports
+/// nothing: whoever calls it lays everything out afterwards.
+pub fn refresh() {
+    let Some(corner) = *active() else {
+        return;
     };
-    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
-        .iter()
-        .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } as u16 & 0x8000 != 0)
+    if follow::enabled() && monitor_at(corner).is_some() {
+        return;
+    }
+    let mut active = active();
+    // Kiri may have moved while the lock was free.
+    if *active == Some(corner) {
+        *active = None;
+    }
 }
 
-/// Watches the pointer and moves Kiri to the monitor it rests on.
-pub fn start_follow_cursor() {
-    std::thread::Builder::new()
-        .name("kiri-follow-cursor".into())
-        .spawn(move || {
-            let mut candidate: Option<((i32, i32), Instant)> = None;
-            loop {
-                std::thread::sleep(POLL);
-                if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-                    return;
-                }
-                if !follow_enabled() {
-                    // Turning the setting off sends Kiri back to the primary monitor.
-                    if active_origin().is_some() {
-                        if let Some(primary) = primary_monitor() {
-                            switch_to(primary.origin());
-                        }
-                    }
-                    candidate = None;
-                    continue;
-                }
-                let Some(origin) = cursor_monitor_origin() else {
-                    continue;
-                };
-                let current = active_origin().or_else(|| primary_monitor().map(|p| p.origin()));
-                // A drag (or a held button) never moves Kiri mid-gesture.
-                if Some(origin) == current || mouse_button_down() {
-                    candidate = None;
-                    continue;
-                }
-                match candidate {
-                    Some((pending, since)) if pending == origin => {
-                        if since.elapsed() >= DWELL {
-                            switch_to(origin);
-                            candidate = None;
-                        }
-                    }
-                    _ => candidate = Some((origin, Instant::now())),
-                }
-            }
-        })
-        .ok();
+fn switch_to(monitor: &Monitor) {
+    let corner = monitor.corner();
+    *active() = (!monitor.is_primary).then_some(corner);
+    bus::emit(Event::ActiveMonitorChanged {
+        x: corner.0,
+        y: corner.1,
+    });
 }
 
 #[cfg(test)]
@@ -253,12 +171,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn primary_monitor_is_listed() {
-        let monitors = available_monitors();
-        if let Some(primary) = primary_monitor() {
-            assert!(primary.is_primary);
-            assert!(monitors.iter().any(|m| m.origin() == primary.origin()));
-            assert!(primary.scale_factor >= 1.0);
-        }
+    fn the_primary_monitor_is_found_in_every_way() {
+        // Build machines may have no display.
+        let Some(primary) = primary_monitor() else {
+            return;
+        };
+        assert!(primary.is_primary);
+        assert!(primary.scale_factor >= 1.0);
+        assert_eq!(primary.corner(), (0, 0));
+        assert!(primary.rect.width > 0 && primary.work_area.width <= primary.rect.width);
+        assert_eq!(monitor_at(primary.corner()), Some(primary));
+        assert_eq!(monitor_from_point(1, 1), Some(primary));
+        let all = all_monitors();
+        assert_eq!(all.iter().filter(|monitor| monitor.is_primary).count(), 1);
+        assert!(all.contains(&primary));
+        // Inside of it, but not its corner.
+        assert_eq!(monitor_at((1, 1)), None);
+    }
+
+    #[test]
+    fn a_monitor_that_is_gone_has_no_information() {
+        assert_eq!(monitor_info(HMONITOR::default()), None);
+        assert_eq!(monitor_at((1_000_000, 1_000_000)), None);
     }
 }

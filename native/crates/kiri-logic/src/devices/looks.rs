@@ -1,5 +1,4 @@
-//! The drawings a user can pick for an audio device, and the saved picks
-//! (port of `src/devices/deviceLooks.ts`; storage is the caller's).
+//! "Looks like": the drawings the user picked for audio devices whose shape Kiri guessed wrong.
 
 use std::collections::BTreeMap;
 
@@ -7,152 +6,131 @@ use serde_json::Value;
 
 use super::DeviceArtKey;
 
-/// A pickable drawing and its label's i18n key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The setting: a JSON object from device name to drawing id. Names, because Windows changes a
+/// device's id between its classic and its low energy link.
+pub const DEVICE_LOOKS_KEY: &str = "kiri-device-looks";
+
+/// A drawing the user can pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceLook {
     pub art: DeviceArtKey,
     pub label_key: &'static str,
 }
 
-/// For Bluetooth audio devices whose name and class don't say what they look
-/// like (a neckband reports the same class as headphones).
+const fn look(art: DeviceArtKey, label_key: &'static str) -> DeviceLook {
+    DeviceLook { art, label_key }
+}
+
+/// The choices for Bluetooth audio, in display order.
 pub const DEVICE_LOOKS: [DeviceLook; 5] = [
-    DeviceLook {
-        art: DeviceArtKey::Headphones,
-        label_key: "ui.deviceLooks.headphones",
-    },
-    DeviceLook {
-        art: DeviceArtKey::RoundBuds,
-        label_key: "ui.deviceLooks.earbuds",
-    },
-    DeviceLook {
-        art: DeviceArtKey::StemBuds,
-        label_key: "ui.deviceLooks.stemBuds",
-    },
-    DeviceLook {
-        art: DeviceArtKey::Neckband,
-        label_key: "ui.deviceLooks.neckband",
-    },
-    DeviceLook {
-        art: DeviceArtKey::Speaker,
-        label_key: "ui.deviceLooks.speaker",
-    },
+    look(DeviceArtKey::Headphones, "ui.deviceLooks.headphones"),
+    look(DeviceArtKey::RoundBuds, "ui.deviceLooks.earbuds"),
+    look(DeviceArtKey::StemBuds, "ui.deviceLooks.stemBuds"),
+    look(DeviceArtKey::Neckband, "ui.deviceLooks.neckband"),
+    look(DeviceArtKey::Speaker, "ui.deviceLooks.speaker"),
 ];
 
-/// For wired and USB audio devices.
+/// The choices for audio on a cable, in display order.
 pub const WIRED_DEVICE_LOOKS: [DeviceLook; 5] = [
-    DeviceLook {
-        art: DeviceArtKey::HeadphonesWired,
-        label_key: "ui.deviceLooks.headphones",
-    },
-    DeviceLook {
-        art: DeviceArtKey::EarbudsUsbc,
-        label_key: "ui.deviceLooks.earbudsUsbC",
-    },
-    DeviceLook {
-        art: DeviceArtKey::EarbudsJack,
-        label_key: "ui.deviceLooks.earbuds35Mm",
-    },
-    DeviceLook {
-        art: DeviceArtKey::Speaker,
-        label_key: "ui.deviceLooks.speaker",
-    },
-    DeviceLook {
-        art: DeviceArtKey::Microphone,
-        label_key: "ui.deviceLooks.microphone",
-    },
+    look(DeviceArtKey::HeadphonesWired, "ui.deviceLooks.headphones"),
+    look(DeviceArtKey::EarbudsUsbc, "ui.deviceLooks.earbudsUsbC"),
+    look(DeviceArtKey::EarbudsJack, "ui.deviceLooks.wiredEarbuds"),
+    look(DeviceArtKey::Speaker, "ui.deviceLooks.speaker"),
+    look(DeviceArtKey::Microphone, "ui.deviceLooks.microphone"),
 ];
-
-/// The setting holding the picks, a JSON object of device name to drawing.
-pub const DEVICE_LOOKS_KEY: &str = "kiri-device-looks";
 
 fn pickable(art: DeviceArtKey) -> bool {
     DEVICE_LOOKS
         .iter()
-        .chain(WIRED_DEVICE_LOOKS.iter())
+        .chain(&WIRED_DEVICE_LOOKS)
         .any(|look| look.art == art)
 }
 
-/// The saved picks, by device name (devices are keyed by name, as their id
-/// switches between their classic and LE links).
+/// The saved picks by device name. What can't be understood is left out: the user may have
+/// edited the file.
 pub fn parse_device_looks(raw: Option<&str>) -> BTreeMap<String, DeviceArtKey> {
-    let Some(raw) = raw.filter(|r| !r.is_empty()) else {
+    let Some(Value::Object(saved)) = raw.and_then(|raw| serde_json::from_str(raw).ok()) else {
         return BTreeMap::new();
     };
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
-        return BTreeMap::new();
-    };
-    map.iter()
-        .filter_map(|(name, art)| {
-            let art = DeviceArtKey::parse(art.as_str()?)?;
-            pickable(art).then(|| (name.clone(), art))
+    saved
+        .into_iter()
+        .filter_map(|(name, id)| {
+            let art = DeviceArtKey::parse(id.as_str()?)?;
+            pickable(art).then_some((name, art))
         })
         .collect()
 }
 
-/// The setting value after saving (or, with `None`, clearing) a device's pick.
+/// The setting's new text after picking a drawing for a device, or with `None` after going
+/// back to the guess.
 pub fn set_device_look(raw: Option<&str>, name: &str, art: Option<DeviceArtKey>) -> String {
     let mut looks = parse_device_looks(raw);
     match art {
-        Some(art) => {
-            looks.insert(name.to_owned(), art);
-        }
-        None => {
-            looks.remove(name);
-        }
-    }
-    let object: serde_json::Map<String, Value> = looks
+        Some(art) => looks.insert(name.to_owned(), art),
+        None => looks.remove(name),
+    };
+    let saved = looks
         .into_iter()
-        .map(|(name, art)| (name, Value::String(art.as_str().to_owned())))
+        .map(|(name, art)| (name, Value::from(art.as_str())))
         .collect();
-    Value::Object(object).to_string()
+    Value::Object(saved).to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use DeviceArtKey as K;
 
-    fn looks(pairs: &[(&str, DeviceArtKey)]) -> BTreeMap<String, DeviceArtKey> {
-        pairs.iter().map(|(n, a)| (n.to_string(), *a)).collect()
+    #[test]
+    fn valid_picks_are_read_and_the_rest_is_skipped() {
+        let raw = r#"{"Kitchen":"speaker","Desk mic":"microphone","My phone":"phone","Old":3,"New":"hologram"}"#;
+        let looks = parse_device_looks(Some(raw));
+        let expected = [
+            ("Desk mic".to_owned(), DeviceArtKey::Microphone),
+            ("Kitchen".to_owned(), DeviceArtKey::Speaker),
+        ];
+        assert_eq!(looks.into_iter().collect::<Vec<_>>(), expected);
     }
 
     #[test]
-    fn reads_picks_by_device_name() {
+    fn a_broken_setting_means_no_picks() {
+        for raw in [None, Some(""), Some("{"), Some("[]"), Some("\"speaker\"")] {
+            assert!(parse_device_looks(raw).is_empty(), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn picks_are_saved_and_cleared() {
+        let saved = set_device_look(None, "X", Some(DeviceArtKey::Speaker));
+        assert_eq!(saved, r#"{"X":"speaker"}"#);
+        let two = set_device_look(Some(&saved), "A \"b\"", Some(DeviceArtKey::StemBuds));
+        assert_eq!(two, r#"{"A \"b\"":"stem-buds","X":"speaker"}"#);
+        assert_eq!(set_device_look(Some(&saved), "X", None), "{}");
+        assert_eq!(set_device_look(Some("junk"), "X", None), "{}");
+    }
+
+    /// These ids are in users' settings.
+    #[test]
+    fn the_saved_ids_stay() {
+        let ids = |looks: [DeviceLook; 5]| looks.map(|look| look.art.as_str());
         assert_eq!(
-            parse_device_looks(Some(r#"{"EF-0080":"neckband","Den":"speaker"}"#)),
-            looks(&[("EF-0080", K::Neckband), ("Den", K::Speaker)])
+            ids(DEVICE_LOOKS),
+            [
+                "headphones",
+                "round-buds",
+                "stem-buds",
+                "neckband",
+                "speaker"
+            ]
         );
-    }
-
-    #[test]
-    fn keeps_picks_for_wired_devices() {
         assert_eq!(
-            parse_device_looks(Some(
-                r#"{"Wired earphones":"earbuds-jack","USB audio":"headphones-wired"}"#
-            )),
-            looks(&[
-                ("Wired earphones", K::EarbudsJack),
-                ("USB audio", K::HeadphonesWired)
-            ])
+            ids(WIRED_DEVICE_LOOKS),
+            [
+                "headphones-wired",
+                "earbuds-usbc",
+                "earbuds-jack",
+                "speaker",
+                "microphone"
+            ]
         );
-    }
-
-    #[test]
-    fn ignores_unpickable_drawings_and_bad_json() {
-        assert_eq!(
-            parse_device_looks(Some(r#"{"A":"phone","B":"neckband","C":3}"#)),
-            looks(&[("B", K::Neckband)])
-        );
-        assert!(parse_device_looks(Some("not json")).is_empty());
-        assert!(parse_device_looks(Some("[]")).is_empty());
-        assert!(parse_device_looks(None).is_empty());
-    }
-
-    #[test]
-    fn saves_and_clears_a_pick() {
-        let raw = set_device_look(None, "Den", Some(K::Speaker));
-        assert_eq!(raw, r#"{"Den":"speaker"}"#);
-        assert_eq!(set_device_look(Some(&raw), "Den", None), "{}");
     }
 }

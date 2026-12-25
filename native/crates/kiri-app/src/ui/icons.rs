@@ -5,7 +5,7 @@
 //!   `currentColor`).
 //! * The flat mark ([`mark`]) is tintable too; the colour renderings of the mark
 //!   ([`MarkImage`]) are decoded once into shared Rune [`Pixels`] ([`mark_image`]).
-//! * Multi-colour SVGs (device art, agent logos) are not icons: rasterise them with `resvg`
+//! * Multi-colour SVGs (device art) are not icons: rasterise them with `resvg`
 //!   (or `rune::svg_rgba`) into `Pixels` and draw with `El::pixels`.
 use std::sync::OnceLock;
 

@@ -1,78 +1,62 @@
-# Contributing to Kiri
+# Contributing
 
-Kiri is a lightweight Windows desktop companion: a dock, a notch, and a small set of system controls. Contributions should make those surfaces more reliable, useful, and consistent.
+Thanks for taking an interest. Bug reports, translations and code all help.
 
-## Pick the shortest path
+- **Something is broken, or you have an idea:** [open an issue](https://github.com/unaimedina/kiri/issues/new/choose).
+- **You speak another language:** see [TRANSLATING.md](TRANSLATING.md). It needs no tools.
+- **It is about security:** see [SECURITY.md](SECURITY.md) and keep it private.
+- **You want to write code:** read on.
 
-- **Small bug fix, documentation, or typo:** a focused PR is welcome directly. Explain the problem and how you checked it. An issue is helpful, not mandatory.
-- **New feature, larger behavior change, refactor, or dependency:** open one focused issue first and wait for a maintainer to agree on the scope and approach. A draft or prototype can help discussion, but is not a promise of review or acceptance.
-- **Already reported:** add reproduction details or offer to help on the existing issue instead of opening another.
-- A bug report needs no prior approval. Reports against the latest release are welcome even when a fix may already be on main; mention which version you tested.
+## Before you start
 
-An issue being open, a bot label, passing CI, or another contributor agreeing is not feature approval. Maintainers use the `accepted` label after agreeing on an implementation scope. Earlier explicit maintainer agreement still counts; ask for the label if an advisory misses it.
+Small fixes can go straight to a pull request. For a new feature, a change of design or anything in the list below, ask in an issue first:
 
-## Scope and review capacity
+- hiding and restoring the Windows taskbar
+- keyboard and mouse hooks
+- the installer and the updater
 
-Prioritize shell correctness, input/focus behavior, accessibility, and low idle CPU/memory use. Keep the dock for apps and the notch for compact information and controls. Native Windows fallbacks are preferable to duplicating whole applications.
+A mistake there can leave people without a taskbar or a keyboard. Reviews are done by one person, so small pull requests with a single purpose get in sooner.
 
-A replacement Start menu, embedded AI assistant, desktop widget framework, arbitrary CSS/plugin system, or additional operating-system port needs a separate maintainer-backed plan; these are not part of the current roadmap.
+## Building
 
-Please discuss one substantial proposal at a time and wait for feedback before opening a batch of feature PRs. There is no numerical PR quota, and independent bug fixes are welcome. Keep speculative work in your fork or a draft while scope is discussed.
+You need Windows 10 or 11, [Rust](https://rustup.rs/) (`rustup` picks the version by itself) and the C++ build tools of Visual Studio. [Bun](https://bun.sh/) is only for the scripts.
 
-## Issues
-
-Use the bug or feature form. Search open and closed issues before submitting.
-
-### Before opening an issue
-
-Search open and closed issues for the symptom, feature area, and likely tracker (multi-monitor, command center, audio, tray, notifications). A closed report can still be relevant: the fix may be on main but not in a release, so link it and say which version you tested instead of assuming it is fixed.
-
-- Search with a few distinctive words, not a full sentence; try both the symptom and the feature name.
-- Check the tracker issues linked from related reports.
-- If your report is a duplicate, add your version, logs, reproduction, or screenshots to the existing thread.
-- Duplicate reports are linked to the canonical thread and closed, so updates stay in one place.
-
-- Bugs: Kiri/Windows versions, expected versus actual behavior, and a short reproduction. Screenshots, logs, or a recording help when available; they are not a barrier to reporting.
-- Features: one user problem, a small proposed change, and how it fits the existing UI.
-- `needs-discussion`: scope or approach is not yet agreed. This is not a rejection.
-- `accepted`: a maintainer has agreed on the scope; it is not a delivery date or permission to expand the feature.
-- `needs-info` / `needs-testing`: the next useful step is more detail or validation.
-- Completed issues close with a fix/reference. Duplicates link to the canonical thread. Not-planned proposals close with a reason and can be revisited if the direction changes.
-- Bugs are not automatically closed for inactivity. A missing local reproduction is not proof that a bug is fixed.
-
-## Setup
-
-Windows 11, [rustup](https://rustup.rs/) and the Visual Studio C++ build tools are required. The Rust versions are pinned, so rustup installs the right one on first build. Kiri is the Rune app in `native/`:
-
-```bash
+```powershell
 cd native
+$env:KIRI_INSTANCE = "dev"   # runs beside an installed Kiri without touching the taskbar
 cargo run -p kiri-app
 ```
 
-| Command (in `native/`) | Purpose |
-| --- | --- |
-| `cargo fmt --all --check` | Formatting |
-| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Rust diagnostics |
-| `cargo test --workspace --locked` | Unit tests |
+[native/ARCHITECTURE.md](native/ARCHITECTURE.md) tells what lives where, and [SETTINGS.md](SETTINGS.md) lists the settings.
 
-[`native/ARCHITECTURE.md`](native/ARCHITECTURE.md) describes the crates and the development switches.
+## Checks
 
-The legacy Tauri app (`src-tauri/` and the React frontend in `src/`) also needs Bun 1.4: `bun install`, then `bun run tauri dev`. The translation catalogs in `src/i18n/locales/` are shared by both apps, so translation changes are checked with `bun run i18n:check`, `bun run i18n:reference --check` and `bun run i18n:test`.
+In `native/`:
 
-## Translations
+```powershell
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
 
-You can help without coding: send English phrases and your translations through the translation issue form, or edit a partial language file directly on GitHub. Missing messages safely use English. See [Help translate Kiri](TRANSLATING.md) for the contributor guide and developer checks.
+If you changed text, also in the main folder:
 
-## Pull requests
+```powershell
+bun install --frozen-lockfile
+bun run i18n:reference
+bun run i18n:check
+bun run i18n:test
+```
 
-Branch from current main and keep each PR focused. Link an issue when one exists; use `Closes #123` only when the whole issue is resolved. Describe partial work as `Related to #123`.
+New text goes in `src/i18n/locales/en.json`. Other languages can wait: English is shown meanwhile.
 
-State what you actually tested. Windows behavior changes need an appropriate Windows reproduction/check before merging; a cross-platform build or unit test alone does not verify window focus, taskbar restoration, tray actions, or DPI behavior. If you cannot test locally, say so and leave the PR as a draft or request help. Documentation changes do not need desktop testing.
+## Commits and pull requests
 
-CI must pass before merge. A passing build does not establish product fit or replace review. Match the code style, avoid unnecessary dependencies, and use conventional commit messages (`feat:`, `fix:`, `chore:`) for release notes. Keep unrelated cleanups separate.
+- Write commits as [Conventional Commits](https://www.conventionalcommits.org/) (`fix: ...`, `feat: ...`). The version and the release notes come from them, so don't change either by hand.
+- Say what you tried and what you couldn't. A laptop, a second monitor and Windows 10 are the usual gaps.
+- Only send code that you wrote, or whose licence allows it here, and say where it comes from.
+- Tools that write code are fine if you understand and tested the result.
 
-Feature PRs without agreed scope may be closed with a pointer back to the issue; they can be reopened or replaced after discussion. We review the change and its fit, not the contributor's PR count.
+## Licence
 
-## License
-
-Kiri is GPL-3.0. Contributions are licensed under the same terms.
+Your contribution is published under the licence of the project, in [LICENSE](LICENSE).

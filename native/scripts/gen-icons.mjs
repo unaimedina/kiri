@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Generates monochrome lucide SVGs and a Rust icon table for the native app.
 //
-// Scans src/ for named imports from "lucide-react", resolves each component name
-// to its lucide icon module, and writes:
+// Reads each icon in ICONS from the lucide-react package and writes:
 //   native/crates/kiri-app/assets/icons/<kebab-name>.svg
 //   native/crates/kiri-app/src/ui/icon_names.rs
 //
@@ -20,41 +19,126 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const lucideDir = path.resolve(
   process.argv[2] || process.env.LUCIDE_DIR || path.join(repoRoot, "node_modules", "lucide-react"),
 );
-const srcDir = path.join(repoRoot, "src");
 const appDir = path.join(repoRoot, "native", "crates", "kiri-app");
 const iconsOut = path.join(appDir, "assets", "icons");
 const rustOut = path.join(appDir, "src", "ui", "icon_names.rs");
 
-// Icons the native UI always wants, even if the React app does not import them.
-const ALWAYS = [
-  "x",
+// Lucide names of the icons the UI draws. Add a name here and re-run the script.
+const ICONS = [
+  "activity",
+  "app-window",
+  "archive",
+  "arrow-left",
+  "arrow-left-right",
+  "arrow-left-to-line",
+  "arrow-right",
+  "arrow-right-to-line",
+  "arrow-up-down",
+  "battery-exclamation-point",
+  "battery-full",
+  "bell-ring",
+  "bluetooth",
+  "calendar",
+  "calendar-days",
   "check",
-  "chevron-right",
   "chevron-down",
+  "chevron-left",
+  "chevron-right",
+  "chevron-up",
+  "circle",
+  "clock",
+  "cloud",
+  "cloud-drizzle",
+  "cloud-fog",
+  "cloud-lightning",
+  "cloud-rain",
+  "cloud-snow",
+  "cloud-sun",
+  "columns-2",
+  "compass",
+  "contrast",
+  "copy",
+  "cpu",
+  "disc",
+  "download",
+  "droplet",
+  "droplets",
+  "eighth-note",
+  "eighth-notes",
+  "eye",
+  "eye-off",
+  "file",
+  "file-archive",
+  "file-code",
+  "file-down",
+  "file-image",
+  "file-music",
+  "file-spreadsheet",
+  "file-text",
+  "file-type",
+  "file-video-camera",
+  "folder",
+  "folder-open",
+  "folder-plus",
+  "gamepad-2",
+  "hard-drive",
+  "headphones",
+  "inbox",
+  "info",
+  "keyboard",
+  "laptop",
+  "layers",
+  "layout-grid",
+  "layout-list",
+  "layout-panel-left",
+  "loader-circle",
+  "lock",
+  "log-out",
+  "map-pin",
+  "maximize-2",
+  "megaphone",
+  "memory-stick",
+  "minimize-2",
+  "monitor",
+  "monitor-cog",
+  "monitor-smartphone",
+  "moon",
+  "mouse",
+  "palette",
+  "panel-top",
+  "plug",
+  "plus",
+  "power",
+  "presentation",
+  "refresh-cw",
+  "rotate-ccw",
   "search",
   "settings",
-  "power",
-  "rotate-ccw",
-  // The Run window (Win+R).
   "shield",
+  "sliders-horizontal",
+  "smartphone",
+  "square",
   "square-terminal",
+  "sun",
+  "sun-dim",
+  "sun-medium",
+  "thermometer",
+  "timer",
+  "trash",
+  "type",
+  "upload",
+  "volume",
+  "volume-1",
+  "volume-2",
+  "volume-x",
+  "watch",
+  "wifi",
+  "wifi-high",
+  "wifi-low",
+  "wifi-zero",
+  "x",
+  "zap",
 ];
-
-// Icons the React app imports that the native UI never draws (it uses its own media glyphs).
-const SKIP = new Set(["pause", "play", "sparkles"]);
-
-// Type-only / non-icon exports of lucide-react.
-const NON_ICONS = new Set([
-  "LucideIcon",
-  "LucideProps",
-  "IconNode",
-  "Icon",
-  "createLucideIcon",
-  "icons",
-  "DynamicIcon",
-  "LucideProvider",
-  "useLucideContext",
-]);
 
 function fail(msg) {
   console.error(`gen-icons: ${msg}`);
@@ -62,58 +146,7 @@ function fail(msg) {
 }
 
 const esmDir = path.join(lucideDir, "dist", "esm");
-const indexFile = path.join(esmDir, "lucide-react.mjs");
-if (!fs.existsSync(indexFile)) fail(`cannot find ${indexFile}; pass the lucide-react dir as an argument or LUCIDE_DIR`);
-
-// ---- exported name -> icon file (kebab) -------------------------------------
-const exportMap = new Map();
-const exportRe = /export\s*\{([^}]*)\}\s*from\s*['"]\.\/icons\/([\w-]+)\.mjs['"]/g;
-for (const m of fs.readFileSync(indexFile, "utf8").matchAll(exportRe)) {
-  for (const spec of m[1].split(",")) {
-    const parts = spec.trim().split(/\s+as\s+/);
-    if (parts.length === 2 && parts[0] === "default") exportMap.set(parts[1].trim(), m[2]);
-  }
-}
-if (exportMap.size === 0) fail(`no icon exports found in ${indexFile}`);
-
-// ---- scan src/ for lucide-react imports --------------------------------------
-function* walk(dir) {
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, ent.name);
-    if (ent.isDirectory()) yield* walk(p);
-    else if (/\.(tsx?|jsx?|mjs)$/.test(ent.name)) yield p;
-  }
-}
-
-const importRe = /import\s+(type\s+)?\{([^}]*)\}\s*from\s*["']lucide-react["']/g;
-const imported = new Set();
-for (const file of walk(srcDir)) {
-  const text = fs.readFileSync(file, "utf8");
-  for (const m of text.matchAll(importRe)) {
-    if (m[1]) continue; // `import type { ... }`
-    for (let spec of m[2].split(",")) {
-      spec = spec.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, "").trim();
-      if (!spec || spec.startsWith("type ")) continue;
-      const name = spec.split(/\s+as\s+/)[0].trim();
-      if (!NON_ICONS.has(name)) imported.add(name);
-    }
-  }
-}
-
-const files = new Map(); // kebab -> Set of imported names
-const unresolved = [];
-for (const name of [...imported].sort()) {
-  const kebab = exportMap.get(name);
-  if (!kebab) {
-    unresolved.push(name);
-    continue;
-  }
-  if (SKIP.has(kebab)) continue;
-  if (!files.has(kebab)) files.set(kebab, new Set());
-  files.get(kebab).add(name);
-}
-const fromImports = files.size;
-for (const kebab of ALWAYS) if (!files.has(kebab)) files.set(kebab, new Set());
+if (!fs.existsSync(esmDir)) fail(`cannot find ${esmDir}; pass the lucide-react dir as an argument or LUCIDE_DIR`);
 
 // ---- parse an icon module's node array without evaluating code --------------
 function parseIconNode(kebab) {
@@ -177,7 +210,7 @@ const pascal = (kebab) =>
 // ---- write outputs -----------------------------------------------------------
 fs.mkdirSync(iconsOut, { recursive: true });
 fs.mkdirSync(path.dirname(rustOut), { recursive: true });
-const names = [...files.keys()].sort();
+const names = [...ICONS].sort();
 for (const kebab of names) fs.writeFileSync(path.join(iconsOut, `${kebab}.svg`), toSvg(parseIconNode(kebab)));
 
 const variants = names.map((k) => [k, pascal(k)]);
@@ -214,12 +247,4 @@ ${variants.map(([k, v]) => `            IconName::${v} => "icons/${k}.svg",`).jo
 `;
 fs.writeFileSync(rustOut, rust);
 
-console.log(`gen-icons: ${imported.size} imported names -> ${fromImports} icons (+${names.length - fromImports} always-on) = ${names.length} SVGs`);
-for (const [k, set] of files) {
-  const aliases = [...set].filter((n) => n !== pascal(k) && n !== `${pascal(k)}Icon`);
-  if (aliases.length) console.log(`  alias: ${aliases.join(", ")} -> ${k}`);
-}
-if (unresolved.length) {
-  console.error(`gen-icons: unresolved imports: ${unresolved.join(", ")}`);
-  process.exitCode = 1;
-}
+console.log(`gen-icons: ${names.length} SVGs`);

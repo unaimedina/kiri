@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path class="shade" d="M20 13 A8 8 0 0 1 28 5 H60 L84 27 V87 A8 8 0 0 1 76 95 H28 A8 8 0 0 1 20 87 Z"/>
+  <path class="body" d="M16 13 A8 8 0 0 1 24 5 H56 L79 27 V87 A8 8 0 0 1 71 95 H24 A8 8 0 0 1 16 87 Z"/>
+  <rect class="ink" x="25" y="14" width="6" height="16" rx="2"/>
+  <rect class="ink" x="36" y="14" width="6" height="16" rx="2"/>
+  <rect class="ink" x="47" y="14" width="6" height="16" rx="2"/>
+  <path class="line on-body" d="M29 66 H66 M29 79 H50"/>
+</svg>

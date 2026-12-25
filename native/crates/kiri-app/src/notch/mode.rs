@@ -1,5 +1,6 @@
-//! The notch's view state machine and target geometry (port of the `KiriMode` logic and
-//! `getDynamicWidth`/`getDynamicHeight` in src/App.tsx). Pure: no UI framework, no platform.
+//! What the notch can show ([`KiriMode`]), its tabs and which of them exist, the sizes shared by
+//! more than one view, and the month arithmetic of the calendar. No UI and no platform calls, so
+//! every rule here has a unit test.
 
 /// What the notch shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,8 +36,8 @@ pub enum PanelId {
     Shelf,
 }
 
-/// The tool panels a click can open, in tab order (`NOTCH_PANELS`).
-pub const TAB_PANELS: [PanelId; 4] = [
+/// The panels the wheel and the header arrows walk through, in that order.
+const TAB_PANELS: [PanelId; 4] = [
     PanelId::Calendar,
     PanelId::CommandCenter,
     PanelId::System,
@@ -79,18 +80,11 @@ impl PanelId {
         })
     }
 
-    /// i18n key of the panel's name (used by the placeholder of an unregistered panel).
-    pub fn title_key(self) -> &'static str {
+    /// The open size, header row included, of the panels that don't measure their content.
+    pub fn default_size(self) -> (f32, f32) {
         match self {
-            Self::Music => "ui.dockExtras.music",
-            Self::Calendar => "preview.panels.calendar",
-            Self::CommandCenter => "preview.panels.command-center",
-            Self::System => "preview.panels.system",
-            Self::Devices => "ui.notchTab.connectedDevices",
-            Self::Wifi => "notch.commandCenter.wifi",
-            Self::Bluetooth => "notch.commandCenter.bluetooth",
-            Self::Tray => "notch.backgroundApps.title",
-            Self::Shelf => "ui.notchTab.shelf",
+            Self::System => (360., 236.),
+            _ => (COMMAND_CENTER_WIDTH, 300.),
         }
     }
 }
@@ -111,12 +105,20 @@ impl KiriMode {
         })
     }
 
-    /// A tab panel (`asNotchPanel`).
+    /// The panel shown, if it is one of the tabs.
     pub fn tab_panel(self) -> Option<PanelId> {
         self.panel().filter(|p| TAB_PANELS.contains(p))
     }
 
-    /// Views a hover release returns from to the resting mode (`releaseNotchHover`).
+    /// The panel drawn below the header row. A closed notch shows Now Playing and the Command
+    /// Center as its plain row; the other panels are drawn whenever they are the mode.
+    pub fn drawn_panel(self, open: bool) -> Option<PanelId> {
+        self.panel()
+            .filter(|p| open || !matches!(p, PanelId::Music | PanelId::CommandCenter))
+    }
+
+    /// Whether the end of a hover sends this view back to rest. Cards wait to be dismissed and an
+    /// alert has its own clock.
     pub fn released_by_hover_end(self) -> bool {
         !matches!(self, Self::Announcement | Self::Update | Self::Device)
     }
@@ -137,72 +139,65 @@ pub struct PanelSwitches {
 }
 
 impl PanelSwitches {
-    pub fn enabled(&self, panel: PanelId) -> bool {
+    fn is_on(&self, panel: PanelId) -> bool {
         match panel {
             PanelId::Calendar => self.calendar,
             PanelId::CommandCenter => self.command_center,
             PanelId::System => self.system,
             PanelId::Devices => self.devices,
+            // Only tabs have a switch.
             _ => true,
         }
     }
 
-    /// Settings keeps one panel on; if a hand-edited file turns them all off, Controls stays.
+    /// Whether `panel` may be opened. Settings keeps one tab on, but the file can be edited by
+    /// hand: with all four off the Command Center stays, so an open notch is never empty.
     pub fn available(&self, panel: PanelId) -> bool {
-        if !TAB_PANELS.iter().any(|p| self.enabled(*p)) {
-            return panel == PanelId::CommandCenter;
-        }
-        self.enabled(panel)
-    }
-
-    /// The open notch's tabs: Now Playing (while a player has a session), then the panels.
-    pub fn tabs(&self, music: bool) -> Vec<PanelId> {
-        let mut tabs = Vec::with_capacity(5);
-        if music {
-            tabs.push(PanelId::Music);
-        }
-        tabs.extend(TAB_PANELS.iter().copied().filter(|p| self.available(*p)));
-        tabs
-    }
-
-    /// The panel a click opens: the remembered one when memory is on, else the default;
-    /// if that one is off, the first that is on (`openingPanel`).
-    pub fn opening_panel(
-        &self,
-        remember: bool,
-        last: Option<PanelId>,
-        default: PanelId,
-    ) -> PanelId {
-        let preferred = if remember {
-            last.unwrap_or(default)
+        if TAB_PANELS.iter().any(|tab| self.is_on(*tab)) {
+            self.is_on(panel)
         } else {
-            default
-        };
-        if self.available(preferred) {
-            return preferred;
+            panel == PanelId::CommandCenter
         }
-        TAB_PANELS
-            .iter()
+    }
+
+    /// The tabs of the open notch. `music`: Now Playing has something to show.
+    pub fn tabs(&self, music: bool) -> Vec<PanelId> {
+        music
+            .then_some(PanelId::Music)
+            .into_iter()
+            .chain(TAB_PANELS.into_iter().filter(|tab| self.available(*tab)))
+            .collect()
+    }
+
+    /// The panel a click opens: the `last` one (`None` when none is remembered, or memory is
+    /// off), else the `default`; if that one is switched off, the first tab there is.
+    pub fn opening(&self, last: Option<PanelId>, default: PanelId) -> PanelId {
+        let wanted = last.unwrap_or(default);
+        if self.available(wanted) {
+            return wanted;
+        }
+        self.tabs(false)
+            .first()
             .copied()
-            .find(|p| self.available(*p))
             .unwrap_or(PanelId::CommandCenter)
     }
 }
 
-/// The tab after (`direction` 1) or before (-1) `current`; `None` when `current` is not a tab.
-pub fn cycle(tabs: &[PanelId], current: PanelId, direction: i32) -> Option<PanelId> {
-    let index = tabs.iter().position(|p| *p == current)? as i32;
-    let len = tabs.len() as i32;
-    Some(tabs[((index + direction + len) % len) as usize])
+/// The tab after `from` (before it if not `forward`), wrapping at the ends. `None` when `from`
+/// isn't a tab: the caller knows where it came from.
+pub fn neighbour(tabs: &[PanelId], from: PanelId, forward: bool) -> Option<PanelId> {
+    let at = tabs.iter().position(|tab| *tab == from)?;
+    let step = if forward { 1 } else { tabs.len() - 1 };
+    tabs.get((at + step) % tabs.len()).copied()
 }
 
-// ---- geometry --------------------------------------------------------------------------------
+// ---- sizes -----------------------------------------------------------------------------------
 
 pub const COMMAND_CENTER_WIDTH: f32 = 395.;
 pub const MUSIC_PANEL_CHROME: f32 = 62.;
-pub const SYSTEM_PANEL_WIDTH: f32 = 360.;
-pub const SYSTEM_PANEL_HEIGHT: f32 = 236.;
-pub const DEVICES_MAX_HEIGHT: f32 = 300.;
+/// The tab the notch starts and hides as, before it widens.
+pub const TAB_W: f32 = 40.;
+pub const TAB_H: f32 = 28.;
 /// The collapsed row.
 pub const ROW_HEIGHT: f32 = 36.;
 pub const UPDATE_CARD_WIDTH: f32 = 420.;
@@ -222,11 +217,14 @@ pub fn update_notes_height(notes: f32) -> f32 {
     notes.clamp(UPDATE_NOTES_MIN, UPDATE_NOTES_MAX)
 }
 
-/// Week rows the calendar needs for a month (`calendarRows`).
+// ---- months ----------------------------------------------------------------------------------
+
+/// The week rows (4 to 6) `month` (1 to 12) takes in a grid whose first column is Sunday, or
+/// Monday with `monday_first`.
 pub fn calendar_rows(year: i32, month: u32, monday_first: bool) -> u32 {
-    let first = weekday(year, month, 1); // 0 = Sunday
-    let offset = if monday_first { (first + 6) % 7 } else { first };
-    (offset + days_in_month(year, month)).div_ceil(7)
+    let first = weekday(year, month, 1);
+    let blanks = if monday_first { (first + 6) % 7 } else { first };
+    (blanks + days_in_month(year, month)).div_ceil(7)
 }
 
 fn is_leap(year: i32) -> bool {
@@ -249,179 +247,7 @@ pub fn weekday(year: i32, month: u32, day: u32) -> u32 {
     ((y + y / 4 - y / 100 + y / 400 + T[(month - 1) as usize] + day as i32).rem_euclid(7)) as u32
 }
 
-/// The default open size of each panel, as the TSX sized them. Registered panels can
-/// override it (see `notch::panels`).
-pub struct PanelDefaults {
-    pub brightness_module: bool,
-    pub calendar_rows: u32,
-    pub media_compact: bool,
-    pub media_progress: bool,
-}
-
-pub fn default_panel_size(panel: PanelId, d: &PanelDefaults) -> (f32, f32) {
-    match panel {
-        PanelId::Calendar => (480., 112. + d.calendar_rows as f32 * 30.),
-        PanelId::CommandCenter => (
-            COMMAND_CENTER_WIDTH,
-            if d.brightness_module { 256. } else { 226. },
-        ),
-        PanelId::System => (SYSTEM_PANEL_WIDTH, SYSTEM_PANEL_HEIGHT),
-        PanelId::Devices => (350., DEVICES_MAX_HEIGHT),
-        PanelId::Wifi | PanelId::Bluetooth | PanelId::Tray => (COMMAND_CENTER_WIDTH, 300.),
-        PanelId::Shelf => (380., 130.),
-        PanelId::Music => (
-            COMMAND_CENTER_WIDTH,
-            MUSIC_PANEL_CHROME
-                + match (d.media_compact, d.media_progress) {
-                    (true, true) => 126.,
-                    (true, false) => 110.,
-                    (false, _) => 104.,
-                },
-        ),
-    }
-}
-
-/// Everything the pill's target size depends on.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SizeInput {
-    pub mode: KiriMode,
-    pub open: bool,
-    pub hovered: bool,
-    /// Startup: the tab has come out of the edge and may widen.
-    pub expanded: bool,
-    /// On screen (not hidden by smart/peek, not stepped aside for fullscreen).
-    pub shown: bool,
-    /// A live activity holding the pill (agent alerts): its size.
-    pub live: Option<(f32, f32)>,
-    /// An announcement is up: whether it has a link.
-    pub announcement: Option<bool>,
-    /// The update card is up: its notes' content height.
-    pub update_notes: Option<f32>,
-    pub device_alert: bool,
-    /// The open size of `mode` when it is a panel.
-    pub panel: Option<(f32, f32)>,
-    pub widget_count: usize,
-    /// Width the hovered status strip needs (0 = unknown).
-    pub status_fit: f32,
-    pub time_24h: bool,
-    pub music_on_status_hover: bool,
-    pub music_mode: bool,
-    pub visualizer: bool,
-    pub album_art: bool,
-    pub playing: bool,
-    pub pulse: bool,
-}
-
-/// `getDynamicWidth`.
-pub fn target_width(i: &SizeInput) -> f32 {
-    let trim = if i.time_24h { 16. } else { 0. };
-    if let Some((w, _)) = i.live {
-        return w;
-    }
-    if i.mode == KiriMode::Announcement && i.announcement.is_some() {
-        return 380.;
-    }
-    if i.mode == KiriMode::Update && i.update_notes.is_some() {
-        return UPDATE_CARD_WIDTH;
-    }
-    if i.mode == KiriMode::Device && i.device_alert {
-        return 330.;
-    }
-    if let Some((w, _)) = i.panel {
-        let open_only = matches!(i.mode, KiriMode::CommandCenter | KiriMode::Music);
-        if !open_only || i.open {
-            return w;
-        }
-    }
-    if i.music_on_status_hover {
-        return 170. + if i.visualizer { 30. } else { 0. };
-    }
-    if i.mode == KiriMode::Status && i.hovered {
-        let n = i.widget_count as f32;
-        return ((200. + n * 50.).min(380.) - trim).max(i.status_fit);
-    }
-    if i.pulse && !i.hovered {
-        return 200.;
-    }
-    let mut w = 140. - trim;
-    if i.music_mode {
-        if i.visualizer && i.playing {
-            w += 30.;
-        }
-        if i.album_art {
-            w += 30.;
-        }
-    }
-    w
-}
-
-/// `getDynamicHeight`.
-pub fn target_height(i: &SizeInput) -> f32 {
-    if !i.expanded || !i.shown {
-        return TAB_H;
-    }
-    if let Some((_, h)) = i.live {
-        return h;
-    }
-    if i.mode == KiriMode::Announcement {
-        if let Some(url) = i.announcement {
-            return if url { 168. } else { 148. };
-        }
-    }
-    if i.mode == KiriMode::Update {
-        if let Some(notes) = i.update_notes {
-            return update_card_height(notes);
-        }
-    }
-    if i.mode == KiriMode::Device && i.device_alert {
-        return 76.;
-    }
-    if let Some((_, h)) = i.panel {
-        let open_only = matches!(i.mode, KiriMode::CommandCenter | KiriMode::Music);
-        if !open_only || i.open {
-            return h;
-        }
-    }
-    ROW_HEIGHT
-}
-
-/// The collapsed tab (the island of the Kiri mark) before it widens: CSS px.
-pub const TAB_W: f32 = 40.;
-pub const TAB_H: f32 = 28.;
-
-/// The pill's full target box: `(y, width, height)` (`pillTargetY/Width/Height`).
-/// At startup the tab waits tucked behind the top edge, slides down out of it, then widens
-/// into the notch; hiding slides it back up into the edge.
-pub fn target_box(ready: bool, visible: bool, hidden: bool, i: &SizeInput) -> (f32, f32, f32) {
-    let y = if !ready {
-        -TAB_H
-    } else if !visible {
-        -150.
-    } else if hidden {
-        -100.
-    } else {
-        0.
-    };
-    let width = if ready && i.expanded && i.shown {
-        target_width(i)
-    } else {
-        TAB_W
-    };
-    let height = if !ready { TAB_H } else { target_height(i) };
-    (y, width, height)
-}
-
-/// Bytes per second as the network widget shows them (`formatBytes`).
-pub fn format_bytes(bytes: u64) -> String {
-    let b = bytes as f64;
-    if bytes < 1024 {
-        format!("{bytes}B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1}K", b / 1024.)
-    } else {
-        format!("{:.1}M", b / (1024. * 1024.))
-    }
-}
+// ---- settings --------------------------------------------------------------------------------
 
 /// The status strip's widget ids (`kiri-status-widgets`), or the default.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -462,154 +288,112 @@ impl StatusWidgets {
 mod tests {
     use super::*;
 
-    fn input(mode: KiriMode) -> SizeInput {
-        SizeInput {
-            mode,
-            open: false,
-            hovered: false,
-            expanded: true,
-            shown: true,
-            live: None,
-            announcement: None,
-            update_notes: None,
-            device_alert: false,
-            panel: None,
-            widget_count: 2,
-            status_fit: 0.,
-            time_24h: false,
-            music_on_status_hover: false,
-            music_mode: false,
-            visualizer: true,
-            album_art: true,
-            playing: false,
-            pulse: false,
+    const ALL_OFF: PanelSwitches = PanelSwitches {
+        calendar: false,
+        command_center: false,
+        system: false,
+        devices: false,
+    };
+    const DEFAULTS: PanelSwitches = PanelSwitches {
+        calendar: true,
+        command_center: true,
+        ..ALL_OFF
+    };
+
+    #[test]
+    fn views_are_classified() {
+        assert!(KiriMode::Update.is_card() && KiriMode::Announcement.is_card());
+        assert!(!KiriMode::Device.is_card());
+        for held in [KiriMode::Update, KiriMode::Announcement, KiriMode::Device] {
+            assert!(!held.released_by_hover_end());
+            assert_eq!(held.panel(), None);
         }
+        assert!(KiriMode::Shelf.released_by_hover_end());
+        assert_eq!(KiriMode::Shelf.tab_panel(), None);
+        assert_eq!(KiriMode::System.tab_panel(), Some(PanelId::System));
     }
 
     #[test]
-    fn collapsed_and_hovered_status_widths() {
-        let mut i = input(KiriMode::Status);
-        assert_eq!(target_width(&i), 140.);
-        i.time_24h = true;
-        assert_eq!(target_width(&i), 124.);
-        i.hovered = true;
-        assert_eq!(target_width(&i), 284.);
-        i.status_fit = 320.;
-        assert_eq!(target_width(&i), 320.);
-        assert_eq!(target_height(&i), 36.);
+    fn a_closed_notch_draws_music_and_controls_as_its_row() {
+        assert_eq!(KiriMode::Music.drawn_panel(false), None);
+        assert_eq!(KiriMode::CommandCenter.drawn_panel(false), None);
+        assert_eq!(KiriMode::Music.drawn_panel(true), Some(PanelId::Music));
+        assert_eq!(KiriMode::Shelf.drawn_panel(false), Some(PanelId::Shelf));
+        assert_eq!(KiriMode::Status.drawn_panel(true), None);
     }
 
     #[test]
-    fn music_activity_grows_for_art_and_visualizer() {
-        let mut i = input(KiriMode::Music);
-        i.music_mode = true;
-        assert_eq!(target_width(&i), 170.);
-        i.playing = true;
-        assert_eq!(target_width(&i), 200.);
-        i.panel = Some((395., 166.));
-        assert_eq!(target_width(&i), 200.); // not open: compact
-        i.open = true;
-        assert_eq!(target_width(&i), 395.);
-        assert_eq!(target_height(&i), 166.);
+    fn tabs_follow_the_switches_and_the_music() {
+        assert_eq!(
+            DEFAULTS.tabs(true),
+            [PanelId::Music, PanelId::Calendar, PanelId::CommandCenter]
+        );
+        assert_eq!(
+            DEFAULTS.tabs(false),
+            [PanelId::Calendar, PanelId::CommandCenter]
+        );
+        assert!(!DEFAULTS.available(PanelId::Devices));
+        assert!(DEFAULTS.available(PanelId::Wifi), "not a tab: no switch");
     }
 
     #[test]
-    fn special_views_and_startup() {
-        let mut i = input(KiriMode::Announcement);
-        i.announcement = Some(true);
-        assert_eq!((target_width(&i), target_height(&i)), (380., 168.));
-        let mut u = input(KiriMode::Update);
-        assert_eq!(target_height(&u), ROW_HEIGHT, "no card without a notice");
-        u.update_notes = Some(100.);
+    fn one_tab_is_left_with_everything_off() {
+        assert_eq!(ALL_OFF.tabs(false), [PanelId::CommandCenter]);
+        assert!(!ALL_OFF.available(PanelId::Calendar));
+        assert!(!ALL_OFF.available(PanelId::Wifi));
         assert_eq!(
-            (target_width(&u), target_height(&u)),
-            (UPDATE_CARD_WIDTH, ROW_HEIGHT + UPDATE_CARD_CHROME + 100.)
+            ALL_OFF.opening(Some(PanelId::System), PanelId::Calendar),
+            PanelId::CommandCenter
         );
-        // Long notes scroll; empty notes keep one line.
-        u.update_notes = Some(900.);
-        assert_eq!(
-            target_height(&u),
-            ROW_HEIGHT + UPDATE_CARD_CHROME + UPDATE_NOTES_MAX
-        );
-        u.update_notes = Some(0.);
-        assert_eq!(
-            target_height(&u),
-            ROW_HEIGHT + UPDATE_CARD_CHROME + UPDATE_NOTES_MIN
-        );
-        assert!(KiriMode::Update.is_card() && !KiriMode::Update.released_by_hover_end());
-        assert_eq!(KiriMode::Update.panel(), None);
-        let mut d = input(KiriMode::Device);
-        d.device_alert = true;
-        assert_eq!((target_width(&d), target_height(&d)), (330., 76.));
-        let mut s = input(KiriMode::Status);
-        s.expanded = false;
-        // The tab slides down out of the top edge, then widens.
-        assert_eq!(target_box(true, true, false, &s), (0., TAB_W, TAB_H));
-        assert_eq!(target_box(false, true, false, &s), (-TAB_H, TAB_W, TAB_H));
-        s.expanded = true;
-        s.shown = false;
-        assert_eq!(target_box(true, true, true, &s), (-100., TAB_W, TAB_H));
-        let mut p = input(KiriMode::Status);
-        p.pulse = true;
-        assert_eq!(target_width(&p), 200.);
     }
 
     #[test]
-    fn tabs_and_opening_panel() {
-        let sw = PanelSwitches {
-            calendar: true,
-            command_center: true,
-            system: false,
-            devices: false,
-        };
+    fn a_click_opens_the_remembered_panel_or_the_default() {
+        let last = Some(PanelId::CommandCenter);
+        let opens = |last, default| DEFAULTS.opening(last, default);
+        assert_eq!(opens(last, PanelId::Calendar), PanelId::CommandCenter);
+        assert_eq!(opens(None, PanelId::CommandCenter), PanelId::CommandCenter);
+        // Switched off since it was remembered, or as the default.
         assert_eq!(
-            sw.tabs(true),
-            vec![PanelId::Music, PanelId::Calendar, PanelId::CommandCenter]
-        );
-        assert_eq!(
-            sw.opening_panel(true, Some(PanelId::System), PanelId::Calendar),
+            opens(Some(PanelId::System), PanelId::CommandCenter),
             PanelId::Calendar
         );
-        assert_eq!(
-            sw.opening_panel(false, Some(PanelId::CommandCenter), PanelId::Calendar),
-            PanelId::Calendar
-        );
-        let none = PanelSwitches {
-            calendar: false,
-            command_center: false,
-            system: false,
-            devices: false,
-        };
-        assert_eq!(none.tabs(false), vec![PanelId::CommandCenter]);
-        let tabs = sw.tabs(true);
-        assert_eq!(
-            cycle(&tabs, PanelId::Music, -1),
-            Some(PanelId::CommandCenter)
-        );
-        assert_eq!(
-            cycle(&tabs, PanelId::Calendar, 1),
-            Some(PanelId::CommandCenter)
-        );
-        assert_eq!(cycle(&tabs, PanelId::Shelf, 1), None);
+        assert_eq!(opens(None, PanelId::Devices), PanelId::Calendar);
     }
 
     #[test]
-    fn calendar_rows_by_month() {
-        // February 2026 starts on a Sunday: 4 rows Sunday-first, 5 Monday-first.
-        assert_eq!(weekday(2026, 2, 1), 0);
+    fn neighbours_wrap_around() {
+        let tabs = DEFAULTS.tabs(true);
+        let from = |panel, forward| neighbour(&tabs, panel, forward);
+        assert_eq!(from(PanelId::Music, true), Some(PanelId::Calendar));
+        assert_eq!(from(PanelId::CommandCenter, true), Some(PanelId::Music));
+        assert_eq!(from(PanelId::Music, false), Some(PanelId::CommandCenter));
+        assert_eq!(from(PanelId::Shelf, true), None);
+        let single = [PanelId::Calendar];
+        assert_eq!(
+            neighbour(&single, PanelId::Calendar, false),
+            Some(PanelId::Calendar)
+        );
+        assert_eq!(neighbour(&[], PanelId::Calendar, true), None);
+    }
+
+    #[test]
+    fn months_take_four_to_six_rows() {
+        // A February of 28 days that starts on a Sunday.
         assert_eq!(calendar_rows(2026, 2, false), 4);
         assert_eq!(calendar_rows(2026, 2, true), 5);
-        // August 2026 starts on a Saturday: 6 rows.
+        // 31 days from a Saturday.
         assert_eq!(calendar_rows(2026, 8, false), 6);
+        assert_eq!(days_in_month(2028, 2), 29);
+        assert_eq!(days_in_month(2100, 2), 28);
     }
 
     #[test]
-    fn widgets_and_bytes() {
+    fn widget_lists_need_both_sides() {
         let w = StatusWidgets::parse(r#"{"left":["cpu","ram"],"right":[]}"#).unwrap();
-        assert_eq!(w.left, vec!["cpu", "ram"]);
-        assert!(StatusWidgets::parse("{\"left\":[]}").is_none());
-        assert_eq!(format_bytes(900), "900B");
-        assert_eq!(format_bytes(1536), "1.5K");
-        assert_eq!(format_bytes(3 * 1024 * 1024), "3.0M");
+        assert_eq!(w.left, ["cpu", "ram"]);
+        assert!(w.right.is_empty());
+        assert!(StatusWidgets::parse(r#"{"left":[]}"#).is_none());
+        assert!(StatusWidgets::parse("not json").is_none());
     }
 }

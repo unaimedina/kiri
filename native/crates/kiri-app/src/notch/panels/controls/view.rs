@@ -710,7 +710,7 @@ fn actions(s: &Shell, p: &Palette, battery: bool) -> El {
         p,
         GlyphName::Moon,
         false,
-        t!("ui.app.doNotDisturbOpenWindowsNotificationSettings"),
+        t!("ui.app.doNotDisturbHint"),
         |_, _| open_uri("ms-settings:notifications"),
     ));
     if battery {

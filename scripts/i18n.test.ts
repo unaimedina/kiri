@@ -1,188 +1,171 @@
 import { describe, expect, test } from "bun:test";
-import { createTranslator } from "../src/i18n/engine";
-import { resolveLanguage, normalizeLanguageSetting } from "../src/i18n/runtime";
-import { sanitizeCatalog, validateCatalog, type Catalog } from "../src/i18n/catalog";
-import { createInstance } from "i18next";
-import en from "../src/i18n/locales/en.json";
-import ru from "../src/i18n/locales/ru.json";
+import { placeholders, validateCatalog } from "./i18n-catalog";
+import { cell, heading, isCurrent, renderReference } from "./i18n-reference";
 
-const english: Catalog = {
-	settings: { title: "Settings", greeting: "Hello {{name}}" },
-	items_one: "{{count}} item",
-	items_other: "{{count}} items"
+const english = {
+	greeting: "Hello, {{name}}",
+	garden: {
+		gate: "Gate",
+		route: "From {{start}} to {{end}}",
+		trees_one: "{{count}} tree",
+		trees_other: "{{count}} trees"
+	}
 };
 
-describe("partial translation safety", () => {
-	for (const value of [undefined, null, "", "   ", 42, [], {}, "Hello {{wrong}}"]) {
-		test(`invalid message ${JSON.stringify(value)} uses English`, () => {
-			const tr = createTranslator(english, { fr: { settings: { greeting: value } } });
-			tr.setLocale("fr");
-			expect(tr.t("settings.greeting", { name: "Ada" })).toBe("Hello Ada");
-			expect(tr.t("settings.title")).toBe("Settings");
-		});
+/** The paths of the problems in a French (or other) catalog. */
+function problems(catalog: unknown, locale = "fr"): string[] {
+	return validateCatalog(english, catalog, locale).map(({ path }) => path);
+}
+
+function garden(entries: object, locale?: string): string[] {
+	return problems({ garden: entries }, locale);
+}
+
+describe("a catalog", () => {
+	test("may lack anything", () => {
+		expect(problems({})).toEqual([]);
+		expect(garden({})).toEqual([]);
+		expect(garden({ gate: "Portail" })).toEqual([]);
+		expect(problems(english, "en")).toEqual([]);
+	});
+
+	test("must have English's structure", () => {
+		for (const root of [null, [], "text", 4]) {
+			expect(validateCatalog(english, root, "fr")).toEqual([
+				{ path: "fr", message: "expected an object" }
+			]);
+		}
+		for (const section of [null, ["Portail"], "Jardin"]) {
+			expect(problems({ garden: section })).toEqual(["garden"]);
+		}
+		expect(garden({ gate: { text: "Portail" } })).toEqual(["garden.gate"]);
+	});
+
+	test("must not have keys of its own", () => {
+		expect(problems({ shed: { door: "Porte", roof: "Toit" } })).toEqual(["shed"]);
+		expect(garden({ fence: "Clôture" })).toEqual(["garden.fence"]);
+		// Inherited names are no more known than any other.
+		expect(garden({ toString: "x", constructor: "x" })).toEqual([
+			"garden.toString",
+			"garden.constructor"
+		]);
+		const reserved = JSON.parse('{"__proto__": {"gate": "x"}, "prototype": 1}');
+		expect(problems(reserved)).toEqual(["__proto__", "prototype"]);
+	});
+
+	test("must have usable texts", () => {
+		for (const bad of [null, 7, true, [], "", " \n\t"]) {
+			expect(garden({ gate: bad, route: "{{start}}–{{end}}" })).toEqual(["garden.gate"]);
+		}
+	});
+
+	test("must keep the placeholders", () => {
+		expect(garden({ route: "{{ end }} ← {{start}}, {{end}}" })).toEqual([]);
+		expect(garden({ gate: "Portail {{name}}" })).toEqual(["garden.gate"]);
+		const [problem] = validateCatalog(
+			english,
+			{ garden: { route: "De {{start}} à {{fin}}" } },
+			"fr"
+		);
+		expect(problem.path).toBe("garden.route");
+		expect(problem.message).toContain("{{end}}, {{start}}");
+	});
+
+	test("may have the plural forms of its language", () => {
+		const few = { trees_few: "{{count}} дерева" };
+		expect(garden(few, "ru")).toEqual([]);
+		expect(garden(few, "fr")).toEqual(["garden.trees_few"]);
+		expect(garden({ trees_zero: "{{count}} arbre" })).toEqual([]);
+		expect(garden({ trees_fwe: "{{count}} дерева" }, "ru")).toEqual(["garden.trees_fwe"]);
+		expect(garden({ trees_many: "много" }, "ru")).toEqual(["garden.trees_many"]);
+		expect(garden({ gate_many: "Portails" })).toEqual(["garden.gate_many"]);
+	});
+});
+
+test("English is held to the same rules", () => {
+	const broken = { a: "", b: 3, c: { d: ["x"] }, e: "fine" };
+	const paths = validateCatalog(broken, broken, "en").map(({ path }) => path);
+	expect(paths).toEqual(["a", "b", "c.d"]);
+	// The other languages don't repeat English's mistakes.
+	expect(validateCatalog(broken, { b: "trois" }, "fr")).toEqual([]);
+});
+
+test("placeholder names are ASCII words", () => {
+	expect(placeholders("{{b_2}} {{ a }} {{b_2}}")).toEqual(["a", "b_2"]);
+	expect(placeholders("{a} {{}} {{two words}} {{año}} {{a-b}}")).toEqual([]);
+});
+
+describe("the reference", () => {
+	/** The page without its introduction. */
+	function tables(catalog: object): string {
+		const page = renderReference({ ...catalog });
+		return page.slice(page.indexOf("\n## "));
 	}
 
-	test("valid entries survive alongside invalid or absent siblings", () => {
-		const tr = createTranslator(english, {
-			fr: { settings: { title: "Paramètres", greeting: "" } }
-		});
-		tr.setLocale("fr");
-		expect(tr.t("settings.title")).toBe("Paramètres");
-		expect(tr.t("settings.greeting", { name: "Ada" })).toBe("Hello Ada");
-		tr.setLocale("en");
-		expect(tr.t("settings.title")).toBe("Settings");
-	});
-
-	test("interpolation preserves user text as text, including markup characters", () => {
-		const tr = createTranslator(english, {});
-		expect(tr.t("settings.greeting", { name: "<Ada & Co>" })).toBe("Hello <Ada & Co>");
-	});
-
-	test("unsupported locale safely uses bundled English", () => {
-		const tr = createTranslator(english, {});
-		tr.setLocale("zz");
-		expect(tr.t("settings.title")).toBe("Settings");
-	});
-
-	test("unknown and inherited catalog properties cannot become messages", () => {
-		const translated = Object.create({ title: "inherited" });
-		translated.unknown = "unexpected";
-		expect(sanitizeCatalog(english, translated)).toEqual({});
-	});
-});
-
-describe("plurals", () => {
-	test("empty or wholly invalid plural groups cannot mask English with an object", () => {
-		for (const value of [{}, null, [], "", " ", "{{wrong}}", 12]) {
-			const tr = createTranslator(english, { ru: { items_one: value, items_other: value } });
-			tr.setLocale("ru");
-			expect(tr.tCount("items", 1)).toBe("1 item");
-			expect(tr.tCount("items", 21)).toBe("21 items");
-		}
-	});
-	test("missing Russian forms select English grammar using English rules", () => {
-		const tr = createTranslator(english, { ru: {} });
-		tr.setLocale("ru");
-		for (const count of [0, 2, 5, 21, 22, 101])
-			expect(tr.tCount("items", count)).toBe(`${count} items`);
-		expect(tr.tCount("items", 1)).toBe("1 item");
-	});
-
-	test("additional Russian plural categories are retained", () => {
-		const tr = createTranslator(english, {
-			ru: {
-				items_one: "{{count}} предмет",
-				items_few: "{{count}} предмета",
-				items_many: "{{count}} предметов",
-				items_other: "{{count}} предмета"
+	test("lists each group once, in the order of the file", () => {
+		const catalog = {
+			hello: "Hello",
+			ui: {
+				wifiPanel: { join: "Join", advanced: { proxy: "Proxy" }, leave: "Leave" }
 			}
-		});
-		tr.setLocale("ru");
-		expect(tr.tCount("items", 1)).toBe("1 предмет");
-		expect(tr.tCount("items", 2)).toBe("2 предмета");
-		expect(tr.tCount("items", 5)).toBe("5 предметов");
-		expect(tr.tCount("items", 21)).toBe("21 предмет");
+		};
+		expect(tables(catalog)).toBe(
+			[
+				"",
+				"## Used in several places",
+				"",
+				"| Reference key | English text |",
+				"| --- | --- |",
+				"| `hello` | Hello |",
+				"",
+				"## Wi-Fi",
+				"",
+				"| Reference key | English text |",
+				"| --- | --- |",
+				"| `ui.wifiPanel.join` | Join |",
+				"| `ui.wifiPanel.leave` | Leave |",
+				"",
+				"## Wi-Fi → Advanced",
+				"",
+				"| Reference key | English text |",
+				"| --- | --- |",
+				"| `ui.wifiPanel.advanced.proxy` | Proxy |",
+				""
+			].join("\n")
+		);
 	});
 
-	test("a partially translated plural group falls back per form", () => {
-		const tr = createTranslator(english, { ru: { items_few: "{{count}} предмета" } });
-		tr.setLocale("ru");
-		expect(tr.tCount("items", 2)).toBe("2 предмета");
-		expect(tr.tCount("items", 21)).toBe("21 items");
+	test("starts with a note, one title and no other heading", () => {
+		const page = renderReference({ a: "A" });
+		const introduction = page.slice(0, page.indexOf("\n## ")).split("\n");
+		expect(introduction[0]).toStartWith("<!-- ");
+		expect(introduction.filter((line) => /^#/.test(line))).toHaveLength(1);
+		expect(page).not.toContain("\r");
 	});
 
-	test("French zero uses French singular, missing French uses English plural", () => {
-		const tr = createTranslator(english, { fr: { items_one: "{{count}} élément" } });
-		tr.setLocale("fr");
-		expect(tr.tCount("items", 0)).toBe("0 élément");
-		expect(tr.tCount("items", 2)).toBe("2 items");
-	});
-});
-
-test("shipping catalogs work in plain i18next without a format adapter", () => {
-	const instance = createInstance();
-	void instance.init({
-		lng: "en",
-		fallbackLng: "en",
-		initAsync: false,
-		resources: { en: { translation: en }, ru: { translation: ru } }
-	});
-	expect(instance.t("settings.about.version", { version: "3.10.2" })).toBe("Version 3.10.2");
-	expect(instance.t("ui.dock.countOpenWindows", { count: 1 })).toBe("1 open window");
-	expect(instance.t("ui.dock.countOpenWindows", { count: 2 })).toBe("2 open windows");
-	void instance.changeLanguage("ru");
-	expect(instance.t("settings.about.version", { version: "3.10.2" })).toBe("Версия 3.10.2");
-	expect(instance.t("ui.dock.countOpenWindows", { count: 21 })).toBe("21 открытое окно");
-	expect(instance.t("ui.dock.countOpenWindows", { count: 3 })).toBe("3 открытых окна");
-	expect(instance.t("ui.dock.countOpenWindows", { count: 5 })).toBe("5 открытых окон");
-});
-
-describe("language settings", () => {
-	test("regions remain distinct and exact matching ignores case", () => {
-		expect(resolveLanguage("pt-br")).toBe("pt-BR");
-		expect(resolveLanguage("pt_PT")).toBe("pt-PT");
-		expect(resolveLanguage("pt-AO")).toBe("en");
-		expect(resolveLanguage("pt")).toBe("en");
-	});
-	test("base matching and ordered system preferences", () => {
-		expect(resolveLanguage("fr-CA")).toBe("fr");
-		expect(resolveLanguage("system", ["de-DE", "pt-BR", "fr"])).toBe("pt-BR");
-		expect(resolveLanguage(null, ["es-MX"])).toBe("es");
-		expect(resolveLanguage("system", ["zz"])).toBe("en");
-		expect(resolveLanguage("zz", ["fr"])).toBe("en");
-	});
-	test("removed and invalid settings normalize to System default", () => {
-		for (const value of [undefined, null, "", "system"])
-			expect(normalizeLanguageSetting(value)).toBe("system");
-		for (const value of [1, "unknown", false]) expect(normalizeLanguageSetting(value)).toBe("en");
-		expect(normalizeLanguageSetting("pt-br")).toBe("pt-BR");
-	});
-});
-
-describe("catalog validation", () => {
-	test("partial and empty languages do not block releases", () => {
-		expect(validateCatalog(english, {}, "fr")).toEqual([]);
-		expect(validateCatalog(english, { settings: { title: "Paramètres" } }, "fr")).toEqual([]);
-	});
-	test("invalid roots, unknown sections, and bad messages fail validation", () => {
-		for (const target of [
-			null,
-			[],
-			{ unknown: {} },
-			{ settings: "wrong" },
-			{ settings: { title: " " } },
-			{ settings: { greeting: "Bonjour {{wrong}}" } }
-		]) {
-			expect(validateCatalog(english, target, "fr").length).toBeGreaterThan(0);
-		}
-	});
-	test("valid additional plural categories pass; typos fail", () => {
-		expect(
-			validateCatalog(
-				english,
-				{ items_few: "{{count}} предмета", items_many: "{{count}} предметов" },
-				"ru"
-			)
-		).toEqual([]);
-		expect(validateCatalog(english, { items_fwe: "{{count}} предмета" }, "ru").length).toBe(1);
-	});
-	test("repeated placeholders have set semantics", () => {
-		expect(
-			validateCatalog(english, { settings: { greeting: "{{name}}, bonjour {{name}}" } }, "fr")
-		).toEqual([]);
-	});
-});
-
-describe("English counted messages", () => {
-	const tr = createTranslator(en as Catalog, {});
-
-	test("the shelf label agrees with its item count", () => {
-		expect(tr.tCount("ui.app.openShelfCount", 1)).toBe("Open shelf: 1 item");
-		expect(tr.tCount("ui.app.openShelfCount", 3)).toBe("Open shelf: 3 items");
+	test("names the groups for people", () => {
+		expect(heading("dock.preview")).toBe("Dock → What the example shows");
+		expect(heading("common.mediaLayout")).toBe("Used in several places → Media Layout");
+		expect(heading("ui.aboutTab")).toBe("About page");
+		expect(heading("shed.ui")).toBe("Shed → Ui");
+		expect(heading("ui")).toBe("Everything else");
+		expect(heading("constructor")).toBe("Constructor");
 	});
 
-	test("the connected Bluetooth devices label takes a count", () => {
-		expect(tr.tCount("ui.app.connectedCount", 1)).toBe("1 connected");
-		expect(tr.tCount("ui.app.connectedCount", 2)).toBe("2 connected");
+	test("shows a text as it is, whatever it contains", () => {
+		expect(cell("Salt & <b>pepper</b>")).toBe("Salt &amp; &lt;b&gt;pepper&lt;/b&gt;");
+		expect(cell("{{TOTAL_SUM}} [*]")).toBe("{{TOTAL\\_SUM}} \\[\\*\\]");
+		expect(cell("a|b `c` \\ &amp;")).toBe("a&#124;b &#96;c&#96; \\\\ &amp;amp;");
+		expect(cell("one\ntwo\r\nthree")).toBe("one<br>two<br>three");
+	});
+
+	test("refuses what is not text", () => {
+		expect(() => renderReference({ shed: { doors: 2 } })).toThrow("shed.doors");
+	});
+
+	test("is current whatever the line endings", () => {
+		const page = renderReference(english);
+		expect(isCurrent(page.replaceAll("\n", "\r\n"), page)).toBe(true);
+		expect(isCurrent(`${page}\n`, page)).toBe(false);
 	});
 });

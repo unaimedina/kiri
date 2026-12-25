@@ -1,95 +1,84 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
-import ts from "typescript";
-import { flatten, isObject, validateCatalog, type Catalog } from "../src/i18n/catalog";
-import { LOCALES } from "../src/i18n/runtime";
+/**
+ * Checks the translation catalogs in `src/i18n/locales`: each must be usable
+ * JSON that follows the English one, and be registered in both crates that
+ * bundle it. Untranslated messages are only counted.
+ *
+ * Usage:
+ *   bun run i18n:check              # problems and coverage
+ *   bun run i18n:check --missing    # also lists what each language lacks
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { type Catalog, catalogDir, isObject, leaves, root, validateCatalog } from "./i18n-catalog";
 
-const root = join(import.meta.dir, "..");
-const directory = join(root, "src", "i18n", "locales");
-const en = JSON.parse(readFileSync(join(directory, "en.json"), "utf8")) as Catalog;
-const reference = flatten(en);
-const errors = validateCatalog(en, en, "en").map((issue) => `en: ${issue}`);
-const registered = new Set(LOCALES.map((locale) => locale.code as string));
+/** The Rust files that embed every catalog. */
+const REGISTRIES = [
+	"native/crates/kiri-app/src/i18n/mod.rs",
+	"native/crates/kiri-platform/src/i18n.rs"
+];
 
-for (const name of readdirSync(directory)
-	.filter((name) => name.endsWith(".json"))
-	.sort()) {
-	const locale = name.slice(0, -5);
-	if (!registered.has(locale))
-		errors.push(`${locale}: register this language in src/i18n/runtime.ts`);
+const listMissing = process.argv.includes("--missing");
+const problems: string[] = [];
+
+function read(locale: string): unknown {
 	try {
-		const catalog: unknown = JSON.parse(readFileSync(join(directory, name), "utf8"));
-		errors.push(...validateCatalog(en, catalog, locale).map((issue) => `${locale}: ${issue}`));
-		const translated = flatten(catalog);
-		const missing = [...reference.keys()].filter((key) => !translated.has(key));
-		console.log(
-			`${locale}: ${reference.size - missing.length}/${reference.size} English messages covered; ${missing.length} use English fallback`
-		);
-		if (process.argv.includes("--missing") && locale !== "en")
-			for (const key of missing) console.log(`  ${key}`);
+		return JSON.parse(readFileSync(join(catalogDir, `${locale}.json`), "utf8"));
 	} catch (error) {
-		errors.push(`${locale}: ${String(error)}`);
+		problems.push(`${locale}: can't be read: ${(error as Error).message}`);
+		return undefined;
 	}
 }
 
-function walk(dir: string): string[] {
-	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-		entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]
-	);
-}
-let calls = 0;
-function literalKeys(expression: ts.Expression): string[] {
-	if (ts.isStringLiteralLike(expression)) return [expression.text];
-	if (ts.isConditionalExpression(expression))
-		return [...literalKeys(expression.whenTrue), ...literalKeys(expression.whenFalse)];
-	if (ts.isParenthesizedExpression(expression)) return literalKeys(expression.expression);
-	return [];
-}
-for (const file of walk(join(root, "src")).filter((file) => /\.(ts|tsx)$/.test(file))) {
-	const source = ts.createSourceFile(
-		file,
-		readFileSync(file, "utf8"),
-		ts.ScriptTarget.Latest,
-		true
-	);
-	function visit(node: ts.Node) {
-		if (
-			ts.isCallExpression(node) &&
-			ts.isIdentifier(node.expression) &&
-			["t", "tCount"].includes(node.expression.text)
-		) {
-			const key = node.arguments[0];
-			for (const literal of key ? literalKeys(key) : []) {
-				calls++;
-				const plural =
-					node.expression.text === "tCount" &&
-					reference.has(literal + "_one") &&
-					reference.has(literal + "_other");
-				if (!reference.has(literal) && !plural) {
-					const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-					errors.push(`${relative(root, file)}:${line}: missing English key ${literal}`);
-				}
-			}
+const locales = readdirSync(catalogDir)
+	.filter((file) => file.endsWith(".json"))
+	.map((file) => basename(file, ".json"))
+	.sort();
+const catalogs = new Map(locales.map((locale) => [locale, read(locale)]));
+if (!catalogs.has("en")) problems.push("en: en.json is missing");
+
+for (const file of REGISTRIES) {
+	const source = readFileSync(join(root, file), "utf8");
+	for (const locale of locales) {
+		if (!source.includes(`src/i18n/locales/${locale}.json"`)) {
+			problems.push(`${locale}: not registered in ${file}`);
 		}
-		if (
-			ts.isPropertyAssignment(node) &&
-			node.name.getText(source) === "labelKey" &&
-			ts.isStringLiteralLike(node.initializer) &&
-			!reference.has(node.initializer.text)
-		) {
-			errors.push(`${relative(root, file)}: missing English labelKey ${node.initializer.text}`);
-		}
-		ts.forEachChild(node, visit);
 	}
-	visit(source);
 }
 
-if (!isObject(en) || reference.size === 0)
-	errors.push("English source catalog must contain messages");
-if (errors.length) {
-	console.error(`\nTranslation check failed:\n${errors.map((error) => `- ${error}`).join("\n")}`);
+// Without a usable English there is nothing to measure the others against.
+const source = catalogs.get("en");
+const english: Catalog | undefined = isObject(source) ? source : undefined;
+const messages = english ? [...leaves(english)].map(([key]) => key) : [];
+if (source !== undefined && !messages.length) {
+	problems.push("en: has no messages");
+}
+
+if (english && messages.length) {
+	for (const [locale, catalog] of catalogs) {
+		if (catalog === undefined) continue;
+		for (const { path, message } of validateCatalog(english, catalog, locale)) {
+			problems.push(`${locale}: ${path}: ${message}`);
+		}
+		reportCoverage(locale, isObject(catalog) ? catalog : {});
+	}
+}
+
+/** Extra plural forms don't count: only English's own messages are asked for. */
+function reportCoverage(locale: string, catalog: Catalog) {
+	const present = new Set([...leaves(catalog)].map(([key]) => key));
+	const missing = messages.filter((key) => !present.has(key));
+	const covered = messages.length - missing.length;
+	console.log(
+		`${locale}: ${covered} of ${messages.length} messages, ${missing.length} shown in English`
+	);
+	if (listMissing && locale !== "en") {
+		for (const key of missing) console.log(`  ${key}`);
+	}
+}
+
+if (problems.length) {
+	console.error(`\n${problems.length} problem(s) in the translations:`);
+	for (const problem of problems) console.error(`  ${problem}`);
 	process.exit(1);
 }
-console.log(
-	`Translation check passed: ${reference.size} English messages, ${calls} literal translation calls. Partial languages are allowed.`
-);
+console.log(`Translations are fine (${messages.length} English messages).`);

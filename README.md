@@ -17,7 +17,7 @@ A desktop shell for Windows that replaces the taskbar with a dock, a notch and a
 
 Kiri (霧, "mist") runs alongside Explorer and takes over the bottom and top edges of the screen. While it runs, the Windows taskbar is hidden: the dock holds your apps, the notch at the top holds media, status and quick controls, and the Win key opens Kiri's own Start menu. Quitting Kiri brings the taskbar back.
 
-Kiri is a native Rust app built on the [Rune](https://github.com/anomalyco/rune) UI framework, in [`native/`](native/). The original Tauri and React app is still in the repository, but releases are built from the native one.
+Kiri is a native Rust app built on the [Rune](https://github.com/anomalyco/rune) UI framework, in [`native/`](native/).
 
 ## Features
 
@@ -56,7 +56,6 @@ A pill at the top of the screen that shows the clock and status, and expands int
 - **Connected devices:** Bluetooth and wired devices with their battery levels.
 - **Status widgets:** battery and weather in the collapsed pill.
 - **File shelf:** drop files or text on the notch to hold them, then drag them out where you need them.
-- **Coding agents:** live activity for Claude Code, Codex and OpenCode sessions, once connected in Settings → Integrations.
 
 Like the dock, the notch can be fixed, smart or peek.
 
@@ -96,7 +95,7 @@ Like the dock, the notch can be fixed, smart or peek.
 
 <p align="center"><img src="docs/readme/settings.png" width="840" alt="The Settings window on the General page, with a clock preview, a searchable sidebar grouped into App, Desktop and More, and the language, launch at login, update indicator and 24-hour time settings"></p>
 
-- A Settings window with General, Appearance, Notch, Dock, Start menu, Overlays, Integrations, Shortcuts and About tabs.
+- A Settings window with General, Appearance, Notch, Dock, Start menu, Overlays, Shortcuts and About tabs.
 - A first-run tour that introduces the dock and notch.
 - Everything is stored in a plain JSON file. Edits to that file apply while Kiri is running.
 
@@ -123,16 +122,11 @@ Prefer no installer? Each release also has `kiri-<version>-windows-x64.zip` with
 
 ## Build from source
 
-You need [rustup](https://rustup.rs/) and the Visual Studio C++ build tools. The Rust versions are pinned, so rustup installs the right one on first build:
+You need [rustup](https://rustup.rs/) and the Visual Studio C++ build tools. Rust 1.100.0 is pinned in `native/rust-toolchain.toml`, so rustup installs it on first build.
 
-| Path | Rust |
-| --- | --- |
-| `native/rust-toolchain.toml` | 1.100.0 (the native app) |
-| `rust-toolchain.toml` | 1.95.0 (the legacy Tauri app in `src-tauri/`) |
+Building on an ARM PC takes two more parts of Visual Studio: the C++ build tools for ARM64, and Clang, which has to be on `PATH` to compile the `ring` crate.
 
-On Windows on ARM, also install the Visual Studio C++ ARM64 build tools and the Clang component, and put Clang on `PATH` (the `ring` crate needs it).
-
-Run the native app:
+Run the app:
 
 ```powershell
 git clone https://github.com/unaimedina/kiri.git
@@ -159,8 +153,6 @@ cargo test --workspace --locked
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to contribute.
 
-The legacy Tauri app also needs [Bun](https://bun.sh/) 1.4: run `bun install`, then `bun run tauri dev` from the repository root. See [`AGENTS.md`](AGENTS.md) for its commands and checks.
-
 ## Settings file
 
 Settings live in `%APPDATA%\com.unaimedina.kiri\settings.json`, a flat object of `kiri-` keys with string values. Kiri watches the file and applies changes made in a text editor. [`SETTINGS.md`](SETTINGS.md) lists every key.
@@ -176,13 +168,14 @@ Kiri is available in English, Spanish, French, Italian, Russian, and Brazilian a
 | `native/crates/kiri-app` | The Rune app: dock, notch, Start menu, Run box, overlays, Settings, onboarding |
 | `native/crates/kiri-platform` | Windows services: hooks, media, audio, AppBars, taskbar, settings file |
 | `native/crates/kiri-logic` | Pure logic shared by the app, with no Win32 or UI framework |
-| `src/` | The legacy React and TypeScript frontend, and the translation catalogs both apps use |
-| `src-tauri/` | The legacy Tauri backend |
+| `src/i18n/locales/` | The translation catalogs |
+| `scripts/` | Version, release and translation tools (Bun) |
 | `installer/` | The MSI installer (WiX) and its build and test scripts |
-| `integrations/` | The hooks and plugins that connect coding agents to the notch |
 | `public/` | Logo and app images |
 | `docs/readme/` | The illustrations in this file, with their SVG sources |
 
 ## License
 
-Kiri is licensed under the [GPL-3.0](LICENSE).
+Kiri is licensed under the [MIT License](LICENSE).
+
+It started from [Bloom](https://github.com/little-systems/bloom) and has been rewritten since. Versions up to 1.1.2 contain code by Bloom's authors and stay under GPL-3.0. [`NOTICE.md`](NOTICE.md) has the details, and [`LICENSES/THIRD-PARTY.txt`](LICENSES/THIRD-PARTY.txt) the licences of the libraries, icons and fonts in the program.

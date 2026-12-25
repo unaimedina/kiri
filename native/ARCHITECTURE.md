@@ -4,8 +4,8 @@
 
 | crate | role |
 | --- | --- |
-| `kiri-logic` | Pure logic ported from the TypeScript frontend (theme math, messages, geometry, dock layout, start menu, …). No Win32, no UI toolkit, no I/O. |
-| `kiri-platform` | Windows services ported from `src-tauri` (hooks, media, audio, settings IO, AppBars, taskbar, updater). No UI toolkit. |
+| `kiri-logic` | Pure logic (theme math, messages, geometry, dock layout, start menu, …). No Win32, no UI toolkit, no I/O. |
+| `kiri-platform` | Windows services (hooks, media, audio, settings IO, AppBars, taskbar, updater). No UI toolkit. |
 | `kiri-app` | The Rune binary `kiri`: windows, views, state. This document covers it. |
 
 Run: `cargo run -p kiri-app` (or `KIRI_INSTANCE=dev cargo run -p kiri-app` for a shell-only
@@ -39,8 +39,8 @@ awareness, common controls v6 for rfd's dialogs and the tray menu, `asInvoker`).
 `main.rs` has `use kiri_platform as platform;`; always go through `crate::platform::…`. Reuse it
 instead of duplicating Win32 code: `windows` (the window registry: `register`, `unregister`,
 `hwnd`, `handle`, `set_click_through`, `set_window_region` (physical `IntRect`s),
-`clear_window_region`, `set_backdrop`, `set_rounded_corners`, `scale_factor`),
-`monitor::{active_monitor, available_monitors, monitor_from_point, cursor_position}`,
+`clear_window_region`, `set_mica`, `round_corners`, `scale_factor`),
+`monitor::{active_monitor, primary_monitor, monitor_from_point, cursor_position}`,
 `appbar`, `memory::trim`, `shell::{init_dock, toggle_dock, change_dock_mode, sync_appbar, set_dock_bar_rect,
 change_notch_mode, update_notch_rect, set_notch_visible, set_notch_hovered, prepare_exit,
 relaunch, …}`, `settings`, `bus`, `app_tray`, `accent`. Match on `bus::Event` with a `_ => {}` arm.
@@ -67,8 +67,8 @@ splash is done (each call restarts the wait). Commit is unchanged; the pages com
 (Start's first open after a trim measured ~10 ms slower). Windows are cheap once the GPU device
 exists (a hidden HUD ~1.5 MiB, Start or the dock popup ~1 MiB), so they stay pre-created.
 
-Order: `lifecycle::run_special_process()` → `lifecycle::init()` (single instance with the same
-`KiriSingleInstance`/`KiriOpenSettings` names as Tauri; false = exit) → panic hook (cleanup) →
+Order: `lifecycle::run_special_process()` → `lifecycle::init()` (single instance, with the names
+`KiriSingleInstance`/`KiriOpenSettings` in every version; false = exit) → panic hook (cleanup) →
 the windowless `rune::App<Shell>` (`keep_running`; `on_quit`, `on_quit_request` (logoff,
 `WM_ENDSESSION`) and `on_panic` all call `cleanup`) → `bus::set_sink` into a channel drained by
 a `kiri-bus` thread that calls `AppHandle::update(|s, tx| state::dispatch(s, &ev, tx))` →
@@ -153,8 +153,7 @@ data only (the closures are `Send`).
 
 ## `i18n` (`src/i18n/`)
 
-Same catalogs as the web UI (`include_str!` of `src/i18n/locales/*.json`), same rules as
-`catalog.ts`/`engine.ts`/`runtime.ts`: nested keys, `{{name}}` interpolation (unknown names kept),
+The catalogs in the root `src/i18n/locales/*.json` (`include_str!`), with i18next's rules: nested keys, `{{name}}` interpolation (unknown names kept),
 plurals `_zero/_one/_few/_many/_other` chosen with each language's CLDR rules and a per-key English
 fallback, translated entries validated against English (non-blank, same placeholder set).
 
@@ -270,12 +269,12 @@ icon(IconName::X | GlyphName::Y, size, color)   // tinted rune::Icon
 mark(size, color), mark_image(MarkImage), decode_pixels(bytes)
 ```
 
-Multi-colour SVGs (device art, agent logos) are not icons: rasterize them into `rune::Pixels`
+Multi-colour SVGs (device art) are not icons: rasterize them into `rune::Pixels`
 and draw with `El::pixels`. Kiri glyphs (`ui::glyphs`) are inline SVGs on lucide's 24 px grid.
 
-Lucide icons: `native/scripts/gen-icons.mjs` scans `src/` for `lucide-react` imports and writes
+Lucide icons: `native/scripts/gen-icons.mjs` reads its `ICONS` list from `lucide-react` and writes
 `crates/kiri-app/assets/icons/*.svg` plus `src/ui/icon_names.rs` (`IconName`, `ICONS`). Re-run
-with `bun native/scripts/gen-icons.mjs <path to node_modules/lucide-react>` after adding icons.
+with `bun native/scripts/gen-icons.mjs <path to node_modules/lucide-react>` after adding a name.
 
 ### Popups and menus
 
@@ -295,7 +294,7 @@ once both HWNDs are registered (production only: the hooks look the windows up b
 
 ## `dock` (`src/dock/`)
 
-The dock replaces Windows' taskbar with Kiri's pill (the look of `src/Dock.css`): a tab rising
+The dock replaces Windows' taskbar with Kiri's pill: a tab rising
 from the bottom edge of the active monitor, centred, as wide as its content, square where it
 meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
 
@@ -366,12 +365,15 @@ meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
 
 ## `notch` (`src/notch/`)
 
-Port of the `main` window (src/App.tsx). The window (`Surface::overlay`, `Role::Notch`) spans
+The window (`Surface::overlay`, `Role::Notch`) spans
 the active monitor's top edge (`appbar::NOTCH_WINDOW_HEIGHT` × `kiri-scale`, `notch::placement`);
 `kiri-notch-mode` goes through `shell::change_notch_mode` (a dev instance only places the
 window). Everything the notch knows lives in `NotchState`; `poll` runs its state machine
-(`notch::mode`, `KiriMode`), steps the pill's springs by hand, clips the window to what is drawn
-with `win::set_region` (pill, bubbles, tooltip, screen corners) and reports the pill to
+(decisions in the pure, tested `mode`, `rules`, `visibility`, `pulses` and `geometry`; carried out
+by `navigation`, `hover`, `live`, `update_card`), steps the pill's springs by hand (`frame`), clips
+the window to what is drawn
+with `win::set_region` (pill, bubbles, tooltip, screen corners) and reports the pill and its
+bubbles to
 `shell::update_notch_rect` / `set_notch_visible`, hover to `set_notch_hovered`; `view` (in
 `view.rs`) only draws, in CSS px under `Cx::zoom(kiri-scale)`. Every "pointer left" (Rune's
 leave, the mouse hook's `NotchPointerLeft`, a pin ending) is checked against the real cursor
@@ -392,7 +394,7 @@ by position, so a list that reorders under a held press cannot hand it to anothe
 clicks every Command Center control at its centre and near each edge.
 
 Cross-feature API: `notch::alert(s, tx, DeviceAlert)` (device alerts, shortcut notes),
-`rect`, `replace`, `is_open`, `is_shown`, `mode`, `opening_panel`, `may_write_settings`. Shared
+`replace`, `is_open`, `is_shown`, `mode`, `opening_panel`, `may_write_settings`. Shared
 pieces: `notch::media::MediaState`, `notch::alerts`, `notch::roll::RollText` (rolling digits),
 `notch::weather` (fetch/cache). A development instance (and a test) never writes settings or
 caches (`notch::may_write_settings`). A panel shown on request as a sub-view is not remembered
@@ -412,9 +414,8 @@ arrows, status widgets), clipped to the pill.
   to Devices and System) stays, as a sub-view, and is not remembered as the last panel.
 - Requests: panels push a `NotchRequest` (`Open`, `Show`, `Close`, `SetPinned`, `Peek`,
   `ReleaseHover`, `Alert`) with `panels::request`; `notch::poll` drains them in order.
-- `clock_override` replaces the header clock (the running timer); `live_activity` takes the
-  whole collapsed pill at its own size (agent sessions); `bubbles` are small tabs beside the
-  collapsed pill (`Bubble { key, side, width, content }`, shelf and agents on the left, music on
+- `clock_override` replaces the header clock (the running timer); `bubbles` are small tabs beside the
+  collapsed pill (`Bubble { key, side, width, content }`, shelf on the left, music on
   the right). They join the window region automatically.
 
 Implemented panels:
@@ -442,13 +443,10 @@ Implemented panels:
   `ShelfDragEnter` opens the shelf and `ShelfDragLeave` restores the previous view; drag-out uses
   Rune's `drag_out`. Items persist in `shelf.json` (config dir; a dev instance uses
   `%TEMP%\kiri-shelf-<x>.json`) when `kiri-shelf-persist` is on.
-- `agents` — `Event::AgentAlert` → `kiri_logic::agent_alerts`; presented unless
-  `platform::agent_alerts::quiet()`. Logos are rasterized from `public/agents/*.svg`
-  (`agents::logos`) and the working logo turns with a Rune loop.
 
 ## `overlay` (`src/overlay/`)
 
-Port of src/Overlay.tsx: the volume HUD with its per-app mixer (left edge), the brightness HUD
+The volume HUD with its per-app mixer (left edge), the brightness HUD
 (right edge), the startup splash and the auto-update splash. Every surface is a small
 `Surface::overlay` sized to its content: the HUD windows are created once (hidden) and shown on
 demand; the splashes are opened for their run and closed afterwards. None holds
@@ -469,14 +467,14 @@ reported with `start_menu::set_visible` so the dock stays up underneath.
 
 ## `settings_window` and `onboarding`
 
-`settings_window` (port of src/Settings.tsx): a `Surface::panel` (`Role::Settings`) with Mica,
+`settings_window`: a `Surface::panel` (`Role::Settings`) with Mica,
 a custom title bar (`Titlebar`, no native caption controls), sidebar tabs and search. `open`
 focuses an existing window instead of opening a second one; closing drops its page state.
 Opened by `Event::OpenSettings` (tray, second launch, Start entry). Writes go through
 `settings_window::set` → `Settings::set`; a dev instance only updates the running instance.
 Background work (update checks, city search, dialogs) runs through `app::spawn`. The Start-icon
 thumbnails are embedded from `crates/kiri-app/assets/start-icons/*.png`; the feature preview is
-a static mock (the web UI's animated scenes are not ported).
+a static mock.
 
 `onboarding` (first-run setup): a `Surface::popup` column on the notch's monitor, registered as
 `Role::Overlay` while open so `platform::onboarding::set_active` can make it interactive and
@@ -591,7 +589,8 @@ scene headlessly, e.g. `KIRI_PANELS_PREVIEW=1 kiri.exe --snap music.png --scene 
 
 * `KIRI_PANELS_PREVIEW=1` (`notch/panels/preview.rs`): the notch panels.
 * `KIRI_OVERLAY_PREVIEW=1` (`overlay/preview.rs`): the HUDs, splashes and the Run window.
-* `KIRI_SETTINGS_PREVIEW=1` (`settings_window/harness.rs`): one Settings tab or onboarding step.
+* `KIRI_SETTINGS_PREVIEW=1` (`settings_window/harness.rs`): one Settings tab or onboarding step,
+  in the language of `KIRI_PREVIEW_LANGUAGE` (English without it).
 * `KIRI_DOCK_PREVIEW=1` (`dock/preview.rs`): the dock's pill with fake apps (`dock`,
   `dock-hover`, `dock-icon-only`, `dock-extras`, `dock-large`, `dock-adaptive`).
 

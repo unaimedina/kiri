@@ -1,4 +1,4 @@
-//! Overlays tab (src/settings/OverlaysTab.tsx).
+//! Overlays tab.
 use rune::El;
 
 use super::rows::{group, group_label, toggle_row};

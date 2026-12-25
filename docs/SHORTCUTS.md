@@ -156,10 +156,10 @@ Starts a coding agent with a prompt.
 
 How `wait` changes the step:
 
-- `wait: false` opens the agent in a terminal window. Its progress shows in the notch's agents panel. It has no output for the next step.
+- `wait: false` opens the agent in a terminal window. It has no output for the next step.
 - `wait: true` runs the agent without a window. Kiri waits for it to finish and passes its answer to the next step as `{{previous}}`.
 
-The agent must be installed and connected in Settings → Integrations for its activity to show in the notch.
+The agent must be installed and on `PATH`.
 
 ## Variables
 

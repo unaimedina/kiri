@@ -10,7 +10,6 @@ pub fn from_platform(a: &platform::types::AppInfo) -> AppInfo {
     AppInfo {
         name: a.name.clone(),
         path: a.path.clone(),
-        icon: None,
         is_running: a.is_running,
         hwnd: a.hwnd.map(|h| h as i64),
         executable: a.executable.clone(),

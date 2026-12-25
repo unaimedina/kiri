@@ -2,7 +2,7 @@
 //!
 //! "Kiri options" is a second page of the same menu ([`options_rows`]), reached from its
 //! [`Row::Page`] row and left through a Back row.
-use crate::dock_apps::AppInfo;
+use crate::dock_apps::{chosen_first, AppInfo};
 
 /// A Windows tool or settings page a menu row opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,153 +113,173 @@ pub struct MenuCtx {
     pub has_custom_icon: bool,
 }
 
-/// The tools on Start's menu.
-pub const START_TOOLS: [(&str, Tool); 8] = [
-    ("ui.dock.installedApps", Tool::InstalledApps),
-    ("ui.dock.powerOptions", Tool::PowerOptions),
-    ("ui.dock.deviceManager", Tool::DeviceManager),
-    ("ui.dock.networkConnections", Tool::NetworkConnections),
-    ("ui.dock.diskManagement", Tool::DiskManagement),
-    ("ui.dock.computerManagement", Tool::ComputerManagement),
-    ("ui.dock.taskManager", Tool::TaskManager),
-    ("settings.title", Tool::Settings),
-];
+/// Offered in every menu that has room for Kiri's own things.
+fn kiri_group() -> Vec<Row> {
+    vec![
+        item("dock.menu.addApp", Action::AddApp),
+        Row::Page(Label::key("dock.menu.appOptions")),
+    ]
+}
 
-/// The Kiri options page.
+/// The groups that have rows, with a divider between each two.
+fn join(groups: impl IntoIterator<Item = Vec<Row>>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for group in groups.into_iter().filter(|group| !group.is_empty()) {
+        if !rows.is_empty() {
+            rows.push(Row::Divider);
+        }
+        rows.extend(group);
+    }
+    rows
+}
+
+/// The rows of the menu opened on `target`.
+pub fn rows(target: Target, ctx: &MenuCtx) -> Vec<Row> {
+    match target {
+        Target::Bar => join([
+            vec![
+                item("ui.dock.taskManager", Action::System(Tool::TaskManager)),
+                item(
+                    "ui.dock.taskbarSettings",
+                    Action::System(Tool::TaskbarSettings),
+                ),
+            ],
+            kiri_group(),
+        ]),
+        Target::Start => join([start_tools(), kiri_group()]),
+        Target::TaskView => join([
+            vec![item("ui.dock.taskViewOpen", Action::OpenTaskView)],
+            vec![item("ui.dock.taskViewHide", Action::HideTaskView)],
+        ]),
+        Target::Extra { kind, removable } => extra_rows(kind, removable),
+        Target::App(app) => app_rows(app, ctx),
+    }
+}
+
+/// Windows shows these on a right-click of its Start button.
+fn start_tools() -> Vec<Row> {
+    [
+        ("ui.dock.installedApps", Tool::InstalledApps),
+        ("ui.dock.powerOptions", Tool::PowerOptions),
+        ("ui.dock.deviceManager", Tool::DeviceManager),
+        ("ui.dock.networkConnections", Tool::NetworkConnections),
+        ("ui.dock.diskManagement", Tool::DiskManagement),
+        ("ui.dock.computerManagement", Tool::ComputerManagement),
+        ("ui.dock.taskManager", Tool::TaskManager),
+        ("settings.title", Tool::Settings),
+    ]
+    .into_iter()
+    .map(|(key, tool)| item(key, Action::System(tool)))
+    .collect()
+}
+
+fn extra_rows(kind: &str, removable: bool) -> Vec<Row> {
+    let mut open = vec![item("ui.dock.open", Action::OpenExtra)];
+    if removable {
+        open.push(item("ui.dock.eject", Action::Eject));
+    }
+    let remove = match kind {
+        "drive" => Some(Action::HideDrive),
+        "custom" => Some(Action::RemoveFolder),
+        _ => None,
+    };
+    let remove = remove.map(|action| danger("ui.dock.removeExtra", action));
+    join([open, remove.into_iter().collect()])
+}
+
+fn app_rows(app: &AppInfo, ctx: &MenuCtx) -> Vec<Row> {
+    let pinned = app.is_pinned == Some(true);
+    let tray_ids = app.tray_ids.as_deref().unwrap_or_default();
+
+    let pin = if pinned {
+        "dock.menu.unpin"
+    } else {
+        "dock.menu.pin"
+    };
+    let mut icon = Vec::new();
+    if pinned {
+        icon.push(item("dock.menu.changeIcon", Action::ChangeIcon));
+        if ctx.has_custom_icon {
+            icon.push(item("dock.menu.resetIcon", Action::ResetIcon));
+        }
+    }
+    let mut background = Vec::new();
+    if !pinned && app.is_running && !tray_ids.is_empty() && !ctx.show_hidden_icons {
+        let hidden = ctx.hidden_background.contains(&app.path.to_lowercase());
+        let key = if hidden {
+            "dock.menu.showInBackground"
+        } else {
+            "dock.menu.hideInBackground"
+        };
+        background.push(item(key, Action::ToggleHiddenBackground));
+    }
+    let mut own = tray_rows(tray_ids);
+    if app.is_running {
+        own.push(item("dock.menu.openNewInstance", Action::NewInstance));
+        if app.is_background != Some(true) {
+            let several = app.all_hwnds.as_ref().is_some_and(|w| w.len() > 1);
+            let key = if several {
+                "dock.menu.closeAllWindows"
+            } else {
+                "dock.menu.closeWindow"
+            };
+            own.push(danger(key, Action::CloseWindows));
+        }
+    }
+    join([
+        vec![item(pin, Action::TogglePin)],
+        icon,
+        background,
+        kiri_group(),
+        own,
+    ])
+}
+
+/// A row for each tray icon, numbered if there are several.
+fn tray_rows(ids: &[String]) -> Vec<Row> {
+    let label = |number: usize| {
+        if ids.len() == 1 {
+            Label::key("ui.dock.trayMenu")
+        } else {
+            Label {
+                key: "ui.dock.trayMenuValue1",
+                arg: Some(("value1", number.to_string())),
+            }
+        }
+    };
+    ids.iter()
+        .enumerate()
+        .map(|(i, id)| Row::Item {
+            label: label(i + 1),
+            action: Action::TrayMenu(id.clone()),
+            danger: false,
+        })
+        .collect()
+}
+
+/// The rows of the Kiri options page.
 pub fn options_rows(ctx: &MenuCtx) -> Vec<Row> {
-    let mut rows = vec![
-        item("dock.menu.back", Action::Back),
-        Row::Divider,
+    let mut options = vec![
         item("dock.options.openSettings", Action::OpenSettings),
         item("dock.options.restart", Action::Restart),
         item("dock.options.clearIconCache", Action::ClearIconCache),
     ];
     if !ctx.hidden_background.is_empty() {
-        rows.push(item(
+        options.push(item(
             "dock.options.showHiddenBackground",
             Action::ShowHiddenBackground,
         ));
     }
-    rows.push(Row::Divider);
-    rows.push(danger("dock.options.quit", Action::Quit));
-    rows
+    join([
+        vec![item("dock.menu.back", Action::Back)],
+        options,
+        vec![danger("dock.options.quit", Action::Quit)],
+    ])
 }
 
-/// The rows of a menu opened on `target`.
-pub fn rows(target: Target, ctx: &MenuCtx) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let kiri_tail = |rows: &mut Vec<Row>| {
-        rows.push(item("dock.menu.addApp", Action::AddApp));
-        rows.push(Row::Page(Label::key("dock.menu.appOptions")));
-    };
-    match target {
-        Target::Bar => {
-            rows.push(item(
-                "ui.dock.taskManager",
-                Action::System(Tool::TaskManager),
-            ));
-            rows.push(item(
-                "ui.dock.taskbarSettings",
-                Action::System(Tool::TaskbarSettings),
-            ));
-            rows.push(Row::Divider);
-            kiri_tail(&mut rows);
-        }
-        Target::TaskView => {
-            rows.push(item("ui.dock.openTaskView", Action::OpenTaskView));
-            rows.push(Row::Divider);
-            rows.push(item("ui.dock.hideTaskView", Action::HideTaskView));
-        }
-        Target::Extra { kind, removable } => {
-            rows.push(item("ui.dock.open", Action::OpenExtra));
-            if kind == "drive" && removable {
-                rows.push(item("ui.dock.eject", Action::Eject));
-            }
-            if kind == "drive" {
-                rows.push(Row::Divider);
-                rows.push(danger("ui.dock.removeFromDock", Action::HideDrive));
-            }
-            if kind == "custom" {
-                rows.push(Row::Divider);
-                rows.push(danger("ui.dock.removeFromDock", Action::RemoveFolder));
-            }
-        }
-        Target::Start => {
-            for (key, tool) in START_TOOLS {
-                rows.push(item(key, Action::System(tool)));
-            }
-            rows.push(Row::Divider);
-            kiri_tail(&mut rows);
-        }
-        Target::App(app) => {
-            let pinned = app.is_pinned == Some(true);
-            rows.push(item(
-                if pinned {
-                    "dock.menu.unpin"
-                } else {
-                    "dock.menu.pin"
-                },
-                Action::TogglePin,
-            ));
-            if pinned {
-                rows.push(Row::Divider);
-                rows.push(item("dock.menu.changeIcon", Action::ChangeIcon));
-                if ctx.has_custom_icon {
-                    rows.push(item("dock.menu.resetIcon", Action::ResetIcon));
-                }
-            }
-            let tray_ids = app.tray_ids.clone().unwrap_or_default();
-            if !pinned && app.is_running && !ctx.show_hidden_icons && !tray_ids.is_empty() {
-                rows.push(Row::Divider);
-                let hidden = ctx.hidden_background.contains(&app.path.to_lowercase());
-                rows.push(item(
-                    if hidden {
-                        "dock.menu.showInBackground"
-                    } else {
-                        "dock.menu.hideInBackground"
-                    },
-                    Action::ToggleHiddenBackground,
-                ));
-            }
-            rows.push(Row::Divider);
-            kiri_tail(&mut rows);
-            // App actions sit together just above Close, like the taskbar's jump list.
-            let can_open_new = app.is_running;
-            if !tray_ids.is_empty() || can_open_new {
-                rows.push(Row::Divider);
-                for (i, id) in tray_ids.iter().enumerate() {
-                    let label = if tray_ids.len() > 1 {
-                        Label {
-                            key: "ui.dock.trayMenuValue1",
-                            arg: Some(("value1", (i + 1).to_string())),
-                        }
-                    } else {
-                        Label::key("ui.dock.appTrayMenu")
-                    };
-                    rows.push(Row::Item {
-                        label,
-                        action: Action::TrayMenu(id.clone()),
-                        danger: false,
-                    });
-                }
-                if can_open_new {
-                    rows.push(item("dock.menu.openNewInstance", Action::NewInstance));
-                }
-            }
-            if app.is_running && app.is_background != Some(true) {
-                let many = app.all_hwnds.as_ref().is_some_and(|v| v.len() > 1);
-                rows.push(danger(
-                    if many {
-                        "dock.menu.closeAllWindows"
-                    } else {
-                        "dock.menu.closeWindow"
-                    },
-                    Action::CloseWindows,
-                ));
-            }
-        }
-    }
-    rows
+/// The ids to try for the native menu of the icon `chosen`.
+pub fn tray_menu_ids(app: &AppInfo, chosen: &str) -> Vec<String> {
+    chosen_first(chosen, app.tray_ids.as_deref().unwrap_or_default())
 }
 
 /// The rows a keyboard can land on (items and the page row), as indices into `rows`.
@@ -288,22 +308,10 @@ pub fn step_focus(rows: &[Row], current: Option<usize>, step: i32) -> Option<usi
     Some(f[next as usize])
 }
 
-/// The tray ids to try for a tray-menu row: the chosen one first, then the app's others.
-pub fn tray_menu_ids(app: &AppInfo, chosen: &str) -> Vec<String> {
-    let mut ids = vec![chosen.to_owned()];
-    ids.extend(
-        app.tray_ids
-            .iter()
-            .flatten()
-            .filter(|t| t.as_str() != chosen)
-            .cloned(),
-    );
-    ids
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::message::Message;
 
     fn actions(rows: &[Row]) -> Vec<Action> {
         rows.iter()
@@ -450,5 +458,85 @@ mod tests {
         assert_eq!(step_focus(&r, Some(2), 1), Some(0));
         assert_eq!(step_focus(&r, None, -1), Some(2));
         assert_eq!(step_focus(&[], None, 1), None);
+    }
+
+    /// Every kind of row, in every combination.
+    fn all_menus() -> Vec<Vec<Row>> {
+        let mut menus = Vec::new();
+        for bits in 0..64u32 {
+            let on = |bit: u32| bits & (1 << bit) != 0;
+            let app = AppInfo {
+                is_pinned: Some(on(0)),
+                is_running: on(1),
+                is_background: Some(on(2)),
+                tray_ids: Some(vec!["t".into(); bits as usize % 3]),
+                all_hwnds: Some(vec![(1, String::new()); bits as usize % 4]),
+                ..AppInfo::new("A", r"C:\a.exe")
+            };
+            let ctx = MenuCtx {
+                show_hidden_icons: on(3),
+                hidden_background: vec![r"c:\a.exe".into(); usize::from(on(4))],
+                has_custom_icon: on(5),
+            };
+            menus.push(rows(Target::App(&app), &ctx));
+            menus.push(options_rows(&ctx));
+        }
+        for target in [Target::Bar, Target::Start, Target::TaskView] {
+            menus.push(rows(target, &MenuCtx::default()));
+        }
+        for kind in ["drive", "folder", "custom", "recycle-bin"] {
+            for removable in [false, true] {
+                let target = Target::Extra { kind, removable };
+                menus.push(rows(target, &MenuCtx::default()));
+            }
+        }
+        menus
+    }
+
+    #[test]
+    fn dividers_are_only_between_rows() {
+        for menu in all_menus() {
+            let divider = |row: Option<&Row>| matches!(row, Some(Row::Divider));
+            assert!(!divider(menu.first()) && !divider(menu.last()));
+            assert!(!menu
+                .windows(2)
+                .any(|w| w[0] == Row::Divider && w[1] == Row::Divider));
+        }
+    }
+
+    #[test]
+    fn labels_are_in_the_catalog() {
+        for row in all_menus().into_iter().flatten() {
+            if let Row::Item { label, .. } | Row::Page(label) = row {
+                assert_ne!(Message::new(label.key).english(), label.key);
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_background_apps_can_be_shown_again() {
+        let app = AppInfo {
+            is_running: true,
+            is_background: Some(true),
+            tray_ids: Some(vec!["t".into()]),
+            ..AppInfo::new("A", r"C:\A.exe")
+        };
+        let has = |ctx: &MenuCtx, key| {
+            rows(Target::App(&app), ctx)
+                .iter()
+                .any(|row| matches!(row, Row::Item { label, .. } if label.key == key))
+        };
+        let hidden = MenuCtx {
+            hidden_background: vec![r"c:\a.exe".into()],
+            ..MenuCtx::default()
+        };
+        assert!(has(&hidden, "dock.menu.showInBackground"));
+        assert!(has(&MenuCtx::default(), "dock.menu.hideInBackground"));
+        assert!(!has(&hidden, "dock.menu.closeWindow"));
+        let popup = MenuCtx {
+            show_hidden_icons: true,
+            ..hidden
+        };
+        assert!(!has(&popup, "dock.menu.showInBackground"));
     }
 }

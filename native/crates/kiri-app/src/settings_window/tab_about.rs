@@ -1,11 +1,10 @@
-//! About tab (src/settings/AboutTab.tsx): version, updates, export/import.
-use std::time::Duration;
-
+//! About tab: the version, updates, and moving the settings to and from a file.
 use rune::{col, el, row, text, El, Tx};
 
-use super::model::{self, FileStatus, UpdateStatus};
+use super::model::{self, UpdateStatus};
+use super::open_url;
 use super::rows::{action_row, disclosure, group, group_label, toggle_row, LABEL_X, ROW_X};
-use super::{dialogs, open_url};
+use super::transfer::{export_settings, import_settings};
 use crate::platform;
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Shell};
@@ -13,8 +12,8 @@ use crate::t;
 use crate::ui::{self, glass, kiri, IconName, MarkImage};
 
 const AUTHOR_URL: &str = "https://github.com/unaimedina";
-/// The GPL's legal notice, linked from the header.
-const LICENSE_URL: &str = "https://github.com/unaimedina/kiri/blob/main/LICENSE";
+/// What each part of Kiri is licensed under, linked from the header.
+const LICENSE_URL: &str = "https://github.com/unaimedina/kiri/blob/main/NOTICE.md";
 
 /// Checks for an update (`manual`: the user asked, skipping the cache).
 pub fn check_updates(s: &mut Shell, _: &mut Tx, manual: bool) {
@@ -71,116 +70,6 @@ fn install_update(s: &mut Shell) {
                 Ok(()) => UpdateStatus::Installing,
                 Err(e) => UpdateStatus::Error(e),
             };
-        },
-    );
-}
-
-/// Shows a finished export/import state for `after`, then returns to idle.
-fn reset_file_status_later(s: &mut Shell, export: bool, after: Duration) {
-    let generation = s.settings_win.file_generation;
-    crate::app::spawn(
-        "settings-file-status",
-        move || std::thread::sleep(after),
-        move |s, (), _| {
-            let w = &mut s.settings_win;
-            if w.file_generation != generation {
-                return;
-            }
-            if export {
-                w.export = FileStatus::Idle;
-            } else {
-                w.import = FileStatus::Idle;
-            }
-        },
-    );
-}
-
-/// The outcome of an export or import (`None`: the dialog was cancelled).
-fn finish_file(s: &mut Shell, export: bool, result: Option<Result<(), String>>) {
-    let w = &mut s.settings_win;
-    w.file_generation += 1;
-    let status = match &result {
-        None => FileStatus::Idle,
-        Some(Ok(())) => FileStatus::Success,
-        Some(Err(e)) => {
-            eprintln!(
-                "kiri: {} failed: {e}",
-                if export { "export" } else { "import" }
-            );
-            FileStatus::Error
-        }
-    };
-    if export {
-        w.export = status;
-    } else {
-        w.import = status;
-    }
-    match status {
-        FileStatus::Success => reset_file_status_later(s, export, Duration::from_secs(2)),
-        FileStatus::Error => reset_file_status_later(s, export, Duration::from_secs(3)),
-        _ => {}
-    }
-}
-
-fn export_settings(s: &mut Shell, _: &mut Tx) {
-    if s.settings_win.export == FileStatus::Busy {
-        return;
-    }
-    s.settings_win.export = FileStatus::Busy;
-    let session = s.settings_win.session;
-    dialogs::save_json(
-        super::owner(),
-        t!("settings.dialogs.exportTitle"),
-        move |s: &mut Shell, path, _: &mut Tx| {
-            if s.settings_win.session != session {
-                return;
-            }
-            let Some(path) = path else {
-                return finish_file(s, true, None);
-            };
-            crate::app::spawn(
-                "settings-export",
-                move || platform::settings::export_to(&path),
-                move |s, result, _| {
-                    if s.settings_win.session == session {
-                        finish_file(s, true, Some(result));
-                    }
-                },
-            );
-        },
-    );
-}
-
-fn import_settings(s: &mut Shell, _: &mut Tx) {
-    if s.settings_win.import == FileStatus::Busy {
-        return;
-    }
-    s.settings_win.import = FileStatus::Busy;
-    let session = s.settings_win.session;
-    dialogs::open_json(
-        super::owner(),
-        t!("settings.dialogs.importTitle"),
-        move |s: &mut Shell, path, _: &mut Tx| {
-            if s.settings_win.session != session {
-                return;
-            }
-            let Some(path) = path else {
-                return finish_file(s, false, None);
-            };
-            if crate::app::dev_instance().is_some() {
-                eprintln!("kiri (dev): not importing {}", path.display());
-                return finish_file(s, false, None);
-            }
-            // import_from emits SettingChanged for every key, so the window updates itself.
-            crate::app::spawn(
-                "settings-import",
-                move || platform::settings::import_from(&path),
-                move |s, result, _| {
-                    if s.settings_win.session == session {
-                        finish_file(s, false, Some(result));
-                    }
-                },
-            );
         },
     );
 }

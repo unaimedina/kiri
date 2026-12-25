@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle class="shade" cx="32" cy="38" r="17"/>
+  <circle class="shade" cx="68" cy="38" r="17"/>
+  <circle class="body" cx="32" cy="34" r="17"/>
+  <circle class="body" cx="68" cy="34" r="17"/>
+  <path class="line on-body" d="M24 32 A9 9 0 0 1 32 25"/>
+  <path class="line on-body" d="M60 32 A9 9 0 0 1 68 25"/>
+  <rect class="shade" x="8" y="42" width="84" height="44" rx="20"/>
+  <path class="body" d="M8 58 H92 V62 A20 20 0 0 1 72 82 H28 A20 20 0 0 1 8 62 Z"/>
+  <circle class="ink" cx="50" cy="69" r="3.5"/>
+</svg>

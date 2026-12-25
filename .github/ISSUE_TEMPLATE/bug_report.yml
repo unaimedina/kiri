@@ -1,79 +1,73 @@
 name: Bug report
-description: Something in Kiri isn't working as expected
+description: Something in Kiri doesn't work as it should
 title: "[Bug]: "
-labels:
-  - bug
+labels: ["bug"]
 body:
-  - type: markdown
-    attributes:
-      value: >-
-        Search open and closed issues first. Please include the version you actually tested: a report against the latest release may still be valid even when a fix has only reached main. No approval is needed to report a bug.
-
-  - type: checkboxes
-    id: searched
-    attributes:
-      label: Before submitting
-      options:
-        - label: I searched open and closed issues and this is not a duplicate.
-          required: true
-
   - type: input
-    id: kiri-version
+    id: version
     attributes:
       label: Kiri version
-      description: "Settings → About (e.g. 3.8.6)"
-      placeholder: "3.8.6"
+      description: Settings > About.
+      placeholder: 1.1.1
     validations:
       required: true
-
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it was installed
+      options:
+        - Installer (MSI)
+        - Portable (zip)
+        - Built from source
+    validations:
+      required: true
   - type: input
-    id: windows-version
+    id: windows
     attributes:
       label: Windows version
-      description: "Win+R → `winver` (e.g. Windows 11 24H2, build 26100)"
-      placeholder: "Windows 11 24H2, build 26100"
+      description: Run `winver` and copy the version and the build.
+      placeholder: Windows 11 25H2, build 26200.1000
     validations:
       required: true
-
   - type: dropdown
-    id: component
+    id: area
     attributes:
-      label: Which part of Kiri?
+      label: Where it happens
+      multiple: true
       options:
         - Dock
         - Notch
-        - Media controls / now playing
-        - Overlays
+        - Start menu
+        - Volume or brightness overlay
         - Settings
-        - Installer / updater / startup
-        - Other
+        - Taskbar hiding or restoring
+        - Installation or updates
+        - Somewhere else
     validations:
       required: true
-
   - type: textarea
-    id: description
+    id: problem
     attributes:
-      label: What happened?
-      description: What went wrong, and what did you expect instead?
-    validations:
-      required: true
-
-  - type: textarea
-    id: steps
-    attributes:
-      label: Steps to reproduce
+      label: The problem
+      description: What you did, what you saw, and what you wanted to see. One bug per report, please.
       placeholder: |
-        1. Open Kiri
-        2. Hover over the dock...
-        3. See error
+        1. I opened...
+        2. I clicked...
+        The dock..., but it should...
     validations:
       required: true
-
-  - type: textarea
-    id: media
+  - type: dropdown
+    id: frequency
     attributes:
-      label: Screenshots or recordings
-      description: Drag and drop files here. Visual bugs are much easier to fix with a recording.
+      label: How often
+      options:
+        - Every time
+        - Now and then
+        - It happened once
     validations:
-      required: false
-
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots or a recording, your monitors and their scale, other programs that change the taskbar. Hide private data first.

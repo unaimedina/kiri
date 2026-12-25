@@ -1,302 +1,335 @@
-//! Battery details for the notch's battery tooltip: charge, time left or until
-//! full, the power mode and the battery's health, as the taskbar's battery
-//! icon and Windows' battery settings report them.
+//! The system battery: charge, estimates, health, power mode and the energy saver.
+//! Blocking: call off the UI thread.
 
-use serde::Serialize;
-use windows::core::w;
 use windows::Devices::Power::Battery;
-use windows::System::Power::BatteryStatus;
+use windows::System::Power::{BatteryStatus, EnergySaverStatus, PowerManager};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 
-/// `GetSystemPowerStatus` reports this when a value is unknown.
-const UNKNOWN_U8: u8 = 255;
-const NO_SYSTEM_BATTERY: u8 = 128;
-const CHARGING_FLAG: u8 = 8;
+use crate::com::ComScope;
 
-/// Estimates longer than this come from a momentary trickle of power and are
-/// not worth showing.
-const MAX_ESTIMATE_SECS: u64 = 24 * 60 * 60;
+const UNKNOWN_PERCENT: u8 = 255;
+const FLAG_CHARGING: u8 = 8;
+const FLAG_NO_BATTERY: u8 = 128;
+/// A trickle of power gives absurd estimates; beyond a day they say nothing.
+const LONGEST_ESTIMATE: u64 = 24 * 60 * 60;
 
-#[derive(Clone, Serialize, Default, Debug, PartialEq)]
+/// Windows' power modes by the GUID of their overlay scheme.
+const POWER_MODES: [(&str, &str); 4] = [
+    ("00000000-0000-0000-0000-000000000000", "Balanced"),
+    ("3af9b8d9-7c97-431d-ad78-34a8bfea439f", "Better performance"),
+    (
+        "961cc777-2547-4f9d-8174-7d86181b8a7a",
+        "Best power efficiency",
+    ),
+    ("ded574b5-45a0-4f42-8737-46345c09c238", "Best performance"),
+];
+
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct BatteryDetails {
     pub present: bool,
     pub percent: Option<u8>,
+    /// On mains power; a full or charge-limited battery is plugged in without charging.
     pub plugged_in: bool,
     pub charging: bool,
-    /// Windows' estimate of the time left on battery.
     pub seconds_left: Option<u64>,
-    /// Estimated from the charge rate, so it runs short as charging tapers.
     pub seconds_to_full: Option<u64>,
+    /// Full charge as a percent of the design capacity.
     pub health_percent: Option<u8>,
     pub power_mode: Option<&'static str>,
 }
 
-/// Names of the power mode overlays from Settings > System > Power & battery.
-fn power_mode_name(guid: &str) -> Option<&'static str> {
-    match guid.trim().to_ascii_lowercase().as_str() {
-        "961cc777-2547-4f9d-8174-7d86181b8a7a" => Some("Best power efficiency"),
-        "00000000-0000-0000-0000-000000000000" => Some("Balanced"),
-        "3af9b8d9-7c97-431d-ad78-34a8bfea439f" => Some("Better performance"),
-        "ded574b5-45a0-4f42-8737-46345c09c238" => Some("Best performance"),
-        _ => None,
-    }
+/// What the battery's own report adds; each value can be missing.
+#[derive(Default)]
+struct Report {
+    charging: Option<bool>,
+    remaining_mwh: Option<i32>,
+    full_mwh: Option<i32>,
+    design_mwh: Option<i32>,
+    rate_mw: Option<i32>,
 }
 
-fn seconds_to_full(remaining_mwh: i32, full_mwh: i32, rate_mw: i32) -> Option<u64> {
-    if rate_mw <= 0 || full_mwh <= remaining_mwh {
-        return None;
-    }
-    let secs = (full_mwh - remaining_mwh) as u64 * 3600 / rate_mw as u64;
-    (secs > 0 && secs <= MAX_ESTIMATE_SECS).then_some(secs)
-}
-
-/// Full-charge capacity as a share of design capacity. New batteries can
-/// exceed their design capacity slightly, which reads as 100%.
-fn health_percent(full_mwh: i32, design_mwh: i32) -> Option<u8> {
-    if full_mwh <= 0 || design_mwh <= 0 {
-        return None;
-    }
-    Some((full_mwh as u64 * 100 / design_mwh as u64).min(100) as u8)
-}
-
-fn from_power_status(status: &SYSTEM_POWER_STATUS) -> BatteryDetails {
-    let present = status.BatteryFlag != UNKNOWN_U8 && status.BatteryFlag & NO_SYSTEM_BATTERY == 0;
-    let plugged_in = status.ACLineStatus == 1;
-    BatteryDetails {
-        present,
-        percent: (present && status.BatteryLifePercent <= 100).then_some(status.BatteryLifePercent),
-        plugged_in,
-        charging: present && status.BatteryFlag & CHARGING_FLAG != 0,
-        seconds_left: (present && !plugged_in && status.BatteryLifeTime != u32::MAX)
-            .then_some(status.BatteryLifeTime as u64)
-            .filter(|secs| *secs > 0 && *secs <= MAX_ESTIMATE_SECS),
-        ..Default::default()
-    }
-}
-
-fn read_power_mode(plugged_in: bool) -> Option<&'static str> {
-    let value = if plugged_in {
-        w!("ActiveOverlayAcPowerScheme")
-    } else {
-        w!("ActiveOverlayDcPowerScheme")
-    };
-    let mut buffer = [0u16; 64];
-    let mut size = std::mem::size_of_val(&buffer) as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            w!("SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes"),
-            value,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buffer.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    };
-    if status.is_err() {
-        return None;
-    }
-    let len = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
-    power_mode_name(&String::from_utf16_lossy(&buffer[..len]))
-}
-
-fn details_sync() -> BatteryDetails {
-    let mut status = SYSTEM_POWER_STATUS::default();
-    if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
-        return BatteryDetails::default();
-    }
-    let mut details = from_power_status(&status);
-    details.power_mode = read_power_mode(details.plugged_in);
-    if !details.present {
-        return details;
-    }
-
-    // The aggregate report covers every battery and adds what
-    // GetSystemPowerStatus lacks: the charge rate and the capacities.
-    let Ok(report) = Battery::AggregateBattery().and_then(|battery| battery.GetReport()) else {
-        return details;
-    };
-    let read = |value: windows::core::Result<windows::Foundation::IReference<i32>>| {
-        value.and_then(|value| value.Value()).ok()
-    };
-    let remaining = read(report.RemainingCapacityInMilliwattHours());
-    let full = read(report.FullChargeCapacityInMilliwattHours());
-    let design = read(report.DesignCapacityInMilliwattHours());
-    let rate = read(report.ChargeRateInMilliwatts());
-
-    if let Ok(battery_status) = report.Status() {
-        details.charging = battery_status == BatteryStatus::Charging;
-    }
-    if details.charging {
-        if let (Some(remaining), Some(full), Some(rate)) = (remaining, full, rate) {
-            details.seconds_to_full = seconds_to_full(remaining, full, rate);
-        }
-    }
-    if let (Some(full), Some(design)) = (full, design) {
-        details.health_percent = health_percent(full, design);
-    }
-    details
-}
-
-/// Initializes COM on the current thread for the guard's lifetime. Every
-/// successful `CoInitializeEx` (S_FALSE included, when the thread already had
-/// COM) must be balanced by `CoUninitialize` on the same thread; a failed one
-/// (such as RPC_E_CHANGED_MODE) must not be. The command runs on pooled
-/// blocking threads, so an unbalanced call would accumulate across hovers.
-struct ComGuard {
-    initialized: bool,
-}
-
-impl ComGuard {
-    fn new() -> Self {
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-        Self {
-            initialized: unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok(),
-        }
-    }
-}
-
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.initialized {
-            unsafe { windows::Win32::System::Com::CoUninitialize() };
-        }
-    }
-}
-
-/// The battery's charge, health and timings, for the Battery hub.
 pub fn details() -> Result<BatteryDetails, String> {
-    let _com = ComGuard::new();
-    Ok(details_sync())
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: `status` is a valid out parameter.
+    if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
+        return Ok(BatteryDetails::default());
+    }
+    let mut details = from_status(&status);
+    details.power_mode = power_mode(details.plugged_in);
+    if details.present {
+        if let Ok(report) = read_report() {
+            add_report(&mut details, &report);
+        }
+    }
+    Ok(details)
 }
 
-/// Whether Windows' battery saver (energy saver) is on. `false` without a
-/// battery, when the battery module is off, or when unsupported.
+/// Whether Windows is saving energy; never while the battery module is off.
 pub fn saver_enabled() -> Result<bool, String> {
     if !crate::modules::battery_enabled() {
         return Ok(false);
     }
-    let _com = ComGuard::new();
-    use windows::System::Power::{EnergySaverStatus, PowerManager};
-    Ok(matches!(
-        PowerManager::EnergySaverStatus(),
-        Ok(status) if status == EnergySaverStatus::On
-    ))
+    let _com = ComScope::enter();
+    Ok(PowerManager::EnergySaverStatus() == Ok(EnergySaverStatus::On))
 }
 
-/// Opens the battery saver page of Windows Settings.
 pub fn open_saver_settings() -> Result<(), String> {
     crate::util::open_path("ms-settings:batterysaver")
+}
+
+fn from_status(status: &SYSTEM_POWER_STATUS) -> BatteryDetails {
+    let mut details = BatteryDetails {
+        plugged_in: status.ACLineStatus == 1,
+        ..Default::default()
+    };
+    // Unknown flags have every bit, so this one too.
+    if status.BatteryFlag & FLAG_NO_BATTERY != 0 {
+        return details;
+    }
+    details.present = true;
+    details.charging = status.BatteryFlag & FLAG_CHARGING != 0;
+    if status.BatteryLifePercent != UNKNOWN_PERCENT {
+        details.percent = Some(status.BatteryLifePercent.min(100));
+    }
+    if !details.plugged_in {
+        // An unknown time is a huge one, and gives none.
+        details.seconds_left = estimate(status.BatteryLifeTime.into());
+    }
+    details
+}
+
+fn read_report() -> windows::core::Result<Report> {
+    let _com = ComScope::enter();
+    let report = Battery::AggregateBattery()?.GetReport()?;
+    let number = |value: windows::core::Result<windows::Foundation::IReference<i32>>| {
+        value.and_then(|value| value.Value()).ok()
+    };
+    Ok(Report {
+        charging: report
+            .Status()
+            .ok()
+            .map(|status| status == BatteryStatus::Charging),
+        remaining_mwh: number(report.RemainingCapacityInMilliwattHours()),
+        full_mwh: number(report.FullChargeCapacityInMilliwattHours()),
+        design_mwh: number(report.DesignCapacityInMilliwattHours()),
+        rate_mw: number(report.ChargeRateInMilliwatts()),
+    })
+}
+
+fn add_report(details: &mut BatteryDetails, report: &Report) {
+    if let Some(charging) = report.charging {
+        details.charging = charging;
+    }
+    if let (true, Some(remaining), Some(full), Some(rate)) = (
+        details.charging,
+        report.remaining_mwh,
+        report.full_mwh,
+        report.rate_mw,
+    ) {
+        details.seconds_to_full = seconds_to_full(remaining, full, rate);
+    }
+    if let (Some(full), Some(design)) = (report.full_mwh, report.design_mwh) {
+        details.health_percent = health(full, design);
+    }
+}
+
+fn estimate(seconds: u64) -> Option<u64> {
+    (1..=LONGEST_ESTIMATE).contains(&seconds).then_some(seconds)
+}
+
+/// `rate` is negative while the battery drains.
+fn seconds_to_full(remaining: i32, full: i32, rate: i32) -> Option<u64> {
+    let missing = u64::try_from(i64::from(full) - i64::from(remaining)).ok()?;
+    let rate = u64::try_from(rate).ok()?;
+    estimate((missing * 3600).checked_div(rate)?)
+}
+
+/// New batteries can hold more than they were designed for: at most 100.
+fn health(full: i32, design: i32) -> Option<u8> {
+    let (full, design) = (u64::try_from(full).ok()?, u64::try_from(design).ok()?);
+    if full == 0 {
+        return None;
+    }
+    u8::try_from((full * 100).checked_div(design)?.min(100)).ok()
+}
+
+fn power_mode(plugged_in: bool) -> Option<&'static str> {
+    const KEY: &str = r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes";
+    let value = if plugged_in {
+        "ActiveOverlayAcPowerScheme"
+    } else {
+        "ActiveOverlayDcPowerScheme"
+    };
+    mode_name(&crate::reg::string(HKEY_LOCAL_MACHINE, KEY, value)?)
+}
+
+fn mode_name(guid: &str) -> Option<&'static str> {
+    let guid = guid.trim();
+    POWER_MODES
+        .iter()
+        .find(|(id, _)| id.eq_ignore_ascii_case(guid))
+        .map(|(_, name)| *name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_OK};
-    use windows::Win32::System::Com::{
-        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
-    };
 
-    #[test]
-    fn com_guard_balances_every_initialization() {
-        std::thread::spawn(|| unsafe {
-            for _ in 0..3 {
-                assert!(ComGuard::new().initialized);
-            }
-            // A thread with no COM left initializes afresh (S_OK); a leftover
-            // initialization would make this S_FALSE.
-            assert_eq!(CoInitializeEx(None, COINIT_MULTITHREADED), S_OK);
-            CoUninitialize();
-        })
-        .join()
-        .unwrap();
-    }
+    const HOUR: u32 = 3600;
 
-    #[test]
-    fn com_guard_leaves_a_failed_initialization_alone() {
-        std::thread::spawn(|| unsafe {
-            assert_eq!(CoInitializeEx(None, COINIT_APARTMENTTHREADED), S_OK);
-            let guard = ComGuard::new();
-            assert!(!guard.initialized);
-            drop(guard);
-            // The thread's own apartment survived the guard.
-            assert_eq!(
-                CoInitializeEx(None, COINIT_MULTITHREADED),
-                RPC_E_CHANGED_MODE
-            );
-            CoUninitialize();
-        })
-        .join()
-        .unwrap();
-    }
-
-    fn status(ac: u8, flag: u8, percent: u8, life: u32) -> SYSTEM_POWER_STATUS {
+    /// On battery at 41 %, without an estimate.
+    fn unplugged() -> SYSTEM_POWER_STATUS {
         SYSTEM_POWER_STATUS {
-            ACLineStatus: ac,
-            BatteryFlag: flag,
-            BatteryLifePercent: percent,
-            SystemStatusFlag: 0,
-            BatteryLifeTime: life,
-            BatteryFullLifeTime: u32::MAX,
+            BatteryLifePercent: 41,
+            BatteryLifeTime: u32::MAX,
+            ..Default::default()
         }
     }
 
     #[test]
-    fn names_power_modes() {
+    fn a_laptop_tells_its_charge() {
         assert_eq!(
-            power_mode_name("961CC777-2547-4F9D-8174-7D86181B8A7A"),
-            Some("Best power efficiency")
+            from_status(&SYSTEM_POWER_STATUS {
+                BatteryLifeTime: 2 * HOUR,
+                ..unplugged()
+            }),
+            BatteryDetails {
+                present: true,
+                percent: Some(41),
+                seconds_left: Some(7200),
+                ..Default::default()
+            }
         );
+        // The time left is of no use with the charger.
         assert_eq!(
-            power_mode_name("00000000-0000-0000-0000-000000000000"),
-            Some("Balanced")
-        );
-        assert_eq!(
-            power_mode_name(" ded574b5-45a0-4f42-8737-46345c09c238 "),
-            Some("Best performance")
-        );
-        assert_eq!(
-            power_mode_name("ab6534a3-bc02-4c44-94d1-a8535b2eb070"),
-            None
+            from_status(&SYSTEM_POWER_STATUS {
+                ACLineStatus: 1,
+                // Charging, and low.
+                BatteryFlag: 8 | 2,
+                BatteryLifeTime: 2 * HOUR,
+                ..unplugged()
+            }),
+            BatteryDetails {
+                present: true,
+                percent: Some(41),
+                plugged_in: true,
+                charging: true,
+                ..Default::default()
+            }
         );
     }
 
     #[test]
-    fn estimates_time_to_full() {
-        // 10 Wh to go at 20 W is half an hour.
-        assert_eq!(seconds_to_full(40_000, 50_000, 20_000), Some(1800));
-        assert_eq!(seconds_to_full(50_000, 50_000, 20_000), None);
-        assert_eq!(seconds_to_full(40_000, 50_000, 0), None);
-        assert_eq!(seconds_to_full(40_000, 50_000, -5_000), None);
-        // A trickle of power gives no useful estimate.
-        assert_eq!(seconds_to_full(0, 50_000, 1), None);
+    fn without_a_battery_only_the_plug_counts() {
+        for (line, flag, plugged_in) in [(1, 128, true), (1, 255, true), (255, 255, false)] {
+            let status = SYSTEM_POWER_STATUS {
+                ACLineStatus: line,
+                BatteryFlag: flag,
+                ..unplugged()
+            };
+            let expected = BatteryDetails {
+                plugged_in,
+                ..Default::default()
+            };
+            assert_eq!(from_status(&status), expected, "{line} {flag}");
+        }
     }
 
     #[test]
-    fn computes_health() {
-        assert_eq!(health_percent(45_000, 50_000), Some(90));
-        assert_eq!(health_percent(51_000, 50_000), Some(100));
-        assert_eq!(health_percent(45_000, 0), None);
-        assert_eq!(health_percent(0, 50_000), None);
+    fn odd_numbers_are_not_shown() {
+        let percent = |percent| {
+            let status = SYSTEM_POWER_STATUS {
+                BatteryLifePercent: percent,
+                ..unplugged()
+            };
+            from_status(&status).percent
+        };
+        assert_eq!(
+            [0, 100, 103, 255].map(percent),
+            [Some(0), Some(100), Some(100), None]
+        );
+        let left = |seconds| {
+            let status = SYSTEM_POWER_STATUS {
+                BatteryLifeTime: seconds,
+                ..unplugged()
+            };
+            from_status(&status).seconds_left
+        };
+        assert_eq!([0, 24 * HOUR + 1, u32::MAX].map(left), [None; 3]);
+        assert_eq!([1, 24 * HOUR].map(left), [Some(1), Some(86_400)]);
     }
 
     #[test]
-    fn reads_power_status() {
-        let on_battery = from_power_status(&status(0, 1, 72, 3 * 3600));
-        assert!(on_battery.present && !on_battery.plugged_in && !on_battery.charging);
-        assert_eq!(on_battery.percent, Some(72));
-        assert_eq!(on_battery.seconds_left, Some(3 * 3600));
+    fn a_full_charge_is_as_far_as_the_power_takes_it() {
+        // 12 Wh at 36 W.
+        assert_eq!(seconds_to_full(48_000, 60_000, 36_000), Some(1200));
+        for (why, remaining, full, rate) in [
+            ("it is full", 60_000, 60_000, 36_000),
+            ("it is more than full", 60_500, 60_000, 36_000),
+            ("no power", 48_000, 60_000, 0),
+            ("it is draining", 48_000, 60_000, -9_000),
+            ("it would take days", 48_000, 60_000, 100),
+        ] {
+            assert_eq!(seconds_to_full(remaining, full, rate), None, "{why}");
+        }
+    }
 
-        let charging = from_power_status(&status(1, CHARGING_FLAG, 87, u32::MAX));
-        assert!(charging.plugged_in && charging.charging);
-        assert_eq!(charging.seconds_left, None);
+    #[test]
+    fn batteries_wear_out() {
+        for (full, design, expected) in [
+            (31_000, 62_000, Some(50)),
+            (62_000, 62_000, Some(100)),
+            (64_500, 62_000, Some(100)),
+            (0, 62_000, None),
+            (31_000, 0, None),
+            (-31_000, 62_000, None),
+            (31_000, -62_000, None),
+        ] {
+            assert_eq!(health(full, design), expected, "{full} of {design}");
+        }
+    }
 
-        let desktop = from_power_status(&status(1, NO_SYSTEM_BATTERY, UNKNOWN_U8, u32::MAX));
-        assert!(!desktop.present);
-        assert_eq!(desktop.percent, None);
+    #[test]
+    fn the_battery_knows_better_than_the_flag() {
+        let with = |charging, was_charging| {
+            let mut details = BatteryDetails {
+                present: true,
+                charging: was_charging,
+                ..Default::default()
+            };
+            let report = Report {
+                charging,
+                remaining_mwh: Some(48_000),
+                full_mwh: Some(60_000),
+                design_mwh: Some(75_000),
+                rate_mw: Some(36_000),
+            };
+            add_report(&mut details, &report);
+            assert_eq!(details.health_percent, Some(80));
+            (details.charging, details.seconds_to_full)
+        };
+        assert_eq!(with(Some(true), false), (true, Some(1200)));
+        assert_eq!(with(Some(false), true), (false, None));
+        assert_eq!(with(None, true), (true, Some(1200)));
 
-        let unknown = from_power_status(&status(UNKNOWN_U8, UNKNOWN_U8, UNKNOWN_U8, u32::MAX));
-        assert!(!unknown.present && !unknown.plugged_in);
+        let mut details = BatteryDetails {
+            charging: true,
+            ..Default::default()
+        };
+        let before = details.clone();
+        add_report(&mut details, &Report::default());
+        assert_eq!(details, before);
+    }
+
+    #[test]
+    fn a_power_mode_is_known_by_its_id() {
+        for (id, name) in POWER_MODES {
+            assert_eq!(mode_name(id), Some(name));
+            assert_eq!(mode_name(&format!("{}\r\n", id.to_uppercase())), Some(name));
+        }
+        for unknown in ["", "381b4222-f694-41f0-9685-ff5bb260df2e"] {
+            assert_eq!(mode_name(unknown), None);
+        }
     }
 }

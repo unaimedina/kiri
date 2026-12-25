@@ -90,11 +90,11 @@ pub fn write_mru(list: &str, values: &[(char, String)]) -> Result<(), String> {
         if status.is_err() {
             return Err(format!("RunMRU: registry error {}", status.0));
         }
-        let mut result = Ok(());
-        for (letter, value) in values {
-            result = result.and(set_string(key, &letter.to_string(), value));
-        }
-        result = result.and(set_string(key, "MRUList", list));
+        // A list naming a value that couldn't be written would be worse than the old one.
+        let result = values
+            .iter()
+            .try_for_each(|(letter, value)| set_string(key, &letter.to_string(), value))
+            .and_then(|()| set_string(key, "MRUList", list));
         let _ = RegCloseKey(key);
         result
     }
@@ -222,12 +222,7 @@ pub enum RunError {
 /// and in *App Paths*, files and folders, URLs and protocols, `shell:` folders, `.msc` and
 /// `.cpl`. `admin` uses the `runas` verb (UAC). Blocking: call it off the UI thread.
 pub fn shell_execute(file: &str, args: &str, admin: bool) -> Result<(), RunError> {
-    let file_path = if crate::run_dialog::is_relative_path(file) {
-        resolve(file).to_string_lossy().into_owned()
-    } else {
-        file.to_string()
-    };
-    let file_w = HSTRING::from(file_path.as_str());
+    let file_w = HSTRING::from(launch_target(file, |path| path.exists()).as_str());
     let args_w = HSTRING::from(args);
     let dir_w = HSTRING::from(start_folder().as_os_str());
     let verb_w = HSTRING::from("runas");
@@ -262,6 +257,18 @@ pub fn shell_execute(file: &str, args: &str, admin: bool) -> Result<(), RunError
             Err(e) => Err(run_error(e.code().0 as u32 & 0xFFFF, e.message())),
         }
     }
+}
+
+/// What the shell is asked to open. `example.org/page` looks like a relative path but is an
+/// address if there is no such file, and the shell knows what to do with it.
+fn launch_target(file: &str, exists: impl Fn(&Path) -> bool) -> String {
+    if is_relative_path(file) {
+        let path = resolve(file);
+        if file.starts_with('.') || exists(&path) {
+            return path.to_string_lossy().into_owned();
+        }
+    }
+    file.to_string()
 }
 
 fn run_error(code: u32, message: String) -> RunError {
@@ -303,6 +310,16 @@ mod tests {
         ] {
             assert!(!is_relative_path(other), "{other}");
         }
+    }
+
+    #[test]
+    fn addresses_without_a_scheme_are_left_to_the_shell() {
+        let in_folder = |text: &str| start_folder().join(text).to_string_lossy().into_owned();
+        assert_eq!(launch_target("example.org/a", |_| false), "example.org/a");
+        assert_eq!(launch_target("a/b.txt", |_| true), in_folder("a/b.txt"));
+        // Never an address, so the error is about the file.
+        assert_eq!(launch_target(".\\a", |_| false), in_folder(".\\a"));
+        assert_eq!(launch_target("notepad", |_| true), "notepad");
     }
 
     #[test]

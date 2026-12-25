@@ -5,12 +5,13 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use kiri_logic::dock_apps::AppInfo;
+use kiri_logic::dock_apps::{AppInfo, TrayApp};
 use kiri_logic::dock_menu::{self, Action, Row};
 use rune::{Env, PointerButton, Runtime};
 
 use super::popup::{self, Kind, Target};
-use super::{bar, data, item_of, items, Item};
+use super::{actions, bar, data, item_of, items, Item};
+use crate::onboarding::{OnboardingState, TourSurface};
 use crate::platform::bus::Event;
 use crate::platform::monitor::Monitor;
 use crate::platform::types::IntRect;
@@ -483,6 +484,24 @@ fn peek_tucks_into_the_strip_and_a_rest_there_reveals_the_whole_bar() {
 }
 
 #[test]
+fn the_tour_brings_the_dock_out() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "peek")]);
+    tuck(&mut rt);
+    set_cursor(Some(AWAY));
+    rt.state.onboarding = OnboardingState::introducing(TourSurface::Notch);
+    poll(&mut rt);
+    assert!(rt.state.dock.tucked, "this page is about the notch");
+    rt.state.onboarding = OnboardingState::introducing(TourSurface::Dock);
+    poll(&mut rt);
+    assert!(!rt.state.dock.tucked);
+    rt.state.dock.outside_since = long_ago();
+    visibility(&mut rt);
+    assert!(!rt.state.dock.tucked, "it stays while the page is there");
+    rt.state.onboarding = OnboardingState::default();
+    tuck(&mut rt);
+}
+
+#[test]
 fn passing_through_the_strip_does_not_reveal() {
     let mut rt = runtime_with(&[("kiri-dock-mode", "peek")]);
     tuck(&mut rt);
@@ -564,4 +583,112 @@ fn start_button_does_not_reopen_a_menu_that_closed_during_the_press() {
         super::actions::start_click(s, tx, true);
     });
     assert!(!rt.state.start.open);
+}
+
+// ---- windows, tray icons and pins ---------------------------------------------------------------
+
+fn tray(name: &str, id: &str) -> TrayApp {
+    TrayApp {
+        name: name.into(),
+        path: format!("C:\\Apps\\{name}.exe"),
+        tray_ids: vec![id.into()],
+        ..TrayApp::default()
+    }
+}
+
+#[test]
+fn tray_apps_show_after_a_window_and_pins_at_once() {
+    let mut s = shell();
+    let icons = || vec![tray("Alpha", "a"), tray("Sync", "s")];
+    data::apply_windows(&mut s, &[], icons());
+    let alpha = &s.dock.items.pinned[0];
+    assert_eq!((alpha.is_running, alpha.is_background), (true, Some(true)));
+    assert!(s.dock.items.unpinned.is_empty());
+    let hidden = data::hidden_tray_apps(&s);
+    assert_eq!(hidden.len(), 1);
+    assert_eq!(hidden[0].name, "Sync");
+
+    s.settings
+        .apply("kiri-dock-show-background-apps", Some("true"));
+    data::apply_windows(&mut s, &[running("Sync", 5)], icons());
+    data::apply_windows(&mut s, &[], icons());
+    assert_eq!(s.dock.items.unpinned[0].name, "Sync");
+    data::apply_windows(&mut s, &[], Vec::new());
+    data::apply_windows(&mut s, &[], icons());
+    assert!(s.dock.items.unpinned.is_empty());
+}
+
+fn image() -> rune::Pixels {
+    rune::Pixels::from_rgba(1, 1, vec![9; 4])
+}
+
+#[test]
+fn icons_of_closed_windows_are_dropped() {
+    let mut s = shell();
+    let key = |n: i64| format!("C:\\Apps\\Delta.exe-{n}");
+    let two = AppInfo {
+        all_hwnds: Some(vec![(1, String::new()), (2, String::new())]),
+        ..running("Delta", 1)
+    };
+    data::apply_windows(&mut s, &[two], Vec::new());
+    for n in [1, 2] {
+        s.dock.icons.insert(key(n), image());
+    }
+    data::apply_windows(&mut s, &[running("Delta", 2)], Vec::new());
+    assert!(s.dock.icons.get(&key(1)).is_none());
+    assert!(s.dock.icons.get(&key(2)).is_some());
+}
+
+#[test]
+fn a_running_host_never_borrows_an_icon_by_path() {
+    let mut s = shell();
+    let host = "C:\\B\\chrome.exe";
+    s.dock.icons.insert(host.into(), image());
+    let site = AppInfo::new("Site", host);
+    assert!(data::app_image(&s, &site).is_some());
+    let mut open = AppInfo {
+        is_running: true,
+        ..site
+    };
+    assert!(data::app_image(&s, &open).is_none());
+    // A pin finds the icon asked for with the name of its window.
+    s.dock.icons.insert(format!("{host}:site - home"), image());
+    open.icon_name = Some("Site - Home".into());
+    assert!(data::app_image(&s, &open).is_some());
+}
+
+#[test]
+fn what_is_pinned_keeps_nothing_of_the_window() {
+    let window = AppInfo {
+        executable: Some("chrome.exe".into()),
+        ..running("Radio", 7)
+    };
+    let window = AppInfo {
+        path: "C:\\B\\chrome.exe".into(),
+        ..window
+    };
+    let installed = [AppInfo::new("Radio", "Chrome._crx_abc")];
+    let pin = actions::pin_record(&window, &installed);
+    let expected = AppInfo {
+        is_pinned: Some(true),
+        executable: Some("chrome.exe".into()),
+        ..AppInfo::new("Radio", "Chrome._crx_abc")
+    };
+    assert_eq!(pin, expected);
+    // The window counts as pinned from then on.
+    assert!(actions::has_pin(&[pin], &window));
+    assert!(!actions::has_pin(&[expected], &running("Delta", 1)));
+}
+
+#[test]
+fn repairs_need_the_same_number_of_pins() {
+    let mut pins = vec![pin("Alpha"), pin("Beta")];
+    let mut saved: Vec<_> = pins.iter().map(items::to_platform_pin).collect();
+    assert!(!data::take_repairs(&mut pins, &saved));
+    saved[1].name = "Beta Studio".into();
+    assert!(data::take_repairs(&mut pins, &saved));
+    assert_eq!(pins[1].name, "Beta Studio");
+    assert_eq!(pins[1].is_pinned, Some(true));
+    saved.pop();
+    assert!(!data::take_repairs(&mut pins, &saved));
 }

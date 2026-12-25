@@ -1,4 +1,4 @@
-//! The brightness HUD (right screen edge) — port of `BrightnessNotch` in src/Overlay.tsx.
+//! The brightness HUD, on the right edge of the screen.
 use std::time::{Duration, Instant};
 
 use rune::{el, Cx, Drag, El, Phase, Spring, Tx};
@@ -47,6 +47,13 @@ impl Default for BrightnessHud {
             pending: None,
             flush_scheduled: false,
         }
+    }
+}
+
+impl BrightnessHud {
+    /// The user holds the bar.
+    pub(super) fn dragging(&self) -> bool {
+        self.dragging
     }
 }
 
@@ -189,9 +196,12 @@ fn drag(s: &mut Shell, d: &mut Drag, tx: &mut Tx) {
             let v = hud::bar_value(d.y, d.h) * 100.;
             hud(s).brightness = v;
             send(s, v);
-            super::user_touched_brightness(s, tx);
+            super::user_touched(s, super::Hud::Brightness, tx);
         }
-        Phase::Up => end_drag(s),
+        Phase::Up => {
+            end_drag(s);
+            super::user_released(s, super::Hud::Brightness);
+        }
     }
 }
 

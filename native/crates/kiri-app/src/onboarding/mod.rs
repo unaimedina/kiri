@@ -1,5 +1,4 @@
-//! First-run setup (port of `src/components/Onboarding.tsx`, `Onboarding.css` and the
-//! `beginOnboarding`/`finishOnboarding` half of `src/Overlay.tsx`).
+//! The setup tour: a few pages that introduce Kiri and ask for a few choices.
 //!
 //! The tour lives in its own window, opened on demand: a transparent column (card width plus
 //! margins, full monitor height) on the monitor hosting the notch, registered as
@@ -7,32 +6,35 @@
 //! focused. The window region clips painting and hit-testing to the card (and its arrow); while
 //! the card travels between anchors the region admits the whole path.
 //!
-//! `Shell::onboarding.reveal` replaces the web `onboarding-surface` event: the notch and dock
-//! stay revealed while the tour introduces them.
+//! While a page introduces the notch or the dock, [`OnboardingState::reveal`] names it, so a
+//! surface that hides by itself can come out without a change of its mode.
 //!
-//! Timers (page fade, travel) run on short sleeper threads that come back through
-//! `app::spawn`; a generation counter drops the stale ones.
+//! * This file holds the window, the pages' timing and the region.
+//! * [`actions`]: what the user does, and what that saves.
+//! * [`steps`]: the pages and their geometry; [`view`] and [`content`] draw them.
+//!
+//! Timers and saves come back later, maybe to another tour: they carry the tour's number
+//! (`session`), and timers also a counter that drops the stale ones.
 //!
 //! Development: in a `KIRI_INSTANCE=<x>` instance, setting the named event `KiriOnboarding-<x>`
 //! opens the tour, and nothing is saved (choices change the in-memory settings only).
+mod actions;
+mod content;
 pub mod steps;
 pub(crate) mod view;
 
-use std::collections::HashMap;
 use std::time::Duration;
 
-use kiri_logic::onboarding_state::{
-    onboarding_choices, save_onboarding_choice, OnboardingChoice, OnboardingChoices,
-};
-use kiri_logic::theme::{hex_to_hsl, ThemeMode};
+use kiri_logic::onboarding_state::OnboardingChoices;
 use rune::{Key, KeyEvent, Tx};
 
 use crate::platform::{self, bus::Event, windows::Role};
-use crate::state::{Settings, Shell};
+use crate::state::Shell;
 use crate::t;
 use crate::win::{self, LogicalRect, Surface};
 
-use steps::{Anchor, Kind, STEPS};
+use actions::{advance, dismiss, load_choices};
+use steps::STEPS;
 
 /// The onboarding window's key.
 pub const KEY: &str = "onboarding";
@@ -61,11 +63,28 @@ pub enum TourSurface {
 pub struct OnboardingState {
     pub open: bool,
     /// The surface the current step points at.
-    pub reveal: Option<TourSurface>,
+    reveal: Option<TourSurface>,
     /// Runs once when the tour closes.
     pub on_close: Option<OnClose>,
     /// The open tour's page state.
     pub(crate) tour: Tour,
+    /// Counts the tours, so what an earlier one started does not reach the open one.
+    session: u64,
+}
+
+impl OnboardingState {
+    /// Whether the page on screen introduces `surface`, which then shows whatever its mode.
+    pub fn introduces(&self, surface: TourSurface) -> bool {
+        self.reveal == Some(surface)
+    }
+
+    #[cfg(test)]
+    pub fn introducing(surface: TourSurface) -> Self {
+        Self {
+            reveal: Some(surface),
+            ..Self::default()
+        }
+    }
 }
 
 /// Page state of the open tour.
@@ -87,9 +106,16 @@ pub(crate) struct Tour {
     pub content_on: bool,
     /// Bumped on every page change; older timers do nothing.
     generation: u64,
-    /// The card's previous top while it travels (the region spans both).
-    travel_from: Option<f32>,
+    /// The highest and lowest top of the card on its way, while it travels.
+    travel: Option<(f32, f32)>,
     travel_generation: u64,
+}
+
+impl Tour {
+    /// Top of the card on the current page.
+    fn card_y(&self) -> f32 {
+        steps::card_y(STEPS[self.step].anchor, self.fit, self.view_h)
+    }
 }
 
 /// Starts the dev trigger. Once, at startup.
@@ -127,6 +153,7 @@ pub fn open(s: &mut Shell, tx: &mut Tx, on_close: impl FnOnce(&mut Shell, &mut T
     let rect = platform::types::IntRect::new(x, m.rect.y, w, m.rect.height);
 
     s.onboarding.open = true;
+    s.onboarding.session += 1;
     s.onboarding.reveal = None;
     s.onboarding.on_close = Some(Box::new(on_close));
     s.onboarding.tour = Tour {
@@ -157,9 +184,10 @@ pub fn is_open(s: &Shell) -> bool {
     s.onboarding.open
 }
 
-/// Bus events. `Event::OpenOnboarding` is the overlay's: it switches to its onboarding mode
-/// and calls [`open`] (it runs before this in `state::dispatch`).
-pub fn on_event(_: &mut Shell, _: &Event, _: &mut Tx) {}
+/// Whether tour number `session` is still the one on screen.
+fn is_current(s: &Shell, session: u64) -> bool {
+    s.onboarding.open && s.onboarding.session == session
+}
 
 // ---- window lifecycle ---------------------------------------------------------------------
 
@@ -173,10 +201,11 @@ fn on_ready(s: &mut Shell, _: &mut Tx) {
     }
     win::focus(KEY);
     sync_region(s);
-    load_choices();
+    load_choices(s);
 }
 
-/// The window closed by other means (Alt+F4): finish the tour without saving completion.
+/// The window closed by other means (Alt+F4): the tour ends, but nobody chose to finish it, so
+/// it comes back at the next start.
 fn on_window_closed(s: &mut Shell, tx: &mut Tx) {
     if s.onboarding.open {
         finish(s, tx);
@@ -184,35 +213,12 @@ fn on_window_closed(s: &mut Shell, tx: &mut Tx) {
 }
 
 fn on_key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if ev.key == Key::Escape {
-        dismiss(s, tx);
-        return true;
+    match ev.key {
+        Key::Escape => dismiss(s, tx),
+        Key::Enter => advance(s, tx),
+        _ => return false,
     }
-    false
-}
-
-/// Reads the saved choices and the startup registration off the UI thread.
-fn load_choices() {
-    crate::app::spawn(
-        "onboarding-load",
-        || {
-            let settings: HashMap<String, String> = platform::settings::all().into_iter().collect();
-            platform::autostart::is_enabled().map(|autostart| (settings, autostart))
-        },
-        |s, result, _| {
-            if !s.onboarding.open {
-                return;
-            }
-            match result {
-                Ok((settings, autostart)) => {
-                    s.onboarding.tour.choices = Some(onboarding_choices(&settings, autostart))
-                }
-                Err(e) => {
-                    s.onboarding.tour.error = t!("ui.onboarding.couldnTLoadSetupValue1", value1 = e)
-                }
-            }
-        },
-    );
+    true
 }
 
 /// Ends the tour: gives focus back, stops revealing surfaces, closes the window and runs the
@@ -236,14 +242,15 @@ fn finish(s: &mut Shell, tx: &mut Tx) {
 
 // ---- timers -------------------------------------------------------------------------------
 
-/// Runs `f` after `ms` unless the page changed meanwhile.
+/// Runs `f` after `ms` unless the page or the tour changed meanwhile.
 fn after(s: &Shell, ms: u64, f: fn(&mut Shell, &mut Tx)) {
+    let session = s.onboarding.session;
     let generation = s.onboarding.tour.generation;
     crate::app::spawn(
         "onboarding-timer",
         move || std::thread::sleep(Duration::from_millis(ms)),
         move |s, (), tx| {
-            if s.onboarding.open && s.onboarding.tour.generation == generation {
+            if is_current(s, session) && s.onboarding.tour.generation == generation {
                 f(s, tx);
             }
         },
@@ -263,165 +270,36 @@ fn switch_page(s: &mut Shell, _: &mut Tx) {
     after(s, DELAY_MS, fade_in);
 }
 
+/// Puts page `next` in the card, and sends the card to where that page has it.
 fn set_step(s: &mut Shell, next: usize) {
-    let tour = &mut s.onboarding.tour;
-    let old_y = steps::card_y(STEPS[tour.step].anchor, tour.fit, tour.view_h);
-    let new_y = steps::card_y(STEPS[next].anchor, tour.fit, tour.view_h);
-    tour.step = next;
-    tour.error.clear();
-    if old_y != new_y {
-        tour.travel_from = Some(old_y);
-        tour.travel_generation += 1;
-        let travel = tour.travel_generation;
-        crate::app::spawn(
-            "onboarding-travel",
-            || std::thread::sleep(Duration::from_millis(TRAVEL_MS)),
-            move |s, (), _| {
-                if s.onboarding.open && s.onboarding.tour.travel_generation == travel {
-                    s.onboarding.tour.travel_from = None;
-                    sync_region(s);
-                }
-            },
-        );
+    let o = &mut s.onboarding;
+    o.reveal = STEPS[next].reveals;
+    let from = o.tour.card_y();
+    o.tour.step = next;
+    o.tour.error.clear();
+    let to = o.tour.card_y();
+    if from != to {
+        // The card may still be on its way from an earlier page.
+        let (top, bottom) = o.tour.travel.unwrap_or((from, from));
+        o.tour.travel = Some((top.min(from).min(to), bottom.max(from).max(to)));
+        o.tour.travel_generation += 1;
+        let (session, travel) = (o.session, o.tour.travel_generation);
+        crate::overlay::after(Duration::from_millis(TRAVEL_MS), move |s, _| {
+            if is_current(s, session) {
+                end_travel(s, travel);
+            }
+        });
     }
-    let page = STEPS[next];
-    s.onboarding.reveal = match (page.kind, page.anchor) {
-        (Kind::Intro, Anchor::Island) => Some(TourSurface::Notch),
-        (Kind::Intro, Anchor::Dock) => Some(TourSurface::Dock),
-        _ => None,
-    };
+    // Before the card moves, or Windows would clip it on the way.
     sync_region(s);
 }
 
-// ---- actions ------------------------------------------------------------------------------
-
-/// Fades the page out, then shows page `next`.
-pub(crate) fn navigate(s: &mut Shell, next: usize) {
-    let tour = &mut s.onboarding.tour;
-    if tour.busy || next >= STEPS.len() || !s.onboarding.open {
-        return;
+/// The card arrived, unless it was sent on meanwhile.
+fn end_travel(s: &mut Shell, travel: u64) {
+    if s.onboarding.tour.travel_generation == travel {
+        s.onboarding.tour.travel = None;
+        sync_region(s);
     }
-    tour.generation += 1;
-    tour.pending = Some(next);
-    tour.content_on = false;
-    after(s, FADE_OUT_MS, switch_page);
-}
-
-/// Saves completion, then closes.
-pub(crate) fn dismiss(s: &mut Shell, _: &mut Tx) {
-    if s.onboarding.tour.busy || !s.onboarding.open {
-        return;
-    }
-    s.onboarding.tour.busy = true;
-    let dev = dev_instance();
-    crate::app::spawn(
-        "onboarding-complete",
-        move || {
-            if dev {
-                eprintln!("kiri: onboarding finished (dev instance: completion not saved)");
-                Ok(())
-            } else {
-                platform::onboarding::complete()
-            }
-        },
-        |s, result: Result<(), String>, tx| {
-            if !s.onboarding.open {
-                return;
-            }
-            match result {
-                Ok(()) => finish(s, tx),
-                Err(e) => {
-                    s.onboarding.tour.busy = false;
-                    s.onboarding.tour.error = t!(
-                        "ui.onboarding.couldnTFinishSetupPleaseTryAgainValue1",
-                        value1 = e
-                    );
-                }
-            }
-        },
-    );
-}
-
-/// Saves one choice (a setting, or the startup registration) off the UI thread.
-pub(crate) fn change_choice(s: &mut Shell, choice: OnboardingChoice) {
-    let tour = &mut s.onboarding.tour;
-    if tour.busy || tour.choices.is_none() {
-        return;
-    }
-    tour.busy = true;
-    tour.error.clear();
-    crate::app::spawn(
-        "onboarding-choice",
-        move || {
-            save_onboarding_choice(choice, save_setting, |wanted| {
-                if dev_instance() {
-                    eprintln!("kiri (dev): not changing autostart to {wanted}");
-                    return Ok(());
-                }
-                if platform::autostart::is_enabled()? != wanted {
-                    if wanted {
-                        platform::autostart::enable()?;
-                    } else {
-                        platform::autostart::disable()?;
-                    }
-                }
-                Ok(())
-            })
-        },
-        move |s, result: Result<(), String>, _| {
-            let tour = &mut s.onboarding.tour;
-            tour.busy = false;
-            match result {
-                Ok(()) => {
-                    if let Some(c) = tour.choices.as_mut() {
-                        match choice {
-                            OnboardingChoice::Island(m) => c.island = m,
-                            OnboardingChoice::Dock(m) => c.dock = m,
-                            OnboardingChoice::Autostart(v) => c.autostart = v,
-                            OnboardingChoice::AutoUpdate(v) => c.auto_update = v,
-                        }
-                    }
-                }
-                Err(e) => {
-                    tour.error = t!(
-                        "ui.onboarding.couldnTFinishSavingPleaseTryAgainValue1",
-                        value1 = e
-                    )
-                }
-            }
-        },
-    );
-}
-
-/// Switches the theme (adaptive also derives saturation and brightness from the accent).
-pub(crate) fn change_appearance(s: &mut Shell, mode: ThemeMode) {
-    let tour = &mut s.onboarding.tour;
-    if tour.busy || mode == s.settings.theme_mode() {
-        return;
-    }
-    tour.busy = true;
-    tour.error.clear();
-    crate::app::spawn(
-        "onboarding-theme",
-        move || {
-            if mode == ThemeMode::Adaptive {
-                let accent = platform::accent::system_accent_color()?;
-                let hsl = hex_to_hsl(&accent);
-                save_setting("kiri-theme-saturation", &(hsl.s / 100.).to_string())?;
-                save_setting("kiri-theme-brightness", &(hsl.l / 100.).to_string())?;
-            }
-            save_setting("kiri-theme-mode", mode.as_str())
-        },
-        |s, result: Result<(), String>, _| {
-            s.onboarding.tour.busy = false;
-            if let Err(e) = result {
-                s.onboarding.tour.error = t!(
-                    "ui.onboarding.couldnTChangeAppearancePleaseTryAgainValue1",
-                    value1 = e
-                );
-            }
-        },
-    );
 }
 
 // ---- region -------------------------------------------------------------------------------
@@ -432,11 +310,13 @@ pub(crate) fn region_rects(tour: &Tour) -> Vec<LogicalRect> {
     let fit = tour.fit;
     let anchor = STEPS[tour.step].anchor;
     let card_x = ((tour.view_w - steps::CARD_W * fit) / 2.).max(0.);
-    let y = steps::card_y(anchor, fit, tour.view_h);
+    let y = tour.card_y();
     let arrow = steps::arrow_box(anchor, fit, tour.view_h);
     let (mut card, arrow_rect) = steps::region(card_x, y, fit, arrow);
-    if let Some(from) = tour.travel_from {
-        card = card.union(steps::region(card_x, from, fit, None).0);
+    if let Some((top, bottom)) = tour.travel {
+        for y in [top, bottom] {
+            card = card.union(steps::region(card_x, y, fit, None).0);
+        }
     }
     let mut rects = vec![LogicalRect::new(
         card.x,
@@ -457,26 +337,7 @@ fn sync_region(s: &Shell) {
     }
 }
 
-// ---- persistence --------------------------------------------------------------------------
-
-fn dev_instance() -> bool {
-    crate::app::dev_instance().is_some()
-}
-
-/// Persists a setting. A development instance (`KIRI_INSTANCE`) shares the installed Kiri's
-/// settings file, so it only updates the running instance.
-fn save_setting(key: &str, value: &str) -> Result<(), String> {
-    if dev_instance() {
-        eprintln!("kiri (dev): not saving {key}={value}");
-        platform::bus::emit(Event::SettingChanged {
-            key: key.to_string(),
-            value: Some(value.to_string()),
-            external: false,
-        });
-        return Ok(());
-    }
-    Settings::set(key, Some(value))
-}
+// ---- development --------------------------------------------------------------------------
 
 /// `KiriOnboarding-<suffix>` (auto-reset) → `Event::OpenOnboarding`.
 fn start_dev_trigger(suffix: &str) {
@@ -487,6 +348,7 @@ fn start_dev_trigger(suffix: &str) {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
+    // SAFETY: `name` is NUL-terminated and outlives the call.
     let Ok(event) = (unsafe { CreateEventW(None, false, false, PCWSTR(name.as_ptr())) }) else {
         return;
     };
@@ -495,6 +357,7 @@ fn start_dev_trigger(suffix: &str) {
         .name("kiri-dev-onboarding".into())
         .spawn(move || loop {
             let event = HANDLE(raw as *mut _);
+            // SAFETY: the event is never closed.
             if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
                 break;
             }
@@ -523,13 +386,62 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!((r[0].x, r[0].y, r[0].w, r[0].h), (24., 340., 500., 400.));
         // Island intro: the card under the island plus the arrow above it.
-        let r = region_rects(&tour(1));
+        let r = region_rects(&tour(4));
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].y, 96.);
         // Travelling from the centre: the region spans both positions.
-        let mut t = tour(1);
-        t.travel_from = Some(340.);
+        let mut t = tour(4);
+        t.travel = Some((96., 340.));
         let r = region_rects(&t);
         assert_eq!((r[0].y, r[0].h), (96., 340. + 400. - 96.));
+    }
+
+    /// A shell with the tour open on `step`, as if its window were there.
+    fn shell(step: usize) -> Shell {
+        let mut s = Shell::new(crate::state::Settings::default(), None);
+        s.onboarding.open = true;
+        s.onboarding.session = 1;
+        s.onboarding.tour = tour(step);
+        s
+    }
+
+    #[test]
+    fn only_the_introductions_reveal_a_surface() {
+        let mut s = shell(0);
+        let mut revealed = Vec::new();
+        for step in 0..STEPS.len() {
+            set_step(&mut s, step);
+            revealed.push(s.onboarding.reveal);
+        }
+        let (notch, dock) = (Some(TourSurface::Notch), Some(TourSurface::Dock));
+        assert_eq!(revealed, [None, None, dock, None, notch, None, None]);
+    }
+
+    #[test]
+    fn a_new_page_clears_the_error() {
+        let mut s = shell(4);
+        s.onboarding.tour.error = "no".into();
+        set_step(&mut s, 5);
+        assert!(s.onboarding.tour.error.is_empty());
+        assert_eq!(
+            s.onboarding.tour.travel, None,
+            "both pages are at the notch"
+        );
+    }
+
+    #[test]
+    fn a_card_sent_on_keeps_its_whole_path_visible() {
+        let mut s = shell(3);
+        set_step(&mut s, 4);
+        assert_eq!(s.onboarding.tour.travel, Some((96., 584.)));
+        let first = s.onboarding.tour.travel_generation;
+        set_step(&mut s, 6);
+        assert_eq!(s.onboarding.tour.travel, Some((96., 584.)));
+        end_travel(&mut s, first);
+        assert!(s.onboarding.tour.travel.is_some(), "an older arrival");
+        let last = s.onboarding.tour.travel_generation;
+        end_travel(&mut s, last);
+        let r = region_rects(&s.onboarding.tour);
+        assert_eq!((r[0].y, r[0].h), (340., 400.));
     }
 }

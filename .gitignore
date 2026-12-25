@@ -1,14 +1,11 @@
-# Rust build output (native/, src-tauri/ and any other Cargo workspace)
+# Rust build output (native/ and any other Cargo workspace)
 target/
 **/*.rs.bk
 *.pdb
 *.profraw
 *.profdata
 
-# Tauri: generated capability schemas
-/src-tauri/gen/schemas
-
-# Frontend dependencies and build output
+# Script dependencies and build output
 node_modules/
 dist/
 dist-ssr/
@@ -35,7 +32,7 @@ lerna-debug.log*
 .env
 .env.*
 *.local
-# Tauri updater signing keys
+# Signing keys
 *.key
 *.key.pub
 *.pem

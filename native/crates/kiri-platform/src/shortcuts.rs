@@ -5,6 +5,7 @@
 //! Hotkeys use `RegisterHotKey` on a thread of their own, started only once some shortcut
 //! has a hotkey: Windows does the matching, so nothing runs while no key is pressed, and
 //! the low-level keyboard hook (installed only for the Win key features) stays out of it.
+use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -107,29 +108,27 @@ fn hotkey_loop(requests: Receiver<Request>, ready: SyncSender<u32>) {
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
         let _ = ready.send(windows::Win32::System::Threading::GetCurrentThreadId());
 
-        let mut registered: Vec<String> = Vec::new();
+        let mut registered: HashMap<i32, String> = HashMap::new();
+        let mut next_id = 0;
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             match msg.message {
                 WM_HOTKEY => {
-                    if let Some(id) = registered.get(msg.wParam.0) {
+                    // Unknown: queued before its hotkey was replaced.
+                    if let Some(id) = registered.get(&(msg.wParam.0 as i32)) {
                         emit(Event::ShortcutHotkey(id.clone()));
                     }
                 }
                 WM_HOTKEYS_CHANGED => {
                     while let Ok((specs, reply)) = requests.try_recv() {
-                        for index in 0..registered.len() {
-                            let _ = UnregisterHotKey(None, index as i32);
+                        for (id, _) in registered.drain() {
+                            let _ = UnregisterHotKey(None, id);
                         }
-                        registered.clear();
                         let mut refused = Vec::new();
                         for spec in specs {
-                            let index = registered.len() as i32;
-                            if RegisterHotKey(None, index, modifiers(&spec), spec.vk as u32).is_ok()
-                            {
-                                registered.push(spec.id);
+                            let id = take_hotkey_id(&mut next_id);
+                            if RegisterHotKey(None, id, modifiers(&spec), spec.vk as u32).is_ok() {
+                                registered.insert(id, spec.id);
                             } else {
-                                // Keeps the indexes in step with the registrations.
-                                registered.push(String::new());
                                 refused.push(spec.id);
                             }
                         }
@@ -140,6 +139,14 @@ fn hotkey_loop(requests: Receiver<Request>, ready: SyncSender<u32>) {
             }
         }
     }
+}
+
+/// The next number for a hotkey, out of the 0xC000 that apps have. They aren't used again soon:
+/// a press of an old hotkey still in the queue must not run the shortcut that took its place.
+fn take_hotkey_id(next: &mut i32) -> i32 {
+    let id = *next;
+    *next = (id + 1) % 0xC000;
+    id
 }
 
 fn modifiers(spec: &HotkeySpec) -> HOT_KEY_MODIFIERS {
@@ -188,11 +195,12 @@ pub fn run_command(
         }
         Shell::Cmd => {
             let mut c = Command::new("cmd.exe");
-            // cmd parses its own command line: pass it through untouched.
+            // cmd parses its own command line: pass it through untouched. With /S it takes off
+            // the quotes added here and no others.
             if !env.is_empty() {
                 c.raw_arg("/V:ON");
             }
-            c.raw_arg("/C").raw_arg(command);
+            c.raw_arg(format!("/S /C \"{command}\""));
             c
         }
     };
@@ -202,7 +210,7 @@ pub fn run_command(
     } else {
         CREATE_NO_WINDOW
     });
-    finish(cmd, wait)
+    finish(cmd, wait, show_window)
 }
 
 /// A coding agent's command line tool.
@@ -230,8 +238,7 @@ impl Agent {
 }
 
 /// Starts `agent` on `prompt` in `folder`. With `wait` it runs without a window and its
-/// answer is returned; else it opens in a console window of its own (its progress shows
-/// in the notch through the agent integration) and this returns at once. Blocking.
+/// answer is returned; else it opens in a console window of its own and this returns at once. Blocking.
 pub fn run_agent(agent: Agent, prompt: &str, folder: &Path, wait: bool) -> Result<String, String> {
     let mut cmd = Command::new("powershell.exe");
     if wait {
@@ -247,13 +254,17 @@ pub fn run_agent(agent: Agent, prompt: &str, folder: &Path, wait: bool) -> Resul
         } else {
             CREATE_NEW_CONSOLE
         });
-    finish(cmd, wait)
+    finish(cmd, wait, !wait)
 }
 
-fn finish(mut cmd: Command, wait: bool) -> Result<String, String> {
+fn finish(mut cmd: Command, wait: bool, own_console: bool) -> Result<String, String> {
     if !wait {
+        // A program with its own console takes the keyboard from there, which only works if none
+        // of its handles is redirected.
+        if !own_console {
+            cmd.stdin(Stdio::null());
+        }
         return cmd
-            .stdin(Stdio::null())
             .spawn()
             .map(|_| String::new())
             .map_err(|e| e.to_string());
@@ -262,11 +273,11 @@ fn finish(mut cmd: Command, wait: bool) -> Result<String, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stdout = decode_output(&output.stdout).trim().to_string();
     if output.status.success() {
         return Ok(stdout);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stderr = decode_output(&output.stderr).trim().to_string();
     Err(if !stderr.is_empty() {
         stderr
     } else if !stdout.is_empty() {
@@ -274,6 +285,26 @@ fn finish(mut cmd: Command, wait: bool) -> Result<String, String> {
     } else {
         format!("exit code {}", output.status.code().unwrap_or(-1))
     })
+}
+
+/// Text from a console program: UTF-8 if it can be, else in the code page of consoles.
+fn decode_output(bytes: &[u8]) -> String {
+    use windows::Win32::Globalization::{
+        MultiByteToWideChar, CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
+    };
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+    let flags = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
+    // SAFETY: the calls read and write only within the slices.
+    let length = unsafe { MultiByteToWideChar(CP_OEMCP, flags, bytes, None) };
+    let mut text = vec![0; length.max(0) as usize];
+    // SAFETY: as above.
+    let length = unsafe { MultiByteToWideChar(CP_OEMCP, flags, bytes, Some(&mut text)) };
+    if length <= 0 {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    String::from_utf16_lossy(&text[..length as usize])
 }
 
 // ---- clipboard ------------------------------------------------------------------------------
@@ -330,6 +361,39 @@ mod tests {
                 assert!(agent.command(headless).contains("$env:KIRI_PROMPT"));
             }
         }
+    }
+
+    #[test]
+    fn hotkey_numbers_are_not_reused_soon() {
+        let mut next = 0xBFFE;
+        let ids: Vec<i32> = (0..4).map(|_| take_hotkey_id(&mut next)).collect();
+        assert_eq!(ids, [0xBFFE, 0xBFFF, 0, 1]);
+    }
+
+    #[test]
+    fn output_is_utf8_or_else_the_console_code_page() {
+        assert_eq!(decode_output("ma\u{f1}ana".as_bytes()), "ma\u{f1}ana");
+        // Alone, 0xA4 isn't UTF-8. What it means depends on the machine, but it is a letter or
+        // sign, never the replacement character.
+        let text = decode_output(b"a\xA4b");
+        assert_eq!(text.chars().count(), 3, "{text}");
+        // SAFETY: a plain query.
+        let utf8_consoles = unsafe { windows::Win32::Globalization::GetOEMCP() } == 65001;
+        assert!(utf8_consoles || !text.contains('\u{fffd}'));
+        assert_eq!(decode_output(b""), "");
+    }
+
+    #[test]
+    fn cmd_keeps_the_quotes_of_a_command() {
+        let dir = std::env::temp_dir();
+        let folder = dir.join(format!("kiri shortcuts {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = folder.join("say it.cmd");
+        std::fs::write(&script, "@echo [%~1]").unwrap();
+        let command = format!("\"{}\" \"two words\"", script.display());
+        let answer = run_command(&command, Shell::Cmd, &[], &dir, true, false);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(answer.as_deref(), Ok("[two words]"));
     }
 
     #[test]

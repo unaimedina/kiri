@@ -1,711 +1,626 @@
-//! The installed-apps scan: `shell:AppsFolder` plus the Start menu's
-//! shortcut folders, stored in `state::INSTALLED_APPS_CACHE`.
+//! The installed apps, and where the Start menu puts them.
 
-use crate::bus::{emit, Event};
+use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use windows::core::HSTRING;
+use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_DISPLAYNAME};
+
+use super::{apps_folder, file_name, has_ending, installed};
+use crate::bus::{self, Event};
+use crate::com::ComScope;
 use crate::state::{INSTALLED_APPS_CACHE, IS_SCANNING};
 use crate::types::AppInfo;
-use std::sync::atomic::Ordering;
-use windows::Win32::Foundation::HWND;
+use crate::util::resolve_shortcut;
 
-/// Starts a scan on a background thread unless one is running;
-/// [`Event::InstalledAppsUpdated`] follows.
-pub fn trigger_app_scan() {
-    if IS_SCANNING.load(Ordering::Relaxed) {
-        return;
+// ---- What counts as an app ----
+
+/// Whether a shortcut is one of those that installers put next to the app: to change or remove it,
+/// or to read about it.
+fn is_helper_name(name: &str) -> bool {
+    /// How a word starts, for those that come in several forms (`Uninstaller`).
+    const STEMS: [&str; 2] = ["uninstall", "troubleshoot"];
+    const WORDS: [&str; 7] = [
+        // To change it.
+        "installer",
+        "repair",
+        "setup",
+        // To read about it.
+        "documentation",
+        "help",
+        "manual",
+        "readme",
+    ];
+    let name = name.to_lowercase();
+    let words: Vec<&str> = name
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words
+        .iter()
+        .any(|word| WORDS.contains(word) || STEMS.iter().any(|stem| word.starts_with(stem)))
+        || words.windows(2).any(|pair| pair == ["release", "notes"])
+}
+
+/// The same by its file, which doesn't depend on the language.
+fn is_helper_file(path: &str) -> bool {
+    const DOCUMENTS: [&str; 8] = [
+        ".chm", ".txt", ".pdf", ".htm", ".html", ".rtf", ".md", ".xps",
+    ];
+    let file = file_name(path).to_lowercase();
+    DOCUMENTS.iter().any(|end| file.ends_with(end))
+        || file.starts_with("unins")
+        || file.starts_with("uninst")
+}
+
+fn is_link(path: &str) -> bool {
+    let path = path.to_lowercase();
+    ["http://", "https://", "file:", "steam:", "::{"]
+        .iter()
+        .any(|start| path.starts_with(start))
+        || (path.starts_with("shell:") && !path.starts_with("shell:appsfolder"))
+}
+
+fn is_app(name: &str, path: &str) -> bool {
+    !name.is_empty()
+        && !path.is_empty()
+        && !is_helper_name(name)
+        && !is_helper_file(path)
+        && !is_link(path)
+}
+
+fn entry(name: &str, path: &str, executable: Option<&str>) -> AppInfo {
+    AppInfo {
+        name: name.to_owned(),
+        path: path.to_owned(),
+        executable: executable.map(str::to_owned),
+        ..AppInfo::default()
     }
-    IS_SCANNING.store(true, Ordering::Relaxed);
+}
 
-    std::thread::spawn(|| {
-        use windows::Win32::System::Com::{
-            CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
-        };
-        use windows::Win32::UI::Shell::{
-            FOLDERID_AppsFolder, IEnumIDList, ILCombine, ILFree, IShellFolder, SHGetDesktopFolder,
-            SHGetKnownFolderIDList, SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING,
-            SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_URL,
-        };
-        let mut apps = Vec::new();
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            // Use a scope to ensure COM objects are dropped before CoUninitialize
-            {
-                if let Ok(pidl_apps) = SHGetKnownFolderIDList(&FOLDERID_AppsFolder, 0, None) {
-                    if let Ok(desktop) = SHGetDesktopFolder() {
-                        if let Ok(apps_folder) =
-                            desktop.BindToObject::<_, IShellFolder>(pidl_apps, None)
-                        {
-                            let mut enum_id: Option<IEnumIDList> = None;
-                            let res = apps_folder.EnumObjects(
-                                HWND(std::ptr::null_mut()),
-                                (windows::Win32::UI::Shell::SHCONTF_FOLDERS.0
-                                    | windows::Win32::UI::Shell::SHCONTF_NONFOLDERS.0)
-                                    as u32,
-                                &mut enum_id,
-                            );
-
-                            if res.is_ok() {
-                                if let Some(enum_id) = enum_id {
-                                    // Must be a real array the enumerator can write into;
-                                    // `&mut [pidl_item]` would write into a temporary copy.
-                                    let mut pidl_buf: [*mut windows::Win32::UI::Shell::Common::ITEMIDLIST; 1] =
-										[std::ptr::null_mut()];
-                                    let mut fetched = 0;
-                                    while enum_id.Next(&mut pidl_buf, Some(&mut fetched)).is_ok()
-                                        && fetched > 0
-                                    {
-                                        let pidl_item = pidl_buf[0];
-                                        pidl_buf[0] = std::ptr::null_mut();
-                                        if pidl_item.is_null() {
-                                            continue;
-                                        }
-
-                                        // Child PIDLs from EnumObjects are relative; SHGetNameFromIDList
-                                        // needs an absolute PIDL, otherwise every call fails with E_INVALIDARG.
-                                        let absolute_pidl = ILCombine(
-                                            Some(pidl_apps as *const _),
-                                            Some(pidl_item as *const _),
-                                        );
-                                        if absolute_pidl.is_null() {
-                                            CoTaskMemFree(Some(pidl_item as *const _));
-                                            continue;
-                                        }
-
-                                        let name = if let Ok(n_ptr) =
-                                            SHGetNameFromIDList(absolute_pidl, SIGDN_NORMALDISPLAY)
-                                        {
-                                            let s = String::from_utf16_lossy(
-                                                windows::core::PCWSTR(n_ptr.0).as_wide(),
-                                            );
-                                            CoTaskMemFree(Some(n_ptr.0 as *const _));
-                                            s
-                                        } else {
-                                            "Unknown".to_string()
-                                        };
-
-                                        // Parsing name: a full exe path for Win32 apps, an
-                                        // AppUserModelID for packaged apps (Store/UWP/PWAs).
-                                        let path = if let Ok(p_ptr) = SHGetNameFromIDList(
-                                            absolute_pidl,
-                                            SIGDN_DESKTOPABSOLUTEPARSING,
-                                        ) {
-                                            let s = String::from_utf16_lossy(
-                                                windows::core::PCWSTR(p_ptr.0).as_wide(),
-                                            );
-                                            CoTaskMemFree(Some(p_ptr.0 as *const _));
-                                            s
-                                        } else if let Ok(p_ptr) =
-                                            SHGetNameFromIDList(absolute_pidl, SIGDN_FILESYSPATH)
-                                        {
-                                            let s = String::from_utf16_lossy(
-                                                windows::core::PCWSTR(p_ptr.0).as_wide(),
-                                            );
-                                            CoTaskMemFree(Some(p_ptr.0 as *const _));
-                                            s
-                                        } else if let Ok(p_ptr) =
-                                            SHGetNameFromIDList(absolute_pidl, SIGDN_URL)
-                                        {
-                                            let s = String::from_utf16_lossy(
-                                                windows::core::PCWSTR(p_ptr.0).as_wide(),
-                                            );
-                                            CoTaskMemFree(Some(p_ptr.0 as *const _));
-                                            s
-                                        } else {
-                                            name.clone()
-                                        };
-                                        // Classic programs under Program Files come back as
-                                        // `{known-folder GUID}\…\app.exe`; store the real path
-                                        // so launching, icons and exe matching all work.
-                                        let path = if path.starts_with('{') {
-                                            crate::tray::resolve_path(&path)
-                                                .filter(|p| std::path::Path::new(p).exists())
-                                                .unwrap_or(path)
-                                        } else {
-                                            path
-                                        };
-
-                                        if is_launchable_entry(&name, &path) {
-                                            // AUMIDs have no executable of their own; storing the
-                                            // whole id here would make exe-name matching think any
-                                            // browser window belongs to this app.
-                                            let executable =
-                                                if path.contains('\\') || path.contains('/') {
-                                                    std::path::Path::new(&path)
-                                                        .file_name()
-                                                        .and_then(|n| n.to_str())
-                                                        .map(|s| s.to_string())
-                                                } else {
-                                                    None
-                                                };
-                                            apps.push(AppInfo {
-                                                name,
-                                                path,
-                                                icon: None,
-                                                is_running: false,
-                                                hwnd: None,
-                                                executable,
-                                                all_hwnds: None,
-                                            });
-                                        }
-                                        ILFree(Some(absolute_pidl as *const _));
-                                        CoTaskMemFree(Some(pidl_item as *const _));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    CoTaskMemFree(Some(pidl_apps as *const _));
+/// The apps in `shell:AppsFolder`. Needs COM.
+fn known_apps() -> Vec<AppInfo> {
+    let mut apps = Vec::new();
+    let _ = apps_folder::for_each(|item| {
+        if let (Some(name), Some(mut path)) = (item.name(), item.path()) {
+            if path.starts_with('{') {
+                let file = crate::tray::resolve_path(&path);
+                if let Some(file) = file.filter(|file| Path::new(file).exists()) {
+                    path = file;
                 }
-            } // Close COM scope
-            CoUninitialize();
-        }
-
-        // Scan Start Menu .lnk shortcuts (depth-limited, no .exe scanning)
-        // This catches Win32 apps that FOLDERID_AppsFolder may miss
-        let mut start_menu_dirs: Vec<String> = Vec::new();
-        if let Ok(programdata) = std::env::var("PROGRAMDATA") {
-            start_menu_dirs.push(format!(
-                r"{}\Microsoft\Windows\Start Menu\Programs",
-                programdata
-            ));
-        }
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            start_menu_dirs.push(format!(
-                r"{}\Microsoft\Windows\Start Menu\Programs",
-                appdata
-            ));
-        }
-
-        // Shortcut resolution uses IShellLinkW, which needs COM on this thread.
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-        for dir in &start_menu_dirs {
-            let root = std::path::Path::new(dir);
-            if root.exists() {
-                collect_shortcuts(root, &mut apps, 0);
+            }
+            if is_app(&name, &path) {
+                // An id is no program: windows would be matched with it.
+                let program = path.contains(['\\', '/']).then(|| file_name(&path));
+                apps.push(entry(&name, &path, program));
             }
         }
-        let tools = WindowsTools::collect(&start_menu_dirs);
-        let folders = FolderIndex::collect(&start_menu_dirs);
-        unsafe {
-            CoUninitialize();
-        }
-        let in_folders: std::collections::HashMap<String, String> = apps
-            .iter()
-            .filter_map(|app| Some((app.path.to_lowercase(), folders.folder_of(app)?)))
-            .collect();
-        if let Ok(mut lock) = START_FOLDERS.lock() {
-            *lock = in_folders;
-        }
-        let hidden: std::collections::HashSet<String> = apps
-            .iter()
-            .filter(|app| tools.contains(app))
-            .map(|app| app.path.to_lowercase())
-            .collect();
-        if let Ok(mut lock) = WINDOWS_TOOL_PATHS.lock() {
-            *lock = hidden;
-        }
-
-        if let Ok(mut lock) = INSTALLED_APPS_CACHE
-            .get_or_init(|| std::sync::Mutex::new(Vec::new()))
-            .lock()
-        {
-            *lock = apps;
-        }
-        IS_SCANNING.store(false, Ordering::Relaxed);
-        // Pinned dock items saved under their executable's name pick up their
-        // Start menu name once this list exists (see refresh_pinned_names).
-        emit(Event::InstalledAppsUpdated);
+        ControlFlow::Continue(())
     });
+    apps
 }
 
-/// Paths (lowercase) of the installed apps that Windows 11 keeps in its
-/// "Windows Tools" folder instead of the Start menu's app list.
-static WINDOWS_TOOL_PATHS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashSet<String>>,
-> = std::sync::LazyLock::new(Default::default);
+// ---- Shortcuts of the Start menu ----
 
-/// Whether the installed app at `path` is one of Windows' own tools (Computer
-/// Management, Command Prompt, Character Map…), which Windows 11 groups under
-/// "Windows Tools" rather than listing among the apps. From the latest scan.
+const TOOL_FOLDERS: [&str; 5] = [
+    "administrative tools",
+    "system tools",
+    "windows powershell",
+    "accessories",
+    "maintenance",
+];
+
+struct Shortcut {
+    path: String,
+    /// The folders it is in, from the root of the menu, in lowercase.
+    folders: Vec<String>,
+    /// The name Windows shows for the first of them.
+    folder_name: Option<String>,
+    stem: String,
+    /// The name Windows shows for it.
+    name: String,
+    target: Option<String>,
+    is_web: bool,
+}
+
+impl Shortcut {
+    fn is_named(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.stem.to_lowercase() == name || self.name.to_lowercase() == name
+    }
+
+    fn is_in_tools(&self) -> bool {
+        self.folders
+            .first()
+            .is_some_and(|folder| TOOL_FOLDERS.contains(&folder.as_str()))
+    }
+
+    fn program(&self) -> Option<&str> {
+        self.target
+            .as_deref()
+            .map(file_name)
+            .filter(|program| !program.is_empty())
+    }
+}
+
+/// The name Explorer shows for a file, in the language of Windows.
+fn display_name(path: &Path) -> Option<String> {
+    let mut info = SHFILEINFOW::default();
+    // SAFETY: the size given is the one of `info`.
+    let found = unsafe {
+        SHGetFileInfoW(
+            &HSTRING::from(path),
+            FILE_FLAGS_AND_ATTRIBUTES::default(),
+            Some(&mut info),
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_DISPLAYNAME,
+        )
+    };
+    let units = { info.szDisplayName };
+    let length = units.iter().position(|unit| *unit == 0)?;
+    (found != 0 && length > 0).then(|| String::from_utf16_lossy(&units[..length]))
+}
+
+fn name_of(path: &Path) -> Option<String> {
+    path.file_name()?.to_str().map(str::to_owned)
+}
+
+/// Every shortcut below a folder of the menu, its own ones first.
+fn read_shortcuts(
+    folder: &Path,
+    folders: &[String],
+    folder_name: Option<&str>,
+    found: &mut Vec<Shortcut>,
+) {
+    const DEEPEST: usize = 4;
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let (subfolders, files): (Vec<PathBuf>, Vec<PathBuf>) = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .partition(|path| path.is_dir());
+    for file in files {
+        let (Some(path), Some(stem)) = (file.to_str(), file.file_stem()) else {
+            continue;
+        };
+        let stem = stem.to_string_lossy().into_owned();
+        let is_web = has_ending(path, ".url");
+        if !is_web && !has_ending(path, ".lnk") {
+            continue;
+        }
+        found.push(Shortcut {
+            path: path.to_owned(),
+            folders: folders.to_vec(),
+            folder_name: folder_name.map(str::to_owned),
+            name: display_name(&file).unwrap_or_else(|| stem.clone()),
+            stem,
+            target: (!is_web)
+                .then(|| resolve_shortcut(path))
+                .flatten()
+                .map(|(target, _)| target),
+            is_web,
+        });
+    }
+    if folders.len() == DEEPEST {
+        return;
+    }
+    for subfolder in subfolders {
+        let Some(name) = name_of(&subfolder) else {
+            continue;
+        };
+        // What starts with Windows, not something to open.
+        if folders.is_empty() && name.eq_ignore_ascii_case("startup") {
+            continue;
+        }
+        let inside: Vec<String> = folders
+            .iter()
+            .cloned()
+            .chain([name.to_lowercase()])
+            .collect();
+        let first = folder_name
+            .map(str::to_owned)
+            .or_else(|| display_name(&subfolder))
+            .unwrap_or(name);
+        read_shortcuts(&subfolder, &inside, Some(&first), found);
+    }
+}
+
+/// The menu of every user, and then the one of this user.
+fn start_menu() -> Vec<Shortcut> {
+    let mut shortcuts = Vec::new();
+    for variable in ["PROGRAMDATA", "APPDATA"] {
+        if let Some(root) = std::env::var_os(variable) {
+            let programs = Path::new(&root).join("Microsoft\\Windows\\Start Menu\\Programs");
+            read_shortcuts(&programs, &[], None, &mut shortcuts);
+        }
+    }
+    shortcuts
+}
+
+/// Adds the shortcuts to apps that are not in the list yet.
+fn add_shortcuts(apps: &mut Vec<AppInfo>, shortcuts: &[Shortcut]) {
+    for shortcut in shortcuts {
+        let target = shortcut.target.as_deref().unwrap_or_default();
+        let wanted = if shortcut.is_web {
+            // In other folders they are links to the web page of an app.
+            shortcut.folders.is_empty() && !is_helper_name(&shortcut.stem)
+        } else {
+            shortcut.folders.len() <= 3
+                && !shortcut.stem.starts_with("Install")
+                && !is_helper_name(&shortcut.stem)
+                && !is_helper_name(&shortcut.name)
+                && !is_helper_file(target)
+        };
+        let name = if shortcut.is_web {
+            &shortcut.stem
+        } else {
+            &shortcut.name
+        };
+        let is_listed = apps
+            .iter()
+            .any(|app| app.name.eq_ignore_ascii_case(name) || app.path == shortcut.path);
+        if wanted && !is_listed {
+            // Explorer only stands for a Store app.
+            let program = shortcut
+                .program()
+                .filter(|program| !program.eq_ignore_ascii_case("explorer.exe"));
+            apps.push(entry(name, &shortcut.path, program));
+        }
+    }
+}
+
+// ---- Places in the Start menu ----
+
+fn is_inside(path: &str, folder: &str) -> bool {
+    let (path, folder) = (path.to_lowercase(), folder.to_lowercase());
+    path.strip_prefix(folder.trim_end_matches('\\'))
+        .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// Whether Windows keeps the app in "Windows Tools" instead of the list.
+fn is_tool(app: &AppInfo, shortcuts: &[Shortcut], windows: &str) -> bool {
+    if TOOL_FOLDERS.contains(&app.name.to_lowercase().as_str()) {
+        return true;
+    }
+    let is_windows_program = app.path.starts_with('{') || is_inside(&app.path, windows);
+    let program = file_name(&app.path);
+    shortcuts
+        .iter()
+        .filter(|shortcut| shortcut.is_in_tools())
+        .any(|shortcut| {
+            shortcut.path.to_lowercase() == app.path.to_lowercase()
+                || (!shortcut.is_web && shortcut.is_named(&app.name))
+                || (is_windows_program
+                    && shortcut.program().is_some_and(|tool| {
+                        // These two stand for many things.
+                        !["explorer.exe", "rundll32.exe"]
+                            .iter()
+                            .any(|host| tool.eq_ignore_ascii_case(host))
+                            && tool.eq_ignore_ascii_case(program)
+                    }))
+        })
+}
+
+/// The folder of the menu an app is in, by the name Windows shows.
+fn folder_of<'a>(app: &AppInfo, shortcuts: &'a [Shortcut], windows: &str) -> Option<&'a str> {
+    let path = app.path.to_lowercase();
+    let in_windows = is_inside(&app.path, windows);
+    let find = |fits: &dyn Fn(&Shortcut) -> bool| {
+        shortcuts
+            .iter()
+            .filter(|shortcut| !shortcut.is_in_tools())
+            .find(|shortcut| shortcut.folder_name.is_some() && fits(shortcut))
+    };
+    find(&|shortcut| shortcut.path.to_lowercase() == path)
+        .or_else(|| {
+            // Shortcuts to the command prompt belong to other apps.
+            if in_windows {
+                return None;
+            }
+            find(&|shortcut| {
+                shortcut
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.to_lowercase() == path)
+            })
+        })
+        .or_else(|| {
+            if path.contains('\\') && !in_windows {
+                return None;
+            }
+            find(&|shortcut| shortcut.is_named(&app.name))
+        })?
+        .folder_name
+        .as_deref()
+}
+
+/// Where the last scan found each app, by its path in lowercase.
+#[derive(Default)]
+struct Places {
+    tools: HashSet<String>,
+    folders: HashMap<String, String>,
+}
+
+static PLACES: Mutex<Option<Places>> = Mutex::new(None);
+
+fn places() -> MutexGuard<'static, Option<Places>> {
+    PLACES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether Windows shows the app inside "Windows Tools".
 pub fn is_windows_tool(path: &str) -> bool {
-    WINDOWS_TOOL_PATHS
-        .lock()
-        .is_ok_and(|paths| paths.contains(&path.to_lowercase()))
+    places()
+        .as_ref()
+        .is_some_and(|places| places.tools.contains(&path.to_lowercase()))
 }
 
-/// The Start menu folder of each installed app that sits in one (lowercase path →
-/// the folder's name as Windows shows it). From the latest scan.
-static START_FOLDERS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, String>>,
-> = std::sync::LazyLock::new(Default::default);
-
-/// The Start menu folder (a subfolder of `Programs`, such as "AutoHotkey") the
-/// installed app at `path` is filed in, by the name Windows shows for it. From the
-/// latest scan; `None` for apps at the top level.
+/// The folder of the Start menu the app is in.
 pub fn start_folder(path: &str) -> Option<String> {
-    START_FOLDERS
-        .lock()
-        .ok()?
+    places()
+        .as_ref()?
+        .folders
         .get(&path.to_lowercase())
         .cloned()
 }
 
-/// Which `Programs` subfolder holds each shortcut, keyed the ways a scanned app can
-/// match it: the shortcut file, its target and (for packaged apps, which have no
-/// path of their own) its name.
-#[derive(Default)]
-struct FolderIndex {
-    by_path: std::collections::HashMap<String, String>,
-    by_target: std::collections::HashMap<String, String>,
-    by_name: std::collections::HashMap<String, String>,
-}
+// ---- Scanning ----
 
-impl FolderIndex {
-    /// Reads the top-level folders under each Start menu `Programs` root, leaving out
-    /// Startup and the folders Windows files under "Windows Tools". Needs COM.
-    fn collect(roots: &[String]) -> Self {
-        let mut index = Self::default();
-        let windir = format!(
-            "{}\\",
-            std::env::var("SystemRoot")
-                .map(|w| w.to_lowercase())
-                .unwrap_or_else(|_| r"c:\windows".into())
-        );
-        for root in roots {
-            let Ok(entries) = std::fs::read_dir(root) else {
-                continue;
-            };
-            for dir in entries.flatten().map(|e| e.path()) {
-                if !dir.is_dir()
-                    || is_named_folder(&dir, SKIPPED_FOLDERS)
-                    || is_named_folder(&dir, WINDOWS_TOOLS_FOLDERS)
-                {
-                    continue;
-                }
-                let dir_str = dir.to_string_lossy().to_string();
-                let Some(folder) = display_name(&dir_str)
-                    .or_else(|| dir.file_name().map(|n| n.to_string_lossy().to_string()))
-                else {
-                    continue;
-                };
-                for path in shortcut_files(&dir, 0) {
-                    let is_link = path.extension().is_some_and(|e| {
-                        e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url")
-                    });
-                    if !is_link {
-                        continue;
-                    }
-                    let path_str = path.to_string_lossy().to_string();
-                    index
-                        .by_path
-                        .insert(path_str.to_lowercase(), folder.clone());
-                    for name in path
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .into_iter()
-                        .chain(display_name(&path_str))
-                    {
-                        index
-                            .by_name
-                            .entry(name.to_lowercase())
-                            .or_insert_with(|| folder.clone());
-                    }
-                    if let Some((target, _)) = crate::util::resolve_shortcut(&path_str) {
-                        let lower = target.to_lowercase();
-                        // Windows' own programs (cmd, PowerShell, explorer) are what
-                        // many folders' shortcuts start ("Node.js command prompt"):
-                        // they stand for those entries, not for the program itself.
-                        if !lower.is_empty() && !lower.starts_with(&windir) {
-                            index
-                                .by_target
-                                .entry(lower)
-                                .or_insert_with(|| folder.clone());
-                        }
-                    }
-                }
-            }
-        }
-        index
-    }
+fn scan() {
+    let _com = ComScope::enter();
+    let mut apps = known_apps();
+    let shortcuts = start_menu();
+    add_shortcuts(&mut apps, &shortcuts);
 
-    fn folder_of(&self, app: &AppInfo) -> Option<String> {
+    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let mut found = Places::default();
+    for app in &apps {
         let path = app.path.to_lowercase();
-        if let Some(folder) = self
-            .by_path
-            .get(&path)
-            .or_else(|| self.by_target.get(&path))
-        {
-            return Some(folder.clone());
+        if is_tool(app, &shortcuts, &windows) {
+            found.tools.insert(path.clone());
         }
-        // A packaged app (an AppUserModelID, no path) and one of Windows' own programs
-        // (not matched by target, see `collect`) are matched by their name.
-        let windir = std::env::var("SystemRoot")
-            .map(|w| format!("{}\\", w.to_lowercase()))
-            .unwrap_or_else(|_| r"c:\windows\".into());
-        (!path.contains('\\') || path.starts_with(&windir))
-            .then(|| self.by_name.get(&app.name.to_lowercase()).cloned())
-            .flatten()
-    }
-}
-
-/// Start menu `Programs` subfolders whose shortcuts Windows 11 shows inside
-/// "Windows Tools" instead of "All apps".
-const WINDOWS_TOOLS_FOLDERS: &[&str] = &[
-    "Administrative Tools",
-    "System Tools",
-    "Windows PowerShell",
-    "Accessories",
-    "Maintenance",
-];
-
-/// Start menu `Programs` subfolders that hold no apps at all.
-const SKIPPED_FOLDERS: &[&str] = &["Startup"];
-
-fn is_named_folder(path: &std::path::Path, names: &[&str]) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| names.iter().any(|f| f.eq_ignore_ascii_case(n)))
-}
-
-/// What identifies a Windows tool among the scanned apps: the shortcut
-/// folders themselves, the tools' names (file name and localized display
-/// name, as `shell:AppsFolder` lists them) and their targets' file names.
-#[derive(Default)]
-struct WindowsTools {
-    folders: Vec<String>,
-    names: std::collections::HashSet<String>,
-    targets: std::collections::HashSet<String>,
-}
-
-impl WindowsTools {
-    /// Reads the tool folders under each Start menu `Programs` root. Needs COM.
-    fn collect(roots: &[String]) -> Self {
-        let mut tools = Self::default();
-        for root in roots {
-            for folder in WINDOWS_TOOLS_FOLDERS {
-                let dir = std::path::Path::new(root).join(folder);
-                tools
-                    .folders
-                    .push(format!("{}\\", dir.to_string_lossy().to_lowercase()));
-                if !dir.is_dir() {
-                    continue;
-                }
-                // The folder itself can be listed as an entry too. Not under its
-                // localized name: "Administrative Tools" shows as "Windows Tools",
-                // the one entry Windows keeps.
-                tools.names.insert(folder.to_lowercase());
-                for path in shortcut_files(&dir, 0) {
-                    if !path
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-                    {
-                        continue;
-                    }
-                    let path_str = path.to_string_lossy().to_string();
-                    if let Some(stem) = path.file_stem() {
-                        tools.names.insert(stem.to_string_lossy().to_lowercase());
-                    }
-                    if let Some(name) = display_name(&path_str) {
-                        tools.names.insert(name.to_lowercase());
-                    }
-                    if let Some(file) =
-                        crate::util::resolve_shortcut(&path_str).and_then(|(target, _)| {
-                            std::path::Path::new(&target)
-                                .file_name()
-                                .map(|f| f.to_string_lossy().to_lowercase())
-                        })
-                    {
-                        // Shell launchers stand for many entries, not this tool.
-                        if file != "explorer.exe" && file != "rundll32.exe" {
-                            tools.targets.insert(file);
-                        }
-                    }
-                }
-            }
-        }
-        tools
-    }
-
-    fn contains(&self, app: &AppInfo) -> bool {
-        let path = app.path.to_lowercase();
-        if self.folders.iter().any(|f| path.starts_with(f)) {
-            return true;
-        }
-        if self.names.contains(&app.name.to_lowercase()) {
-            return true;
-        }
-        // `shell:AppsFolder` lists Windows' own programs by a known-folder path
-        // (`{GUID}\comexp.msc`); only those are matched by target, so an
-        // installed app sharing a file name is never hidden.
-        let windir = std::env::var("SystemRoot")
-            .map(|w| w.to_lowercase())
-            .unwrap_or_else(|_| r"c:\windows".into());
-        (path.starts_with('{') || path.starts_with(&windir))
-            && std::path::Path::new(&path)
-                .file_name()
-                .is_some_and(|f| self.targets.contains(&*f.to_string_lossy()))
-    }
-}
-
-/// Every file under `dir`, a few levels deep ("Accessories\\System Tools").
-fn shortcut_files(dir: &std::path::Path, depth: i32) -> Vec<std::path::PathBuf> {
-    let mut files = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return files;
-    };
-    for path in entries.flatten().map(|e| e.path()) {
-        if path.is_dir() {
-            if depth < 3 {
-                files.extend(shortcut_files(&path, depth + 1));
-            }
-        } else {
-            files.push(path);
+        if let Some(folder) = folder_of(app, &shortcuts, &windows) {
+            found.folders.insert(path, folder.to_owned());
         }
     }
-    files
+    *places() = Some(found);
+    let cache = INSTALLED_APPS_CACHE.get_or_init(Mutex::default);
+    *cache.lock().unwrap_or_else(PoisonError::into_inner) = apps;
 }
 
-/// The shell's display name of a file: localized for Windows' own shortcuts
-/// ("Computer Management.lnk" → "Administración de equipos").
-fn display_name(path: &str) -> Option<String> {
-    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_DISPLAYNAME};
-    let wide = crate::util::wide(path);
-    let mut info: SHFILEINFOW = unsafe { std::mem::zeroed() };
-    let res = unsafe {
-        SHGetFileInfoW(
-            windows::core::PCWSTR(wide.as_ptr()),
-            Default::default(),
-            Some(&mut info),
-            std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_DISPLAYNAME,
-        )
-    };
-    if res == 0 {
-        return None;
+/// Looks for the installed apps, unless it is already doing it. Returns at once;
+/// `Event::InstalledAppsUpdated` tells when it ends.
+pub fn trigger_app_scan() {
+    /// Whatever happens to the scan, nobody keeps waiting for it.
+    struct Running;
+    impl Drop for Running {
+        fn drop(&mut self) {
+            IS_SCANNING.store(false, Ordering::Relaxed);
+        }
     }
-    let len = info
-        .szDisplayName
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(info.szDisplayName.len());
-    let name = String::from_utf16_lossy(&info.szDisplayName[..len]);
-    (!name.is_empty()).then_some(name)
-}
 
-/// Filters out shell entries that are not real launchable apps (web links,
-/// documents, protocol handlers, helpers) so the add-app list stays clean.
-fn is_launchable_entry(name: &str, path: &str) -> bool {
-    if name.is_empty() || name == "Unknown" || is_helper_name(name) {
-        return false;
-    }
-    let lower = path.to_lowercase();
-    if lower.is_empty() {
-        return false;
-    }
-    if is_document(&lower) || is_uninstaller(&lower) {
-        return false;
-    }
-    if lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("file:")
-        || lower.starts_with("steam:")
-        || lower.starts_with("::{")
-        || (lower.starts_with("shell:") && !lower.starts_with("shell:appsfolder"))
-    {
-        return false;
-    }
-    true
-}
-
-/// Help files and other documents listed beside an app's shortcuts
-/// ("WinRAR Help" as `winrar.chm`), which open in a viewer instead of running.
-fn is_document(lower_path: &str) -> bool {
-    const DOCUMENTS: &[&str] = &[
-        ".chm", ".txt", ".pdf", ".htm", ".html", ".rtf", ".md", ".xps",
-    ];
-    DOCUMENTS.iter().any(|ext| lower_path.ends_with(ext))
-}
-
-/// An uninstaller by its file name (`unins000.exe`, `uninstall.exe`), whatever
-/// language its Start menu entry is named in ("Desinstalar Telegram").
-fn is_uninstaller(lower_path: &str) -> bool {
-    std::path::Path::new(lower_path)
-        .file_name()
-        .and_then(|f| f.to_str())
-        .is_some_and(|f| f.starts_with("unins") || f.starts_with("uninst"))
-}
-
-/// Companion/helper entries nobody pins: uninstallers, installers, help and
-/// documentation, troubleshooters. Matched on whole words only — substring
-/// matching would nuke legit names like "Helper" or "Remover".
-fn is_helper_name(name: &str) -> bool {
-    const HELPER_WORDS: &[&str] = &[
-        "uninstall",
-        "uninstaller",
-        "installer",
-        "setup",
-        "help",
-        "readme",
-        "manual",
-        "documentation",
-        "troubleshoot",
-        "troubleshooting",
-        "repair",
-    ];
-    let lower = name.to_lowercase();
-    if lower.contains("release notes") {
-        return true;
-    }
-    lower
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|token| HELPER_WORDS.contains(&token))
-}
-
-fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32) {
-    if depth > 3 {
+    if IS_SCANNING.swap(true, Ordering::Relaxed) {
         return;
     }
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if depth == 0 && is_named_folder(&path, SKIPPED_FOLDERS) {
-                    continue;
-                }
-                collect_shortcuts(&path, apps, depth + 1);
-            } else if path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-            {
-                let stem = path.file_stem().unwrap().to_string_lossy().to_string();
-                if is_helper_name(&stem) || stem.starts_with("Install") {
-                    continue;
-                }
+    let running = Running;
+    thread::spawn(move || {
+        scan();
+        // Whoever hears the event asks for the list, which waits for a running scan.
+        drop(running);
+        bus::emit(Event::InstalledAppsUpdated);
+    });
+}
 
-                // Keep the .lnk itself: its args identify PWAs and arguments must be
-                // passed through when launching. The resolved target is stored as the
-                // executable name so pinned entries still match running windows.
-                let path_str = path.to_string_lossy().to_string();
-                // The name Windows shows: localized for its own shortcuts, so the
-                // entry matches the same app listed by `shell:AppsFolder`.
-                let name = display_name(&path_str).unwrap_or(stem);
-                if is_helper_name(&name) {
-                    continue;
-                }
-                let target = crate::util::resolve_shortcut(&path_str);
-                if target.as_ref().is_some_and(|(target, _)| {
-                    let lower = target.to_lowercase();
-                    is_document(&lower) || is_uninstaller(&lower)
-                }) {
-                    continue;
-                }
-                let executable = target.and_then(|(target, _args)| {
-                    let file = std::path::Path::new(&target)
-                        .file_name()
-                        .and_then(|n| n.to_str())?
-                        .to_string();
-                    // UWP shortcuts launch explorer.exe with a shell:AppsFolder argument;
-                    // storing that would wrongly match File Explorer windows.
-                    if file.eq_ignore_ascii_case("explorer.exe") {
-                        None
-                    } else {
-                        Some(file)
-                    }
-                });
-
-                if !apps
-                    .iter()
-                    .any(|a| a.name.eq_ignore_ascii_case(&name) || a.path == path_str)
-                {
-                    apps.push(AppInfo {
-                        name,
-                        path: path_str,
-                        icon: None,
-                        is_running: false,
-                        hwnd: None,
-                        executable,
-                        all_hwnds: None,
-                    });
-                }
-            } else if is_web_app_shortcut(&path, depth) {
-                // Keep the .url itself: Windows opens it in the default browser
-                // and reads its icon from the IconFile it names.
-                let name = path.file_stem().unwrap().to_string_lossy().to_string();
-                let path_str = path.to_string_lossy().to_string();
-                if !is_helper_name(&name)
-                    && !apps.iter().any(|a| a.name == name || a.path == path_str)
-                {
-                    apps.push(AppInfo {
-                        name,
-                        path: path_str,
-                        icon: None,
-                        is_running: false,
-                        hwnd: None,
-                        executable: None,
-                        all_hwnds: None,
-                    });
-                }
-            }
-        }
+/// The installed apps, in no useful order. Waits for a running scan, but not forever.
+pub fn get_installed_apps() -> Vec<AppInfo> {
+    const PATIENCE: Duration = Duration::from_secs(5);
+    if INSTALLED_APPS_CACHE.get().is_none() {
+        trigger_app_scan();
     }
+    let start = Instant::now();
+    while IS_SCANNING.load(Ordering::Relaxed) && start.elapsed() < PATIENCE {
+        thread::sleep(Duration::from_millis(100));
+    }
+    installed()
 }
 
-/// A website shortcut that stands for a web app: a `.url` placed directly in
-/// a Start menu `Programs` folder, beside the apps (Google Messages and Google
-/// Meet come preinstalled like this). Website links inside an app's own folder
-/// ("Node.js website", "Git FAQs") are its documentation and stay out, as do
-/// the same sites' entries in the apps list, which only carry the address.
-fn is_web_app_shortcut(path: &std::path::Path, depth: i32) -> bool {
-    depth == 0
-        && path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("url"))
-}
 #[cfg(test)]
 mod tests {
+    use super::super::tests::app;
     use super::*;
 
-    #[test]
-    fn lists_website_shortcuts_beside_the_apps_as_web_apps() {
-        let programs =
-            std::path::Path::new(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs");
-        assert!(is_web_app_shortcut(
-            &programs.join("Google Messages.url"),
-            0
-        ));
-        assert!(is_web_app_shortcut(&programs.join("Site.URL"), 0));
-        // A link in an app's own folder is its documentation.
-        assert!(!is_web_app_shortcut(
-            &programs.join("Node.js").join("Node.js website.url"),
-            1
-        ));
-        assert!(!is_web_app_shortcut(&programs.join("Discord.lnk"), 0));
+    const WINDOWS: &str = r"C:\Windows";
+
+    /// The shortcut at a path below the menu, which is in `S:\Menu`. Windows shows the folders
+    /// translated: here, in capitals.
+    fn shortcut(place: &str, target: &str) -> Shortcut {
+        let place = Path::new(place);
+        let folders: Vec<String> = place
+            .parent()
+            .into_iter()
+            .flat_map(Path::iter)
+            .map(|folder| folder.to_string_lossy().to_lowercase())
+            .collect();
+        let stem = place.file_stem().unwrap().to_string_lossy().into_owned();
+        Shortcut {
+            path: Path::new("S:\\Menu")
+                .join(place)
+                .to_string_lossy()
+                .into_owned(),
+            folder_name: folders.first().map(|folder| folder.to_uppercase()),
+            folders,
+            name: stem.clone(),
+            stem,
+            target: Some(target.to_owned()).filter(|target| !target.is_empty()),
+            is_web: place
+                .extension()
+                .is_some_and(|extension| extension == "url"),
+        }
+    }
+
+    #[track_caller]
+    fn check_helper(name: &str, expected: bool) {
+        assert_eq!(is_helper_name(name), expected, "{name}");
     }
 
     #[test]
-    fn helper_shortcuts_are_not_launchable() {
-        assert!(is_helper_name("Uninstall Brave"));
-        assert!(is_helper_name("7-Zip Help"));
-        assert!(is_helper_name("Readme"));
-        assert!(is_helper_name("Get Help"));
-        // Whole-word matching: legit names containing helper words survive.
-        assert!(!is_helper_name("Helper"));
-        assert!(!is_helper_name("Photo Remover"));
-        assert!(!is_helper_name("7-Zip File Manager"));
-        assert!(!is_helper_name("Brave"));
-        assert!(!is_launchable_entry("Docs", "https://example.com"));
-        assert!(!is_launchable_entry(
-            "Desinstalar Telegram",
-            r"C:\Users\x\AppData\Roaming\Telegram Desktop\unins000.exe"
-        ));
-        assert!(!is_launchable_entry(
-            "Ayuda WinRAR",
-            r"{6D809377-6AF0-444B-8957-A3773F02200E}\WinRAR\winrar.chm"
-        ));
-        assert!(is_launchable_entry(
-            "Brave",
-            "C:\\Program Files\\Brave\\brave.exe"
-        ));
+    fn helpers_say_what_they_are_for() {
+        check_helper("Uninstall Audacity", true);
+        check_helper("Audacity uninstaller", true);
+        check_helper("Repair LibreOffice", true);
+        check_helper("Blender-Setup", true);
+        check_helper("Visual Studio Installer", true);
+        check_helper("GIMP (Help)", true);
+        check_helper("README", true);
+        check_helper("Rufus Manual", true);
+        check_helper("Python 3.13 Documentation", true);
+        check_helper("Network Troubleshooting", true);
+        check_helper("LibreOffice 25 Release Notes", true);
+    }
+
+    #[test]
+    fn apps_can_have_parts_of_those_words() {
+        check_helper("Audacity", false);
+        check_helper("Helpdesk", false);
+        check_helper("Manually", false);
+        check_helper("Setups 2000", false);
+        check_helper("Notes", false);
+        check_helper("Press Release Editor", false);
+        check_helper("", false);
+    }
+
+    #[test]
+    fn what_opens_a_document_or_a_page_is_no_app() {
+        for (name, path) in [
+            // Names in other languages: the file tells.
+            ("Audacity entfernen", r"D:\Audacity\unins001.exe"),
+            ("Eliminar GIMP", r"D:\GIMP\Uninst.exe"),
+            (
+                "Aide de VLC",
+                r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\VLC\vlc.CHM",
+            ),
+            ("Licence", r"D:\VLC\COPYING.txt"),
+            ("Forum", "HTTPS://forum.test/"),
+            ("Portal 2", "steam://rungameid/620"),
+            ("Pictures", "shell:My Pictures"),
+            ("Control Panel", "::{26EE0668-A00A-44D7-9371-BEB064C98683}"),
+            ("", r"D:\VLC\vlc.exe"),
+            ("VLC", ""),
+        ] {
+            assert!(!is_app(name, path), "{name}: {path}");
+        }
+        for path in [
+            r"D:\VLC\vlc.exe",
+            "Shell:AppsFolder\\VideoLAN.VLC_p!VLC",
+            "VideoLAN.VLC",
+        ] {
+            assert!(is_app("VLC", path), "{path}");
+        }
+    }
+
+    #[test]
+    fn only_missing_apps_come_from_the_shortcuts() {
+        let known = app("Audacity", "org.audacity", None);
+        let mut apps = vec![known.clone()];
+        let menu = [
+            // Already there.
+            ("Sound\\AUDACITY.lnk", r"D:\Audacity\audacity.exe"),
+            ("VideoLAN\\VLC.lnk", r"D:\VLC\vlc.exe"),
+            ("VLC.lnk", r"D:\Old\vlc.exe"),
+            // A Store app.
+            ("Sticky Notes.lnk", r"C:\Windows\Explorer.exe"),
+            ("No target.lnk", ""),
+            // The page of an app, and a page the user keeps like one.
+            ("VideoLAN\\VideoLAN website.url", ""),
+            ("Train times.url", ""),
+            // Not apps.
+            ("Installer for fonts.lnk", r"D:\Fonts\fonts.exe"),
+            ("Install more fonts.lnk", r"D:\Fonts\more.exe"),
+            ("Entfernen.lnk", r"D:\Fonts\uninstall.exe"),
+            ("Help.url", ""),
+            // Three folders are fine, but no more.
+            ("1\\2\\3\\Third.lnk", r"D:\third.exe"),
+            ("1\\2\\3\\4\\Fourth.lnk", r"D:\fourth.exe"),
+        ]
+        .map(|(place, target)| shortcut(place, target));
+        add_shortcuts(&mut apps, &menu);
+        let expected = [
+            known,
+            app("VLC", r"S:\Menu\VideoLAN\VLC.lnk", Some("vlc.exe")),
+            app("Sticky Notes", r"S:\Menu\Sticky Notes.lnk", None),
+            app("No target", r"S:\Menu\No target.lnk", None),
+            app("Train times", r"S:\Menu\Train times.url", None),
+            app("Third", r"S:\Menu\1\2\3\Third.lnk", Some("third.exe")),
+        ];
+        assert_eq!(apps, expected);
+    }
+
+    #[test]
+    fn windows_tools_are_found_by_place_name_or_program() {
+        let menu = [
+            shortcut(
+                "System Tools\\Disk Cleanup.lnk",
+                r"C:\Windows\System32\cleanmgr.exe",
+            ),
+            shortcut("Accessories\\This PC.lnk", r"C:\Windows\explorer.exe"),
+            shortcut("VideoLAN\\VLC.lnk", r"C:\Windows\vlc.exe"),
+        ];
+        for (name, path, expected) in [
+            // By the shortcut itself.
+            ("-", r"s:\menu\SYSTEM TOOLS\disk cleanup.lnk", true),
+            // By name.
+            ("DISK CLEANUP", "Some.Id", true),
+            ("Maintenance", "Some.Id", true),
+            // By program, but only one of Windows.
+            ("Liberador", r"c:\WINDOWS\system32\CleanMgr.exe", true),
+            (
+                "Liberador",
+                r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cleanmgr.exe",
+                true,
+            ),
+            ("Liberador", r"D:\Portable\cleanmgr.exe", false),
+            ("Liberador", r"C:\Windows.bak\cleanmgr.exe", false),
+            // Everything runs in Explorer.
+            ("Explorador", r"C:\Windows\explorer.exe", false),
+            // Another folder.
+            ("VLC", r"C:\Windows\vlc.exe", false),
+        ] {
+            let found = is_tool(&app(name, path, None), &menu, WINDOWS);
+            assert_eq!(found, expected, "{name}: {path}");
+        }
+    }
+
+    #[test]
+    fn an_app_is_in_the_folder_of_its_shortcut() {
+        let menu = [
+            shortcut("VideoLAN\\Players\\VLC.lnk", r"D:\VLC\vlc.exe"),
+            shortcut(
+                "Python\\Python shell.lnk",
+                r"C:\Windows\System32\conhost.exe",
+            ),
+            shortcut("System Tools\\Clock.lnk", r"D:\clock.exe"),
+            shortcut("Loose.lnk", r"D:\loose.exe"),
+        ];
+        for (name, path, folder) in [
+            // By shortcut, target or name.
+            ("-", r"S:\MENU\videolan\players\vlc.LNK", Some("VIDEOLAN")),
+            ("-", r"d:\vlc\VLC.exe", Some("VIDEOLAN")),
+            ("vlc", "VideoLAN.VLC_p!VLC", Some("VIDEOLAN")),
+            // Another program with the same name.
+            ("VLC", r"E:\Copy\player.exe", None),
+            // Python starts it, but it isn't Python's.
+            ("Console", r"C:\Windows\System32\conhost.exe", None),
+            ("Clock", r"S:\Menu\System Tools\Clock.lnk", None),
+            ("Loose", r"S:\Menu\Loose.lnk", None),
+        ] {
+            let found = folder_of(&app(name, path, None), &menu, WINDOWS);
+            assert_eq!(found, folder, "{name}: {path}");
+        }
     }
 }

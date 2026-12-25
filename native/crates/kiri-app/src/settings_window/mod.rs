@@ -1,6 +1,6 @@
-//! The Settings window (port of src/Settings.tsx + src/settings/*): a normal, resizable,
+//! The Settings window (tabs in `tab_*.rs`): a normal, resizable,
 //! taskbar-visible window with a Mica backdrop, a custom title bar (drag region + close
-//! button), sidebar tabs with a search field and every setting row of the web UI.
+//! button), sidebar tabs with a search field and a row for each setting.
 //!
 //! * Single instance: [`open`] focuses (and restores) the existing window. Closing it drops
 //!   its page state ([`SettingsWindowState::reset`] on the next open); the last save error
@@ -11,25 +11,27 @@
 //!   (`KIRI_INSTANCE`) never writes the shared file: [`set`] only updates the running instance.
 //! * Opened by `Event::OpenSettings` (tray, second launch, Start menu entry). Development:
 //!   `KIRI_OPEN_SETTINGS=1` opens it at startup (see `app::startup`).
-//! * Background work (update checks, city search, dialogs, agent status) runs through
+//! * Background work (update checks, city search, dialogs) runs through
 //!   `app::spawn`; every result is dropped when the window closed meanwhile.
 pub mod city;
+mod city_field;
 pub mod dialogs;
 #[cfg(debug_assertions)]
 pub mod harness;
 pub mod model;
 mod preview;
 mod rows;
+mod scenes;
 pub mod search;
 mod tab_about;
 mod tab_appearance;
 mod tab_dock;
 mod tab_general;
-mod tab_integrations;
 mod tab_notch;
 mod tab_overlays;
 mod tab_shortcuts;
 mod tab_start;
+mod transfer;
 pub mod widgets;
 
 use std::collections::{HashMap, HashSet};
@@ -49,7 +51,7 @@ use model::{FileStatus, NavGroup, Range, Tab, UpdateStatus};
 /// The settings window's key.
 pub const KEY: &str = "settings";
 
-/// Logical size before `kiri-scale` (Settings.tsx `resize_settings_window`).
+/// Logical size before `kiri-scale`.
 const BASE_W: f32 = 800.;
 const BASE_H: f32 = 600.;
 /// Smallest logical size.
@@ -68,35 +70,9 @@ const CONTENT: &str = "settings/content";
 const NAV: &str = "settings/nav";
 const SEARCH: &str = "settings/search";
 
-/// Agent integration panel state (AgentIntegrations.tsx).
-pub(crate) struct AgentsState {
-    pub status: Option<platform::agent_alerts::BridgeStatus>,
-    pub busy: bool,
-    /// `Some("preview")` or the agent that was disconnected.
-    pub message: Option<String>,
-    pub error: Option<String>,
-    pub preview_agent: String,
-    pub preview_event: String,
-    pub setup_agent: Option<String>,
-}
-
-impl Default for AgentsState {
-    fn default() -> Self {
-        Self {
-            status: None,
-            busy: false,
-            message: None,
-            error: None,
-            preview_agent: "claude".into(),
-            preview_event: "thinking".into(),
-            setup_agent: None,
-        }
-    }
-}
-
 /// `Shell::settings_win`.
 pub struct SettingsWindowState {
-    /// The last failed write (`useSettings` `saveError`), shown as a banner.
+    /// The last failed write, shown as a banner.
     pub save_error: Option<String>,
     pub(crate) tab: Tab,
     /// The sidebar search field.
@@ -117,18 +93,16 @@ pub struct SettingsWindowState {
     pub(crate) update_notes: Option<String>,
     pub(crate) export: FileStatus,
     pub(crate) import: FileStatus,
-    /// Bumped by every export/import, so an old "reset to idle" timer does nothing.
-    pub(crate) file_generation: u64,
+    /// Count the exports and the imports, so the timer that ends a result's message only ends
+    /// its own.
+    pub(crate) export_generation: u64,
+    pub(crate) import_generation: u64,
     pub(crate) setup_error: Option<String>,
     pub(crate) disclosures: HashSet<&'static str>,
     pub(crate) preview_open: bool,
     pub(crate) preview_feature: usize,
     /// The theme colour picker's grid is open.
     pub(crate) color_open: bool,
-    pub(crate) agents: AgentsState,
-    /// Bumped when the agent status poll should stop (tab change, window closed).
-    pub(crate) agents_generation: u64,
-    pub(crate) agents_polling: bool,
     /// The decoded custom Start icon (setting value → image).
     pub(crate) custom_icon: Option<(String, Option<Pixels>)>,
     /// Where a status widget drag hovers: a zone and the placed widget under it.
@@ -159,15 +133,13 @@ impl Default for SettingsWindowState {
             update_notes: None,
             export: FileStatus::Idle,
             import: FileStatus::Idle,
-            file_generation: 0,
+            export_generation: 0,
+            import_generation: 0,
             setup_error: None,
             disclosures: HashSet::new(),
             preview_open: true,
             preview_feature: 0,
             color_open: false,
-            agents: AgentsState::default(),
-            agents_generation: 0,
-            agents_polling: false,
             custom_icon: None,
             widget_hover: None,
             session: 0,
@@ -180,11 +152,9 @@ impl SettingsWindowState {
     fn reset(&mut self) {
         let save_error = self.save_error.take();
         let session = self.session + 1;
-        let agents_generation = self.agents_generation + 1;
         *self = Self {
             save_error,
             session,
-            agents_generation,
             ..Self::default()
         };
     }
@@ -364,9 +334,7 @@ fn on_ready(s: &mut Shell, _: &mut Tx) {
 
 fn on_close(s: &mut Shell, _: &mut Tx) {
     let w = &mut s.settings_win;
-    // Stops the agent poll and drops pending results.
-    w.agents_generation += 1;
-    w.agents_polling = false;
+    // Drops pending results.
     w.session += 1;
     crate::app::trim_when_idle();
 }
@@ -431,12 +399,6 @@ pub(crate) fn select_tab(s: &mut Shell, tab: Tab, tx: &mut Tx) {
     w.color_open = false;
     w.city_dropdown = false;
     tx.scroll_to(CONTENT, 0., 0.);
-    if tab == Tab::Integrations {
-        tab_integrations::start_poll(s);
-    } else {
-        s.settings_win.agents_generation += 1;
-        s.settings_win.agents_polling = false;
-    }
     if tab == Tab::Dock && s.settings_win.drives.is_none() {
         tab_dock::load_drives(s);
     }
@@ -524,7 +486,6 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         Tab::Dock => tab_dock::view(s),
         Tab::StartMenu => tab_start::view(s),
         Tab::Overlays => tab_overlays::view(s),
-        Tab::Integrations => tab_integrations::view(s),
         Tab::Shortcuts => tab_shortcuts::view(s),
         Tab::About => tab_about::view(s),
     };
@@ -797,12 +758,10 @@ fn save_error_banner(s: &Shell) -> Option<El> {
                     .shrink()
                     .gap(2.)
                     .child(
-                        text(t!(
-                            "ui.settings.changesCouldNotBeSavedYourSavedSettingsHaveBeen"
-                        ))
-                        .wrap()
-                        .font(kiri::BODY)
-                        .color(p.text.color()),
+                        text(t!("ui.settings.saveFailed"))
+                            .wrap()
+                            .font(kiri::BODY)
+                            .color(p.text.color()),
                     )
                     .child(
                         text(detail)
@@ -814,9 +773,9 @@ fn save_error_banner(s: &Shell) -> Option<El> {
             .child(
                 el().key("dismiss-save-error")
                     .role("button")
-                    .label(t!("ui.settings.dismissSaveError"))
+                    .label(t!("ui.settings.saveFailedDismiss"))
                     .cursor(rune::Cursor::Pointer)
-                    .help(t!("ui.settings.dismissSaveError"))
+                    .help(t!("ui.settings.saveFailedDismiss"))
                     .child(ui::icon(IconName::X, 16., p.text_muted.color()))
                     .on_press(|s: &mut Shell| s.settings_win.save_error = None),
             ),

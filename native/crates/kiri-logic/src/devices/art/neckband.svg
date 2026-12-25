@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path class="line wire" d="M13 14 C13 2 34 2 34 36"/>
+  <path class="line wire" d="M87 14 C87 2 66 2 66 36"/>
+  <path class="shade" d="M8 36 V54 A42 42 0 0 0 92 54 V36 H84 V54 A34 34 0 0 1 16 54 V36 Z"/>
+  <rect class="body" x="5" y="12" width="15" height="46" rx="7"/>
+  <rect class="body" x="80" y="12" width="15" height="46" rx="7"/>
+  <path class="line on-body" d="M12.5 26 V36"/>
+  <ellipse class="shade" cx="43" cy="45" rx="5.5" ry="8"/>
+  <ellipse class="shade" cx="57" cy="45" rx="5.5" ry="8"/>
+  <circle class="body" cx="34" cy="44" r="10"/>
+  <circle class="body" cx="66" cy="44" r="10"/>
+</svg>

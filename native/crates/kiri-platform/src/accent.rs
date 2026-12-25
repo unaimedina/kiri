@@ -1,93 +1,80 @@
-//! The Windows accent color (`#rrggbb`).
+//! The user's Windows accent colour, as `#rrggbb`.
 
-pub fn windows_accent_color() -> Option<String> {
-    unsafe {
-        use windows::Win32::System::Registry::{
-            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY_CURRENT_USER, KEY_READ, REG_BINARY,
-            REG_DWORD,
-        };
+use windows::core::BOOL;
+use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 
-        // 1. Try reading AccentPalette from Explorer\Accent for the true system accent color
-        let subkey =
-            windows::core::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
-        let mut hkey = windows::Win32::System::Registry::HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey, Some(0), KEY_READ, &mut hkey).is_ok() {
-            let mut value_type = REG_BINARY;
-            let mut palette = [0u8; 32];
-            let mut value_size = 32u32;
-            let val_name = windows::core::w!("AccentPalette");
-            if RegQueryValueExW(
-                hkey,
-                val_name,
-                None,
-                Some(&mut value_type),
-                Some(palette.as_mut_ptr()),
-                Some(&mut value_size),
-            )
-            .is_ok()
-            {
-                let _ = RegCloseKey(hkey);
-                if value_size >= 15 {
-                    // bytes 12, 13, 14 are R, G, B of the active accent color
-                    let r = palette[12];
-                    let g = palette[13];
-                    let b = palette[14];
-                    return Some(format!("#{:02x}{:02x}{:02x}", r, g, b));
-                }
-            } else {
-                let _ = RegCloseKey(hkey);
-            }
-        }
+use crate::reg;
 
-        // 2. Fallback to DWM\AccentColor
-        let subkey = windows::core::w!("Software\\Microsoft\\Windows\\DWM");
-        let mut hkey = windows::Win32::System::Registry::HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey, Some(0), KEY_READ, &mut hkey).is_ok() {
-            let mut value_type = REG_DWORD;
-            let mut color_val = 0u32;
-            let mut value_size = std::mem::size_of::<u32>() as u32;
-            let val_name = windows::core::w!("AccentColor");
-            if RegQueryValueExW(
-                hkey,
-                val_name,
-                None,
-                Some(&mut value_type),
-                Some(&mut color_val as *mut u32 as *mut u8),
-                Some(&mut value_size),
-            )
-            .is_ok()
-            {
-                let _ = RegCloseKey(hkey);
-                // color_val is AABBGGRR (ABGR format)
-                let r = (color_val & 0xff) as u8;
-                let g = ((color_val >> 8) & 0xff) as u8;
-                let b = ((color_val >> 16) & 0xff) as u8;
-                return Some(format!("#{:02x}{:02x}{:02x}", r, g, b));
-            }
-            let _ = RegCloseKey(hkey);
-        }
-    }
-    None
+type Rgb = [u8; 3];
+
+/// The accent colour from Explorer's palette, else DWM's accent, else the blended window
+/// colour DWM paints with. Cheap enough for a window procedure.
+pub fn system_accent_color() -> Result<String, String> {
+    explorer_palette()
+        .or_else(dwm_accent)
+        .or_else(dwm_colorization)
+        .map(hex)
+        .ok_or_else(|| "Failed to query colorization color".to_owned())
 }
 
-pub fn system_accent_color() -> Result<String, String> {
-    // Try reading registry first for exact Windows accent color
-    if let Some(color) = windows_accent_color() {
-        return Ok(color);
+fn explorer_palette() -> Option<Rgb> {
+    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent";
+    from_palette(&reg::binary::<32>(HKEY_CURRENT_USER, KEY, "AccentPalette")?)
+}
+
+fn dwm_accent() -> Option<Rgb> {
+    const KEY: &str = r"Software\Microsoft\Windows\DWM";
+    reg::dword(HKEY_CURRENT_USER, KEY, "AccentColor").map(from_abgr)
+}
+
+fn dwm_colorization() -> Option<Rgb> {
+    let (mut color, mut opaque) = (0, BOOL(0));
+    // SAFETY: both out parameters are valid for the call.
+    unsafe { DwmGetColorizationColor(&mut color, &mut opaque) }.ok()?;
+    Some(from_argb(color))
+}
+
+/// The palette holds eight RGBx shades; the fourth is the accent itself.
+fn from_palette(palette: &[u8]) -> Option<Rgb> {
+    palette.get(12..15)?.try_into().ok()
+}
+
+fn from_abgr(color: u32) -> Rgb {
+    let [r, g, b, _] = color.to_le_bytes();
+    [r, g, b]
+}
+
+fn from_argb(color: u32) -> Rgb {
+    let [_, r, g, b] = color.to_be_bytes();
+    [r, g, b]
+}
+
+fn hex([r, g, b]: Rgb) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_palette_needs_its_fourth_shade() {
+        let mut palette = [0xee; 32];
+        palette[12..15].copy_from_slice(&[0x00, 0x78, 0xd4]);
+        assert_eq!(from_palette(&palette).map(hex).unwrap(), "#0078d4");
+        assert!(from_palette(&palette[..15]).is_some());
+        assert_eq!(from_palette(&palette[..14]), None);
     }
 
-    // Fallback to DwmGetColorizationColor
-    unsafe {
-        let mut color = 0u32;
-        let mut opaque = windows::core::BOOL(0);
-        if windows::Win32::Graphics::Dwm::DwmGetColorizationColor(&mut color, &mut opaque).is_ok() {
-            let r = ((color >> 16) & 0xff) as u8;
-            let g = ((color >> 8) & 0xff) as u8;
-            let b = (color & 0xff) as u8;
-            let hex = format!("#{:02x}{:02x}{:02x}", r, g, b);
-            Ok(hex)
-        } else {
-            Err("Failed to query colorization color".into())
-        }
+    #[test]
+    fn each_dword_has_its_own_channel_order() {
+        assert_eq!(hex(from_abgr(0xffd4_7800)), "#0078d4");
+        assert_eq!(hex(from_argb(0xc400_78d4)), "#0078d4");
+    }
+
+    #[test]
+    fn small_channels_keep_their_leading_zero() {
+        assert_eq!(hex([1, 2, 3]), "#010203");
     }
 }

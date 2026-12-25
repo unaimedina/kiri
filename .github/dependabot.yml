@@ -1,48 +1,25 @@
+# One pull request a week for each group: small updates together, major ones apart.
 version: 2
 updates:
+  - package-ecosystem: cargo
+    directory: /native
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      rust-compatible: { patterns: ["*"], update-types: [minor, patch] }
+      rust-major: { patterns: ["*"], update-types: [major] }
+
   - package-ecosystem: bun
     directory: /
-    schedule:
-      interval: weekly
+    schedule: { interval: weekly }
     open-pull-requests-limit: 5
-    rebase-strategy: auto
     groups:
-      root-version-updates:
-        patterns: ["*"]
-        update-types: [minor, patch]
-      root-security-updates:
-        applies-to: security-updates
-        patterns: ["*"]
-    ignore:
-      - dependency-name: "*"
-        update-types: [version-update:semver-major]
-
-  - package-ecosystem: cargo
-    directory: /src-tauri
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    rebase-strategy: auto
-    groups:
-      cargo-version-updates:
-        patterns: ["*"]
-        update-types: [minor, patch]
-      cargo-security-updates:
-        applies-to: security-updates
-        patterns: ["*"]
-    ignore:
-      - dependency-name: "*"
-        update-types: [version-update:semver-major]
+      scripts-compatible: { patterns: ["*"], update-types: [minor, patch] }
+      scripts-major: { patterns: ["*"], update-types: [major] }
 
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
+    schedule: { interval: weekly }
     open-pull-requests-limit: 5
-    rebase-strategy: auto
     groups:
-      actions-updates:
-        patterns: ["*"]
-    ignore:
-      - dependency-name: "*"
-        update-types: [version-update:semver-major]
+      actions: { patterns: ["*"] }

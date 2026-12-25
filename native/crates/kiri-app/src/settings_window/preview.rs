@@ -1,182 +1,13 @@
-//! Feature preview (src/settings/FeaturePreview.tsx), simplified: a miniature desktop with
-//! the notch, dock or overlay drawn in the current theme, plus a live summary of the settings
-//! it reflects. This is the one rich moment of the window: the wallpaper takes a dim tone of
-//! the accent, app tiles keep their own colours, the chrome around it stays neutral. The
-//! animated scenes of the web UI (device alert, music player, peek reveal) are not ported.
+//! The card at the top of a page that shows, in miniature, what its settings do. The drawings
+//! are here; the scenes and their texts are in [`super::scenes`].
 use rune::{col, el, row, text, Color, El, Tx};
 
 use super::model::Tab;
-use crate::state::settings::EdgeMode;
+use super::scenes::{description, features, Feature};
 use crate::state::theme::{rgba, ColorExt};
 use crate::state::{Palette, Settings, Shell};
 use crate::t;
 use crate::ui::{self, glass, kiri, IconName};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Feature {
-    Clock,
-    Battery,
-    Theme,
-    Resting,
-    Device,
-    Music,
-    Dock,
-    Volume,
-    Brightness,
-}
-
-/// (feature, label key, description key) per tab (`FEATURES`).
-fn features(tab: Tab) -> &'static [(Feature, &'static str, &'static str)] {
-    match tab {
-        Tab::General => &[
-            (
-                Feature::Clock,
-                "ui.featurePreview.clock",
-                "ui.featurePreview.timeFormatAndUpdateStatusAsTheyAppearInThe",
-            ),
-            (
-                Feature::Battery,
-                "ui.featurePreview.batteryAlert",
-                "ui.featurePreview.theAlertThresholdControlsWhenTheLowBatteryPulseAppears",
-            ),
-        ],
-        Tab::Appearance => &[(
-            Feature::Theme,
-            "settings.groups.theme",
-            "ui.featurePreview.yourThemeOnTheNotchAndDock",
-        )],
-        Tab::Notch => &[
-            (
-                Feature::Resting,
-                "ui.featurePreview.resting",
-                "ui.featurePreview.theSameCompactNotchShownOnYourDesktop",
-            ),
-            (
-                Feature::Device,
-                "ui.featurePreview.deviceAlert",
-                "ui.featurePreview.usbAlertWakesTheNotch",
-            ),
-            (
-                Feature::Music,
-                "ui.dockExtras.music",
-                "ui.featurePreview.musicControlsAppearWhenAPlayerIsActive",
-            ),
-        ],
-        Tab::Dock => &[(
-            Feature::Dock,
-            "settings.tabs.dock",
-            "ui.featurePreview.theDockRisesFromTheBottomEdge",
-        )],
-        Tab::Overlays => &[
-            (
-                Feature::Volume,
-                "notch.music.volume",
-                "ui.featurePreview.volumeHudSlidesInFromTheLeftEdge",
-            ),
-            (
-                Feature::Brightness,
-                "notch.commandCenter.brightness",
-                "ui.featurePreview.theBrightnessHudAppearsOnTheRightEdge",
-            ),
-        ],
-        Tab::StartMenu | Tab::Integrations | Tab::Shortcuts | Tab::About => &[],
-    }
-}
-
-fn flag(on: bool) -> String {
-    t!(if on { "preview.on" } else { "preview.off" })
-}
-
-fn mode_name(m: EdgeMode) -> String {
-    t!(match m {
-        EdgeMode::Fixed => "common.behavior.fixed",
-        EdgeMode::Smart => "common.behavior.smart",
-        EdgeMode::Peek => "common.behavior.peek",
-    })
-}
-
-/// `previewDescription`.
-fn description(f: Feature, s: &Settings, autostart: bool, fallback: &str) -> String {
-    match f {
-        Feature::Clock => t!(
-            "preview.clock",
-            format = t!(if s.time_format_24h() {
-                "ui.featurePreview.24HourTime"
-            } else {
-                "ui.featurePreview.12HourTime"
-            }),
-            autostart = flag(autostart),
-            indicator = flag(s.show_update_indicator())
-        ),
-        Feature::Battery => t!("preview.battery", threshold = s.low_battery_threshold()),
-        Feature::Theme => t!(
-            "preview.theme",
-            theme = t!(&format!("preview.themes.{}", s.theme_mode().as_str())),
-            opacity = (s.theme_opacity() * 100.0).round() as i64,
-            scale = (s.scale() * 100.0).round() as i64,
-            corners = flag(s.corners_enabled())
-        ),
-        Feature::Resting => t!(
-            "preview.resting",
-            mode = mode_name(s.notch_mode()),
-            visibility = if s.notch_mode() == EdgeMode::Fixed {
-                t!("ui.featurePreview.alwaysVisible")
-            } else {
-                t!("preview.edgeDelay", delay = s.notch_edge_delay())
-            },
-            weather = if s.weather_enabled() {
-                if s.temp_fahrenheit() { "°F" } else { "°C" }.to_string()
-            } else {
-                flag(false)
-            },
-            panel = if s.notch_remember_panel() {
-                t!("preview.remembered")
-            } else {
-                t!(&format!(
-                    "preview.panels.{}",
-                    s.notch_default_panel().as_str()
-                ))
-            }
-        ),
-        Feature::Music => t!(
-            "preview.music",
-            enabled = flag(s.music_mode_enabled()),
-            compact = flag(s.music_compact_notch()),
-            layout = t!(if s.media_compact_layout() {
-                "common.mediaLayout.compact"
-            } else {
-                "common.mediaLayout.classic"
-            }),
-            glow = flag(s.media_compact_glow_enabled())
-        ),
-        Feature::Dock => t!(
-            "preview.dock",
-            mode = if s.dock_enabled() {
-                t!("preview.dockMode", mode = mode_name(s.dock_mode()))
-            } else {
-                t!("ui.featurePreview.dockOff")
-            },
-            icons = flag(s.dock_icon_only()),
-            position = match s.string("kiri-dock-extras-position").as_str() {
-                "left" => t!("common.left"),
-                "right" => t!("common.right"),
-                _ => t!("preview.off"),
-            },
-            previews = flag(s.dock_preview_enabled())
-        ),
-        Feature::Volume => t!(
-            "preview.volume",
-            enabled = flag(s.volume_overlay_enabled()),
-            edge = flag(s.volume_edge_enabled())
-        ),
-        Feature::Brightness => t!(
-            "preview.brightness",
-            enabled = flag(s.brightness_overlay_enabled()),
-            edge = flag(s.brightness_edge_enabled())
-        ),
-        Feature::Device => fallback.to_string(),
-    }
-}
 
 fn clock_text(s: &Settings) -> &'static str {
     if s.time_format_24h() {
@@ -307,7 +138,7 @@ pub fn view(s: &Shell) -> Option<El> {
     let p = s.palette();
     let settings = &s.settings;
     let index = w.preview_feature.min(choices.len() - 1);
-    let (feature, _, fallback) = choices[index];
+    let (feature, _) = choices[index];
     let open = w.preview_open;
 
     let mut header = row()
@@ -322,7 +153,7 @@ pub fn view(s: &Shell) -> Option<El> {
                 .color(p.text_muted.color()),
         );
     if open && choices.len() > 1 {
-        let labels: Vec<String> = choices.iter().map(|(_, label, _)| t!(label)).collect();
+        let labels: Vec<String> = choices.iter().map(|(_, label)| t!(label)).collect();
         header = header.child(
             ui::segmented(
                 p,
@@ -427,7 +258,7 @@ pub fn view(s: &Shell) -> Option<El> {
             .child(el().key("preview/spacer").grow(1.))
             .child(dock_mock(p, settings));
     }
-    let summary = description(feature, settings, w.autostart, &t!(fallback));
+    let summary = description(feature, settings, w.autostart);
     Some(
         card.child(stage).child(
             text(summary)

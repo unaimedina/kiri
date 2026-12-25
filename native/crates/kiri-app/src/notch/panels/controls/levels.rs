@@ -1,8 +1,7 @@
-//! System volume and brightness as the notch's panels show them (App.tsx `volume`,
-//! `isMuted`, `currentBrightness` and their handlers), shared by the Command Center and the
-//! Now Playing panel (`s.notch.panels.levels`). Writes are throttled like
-//! `useTrailingThrottle(…, 50)`; echoes of our own writes (`VolumeChange`,
-//! `BrightnessChange`) are ignored briefly so a drag doesn't fight the worker.
+//! The system volume and brightness as the Command Center and Now Playing show them
+//! (`s.notch.panels.levels`): one state for both, so their sliders agree. What the user does shows
+//! at once; the system follows on a worker of its own.
+use std::sync::{Condvar, Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use rune::Tx;
@@ -10,67 +9,126 @@ use rune::Tx;
 use crate::platform::{self, bus::Event};
 use crate::state::Shell;
 
-const THROTTLE: Duration = Duration::from_millis(50);
-/// How long after a local change system echoes are ignored.
-const ECHO_GRACE: Duration = Duration::from_millis(400);
+/// A dragged slider gives far more values than the system needs: one per this long is enough.
+const WRITE_PACE: Duration = Duration::from_millis(50);
+/// Changes this close together are one gesture. Also how long after a change of ours the
+/// system's own reports are taken for its echo.
+const GESTURE: Duration = Duration::from_millis(400);
 
-/// A throttled writer: the first value goes out at once, later ones at most every 50 ms,
-/// the last one always.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Throttle {
-    pending: Option<f32>,
-    /// The earliest the next value may go out (`None`: idle).
-    next_at: Option<Instant>,
+static VOLUME: Writer = Writer::new("volume", platform::audio::set_volume);
+static BRIGHTNESS: Writer = Writer::new("brightness", |percent| {
+    platform::brightness::set(percent as u32)
+});
+
+/// Sends a level to the system from one long-lived thread, so that writes can't overtake each
+/// other. A value that is still waiting when a newer one comes is never sent; the last always is.
+struct Writer {
+    name: &'static str,
+    send: fn(f32),
+    newest: Mutex<Option<f32>>,
+    ready: Condvar,
+    started: Once,
 }
 
-impl Throttle {
-    /// Offers `value` at `now`: returns it when it may go out now, else keeps it as the
-    /// pending value and returns `None` (with how long to wait in `wait`).
-    pub fn offer(&mut self, value: f32, now: Instant) -> Result<f32, Duration> {
-        match self.next_at {
-            Some(t) if now < t => {
-                self.pending = Some(value);
-                Err(t - now)
-            }
-            _ => {
-                self.next_at = Some(now + THROTTLE);
-                Ok(value)
-            }
+impl Writer {
+    const fn new(name: &'static str, send: fn(f32)) -> Self {
+        Self {
+            name,
+            send,
+            newest: Mutex::new(None),
+            ready: Condvar::new(),
+            started: Once::new(),
         }
     }
 
-    /// At `now`: the pending value due to go out, if any (re-arming the window); goes idle
-    /// when nothing is pending. `Err(wait)` while the window is still open.
-    pub fn due(&mut self, now: Instant) -> Result<Option<f32>, Duration> {
-        let Some(t) = self.next_at else {
-            return Ok(None);
-        };
-        if now < t {
-            return Err(t - now);
+    /// Tests and the preview harness never touch the system.
+    fn write(&'static self, value: f32) {
+        if cfg!(test) || crate::app::handle().is_none() {
+            return;
         }
-        match self.pending.take() {
-            Some(v) => {
-                self.next_at = Some(now + THROTTLE);
-                Ok(Some(v))
+        self.started.call_once(|| {
+            let spawned = std::thread::Builder::new()
+                .name(format!("kiri-{}-writer", self.name))
+                .spawn(move || loop {
+                    (self.send)(self.take());
+                    std::thread::sleep(WRITE_PACE);
+                });
+            if let Err(e) = spawned {
+                eprintln!("kiri: the {} writer didn't start: {e}", self.name);
             }
-            None => {
-                self.next_at = None;
-                Ok(None)
+        });
+        self.put(value);
+    }
+
+    fn put(&self, value: f32) {
+        *self.newest.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
+        self.ready.notify_one();
+    }
+
+    /// Waits for a value and takes the newest.
+    fn take(&self) -> f32 {
+        let mut newest = self.newest.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(value) = newest.take() {
+                return value;
             }
+            newest = self
+                .ready
+                .wait(newest)
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
+}
+
+/// The level an icon brings back. It is the one from before a gesture: dragging down to nothing
+/// passes through 1 %, and nobody wants that back.
+#[derive(Clone, Copy, Debug)]
+struct Restore<T> {
+    level: T,
+    moved: Option<Instant>,
+}
+
+impl<T: PartialOrd + Default> Restore<T> {
+    fn new(level: T) -> Self {
+        Self { level, moved: None }
+    }
+
+    fn keep(&mut self, level: T) {
+        if level > T::default() {
+            self.level = level;
+        }
+    }
+
+    /// The level is about to leave `current` by a slider step or by something outside Kiri.
+    fn step_from(&mut self, current: T, now: Instant) {
+        if !within(self.moved, now) {
+            self.keep(current);
+        }
+        self.moved = Some(now);
+    }
+
+    /// The icon is about to silence `current`.
+    fn silence(&mut self, current: T, now: Instant) {
+        self.keep(current);
+        self.moved = Some(now);
+    }
+}
+
+fn within(change: Option<Instant>, now: Instant) -> bool {
+    change.is_some_and(|at| now < at + GESTURE)
 }
 
 pub struct Levels {
+    /// 0 to 1; kept while muted.
     pub volume: f32,
     pub muted: bool,
-    previous_volume: f32,
+    /// Percent.
     pub brightness: u32,
-    previous_brightness: u32,
+    restore_volume: Restore<f32>,
+    restore_brightness: Restore<u32>,
+    /// When we last changed each.
     volume_changed: Option<Instant>,
     brightness_changed: Option<Instant>,
-    volume_out: Throttle,
-    brightness_out: Throttle,
 }
 
 impl Default for Levels {
@@ -78,23 +136,101 @@ impl Default for Levels {
         Self {
             volume: 0.,
             muted: false,
-            previous_volume: 0.5,
             brightness: 50,
-            previous_brightness: 50,
+            restore_volume: Restore::new(0.5),
+            restore_brightness: Restore::new(50),
             volume_changed: None,
             brightness_changed: None,
-            volume_out: Throttle::default(),
-            brightness_out: Throttle::default(),
         }
     }
 }
 
-fn recent(t: Option<Instant>) -> bool {
-    t.is_some_and(|t| t.elapsed() < ECHO_GRACE)
+impl Levels {
+    /// What sliders and icons show: nothing while muted.
+    pub fn display_volume(&self) -> f32 {
+        if self.muted {
+            0.
+        } else {
+            self.volume
+        }
+    }
+
+    /// A slider step.
+    pub fn set_volume(&mut self, level: f32, _: &mut Tx) {
+        let now = Instant::now();
+        self.restore_volume.step_from(self.display_volume(), now);
+        self.apply_volume(level, now);
+    }
+
+    /// The icon: silence, or the level from before.
+    pub fn toggle_volume(&mut self, _: &mut Tx) {
+        let now = Instant::now();
+        let shown = self.display_volume();
+        let next = if shown > 0. {
+            self.restore_volume.silence(shown, now);
+            0.
+        } else if self.volume > 0. {
+            // Muted elsewhere, which kept the level.
+            self.volume
+        } else {
+            self.restore_volume.level
+        };
+        self.apply_volume(next, now);
+    }
+
+    fn apply_volume(&mut self, level: f32, now: Instant) {
+        self.volume = (level.clamp(0., 1.) * 100.).round() / 100.;
+        self.muted = self.volume <= 0.;
+        self.volume_changed = Some(now);
+        VOLUME.write(self.volume);
+    }
+
+    /// A slider step.
+    pub fn set_brightness(&mut self, percent: u32, _: &mut Tx) {
+        let now = Instant::now();
+        self.restore_brightness.step_from(self.brightness, now);
+        self.apply_brightness(percent, now);
+    }
+
+    /// The icon: darkest, or the level from before.
+    pub fn toggle_brightness(&mut self, _: &mut Tx) {
+        let now = Instant::now();
+        let next = if self.brightness > 0 {
+            self.restore_brightness.silence(self.brightness, now);
+            0
+        } else {
+            self.restore_brightness.level
+        };
+        self.apply_brightness(next, now);
+    }
+
+    fn apply_brightness(&mut self, percent: u32, now: Instant) {
+        self.brightness = percent.min(100);
+        self.brightness_changed = Some(now);
+        BRIGHTNESS.write(self.brightness as f32);
+    }
+
+    /// The system reports a volume.
+    fn hear_volume(&mut self, volume: f32, muted: bool, now: Instant) {
+        if within(self.volume_changed, now) {
+            return;
+        }
+        self.restore_volume.step_from(self.display_volume(), now);
+        self.volume = volume;
+        self.muted = muted;
+    }
+
+    /// The system reports a brightness.
+    fn hear_brightness(&mut self, percent: u32, now: Instant) {
+        if within(self.brightness_changed, now) {
+            return;
+        }
+        self.restore_brightness.step_from(self.brightness, now);
+        self.brightness = percent.min(100);
+    }
 }
 
-/// Reads the current levels (`get_volume_state` / `get_brightness` on mount).
-/// Tests and the preview harness keep their fixed levels.
+/// Reads the levels once, at startup. Tests and the preview harness keep their fixed ones.
 pub fn init(_: &mut Shell, _: &mut Tx) {
     if cfg!(test) || crate::app::handle().is_none() {
         return;
@@ -108,142 +244,31 @@ pub fn init(_: &mut Shell, _: &mut Tx) {
             )
         },
         |s, (volume, brightness), _| {
-            let l = &mut s.notch.panels.levels;
+            let now = Instant::now();
+            let levels = &mut s.notch.panels.levels;
             if let Some(v) = volume {
-                if !recent(l.volume_changed) {
-                    l.volume = v.volume;
-                    l.muted = v.muted;
-                    if v.volume > 0. {
-                        l.previous_volume = v.volume;
-                    }
-                }
+                levels.hear_volume(v.volume, v.muted, now);
+                levels.restore_volume.keep(v.volume);
             }
-            if brightness > 0 && !recent(l.brightness_changed) {
-                l.brightness = brightness.min(100);
+            // 0 is also what an unread display says.
+            if brightness > 0 {
+                levels.hear_brightness(brightness, now);
+                levels.restore_brightness.keep(brightness);
             }
         },
     );
 }
 
-/// `VolumeChange` / `BrightnessChange` from the system (ignored right after our own writes).
+/// `VolumeChange` / `BrightnessChange` from the system.
 pub fn on_event(s: &mut Shell, ev: &Event, _: &mut Tx) {
-    let l = &mut s.notch.panels.levels;
+    let now = Instant::now();
+    let levels = &mut s.notch.panels.levels;
     match ev {
-        Event::VolumeChange { volume, muted } if !recent(l.volume_changed) => {
-            l.volume = *volume;
-            l.muted = *muted;
-        }
-        Event::BrightnessChange(b) if !recent(l.brightness_changed) => {
-            l.brightness = b.round().clamp(0., 100.) as u32;
+        Event::VolumeChange { volume, muted } => levels.hear_volume(*volume, *muted, now),
+        Event::BrightnessChange(percent) => {
+            levels.hear_brightness(percent.round().clamp(0., 100.) as u32, now);
         }
         _ => {}
-    }
-}
-
-/// Sends the trailing throttled values.
-pub fn poll(s: &mut Shell, tx: &mut Tx) -> bool {
-    let now = Instant::now();
-    let l = &mut s.notch.panels.levels;
-    flush(&mut l.volume_out, now, tx, platform::audio::set_volume);
-    flush(&mut l.brightness_out, now, tx, |v| {
-        platform::brightness::set(v as u32)
-    });
-    false
-}
-
-fn flush(slot: &mut Throttle, now: Instant, tx: &mut Tx, send: fn(f32)) {
-    match slot.due(now) {
-        Ok(Some(v)) => {
-            write(v, send);
-            tx.wake_after(THROTTLE);
-        }
-        Ok(None) => {}
-        Err(wait) => tx.wake_after(wait),
-    }
-}
-
-fn write(value: f32, send: fn(f32)) {
-    // Tests and the preview never touch the system.
-    if cfg!(test) || crate::app::handle().is_none() {
-        return;
-    }
-    std::thread::spawn(move || send(value));
-}
-
-fn throttled(slot: &mut Throttle, value: f32, tx: &mut Tx, send: fn(f32)) {
-    match slot.offer(value, Instant::now()) {
-        Ok(v) => {
-            write(v, send);
-            tx.wake_after(THROTTLE);
-        }
-        Err(wait) => tx.wake_after(wait),
-    }
-}
-
-impl Levels {
-    /// Sliders show 0 while muted, matching the overlay HUD.
-    pub fn display_volume(&self) -> f32 {
-        if self.muted {
-            0.
-        } else {
-            self.volume
-        }
-    }
-
-    /// `handleVolumeChange`: remembers the level to restore, then writes (throttled;
-    /// `set_volume` unmutes for any non-zero level).
-    pub fn set_volume(&mut self, v: f32, tx: &mut Tx) {
-        let v = ((v * 100.).round() / 100.).clamp(0., 1.);
-        if self.volume > 0. && !self.muted {
-            self.previous_volume = self.volume;
-        }
-        self.volume = v;
-        self.muted = v == 0.;
-        self.volume_changed = Some(Instant::now());
-        throttled(&mut self.volume_out, v, tx, platform::audio::set_volume);
-    }
-
-    /// `toggleVolumeLevel`: mute, or restore the last level.
-    pub fn toggle_volume(&mut self, tx: &mut Tx) {
-        let target = toggled_volume(
-            self.display_volume(),
-            self.muted,
-            self.volume,
-            self.previous_volume,
-        );
-        self.set_volume(target, tx);
-    }
-
-    pub fn set_brightness(&mut self, b: u32, tx: &mut Tx) {
-        if self.brightness > 0 {
-            self.previous_brightness = self.brightness;
-        }
-        self.brightness = b.min(100);
-        self.brightness_changed = Some(Instant::now());
-        throttled(&mut self.brightness_out, self.brightness as f32, tx, |v| {
-            platform::brightness::set(v as u32)
-        });
-    }
-
-    /// `toggleBrightnessLevel`: darkest, or the last level.
-    pub fn toggle_brightness(&mut self, tx: &mut Tx) {
-        let target = if self.brightness > 0 {
-            0
-        } else {
-            self.previous_brightness
-        };
-        self.set_brightness(target, tx);
-    }
-}
-
-/// The level `toggleVolumeLevel` goes to.
-pub fn toggled_volume(display: f32, muted: bool, volume: f32, previous: f32) -> f32 {
-    if display > 0. {
-        0.
-    } else if muted && volume > 0. {
-        volume
-    } else {
-        previous
     }
 }
 
@@ -251,29 +276,75 @@ pub fn toggled_volume(display: f32, muted: bool, volume: f32, previous: f32) -> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn volume_toggle_restores_the_last_level() {
-        assert_eq!(toggled_volume(0.6, false, 0.6, 0.3), 0.);
-        // Muted by Windows: unmute at the stored level.
-        assert_eq!(toggled_volume(0., true, 0.4, 0.3), 0.4);
-        // Dragged to zero: back to the level before.
-        assert_eq!(toggled_volume(0., true, 0., 0.3), 0.3);
+    /// As if the last change were long past.
+    fn rest(l: &mut Levels) {
+        l.volume_changed = None;
+        l.brightness_changed = None;
+        l.restore_volume.moved = None;
+        l.restore_brightness.moved = None;
     }
 
     #[test]
-    fn throttle_sends_first_and_last() {
-        let t0 = Instant::now();
-        let mut t = Throttle::default();
-        assert_eq!(t.offer(0.1, t0), Ok(0.1));
-        // Within the window: kept, superseded by later values.
-        assert!(t.offer(0.2, t0 + Duration::from_millis(10)).is_err());
-        assert!(t.offer(0.3, t0 + Duration::from_millis(20)).is_err());
-        assert!(t.due(t0 + Duration::from_millis(30)).is_err());
-        // The window ends: the last value goes out and re-arms the window.
-        assert_eq!(t.due(t0 + Duration::from_millis(50)), Ok(Some(0.3)));
-        // Nothing more pending: idle again, and the next value goes at once.
-        assert_eq!(t.due(t0 + Duration::from_millis(100)), Ok(None));
-        assert_eq!(t.offer(0.4, t0 + Duration::from_millis(101)), Ok(0.4));
+    fn the_icon_silences_and_brings_back() {
+        let (mut l, mut tx) = (Levels::default(), Tx::default());
+        l.set_volume(0.62, &mut tx);
+        l.toggle_volume(&mut tx);
+        assert_eq!((l.display_volume(), l.muted), (0., true));
+        l.toggle_volume(&mut tx);
+        assert_eq!((l.display_volume(), l.muted), (0.62, false));
+
+        l.set_brightness(130, &mut tx);
+        assert_eq!(l.brightness, 100);
+        l.toggle_brightness(&mut tx);
+        assert_eq!(l.brightness, 0);
+        l.toggle_brightness(&mut tx);
+        assert_eq!(l.brightness, 100);
+    }
+
+    #[test]
+    fn a_volume_muted_elsewhere_comes_back_at_its_level() {
+        let (mut l, mut tx) = (Levels::default(), Tx::default());
+        l.hear_volume(0.3, true, Instant::now());
+        assert_eq!(l.display_volume(), 0.);
+        l.toggle_volume(&mut tx);
+        assert_eq!((l.display_volume(), l.muted), (0.3, false));
+    }
+
+    #[test]
+    fn a_silent_start_has_a_level_to_go_to() {
+        let (mut l, mut tx) = (Levels::default(), Tx::default());
+        l.brightness = 0;
+        l.toggle_volume(&mut tx);
+        l.toggle_brightness(&mut tx);
+        assert_eq!((l.volume, l.brightness), (0.5, 50));
+    }
+
+    #[test]
+    fn dragging_to_nothing_brings_back_the_level_before_the_drag() {
+        let (mut l, mut tx) = (Levels::default(), Tx::default());
+        l.set_volume(0.8, &mut tx);
+        l.set_brightness(70, &mut tx);
+        rest(&mut l);
+        for percent in [40, 10, 1, 0] {
+            l.set_volume(percent as f32 / 100., &mut tx);
+            l.set_brightness(percent, &mut tx);
+        }
+        assert!(l.muted);
+        l.toggle_volume(&mut tx);
+        l.toggle_brightness(&mut tx);
+        assert_eq!((l.volume, l.brightness), (0.8, 70));
+    }
+
+    #[test]
+    fn a_level_set_elsewhere_is_brought_back_too() {
+        let (mut l, mut tx) = (Levels::default(), Tx::default());
+        l.hear_volume(0.35, false, Instant::now());
+        rest(&mut l);
+        for step in [0.2, 0.02, 0.] {
+            l.hear_volume(step, false, Instant::now());
+        }
+        l.toggle_volume(&mut tx);
+        assert_eq!(l.volume, 0.35);
     }
 
     #[test]
@@ -281,24 +352,27 @@ mod tests {
         let s = &mut crate::notch::panels::test_support::shell();
         let mut tx = Tx::default();
         s.notch.panels.levels.set_volume(0.42, &mut tx);
-        on_event(
-            s,
-            &Event::VolumeChange {
-                volume: 0.9,
-                muted: false,
-            },
-            &mut tx,
-        );
+        let heard = |muted| Event::VolumeChange { volume: 0.9, muted };
+        on_event(s, &heard(false), &mut tx);
         assert_eq!(s.notch.panels.levels.volume, 0.42);
         s.notch.panels.levels.volume_changed = None;
-        on_event(
-            s,
-            &Event::VolumeChange {
-                volume: 0.9,
-                muted: true,
-            },
-            &mut tx,
-        );
+        on_event(s, &heard(true), &mut tx);
+        assert_eq!(s.notch.panels.levels.volume, 0.9);
         assert_eq!(s.notch.panels.levels.display_volume(), 0.);
+    }
+
+    #[test]
+    fn the_writer_takes_only_the_newest_value() {
+        static QUEUE: Writer = Writer::new("test", |_| {});
+        QUEUE.put(0.1);
+        assert_eq!(QUEUE.take(), 0.1);
+        for value in [0.2, 0.3, 0.4] {
+            QUEUE.put(value);
+        }
+        assert_eq!(QUEUE.take(), 0.4);
+        // Idle again: it waits for the next one.
+        let waiting = std::thread::spawn(|| QUEUE.take());
+        QUEUE.put(0.5);
+        assert_eq!(waiting.join().ok(), Some(0.5));
     }
 }

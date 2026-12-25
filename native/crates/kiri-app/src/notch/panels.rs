@@ -8,10 +8,7 @@
 //!   hidden (switching panels is a close and an open).
 //! * **Clock override** ([`clock_override`]) — replaces the clock text (the running timer).
 //!   While set, a music activity moves to its bubble beside the pill.
-//! * **Live activity** ([`live_activity`]) — takes the whole collapsed pill at its own size
-//!   (agent sessions); it hides the header row and wins over everything but an open notch.
-//! * **Bubbles** ([`bubbles`]) — small rounded squares beside the collapsed pill (shelf count,
-//!   agent unread count). The notch draws their background; the content carries its click.
+//! * **Bubbles** ([`bubbles`]) — small rounded squares beside the collapsed pill (the shelf count). The notch draws their background; the content carries its click.
 //! * **Requests** — panels ask the notch to open, switch, close, pin or peek by pushing a
 //!   [`NotchRequest`] ([`request`]); the notch drains `s.notch.requests`.
 //!
@@ -26,11 +23,10 @@ use std::time::Duration;
 use rune::{Cx, El, Tx};
 
 pub use super::mode::PanelId;
-pub use super::{Bubble, BubbleSide, LiveActivity, NotchRequest};
+pub use super::{Bubble, BubbleSide, NotchRequest};
 use crate::platform::bus::Event;
 use crate::state::Shell;
 
-pub mod agents;
 pub mod calendar;
 pub mod controls;
 pub mod now_playing;
@@ -49,7 +45,6 @@ pub struct PanelsState {
     pub now_playing: now_playing::State,
     pub controls: controls::State,
     pub calendar: calendar::State,
-    pub agents: agents::State,
     pub quick: quick::State,
     pub shelf: shelf::State,
     /// System volume and brightness, shared by the Command Center and Now Playing.
@@ -60,7 +55,7 @@ pub struct PanelsState {
     started: bool,
 }
 
-/// Starts the panels' background work (levels, agent bridge demo, the dev demo). Runs once,
+/// Starts the panels' background work (levels, the dev demo). Runs once,
 /// from the first [`poll`].
 pub fn init(s: &mut Shell, tx: &mut Tx) {
     if std::mem::replace(&mut s.notch.panels.started, true) {
@@ -68,7 +63,6 @@ pub fn init(s: &mut Shell, tx: &mut Tx) {
     }
     controls::levels::init(s, tx);
     controls::init(s, tx);
-    agents::init(s, tx);
     now_playing::demo::start(s, tx);
 }
 
@@ -133,7 +127,6 @@ pub fn on_open(s: &mut Shell, panel: PanelId, tx: &mut Tx) {
         }
         PanelId::Shelf => shelf::on_open(s, panel, tx),
     }
-    agents::on_notch(s, tx);
 }
 
 /// `panel` was hidden (the notch closed or switched away).
@@ -150,7 +143,6 @@ pub fn on_close(s: &mut Shell, panel: PanelId, tx: &mut Tx) {
         }
         PanelId::Shelf => shelf::on_close(s, panel, tx),
     }
-    agents::on_notch(s, tx);
 }
 
 /// Bus events, for every panel.
@@ -159,7 +151,6 @@ pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
     now_playing::on_event(s, ev, tx);
     controls::on_event(s, ev, tx);
     calendar::on_event(s, ev, tx);
-    agents::on_event(s, ev, tx);
     quick::on_event(s, ev, tx);
     shelf::on_event(s, ev, tx);
 }
@@ -167,11 +158,9 @@ pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
 /// Timers and animations of every panel; true when state the views read changed.
 pub fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     init(s, tx);
-    let mut changed = controls::levels::poll(s, tx);
-    changed |= now_playing::poll(s, now, tx);
+    let mut changed = now_playing::poll(s, now, tx);
     changed |= controls::poll(s, tx);
     changed |= calendar::poll(s, tx);
-    changed |= agents::poll(s, tx);
     changed |= quick::poll(s, now, tx);
     changed |= shelf::poll(s, now, tx);
     changed
@@ -187,17 +176,6 @@ pub fn has_clock_override(s: &Shell) -> bool {
     s.notch.panels.calendar.timer.active()
 }
 
-/// The live activity holding the collapsed pill (agent sessions), if any.
-pub fn live_activity(s: &Shell, cx: &mut Cx<Shell>) -> Option<LiveActivity> {
-    agents::live_activity(s, cx)
-}
-
-/// The live activity's size without building its view (the notch sizes the pill from its
-/// poll, where there is no `Cx`).
-pub fn live_activity_size(s: &Shell) -> Option<(f32, f32)> {
-    agents::live_activity_size(s)
-}
-
 /// The bubbles beside the collapsed pill, nearest first on each side (the shelf's stays
 /// nearest the pill).
 pub fn bubbles(s: &Shell, cx: &mut Cx<Shell>) -> Vec<Bubble> {
@@ -210,7 +188,6 @@ pub fn bubbles(s: &Shell, cx: &mut Cx<Shell>) -> Vec<Bubble> {
             content,
         });
     }
-    out.extend(agents::bubble(s, cx));
     out
 }
 
@@ -219,7 +196,6 @@ pub fn bubbles(s: &Shell, cx: &mut Cx<Shell>) -> Vec<Bubble> {
 pub fn bubble_slots(s: &Shell) -> Vec<(BubbleSide, f32)> {
     let mut out = Vec::new();
     out.extend(shelf::bubble_width(s).map(|w| (BubbleSide::Left, w)));
-    out.extend(agents::bubble_width(s).map(|w| (BubbleSide::Left, w)));
     out
 }
 

@@ -1,154 +1,181 @@
-//! First-time setup has its own durable lifecycle, independent of version splashes.
+//! Whether first-time setup was completed, and the overlay window's focus while it runs.
+
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::Ordering;
+use std::sync::{Mutex, MutexGuard};
 
-static STATE_LOCK: Mutex<()> = Mutex::new(());
-static PREVIOUS_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
+use serde::{Deserialize, Serialize};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, IsWindow, SetForegroundWindow, WS_EX_NOACTIVATE,
+};
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct State {
+use crate::bus::{self, Event};
+use crate::state::{ONBOARDING_ACTIVE, OVERLAY_IN_SPLASH};
+use crate::windows::{self as registry, Role};
+
+#[derive(Serialize, Deserialize)]
+struct Progress {
     completed: bool,
 }
 
-fn state_path() -> Result<PathBuf, String> {
-    Ok(crate::settings::config_dir().join("onboarding.json"))
+/// `onboarding.json` in a config folder.
+struct Store {
+    folder: PathBuf,
 }
 
-fn initialize_at(directory: &Path) -> Result<(), String> {
-    let path = directory.join("onboarding.json");
-    if path.exists() {
-        return Ok(());
+impl Store {
+    fn new(folder: &Path) -> Self {
+        Self {
+            folder: folder.to_path_buf(),
+        }
     }
-    // Existing installations do not get an unsolicited wizard on upgrade.
-    // Write false for fresh installs immediately so an interrupted first setup
-    // is still pending even after other windows create settings.json.
-    let state = State {
-        completed: directory.join("settings.json").exists(),
-    };
-    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
-    write_state(&path, &state)
+
+    fn file(&self) -> PathBuf {
+        self.folder.join("onboarding.json")
+    }
+
+    /// Creates the file on the first start. Settings that are already there mean an upgrade,
+    /// which skips setup. A fresh install is written down as pending at once, or an
+    /// interrupted setup would look like an upgrade next time.
+    fn ensure(&self) -> Result<(), String> {
+        if self.file().exists() {
+            return Ok(());
+        }
+        self.write(self.folder.join("settings.json").exists())
+    }
+
+    fn write(&self, completed: bool) -> Result<(), String> {
+        std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
+        let json = serde_json::to_vec(&Progress { completed }).map_err(|e| e.to_string())?;
+        crate::util::atomic_write_file(&self.file(), &json)
+    }
+
+    fn read(&self) -> Result<bool, String> {
+        let json = std::fs::read(self.file()).map_err(|e| e.to_string())?;
+        serde_json::from_slice::<Progress>(&json)
+            .map(|progress| progress.completed)
+            .map_err(|e| e.to_string())
+    }
 }
 
-fn write_state(path: &Path, state: &State) -> Result<(), String> {
-    crate::util::atomic_write_file(path, &serde_json::to_vec(state).map_err(|e| e.to_string())?)
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn store() -> Result<(Store, MutexGuard<'static, ()>), String> {
+    let guard = STORE_LOCK.lock().map_err(|e| e.to_string())?;
+    Ok((Store::new(&crate::settings::config_dir()), guard))
 }
 
-/// Creates `onboarding.json` on first run (completed for existing installs).
+/// Decides, on the first start, whether setup is due.
 pub fn initialize() -> Result<(), String> {
-    let _guard = STATE_LOCK.lock().map_err(|e| e.to_string())?;
-    let path = state_path()?;
-    initialize_at(path.parent().ok_or("Missing onboarding directory")?)
+    let (store, _guard) = store()?;
+    store.ensure()
 }
 
 pub fn completed() -> Result<bool, String> {
-    initialize()?;
-    let state: State =
-        serde_json::from_slice(&std::fs::read(state_path()?).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    Ok(state.completed)
+    let (store, _guard) = store()?;
+    store.ensure()?;
+    store.read()
 }
 
+/// Setup was finished or skipped.
 pub fn complete() -> Result<(), String> {
-    let _guard = STATE_LOCK.lock().map_err(|e| e.to_string())?;
-    write_state(&state_path()?, &State { completed: true })
+    let (store, _guard) = store()?;
+    store.write(true)
 }
 
-/// Asks the overlay to show setup (emits `Event::OpenOnboarding`).
+/// Asks the UI to show setup, for the first time or again.
 pub fn open() -> Result<(), String> {
-    if crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
+    if OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
         return Err("Please wait for Kiri's startup or update to finish.".into());
     }
-    crate::bus::emit(crate::bus::Event::OpenOnboarding);
+    bus::emit(Event::OpenOnboarding);
     Ok(())
 }
 
-/// Makes the overlay (`Role::Overlay`) interactive and focused for setup, or
-/// returns it to click-through and gives focus back. Showing and hiding the
-/// overlay window (and laying it out) is the app's job: it should show the
-/// overlay before calling with `true` and hide it after calling with `false`.
+/// The window that had the focus before setup took it (an `HWND`; 0 for none).
+static RETURN_TO: Mutex<isize> = Mutex::new(0);
+
+/// Lets the overlay window take clicks and the keyboard for setup, or makes it click-through
+/// again and gives the focus back.
 pub fn set_active(active: bool) -> Result<(), String> {
-    use crate::windows::{
-        handle, re_assert_topmost, set_click_through, update_window_ex_style, Role,
-    };
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, IsWindow, SetForegroundWindow, WS_EX_NOACTIVATE,
-    };
-    let hwnd = handle(Role::Overlay).ok_or("Overlay is unavailable")?;
-    crate::state::ONBOARDING_ACTIVE.store(active, Ordering::Relaxed);
+    let overlay = registry::handle(Role::Overlay).ok_or("Overlay is unavailable")?;
+    ONBOARDING_ACTIVE.store(active, Ordering::Relaxed);
+    let mut return_to = RETURN_TO.lock().unwrap_or_else(|e| e.into_inner());
     if active {
-        unsafe {
-            let previous = GetForegroundWindow();
-            if previous != hwnd {
-                PREVIOUS_FOREGROUND.store(previous.0 as isize, Ordering::Relaxed);
-            }
+        // SAFETY: no arguments.
+        let front = unsafe { GetForegroundWindow() };
+        if front != overlay {
+            *return_to = front.0 as isize;
         }
-        update_window_ex_style(hwnd, |style| style & !WS_EX_NOACTIVATE.0);
-        set_click_through(hwnd, false);
-        unsafe {
-            let _ = SetForegroundWindow(hwnd);
-        }
+        registry::update_window_ex_style(overlay, |style| style & !WS_EX_NOACTIVATE.0);
+        registry::set_click_through(overlay, false);
+        focus(overlay);
     } else {
-        set_click_through(hwnd, true);
-        re_assert_topmost(hwnd);
-        let previous = PREVIOUS_FOREGROUND.swap(0, Ordering::Relaxed);
-        if previous != 0 {
-            unsafe {
-                let previous = HWND(previous as *mut _);
-                if IsWindow(Some(previous)).as_bool() {
-                    let _ = SetForegroundWindow(previous);
-                }
-            }
+        registry::set_click_through(overlay, true);
+        registry::re_assert_topmost(overlay);
+        let previous = HWND(std::mem::take(&mut *return_to) as *mut _);
+        // SAFETY: IsWindow accepts any value.
+        if !previous.is_invalid() && unsafe { IsWindow(Some(previous)) }.as_bool() {
+            focus(previous);
         }
     }
     Ok(())
+}
+
+/// Windows may refuse; setup works with the mouse either way.
+fn focus(window: HWND) {
+    // SAFETY: a stale handle only makes the call fail.
+    let _ = unsafe { SetForegroundWindow(window) };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn fresh_setup_stays_pending_after_settings_are_created() {
-        let directory =
-            std::env::temp_dir().join(format!("kiri-onboarding-fresh-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        initialize_at(&directory).unwrap();
-        std::fs::write(directory.join("settings.json"), "{}").unwrap();
-        initialize_at(&directory).unwrap();
-        let state: State =
-            serde_json::from_slice(&std::fs::read(directory.join("onboarding.json")).unwrap())
-                .unwrap();
-        assert!(!state.completed);
-        write_state(
-            &directory.join("onboarding.json"),
-            &State { completed: true },
-        )
-        .unwrap();
-        initialize_at(&directory).unwrap();
-        let state: State =
-            serde_json::from_slice(&std::fs::read(directory.join("onboarding.json")).unwrap())
-                .unwrap();
-        assert!(state.completed);
-        std::fs::remove_file(directory.join("settings.json")).unwrap();
-        std::fs::remove_file(directory.join("onboarding.json")).unwrap();
-        std::fs::remove_dir(directory).unwrap();
+    fn with_store(test: &str, run: impl FnOnce(&Store)) {
+        let folder = std::env::temp_dir().join(format!("kiri-setup-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        run(&Store::new(&folder));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
-    fn existing_install_is_migrated_without_launching_setup() {
-        let directory =
-            std::env::temp_dir().join(format!("kiri-onboarding-existing-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("settings.json"), "{}").unwrap();
-        initialize_at(&directory).unwrap();
-        let state: State =
-            serde_json::from_slice(&std::fs::read(directory.join("onboarding.json")).unwrap())
-                .unwrap();
-        assert!(state.completed);
-        std::fs::remove_file(directory.join("settings.json")).unwrap();
-        std::fs::remove_file(directory.join("onboarding.json")).unwrap();
-        std::fs::remove_dir(directory).unwrap();
+    fn a_fresh_install_stays_pending_until_completed() {
+        with_store("fresh", |store| {
+            store.ensure().unwrap();
+            assert_eq!(store.read(), Ok(false));
+            std::fs::write(store.folder.join("settings.json"), "{}").unwrap();
+            store.ensure().unwrap();
+            assert_eq!(store.read(), Ok(false));
+            store.write(true).unwrap();
+            store.ensure().unwrap();
+            assert_eq!(store.read(), Ok(true));
+            assert_eq!(
+                std::fs::read(store.file()).unwrap(),
+                br#"{"completed":true}"#
+            );
+        });
+    }
+
+    #[test]
+    fn an_upgrade_skips_setup() {
+        with_store("upgrade", |store| {
+            std::fs::create_dir_all(&store.folder).unwrap();
+            std::fs::write(store.folder.join("settings.json"), "{}").unwrap();
+            store.ensure().unwrap();
+            assert_eq!(store.read(), Ok(true));
+        });
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_and_reported() {
+        with_store("damaged", |store| {
+            std::fs::create_dir_all(&store.folder).unwrap();
+            std::fs::write(store.file(), "{").unwrap();
+            store.ensure().unwrap();
+            assert!(store.read().is_err());
+            assert_eq!(std::fs::read(store.file()).unwrap(), b"{");
+        });
     }
 }

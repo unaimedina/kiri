@@ -1,12 +1,10 @@
-//! Notch tab (src/settings/NotchTab.tsx): behaviour, panels, music, shelf, weather (with
-//! the city search) and the status widgets.
-use std::time::Duration;
-
+//! Notch tab: behaviour, panels, music, shelf, weather and status widgets.
 use rune::{col, el, row, text, El, Tx};
 
+use super::city_field::{clear_city, on_city_input, select_city};
 use super::rows::{disclosure, group, group_label, row_with, toggle_row, LABEL_X, ROW_X};
 use super::widgets;
-use super::{bool_str, city, model, set};
+use super::{bool_str, model, set};
 use crate::state::settings::EdgeMode;
 use crate::state::theme::ColorExt;
 use crate::state::Shell;
@@ -25,87 +23,32 @@ pub(super) fn behavior_options() -> Vec<SelectOption> {
     ]
 }
 
-// ---- city search -----------------------------------------------------------------------------
-
-/// The city field changed: search after a 300 ms pause (shorter queries clear the results).
-fn on_city_input(s: &mut Shell, _: &mut Tx) {
-    let w = &mut s.settings_win;
-    w.city_generation += 1;
-    let generation = w.city_generation;
-    let session = w.session;
-    let query = w.city.text.trim().to_string();
-    if query.chars().count() < city::MIN_QUERY {
-        w.city_results.clear();
-        w.city_dropdown = false;
-        return;
-    }
-    let language = crate::i18n::locale().to_string();
-    crate::app::spawn(
-        "settings-city",
-        move || {
-            std::thread::sleep(Duration::from_millis(300));
-            city::search(&query, &language).unwrap_or_else(|e| {
-                eprintln!("kiri: city search: {e}");
-                Vec::new()
-            })
-        },
-        move |s, results, _| {
-            let w = &mut s.settings_win;
-            if w.session != session || w.city_generation != generation {
-                return;
-            }
-            w.city_dropdown = !results.is_empty();
-            w.city_results = results;
-        },
-    );
-}
-
-/// Stores a picked city: coordinates first, then the name (the weather service reloads on it).
-pub(super) fn select_city(s: &mut Shell, c: city::City) {
-    let w = &mut s.settings_win;
-    w.city_dropdown = false;
-    w.city_results.clear();
-    w.city_generation += 1;
-    w.city.replace_text(c.name.clone());
-    w.city_stored = c.name.clone();
-    set(s, "kiri-weather-lat", Some(&c.latitude.to_string()));
-    set(s, "kiri-weather-lon", Some(&c.longitude.to_string()));
-    set(s, "kiri-weather-city", Some(&c.name));
-}
-
-/// Clears the stored city (the weather follows the IP location again).
-fn clear_city(s: &mut Shell, _: &mut Tx) {
-    let w = &mut s.settings_win;
-    w.city_dropdown = false;
-    w.city_results.clear();
-    w.city_generation += 1;
-    w.city.replace_text("");
-    w.city_stored.clear();
-    set(s, "kiri-weather-lat", None);
-    set(s, "kiri-weather-lon", None);
-    set(s, "kiri-weather-city", None);
-}
-
 // ---- view ------------------------------------------------------------------------------------
 
-/// A panel switch; the last panel that is on cannot be turned off.
+/// The switch of one notch panel. The last one that is on stays on, and says why.
 fn panel_toggle(
     s: &Shell,
     key: &'static str,
-    enabled: usize,
+    enabled_count: usize,
     icon: IconName,
     label: String,
     desc: String,
 ) -> El {
     let p = s.palette();
     let on = s.settings.bool(key);
-    let toggle = ui::toggle(p, &format!("{key}-toggle"), on).label(label.clone());
-    let control = if model::panel_toggle_allowed(on, enabled) {
-        toggle.on_press(move |s: &mut Shell, _: &mut Tx| set(s, key, Some(bool_str(!on))))
+    let switch = ui::toggle(p, &format!("{key}-toggle"), on).label(label.clone());
+    let control = if model::panel_toggle_allowed(on, enabled_count) {
+        switch.on_press(move |s: &mut Shell, _: &mut Tx| set(s, key, Some(bool_str(!on))))
     } else {
+        // A disabled control shows no tooltip, so what is around it does.
         el().key(format!("{key}-wrap"))
-            .help(t!("ui.notchTab.atLeastOnePanel"))
-            .child(toggle.opacity(0.5).disabled(true))
+            .help(t!("ui.notchTab.lastPanel"))
+            .child(
+                switch
+                    .opacity(0.5)
+                    .cursor(rune::Cursor::Default)
+                    .disabled(true),
+            )
     };
     row_with(p, key, icon, label, Some(desc), control)
 }
@@ -145,10 +88,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             if delay == 0 {
                 t!("settings.notch.peekInstant")
             } else {
-                t!(
-                    "ui.notchTab.restOnTheTopEdgeForNotchedgedelayMsToReveal",
-                    notchEdgeDelay = delay
-                )
+                t!("ui.notchTab.peekDesc", notchEdgeDelay = delay)
             },
         ));
     }
@@ -174,7 +114,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             "kiri-calendar-monday-first",
             IconName::Calendar,
             "ui.notchTab.mondayFirstCalendar",
-            "ui.notchTab.startEachWeekOnMondayInsteadOfSunday",
+            "ui.notchTab.weekStartDesc",
         ));
         panels.push(toggle_row(
             s,
@@ -190,7 +130,7 @@ pub fn view(s: &Shell) -> Vec<El> {
         enabled,
         IconName::SlidersHorizontal,
         t!("ui.notchTab.commandCenter"),
-        t!("ui.notchTab.quickTogglesWiFiAndBluetooth"),
+        t!("ui.notchTab.commandCenterDesc"),
     ));
     panels.push(panel_toggle(
         s,
@@ -206,29 +146,24 @@ pub fn view(s: &Shell) -> Vec<El> {
         enabled,
         IconName::Headphones,
         t!("ui.notchTab.connectedDevices"),
-        t!("ui.notchTab.batteriesAndAudioOfYourConnectedDevices"),
+        t!("ui.notchTab.devicesDesc"),
     ));
     let remember = settings.notch_remember_panel();
     panels.push(row_with(
         p,
         "remember-last-panel",
         IconName::PanelTop,
-        t!("ui.notchTab.rememberLastPanel"),
-        Some(t!("ui.notchTab.reopenThePanelYouLastUsedTurnOffToChoose")),
+        t!("ui.notchTab.reopenLast"),
+        Some(t!("ui.notchTab.reopenLastDesc")),
         ui::toggle(p, "remember-panel-toggle", remember)
-            .label(t!("ui.notchTab.rememberLastPanel"))
+            .label(t!("ui.notchTab.reopenLast"))
             .on_press(move |s: &mut Shell, _: &mut Tx| {
                 set(s, "kiri-notch-remember-panel", Some(bool_str(!remember)))
             }),
     ));
     if !remember {
         let stored = settings.string("kiri-notch-default-panel");
-        let is_on = |panel: &str| {
-            model::PANELS
-                .iter()
-                .find(|(p, _, _)| *p == panel)
-                .is_some_and(|(_, k, _)| settings.bool(k))
-        };
+        let is_on = |panel: &str| model::panel_enabled(settings, panel);
         let value = model::effective_default_panel(&stored, is_on).to_string();
         let options: Vec<SelectOption> = model::PANELS
             .iter()
@@ -239,7 +174,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             "default-panel",
             IconName::PanelTop,
             t!("ui.notchTab.defaultPanel"),
-            Some(t!("ui.notchTab.openThisPanelWhenYouClickTheNotch")),
+            Some(t!("ui.notchTab.defaultPanelDesc")),
             ui::select(
                 p,
                 "default-panel-select",
@@ -316,7 +251,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             p,
             "music-options",
             t!("ui.notchTab.musicOptions"),
-            t!("ui.notchTab.layoutAndVisualEffects"),
+            t!("ui.notchTab.musicDesc"),
             open,
             |s: &mut Shell, _: &mut Tx| super::toggle_disclosure(s, "music-options"),
             body,
@@ -335,7 +270,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             "kiri-shelf-persist",
             IconName::Archive,
             "ui.notchTab.keepItems",
-            "ui.notchTab.keepShelfItemsAfterAppCloses",
+            "ui.notchTab.shelfKeepDesc",
         )],
     ));
 
@@ -358,7 +293,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             p,
             "status-widgets",
             t!("ui.notchTab.chooseStatusWidgets"),
-            t!("ui.notchTab.arrangeWhatAppearsBesideTheClock"),
+            t!("ui.notchTab.widgetsDesc"),
             open,
             |s: &mut Shell, _: &mut Tx| super::toggle_disclosure(s, "status-widgets"),
             body,
@@ -484,7 +419,17 @@ fn weather_group(s: &Shell) -> El {
                 .pl(LABEL_X)
                 .pr(ROW_X)
                 .pb(16.)
-                .child(block),
+                .child(block)
+                // Its licence (CC BY 4.0) asks for the credit.
+                .child(
+                    text(t!(
+                        "settings.notch.weatherSource",
+                        source = "Open-Meteo.com"
+                    ))
+                    .font(kiri::CAPTION)
+                    .color(p.text_muted.color())
+                    .mt(8.),
+                ),
         );
     }
     group(p, "notch/weather", items)

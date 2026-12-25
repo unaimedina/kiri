@@ -210,6 +210,7 @@ fn release(s: &mut Shell, d: &Drag, tx: &mut Tx) {
         } else {
             actions::commit_pin_order(s, &drag.order);
         }
+        data::drag_ended(s);
         return;
     }
     let Some(press) = press else {
@@ -265,7 +266,7 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let l = layout(s);
     let m = Metrics::new(s.settings.dock_icon_size());
     let h = l.height;
-    // `.dock`: the tab of the Kiri mark, rising from the bottom edge, square where it meets
+    // The tab of the Kiri mark, rising from the bottom edge, square where it meets
     // it, with the screen radius and the material's hairline on its free sides.
     let shine = if s.settings.edge_shine_enabled() {
         1.
@@ -290,7 +291,7 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .on_drag(|s: &mut Shell, d: &mut Drag, tx: &mut Tx| on_drag(s, d, tx))
         .on_secondary_press(|s: &mut Shell, at: PointerPress, tx: &mut Tx| secondary(s, at, tx));
 
-    // `.dock-app-divider`: the extras' dividers and the pinned ↔ running separator.
+    // The extras' dividers and the pinned ↔ running separator.
     for (i, x) in l.dividers.iter().enumerate() {
         root = root.child(
             el().key(format!("dock/divider-{i}"))
@@ -332,14 +333,14 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     root
 }
 
-/// How far a dragged pin rises (the old dock's 10 px lift does not fit in the pill's window).
+/// How far a dragged pin rises (more would not fit in the pill's window).
 const DRAG_LIFT: f32 = -4.;
 /// How far a hovered tile rises.
 const HOVER_LIFT: f32 = -2.;
 /// A pressed tile's size.
 const PRESS_SCALE: f32 = 0.97;
 
-/// One slot: the hover plate (`.dock-icon-wrapper:hover`) holding the tile, which lifts on
+/// One slot: the hover plate holding the tile, which lifts on
 /// hover and shrinks while pressed.
 fn slot_view(s: &Shell, m: &Metrics, item: &Item, x: f32) -> El {
     let p = s.palette();
@@ -410,7 +411,7 @@ fn slot_view(s: &Shell, m: &Metrics, item: &Item, x: f32) -> El {
     )
 }
 
-/// `.dock-icon`: the square tile behind an icon, a flat step above the dock (none in the
+/// The square tile behind an icon, a flat step above the dock (none in the
 /// icon-only style).
 fn tile(s: &Shell, m: &Metrics, content: El) -> El {
     let p = s.palette();
@@ -467,7 +468,7 @@ fn app_content(s: &Shell, m: &Metrics, app: &AppInfo) -> El {
     }
 }
 
-/// `.fallback-icon`: the first letter of a name.
+/// The first letter of a name, for an app without an icon.
 fn fallback(s: &Shell, m: &Metrics, name: &str) -> El {
     let letter = name
         .chars()
@@ -551,16 +552,9 @@ fn picture(s: &Shell, img: &rune::Pixels, size: f32) -> El {
         .pixels_fit(img, rune::SurfaceFit::Fit)
 }
 
-/// Task View: a window in front of another, as on the taskbar (24 px viewBox).
+/// Task View: a window between the edges of the ones beside it.
 fn task_view_icon() -> &'static Icon {
     static ICON: OnceLock<Icon> = OnceLock::new();
-    ICON.get_or_init(|| {
-        Icon::svg(
-            "kiri-task-view",
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" \
-             stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" \
-             stroke-linejoin=\"round\"><rect x=\"3.5\" y=\"7.5\" width=\"13\" height=\"13\" \
-             rx=\"3\"/><path d=\"M8 3.5h9.5a3 3 0 0 1 3 3V16\"/></svg>",
-        )
-    })
+    const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5.5" width="12" height="13" rx="2"/><path d="M6 9.5h12M2.8 8.5v7M21.2 8.5v7"/></svg>"#;
+    ICON.get_or_init(|| Icon::svg("kiri-task-view", SVG))
 }

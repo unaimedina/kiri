@@ -1,145 +1,192 @@
-//! Pure first-run setup model (port of the `getSTEPS()` table and the card geometry in
-//! `src/components/Onboarding.tsx` / `Onboarding.css`): steps, fit scale, anchored card
-//! position, window column size, region and the hand-drawn arrow.
+//! The tour's pages, and where the card and its arrow go. Data and arithmetic only: `view`
+//! draws them.
+use super::TourSurface;
 
-/// Logical card size before the fit scale (`.onboarding-card`).
+/// The card, before the fit scale.
 pub const CARD_W: f32 = 500.;
 pub const CARD_H: f32 = 400.;
-/// Card corner radius (`.onboarding-window`).
 pub const CARD_RADIUS: f32 = crate::ui::kiri::R_SCREEN;
 /// Horizontal room on each side of the card inside the column window.
 pub const COLUMN_MARGIN: f32 = 24.;
 
-/// Where a step's card sits: centred, under the island or above the dock.
+// ---- pages ----------------------------------------------------------------------------------
+
+/// Where a page's card stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
+    /// The middle of the screen.
     Center,
+    /// Under the notch.
     Island,
+    /// Above the dock.
     Dock,
 }
 
+/// What a page lets the user set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Welcome,
-    Intro,
-    IslandMode,
-    DockMode,
-    Controls,
+pub enum Control {
+    /// When the notch or the dock stays on screen.
+    Mode(TourSurface),
+    /// Appearance, startup and updates.
     Preferences,
-    Finish,
 }
 
-/// One page of the tour; strings are `t!` keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One page of the tour.
+#[derive(Clone, Copy, Debug)]
 pub struct Step {
-    pub title: &'static str,
-    pub description: &'static str,
     pub anchor: Anchor,
-    pub kind: Kind,
+    /// The first and last pages: larger, and centred in the card.
+    pub cover: bool,
+    /// The surface the page introduces, which comes out even if it hides by itself.
+    pub reveals: Option<TourSurface>,
+    pub title: &'static str,
+    pub text: &'static str,
     pub hints: &'static [&'static str],
+    pub control: Option<Control>,
 }
 
 impl Step {
-    /// Welcome and finish pages centre their text (`.is-welcome`).
-    pub fn is_welcome(&self) -> bool {
-        matches!(self.kind, Kind::Welcome | Kind::Finish)
+    /// A page of its texts alone. The names are message keys under `ui.onboarding`.
+    const fn new(anchor: Anchor, title: &'static str, text: &'static str) -> Self {
+        Self {
+            anchor,
+            cover: false,
+            reveals: None,
+            title,
+            text,
+            hints: &[],
+            control: None,
+        }
+    }
+
+    const fn cover(self) -> Self {
+        Self {
+            cover: true,
+            ..self
+        }
+    }
+
+    const fn introduces(self, surface: TourSurface, hints: &'static [&'static str]) -> Self {
+        Self {
+            reveals: Some(surface),
+            hints,
+            ..self
+        }
+    }
+
+    const fn asks(self, control: Control) -> Self {
+        Self {
+            control: Some(control),
+            ..self
+        }
     }
 }
 
-pub const STEPS: [Step; 8] = [
-    Step {
-        title: "ui.onboarding.welcomeTitle",
-        description: "ui.onboarding.welcomeSummary",
-        anchor: Anchor::Center,
-        kind: Kind::Welcome,
-        hints: &[],
-    },
-    Step {
-        title: "ui.onboarding.meetTheIsland",
-        description: "ui.onboarding.musicWidgetsAndQuickControlsTogetherAtTheTopOf",
-        anchor: Anchor::Island,
-        kind: Kind::Intro,
-        hints: &[
-            "ui.onboarding.hoverToRevealWidgets",
-            "ui.onboarding.whileHoveringClickSwipeOrScrollToOpenAndSwitch",
-            "ui.onboarding.findQuickControlsAndSettingsInCommandCenter",
+/// How the desktop looks comes first, as it changes the rest of the tour. The dock goes before the
+/// notch: it stands in for the taskbar, which has just gone.
+pub const STEPS: [Step; 7] = [
+    Step::new(
+        Anchor::Center,
+        "ui.onboarding.welcomeTitle",
+        "ui.onboarding.welcomeSummary",
+    )
+    .cover(),
+    Step::new(
+        Anchor::Center,
+        "ui.onboarding.basicsTitle",
+        "ui.onboarding.basicsSummary",
+    )
+    .asks(Control::Preferences),
+    Step::new(
+        Anchor::Dock,
+        "ui.onboarding.dockTitle",
+        "ui.onboarding.dockSummary",
+    )
+    .introduces(
+        TourSurface::Dock,
+        &[
+            "ui.onboarding.dockHintPreviews",
+            "ui.onboarding.dockHintOrder",
+            "ui.onboarding.dockHintMenu",
         ],
-    },
-    Step {
-        title: "ui.onboarding.keepItInReach",
-        description: "ui.onboarding.chooseWhenYourIslandStaysOnScreen",
-        anchor: Anchor::Island,
-        kind: Kind::IslandMode,
-        hints: &[],
-    },
-    Step {
-        title: "ui.onboarding.meetTheDock",
-        description: "ui.onboarding.yourAppsLiveDownHereNowInPlaceOfThe",
-        anchor: Anchor::Dock,
-        kind: Kind::Intro,
-        hints: &[
-            "ui.onboarding.hoverForWindowPreviews",
-            "ui.onboarding.dragYourAppsToReorderThem",
+    ),
+    Step::new(
+        Anchor::Dock,
+        "ui.onboarding.dockModeTitle",
+        "ui.onboarding.modeSummary",
+    )
+    .asks(Control::Mode(TourSurface::Dock)),
+    Step::new(
+        Anchor::Island,
+        "ui.onboarding.islandTitle",
+        "ui.onboarding.islandSummary",
+    )
+    .introduces(
+        TourSurface::Notch,
+        &[
+            "ui.onboarding.islandHintHover",
+            "ui.onboarding.islandHintPanels",
+            "ui.onboarding.islandHintCommandCenter",
         ],
-    },
+    ),
+    Step::new(
+        Anchor::Island,
+        "ui.onboarding.islandModeTitle",
+        "ui.onboarding.modeSummary",
+    )
+    .asks(Control::Mode(TourSurface::Notch)),
     Step {
-        title: "ui.onboarding.giveYourAppsSomeSpace",
-        description: "ui.onboarding.chooseWhenYourDockStaysOnScreen",
-        anchor: Anchor::Dock,
-        kind: Kind::DockMode,
-        hints: &[],
-    },
-    Step {
-        title: "ui.onboarding.aLittleLessInterruption",
-        description: "ui.onboarding.volumeAndBrightnessOnScreenSides",
-        anchor: Anchor::Center,
-        kind: Kind::Controls,
         hints: &[
-            "ui.onboarding.useYourKeyboardControlsAsUsual",
-            "ui.onboarding.enableEdgeHoverInSettings",
+            "ui.onboarding.doneHintSettings",
+            "ui.onboarding.doneHintSliders",
+            "ui.onboarding.doneHintQuit",
         ],
-    },
-    Step {
-        title: "ui.onboarding.makeYourselfAtHome",
-        description: "ui.onboarding.aFewSmallChoicesYourWay",
-        anchor: Anchor::Center,
-        kind: Kind::Preferences,
-        hints: &[],
-    },
-    Step {
-        title: "ui.onboarding.alreadySetUp",
-        description: "ui.onboarding.alreadyRunningTryIt",
-        anchor: Anchor::Center,
-        kind: Kind::Finish,
-        hints: &[
-            "ui.onboarding.openSettingsFromCommandCenter",
-            "ui.onboarding.orRightClickTheDockForOptions",
-            "ui.onboarding.quitToRestoreTheWindowsTaskbar",
-        ],
+        ..Step::new(
+            Anchor::Center,
+            "ui.onboarding.alreadySetUp",
+            "ui.onboarding.alreadyRunningTryIt",
+        )
+        .cover()
     },
 ];
 
-/// `fitScale`: `kiri-scale`, shrunk so the card fits the monitor (logical px), min 0.4.
+/// Whether `step` is the page that ends the tour.
+pub fn is_last(step: usize) -> bool {
+    step + 1 == STEPS.len()
+}
+
+// ---- the card -------------------------------------------------------------------------------
+
+/// Free screen the card leaves around it, whatever `kiri-scale` says.
+const FREE_W: f32 = 40.;
+const FREE_H: f32 = 160.;
+/// Below this the texts can't be read, and an overflowing card is the smaller problem.
+const MIN_FIT: f32 = 0.4;
+/// How far the card stands off the edge of the surface it is about.
+const STAND_OFF: f32 = 96.;
+
+/// The card's scale on a monitor of this logical size: `kiri-scale`, or what fits.
 pub fn fit_scale(scale: f32, monitor_w: f32, monitor_h: f32) -> f32 {
     scale
-        .min((monitor_w - 40.) / CARD_W)
-        .min((monitor_h - 160.) / CARD_H)
-        .max(0.4)
+        .min((monitor_w - FREE_W) / CARD_W)
+        .min((monitor_h - FREE_H) / CARD_H)
+        .max(MIN_FIT)
 }
 
-/// Gap between the card and the screen edge it points at.
-pub fn edge_gap(fit: f32, view_h: f32) -> f32 {
-    (96. * fit).min((view_h - CARD_H * fit) / 2.)
+/// Distance between the card and the notch's or the dock's edge; half the free height where
+/// the screen is short, so the card never touches the other edge.
+fn stand_off(fit: f32, view_h: f32) -> f32 {
+    let free = (view_h - CARD_H * fit).max(0.);
+    (STAND_OFF * fit).min(free / 2.)
 }
 
-/// The card's top in the (full monitor height) column.
+/// Top of the card in a column `view_h` high.
 pub fn card_y(anchor: Anchor, fit: f32, view_h: f32) -> f32 {
-    let h = CARD_H * fit;
-    let gap = edge_gap(fit, view_h);
+    let free = (view_h - CARD_H * fit).max(0.);
     match anchor {
-        Anchor::Island => gap,
-        Anchor::Dock => view_h - h - gap,
-        Anchor::Center => (view_h - h) / 2.,
+        Anchor::Center => free / 2.,
+        Anchor::Island => stand_off(fit, view_h),
+        Anchor::Dock => free - stand_off(fit, view_h),
     }
 }
 
@@ -148,6 +195,19 @@ pub fn column_width(fit: f32) -> f32 {
     CARD_W * fit + COLUMN_MARGIN * 2.
 }
 
+// ---- the arrow ------------------------------------------------------------------------------
+
+/// The field the arrow is drawn in.
+const FIELD_W: f32 = 112.;
+const FIELD_H: f32 = 56.;
+/// The stand-off (before the fit scale) that has room for the whole arrow.
+const ARROW_ROOM: f32 = 88.;
+/// Between the card and an arrow outside it.
+const ARROW_GAP: f32 = 2.;
+/// The small arrow for a card too close to its edge, in the corner beside the title.
+const SMALL_ARROW: (f32, f32) = (32., 28.);
+const SMALL_ARROW_TOP: f32 = 68.;
+
 /// An arrow box in unscaled card coordinates (may lie outside the card).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArrowBox {
@@ -155,41 +215,39 @@ pub struct ArrowBox {
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    /// Rotated 180° (`.points-down`).
+    /// Turned by half a turn: it points down to the dock.
     pub flipped: bool,
 }
 
-/// `.onboarding-arrow` placement: outside the card when the edge gap leaves room
-/// (`edgeGap / fit >= 88`), else a small arrow in the card's top-right corner.
+/// Where the arrow of a page goes; pages in the middle of the screen point at nothing.
 pub fn arrow_box(anchor: Anchor, fit: f32, view_h: f32) -> Option<ArrowBox> {
-    let down = match anchor {
+    let flipped = match anchor {
         Anchor::Center => return None,
         Anchor::Island => false,
         Anchor::Dock => true,
     };
-    let outside = edge_gap(fit, view_h) / fit >= 88.;
-    Some(match (outside, down) {
-        (true, false) => ArrowBox {
-            x: CARD_W / 2. + 76.,
-            y: -56.,
-            w: 112.,
-            h: 56.,
-            flipped: false,
-        },
-        (true, true) => ArrowBox {
-            x: CARD_W / 2. - 188.,
-            y: CARD_H + 54. - 56.,
-            w: 112.,
-            h: 56.,
-            flipped: true,
-        },
-        (false, flipped) => ArrowBox {
-            x: CARD_W - 24. - 32.,
-            y: if flipped { 63. } else { 65. },
-            w: 32.,
-            h: 28.,
+    if stand_off(fit, view_h) < ARROW_ROOM * fit {
+        let (w, h) = SMALL_ARROW;
+        return Some(ArrowBox {
+            x: CARD_W - COLUMN_MARGIN - w,
+            y: SMALL_ARROW_TOP,
+            w,
+            h,
             flipped,
-        },
+        });
+    }
+    // It starts beside the middle and points back to it, where the surface is.
+    let (x, y) = if flipped {
+        (CARD_W / 2. - 40. - FIELD_W, CARD_H + ARROW_GAP)
+    } else {
+        (CARD_W / 2. + 40., -ARROW_GAP - FIELD_H)
+    };
+    Some(ArrowBox {
+        x,
+        y,
+        w: FIELD_W,
+        h: FIELD_H,
+        flipped,
     })
 }
 
@@ -204,32 +262,31 @@ pub enum ArrowPath {
     Polyline(Vec<(f32, f32)>),
 }
 
-/// The arrow's viewBox (`0 0 112 56`) paths:
-/// `M104 48 C107 28 80 23 59 24 S23 23 9 7` (the `S` reflects `80 23` about `59 24`)
-/// and `M10 20 L9 7 L22 8`.
+/// The arrow as drawn in its field: a loose curve from the lower right to a tip at the upper
+/// left, and an open head.
 fn arrow_source() -> [ArrowPath; 2] {
+    const TIP: (f32, f32) = (10., 8.);
     [
         ArrowPath::Cubic {
-            from: (104., 48.),
+            from: (104., 51.),
             segments: vec![
-                [(107., 28.), (80., 23.), (59., 24.)],
-                [(38., 25.), (23., 23.), (9., 7.)],
+                [(98., 35.), (80., 27.), (58., 29.)],
+                [(36., 31.), (18., 26.), TIP],
             ],
         },
-        ArrowPath::Polyline(vec![(10., 20.), (9., 7.), (22., 8.)]),
+        ArrowPath::Polyline(vec![(9., 21.), TIP, (21., 15.)]),
     ]
 }
 
-/// Maps the viewBox into `b` like SVG's default `xMidYMid meet` (uniform scale, centred),
-/// rotating by 180° when flipped. Returns the paths and the uniform scale (for the
-/// stroke width, which is in viewBox units).
+/// The arrow's strokes placed in `b` (card coordinates) and the scale they were drawn at. The
+/// drawing keeps its proportions, centred in the box.
 pub fn arrow_paths(b: &ArrowBox) -> (Vec<ArrowPath>, f32) {
-    let s = (b.w / 112.).min(b.h / 56.);
-    let ox = b.x + (b.w - 112. * s) / 2.;
-    let oy = b.y + (b.h - 56. * s) / 2.;
+    let s = (b.w / FIELD_W).min(b.h / FIELD_H);
+    let ox = b.x + (b.w - FIELD_W * s) / 2.;
+    let oy = b.y + (b.h - FIELD_H * s) / 2.;
     let map = |(x, y): (f32, f32)| {
         let (x, y) = if b.flipped {
-            (112. - x, 56. - y)
+            (FIELD_W - x, FIELD_H - y)
         } else {
             (x, y)
         };
@@ -275,8 +332,8 @@ impl Rect {
     }
 }
 
-/// The interactive/painted area for a card at `(card_x, card_y)`: the card, plus the
-/// arrow box when it sits outside the card (padded by 4 like `measureElements`).
+/// What the window shows of the tour, in column px: the card, and the arrow if it is outside
+/// the card. The few px around the arrow are for its round caps.
 pub fn region(card_x: f32, card_y: f32, fit: f32, arrow: Option<ArrowBox>) -> (Rect, Option<Rect>) {
     let card = Rect {
         x: card_x,
@@ -299,83 +356,108 @@ pub fn region(card_x: f32, card_y: f32, fit: f32, arrow: Option<ArrowBox>) -> (R
 mod tests {
     use super::*;
 
-    #[test]
-    fn eight_steps_in_the_original_order() {
-        assert_eq!(STEPS.len(), 8);
-        assert_eq!(STEPS[0].kind, Kind::Welcome);
-        assert_eq!(STEPS[2].kind, Kind::IslandMode);
-        assert_eq!(STEPS[4].kind, Kind::DockMode);
-        assert_eq!(STEPS[6].kind, Kind::Preferences);
-        assert_eq!(STEPS[7].kind, Kind::Finish);
-        assert_eq!(STEPS[3].anchor, Anchor::Dock);
-        assert!(STEPS[7].is_welcome() && !STEPS[1].is_welcome());
-        assert!(STEPS.iter().all(|s| s.title.starts_with("ui.onboarding.")));
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-3, "{a} is not {b}");
     }
 
     #[test]
-    fn fit_scale_shrinks_to_the_monitor() {
-        assert_eq!(fit_scale(1.0, 1920., 1080.), 1.0);
-        assert_eq!(fit_scale(1.5, 1920., 1080.), 1.5);
-        // 1366x600: (600-160)/400 = 1.1
-        assert!((fit_scale(1.5, 1366., 600.) - 1.1).abs() < 1e-5);
-        assert_eq!(fit_scale(1.0, 200., 200.), 0.4);
-    }
-
-    #[test]
-    fn cards_anchor_like_the_original() {
-        let h = 1080.;
-        assert_eq!(card_y(Anchor::Island, 1.0, h), 96.);
-        assert_eq!(card_y(Anchor::Dock, 1.0, h), 1080. - 400. - 96.);
-        assert_eq!(card_y(Anchor::Center, 1.0, h), 340.);
-        // A short screen: the gap is limited to the free space.
-        assert_eq!(card_y(Anchor::Island, 1.0, 560.), 80.);
-        assert_eq!(column_width(1.0), 548.);
-    }
-
-    #[test]
-    fn arrows_go_outside_when_there_is_room() {
-        assert_eq!(arrow_box(Anchor::Center, 1.0, 1080.), None);
-        let up = arrow_box(Anchor::Island, 1.0, 1080.).unwrap();
-        assert_eq!((up.x, up.y, up.flipped), (326., -56., false));
-        let down = arrow_box(Anchor::Dock, 1.0, 1080.).unwrap();
-        assert_eq!((down.x, down.y, down.flipped), (62., 398., true));
-        let inside = arrow_box(Anchor::Island, 1.0, 560.).unwrap();
-        assert_eq!((inside.x, inside.y, inside.w), (444., 65., 32.));
-        let (card, arrow) = region(10., 96., 1.0, Some(up));
-        assert_eq!(card.h, 400.);
-        assert_eq!(arrow.unwrap().y, 96. - 56. - 4.);
-        assert!(region(0., 0., 1.0, Some(inside)).1.is_none());
-    }
-
-    #[test]
-    fn arrow_paths_fit_their_box() {
-        let b = ArrowBox {
-            x: 0.,
-            y: 0.,
-            w: 112.,
-            h: 56.,
-            flipped: false,
-        };
-        let (paths, s) = arrow_paths(&b);
-        assert_eq!(s, 1.0);
+    fn the_tour_goes_from_the_welcome_to_the_end() {
+        let anchors = STEPS.map(|step| step.anchor);
+        use Anchor::{Center, Dock, Island};
         assert_eq!(
-            paths[1],
-            ArrowPath::Polyline(vec![(10., 20.), (9., 7.), (22., 8.)])
+            anchors,
+            [Center, Center, Dock, Dock, Island, Island, Center]
         );
-        let (flipped, _) = arrow_paths(&ArrowBox { flipped: true, ..b });
-        match &flipped[0] {
-            ArrowPath::Cubic { from, .. } => assert_eq!(*from, (8., 8.)),
-            _ => unreachable!(),
+        let covers: Vec<usize> = (0..STEPS.len()).filter(|i| STEPS[*i].cover).collect();
+        assert_eq!(covers, [0, 6]);
+        assert!(is_last(6) && !is_last(5));
+        let reveals: Vec<_> = STEPS.iter().filter_map(|step| step.reveals).collect();
+        assert_eq!(reveals, [TourSurface::Dock, TourSurface::Notch]);
+    }
+
+    /// The keys are data, so the scan of `t!` calls does not see them.
+    #[test]
+    fn every_text_of_the_tour_exists() {
+        for step in STEPS {
+            for key in [step.title, step.text].iter().chain(step.hints) {
+                assert!(key.starts_with("ui.onboarding."), "{key}");
+                assert_ne!(crate::i18n::t(key), *key);
+            }
         }
-        // Small inside arrow: uniform scale, centred vertically.
-        let (_, s) = arrow_paths(&ArrowBox {
-            x: 0.,
-            y: 0.,
-            w: 32.,
-            h: 28.,
-            flipped: false,
-        });
-        assert!((s - 32. / 112.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_card_shrinks_to_the_monitor() {
+        near(fit_scale(1.0, 1920., 1080.), 1.0);
+        near(fit_scale(1.5, 1920., 1080.), 1.5);
+        near(fit_scale(1.5, 1366., 600.), 1.1);
+        near(fit_scale(1.0, 200., 200.), 0.4);
+        near(column_width(1.0), 548.);
+    }
+
+    #[test]
+    fn the_card_stands_off_its_edge() {
+        near(card_y(Anchor::Island, 1., 1080.), 96.);
+        near(card_y(Anchor::Center, 1., 1080.), 340.);
+        near(card_y(Anchor::Dock, 1., 1080.), 584.);
+        near(card_y(Anchor::Island, 1., 560.), 80.);
+        near(card_y(Anchor::Dock, 1., 300.), 0.);
+    }
+
+    #[test]
+    fn the_arrow_leaves_the_card_only_where_there_is_room() {
+        assert_eq!(arrow_box(Anchor::Center, 1., 1080.), None);
+        for (anchor, flipped) in [(Anchor::Island, false), (Anchor::Dock, true)] {
+            let outside = arrow_box(anchor, 1., 1080.).unwrap();
+            assert_eq!(outside.flipped, flipped);
+            assert!(outside.y + outside.h <= 0. || outside.y >= CARD_H);
+            let (_, shown) = region(24., 300., 1., Some(outside));
+            near(shown.unwrap().w, FIELD_W + 8.);
+
+            let inside = arrow_box(anchor, 1., 560.).unwrap();
+            assert!(inside.y > 0. && inside.y + inside.h < CARD_H);
+            assert!(inside.x + inside.w < CARD_W);
+            assert_eq!(region(24., 80., 1., Some(inside)).1, None);
+        }
+    }
+
+    fn points(paths: &[ArrowPath]) -> Vec<(f32, f32)> {
+        paths
+            .iter()
+            .flat_map(|path| match path {
+                ArrowPath::Cubic { from, segments } => std::iter::once(*from)
+                    .chain(segments.iter().flatten().copied())
+                    .collect(),
+                ArrowPath::Polyline(points) => points.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_arrow_keeps_its_shape_in_any_box() {
+        let field = points(&arrow_source());
+        for view_h in [1080., 560.] {
+            let notch = arrow_box(Anchor::Island, 1., view_h).unwrap();
+            let (paths, scale) = arrow_paths(&notch);
+            near(scale, notch.w / FIELD_W);
+            let drawn = points(&paths);
+            let mirrored = points(
+                &arrow_paths(&ArrowBox {
+                    flipped: true,
+                    ..notch
+                })
+                .0,
+            );
+            for (i, (x, y)) in drawn.iter().enumerate() {
+                assert!((notch.x..=notch.x + notch.w).contains(x));
+                assert!((notch.y..=notch.y + notch.h).contains(y));
+                near(x - drawn[0].0, (field[i].0 - field[0].0) * scale);
+                near(y - drawn[0].1, (field[i].1 - field[0].1) * scale);
+                // Half a turn about the box's centre.
+                near(x + mirrored[i].0, 2. * notch.x + notch.w);
+                near(y + mirrored[i].1, 2. * notch.y + notch.h);
+            }
+        }
     }
 
     #[test]

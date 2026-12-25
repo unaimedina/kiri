@@ -1,35 +1,29 @@
-# Security Policy
+# Security
 
-## Supported versions
+## Telling us about a problem
 
-Only the latest release of Kiri receives security fixes.
+Use the [private report form](https://github.com/unaimedina/kiri/security/advisories/new). Only the maintainer can read it. Please don't use issues, pull requests or social networks until there is a fix.
 
-| Version        | Supported |
-| -------------- | --------- |
-| Latest release | ✅        |
-| Older releases | ❌        |
+Useful things to include:
 
-## Reporting a vulnerability
+- the version of Kiri and of Windows
+- what an attacker needs beforehand, and what they gain
+- the steps, or a small program that shows it
 
-Please do not report security vulnerabilities in public issues or discussions.
+Kiri is the work of one person in their spare time, so there are no guaranteed times and no rewards. You will get an answer, and credit in the release notes if you want it.
 
-Report privately through GitHub's private vulnerability reporting:
+## Which versions get fixes
 
-https://github.com/unaimedina/kiri/security/advisories/new
+The latest release. Fixes are published as a new version, which Kiri offers to install.
 
-Include as much of the following as you can:
+## What counts
 
-- A description of the issue and its impact
-- Steps to reproduce, or a proof of concept
-- Kiri version (Settings → About) and Windows version
-- Any suggested fix
+Kiri runs with the permissions of the user who starts it. These would be good reports:
 
-You can expect an initial response within a few days. When a fix is ready, a release will be published and you will be credited unless you prefer to stay anonymous.
+- making Kiri run or download something the user didn't choose, including through its updater
+- gaining more permissions than that user has
+- reading what Kiri keeps, or what is typed while it runs, from an account that shouldn't be able to
 
-## Scope
+A program that already runs as the same user can change Kiri's files and settings. That is how Windows works, not a hole in Kiri. Crashes without any of the above are ordinary bugs: open an issue.
 
-Kiri runs as a desktop app with system-level access (window management, media controls, autostart). Reports about privilege escalation, arbitrary code execution, unsafe IPC between the webview and the Rust core, and supply-chain issues are especially appreciated.
-
-## Safe harbor
-
-Good-faith security research on Kiri is welcome. Do not access, modify, or delete other people's data, and do not disrupt the project or its users. If you are unsure whether something is in scope, report it privately first.
+Looking for problems on your own computers and accounts is welcome.

@@ -34,7 +34,7 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.general.reset",
             "settings.general.resetDesc",
             "ui.generalTab.setupGuide",
-            "ui.generalTab.replaySetupAndTheQuickGuide",
+            "ui.generalTab.tourDesc",
             "ui.generalTab.openSetup",
         ],
         Tab::Appearance => &[
@@ -59,7 +59,7 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.appearance.scale",
             "settings.appearance.scaleDesc",
             "ui.appearanceTab.edgeShine",
-            "ui.appearanceTab.softReflectionsAroundTheDockAndNotchTurnOffIf",
+            "ui.appearanceTab.reflectionsDesc",
         ],
         Tab::Notch => &[
             "settings.groups.widgets",
@@ -90,24 +90,24 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.widgets.weather",
             "ui.notchTab.panels",
             "ui.notchTab.defaultPanel",
-            "ui.notchTab.openThisPanelWhenYouClickTheNotch",
-            "ui.notchTab.rememberLastPanel",
-            "ui.notchTab.reopenThePanelYouLastUsedTurnOffToChoose",
+            "ui.notchTab.defaultPanelDesc",
+            "ui.notchTab.reopenLast",
+            "ui.notchTab.reopenLastDesc",
             "ui.notchTab.chooseStatusWidgets",
-            "ui.notchTab.arrangeWhatAppearsBesideTheClock",
-            "ui.notchTab.layoutAndVisualEffects",
+            "ui.notchTab.widgetsDesc",
+            "ui.notchTab.musicDesc",
             "ui.notchTab.musicOptions",
             "ui.notchTab.mondayFirstCalendar",
-            "ui.notchTab.startEachWeekOnMondayInsteadOfSunday",
+            "ui.notchTab.weekStartDesc",
             "ui.notchTab.shelf",
             "ui.notchTab.keepItems",
-            "ui.notchTab.keepShelfItemsAfterAppCloses",
+            "ui.notchTab.shelfKeepDesc",
             "ui.notchTab.system",
             "ui.notchTab.systemPanelDesc",
             "ui.notchTab.commandCenter",
-            "ui.notchTab.quickTogglesWiFiAndBluetooth",
+            "ui.notchTab.commandCenterDesc",
             "ui.notchTab.connectedDevices",
-            "ui.notchTab.batteriesAndAudioOfYourConnectedDevices",
+            "ui.notchTab.devicesDesc",
         ],
         Tab::Dock => &[
             "settings.groups.dock",
@@ -130,23 +130,23 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.dock.runDialog",
             "settings.dock.runDialogDesc",
             "ui.dock.taskView",
-            "ui.dockTab.showTheTaskViewButtonBesideStart",
+            "ui.dockTab.taskViewDesc",
             "ui.dockTab.appSeparator",
-            "ui.dockTab.showADividerBeforeUnpinnedApps",
+            "ui.dockTab.dividerDesc",
             "ui.dockTab.showBackgroundApps",
-            "ui.dockTab.keepAppsInTheDockWhenTheyCloseToThe",
+            "ui.dockTab.backgroundAppsDesc",
             "ui.dockTab.dockExtras",
-            "ui.dockTab.drivesFoldersAndRecycleBin",
-            "ui.dockTab.showDrivesFoldersAndTheRecycleBinBesideTheApps",
-            "ui.dockTab.manageDockExtras",
+            "ui.dockTab.extrasManageDesc",
+            "ui.dockTab.extrasDesc",
+            "ui.dockTab.extrasManage",
             "ui.dockTab.drives",
-            "ui.dockTab.fixedRemovableAndConnectedNetworkDrives",
+            "ui.dockTab.drivesDesc",
             "ui.dockTab.specialFolders",
             "ui.dockTab.customFolders",
-            "ui.dockTab.addAnyFolderToTheExtrasSection",
-            "ui.dockTab.pickTheFoldersThatAppearInTheExtras",
+            "ui.dockTab.customFoldersDesc",
+            "ui.dockTab.windowsFoldersDesc",
             "ui.dockTab.recycleBin",
-            "ui.dockTab.showTheRecycleBinInTheExtras",
+            "ui.dockTab.recycleBinDesc",
         ],
         Tab::StartMenu => &[
             "settings.groups.startMenu",
@@ -171,16 +171,6 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.overlays.brightnessDesc",
             "settings.overlays.brightnessEdge",
             "settings.overlays.brightnessEdgeDesc",
-        ],
-        Tab::Integrations => &[
-            "integrations.agents",
-            "integrations.agentsDescription",
-            "integrations.calendars",
-            "integrations.calendarsDescription",
-            "agentIntegrations.group",
-            "agentIntegrations.title",
-            "agentIntegrations.description",
-            "agentIntegrations.connectGroup",
         ],
         Tab::Shortcuts => &[
             "settings.shortcuts.title",
@@ -212,7 +202,6 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
 /// Names a tab shows that are not translated (products, the app itself).
 pub fn index_terms(tab: Tab) -> &'static [&'static str] {
     match tab {
-        Tab::Integrations => &["Claude Code", "Codex", "OpenCode"],
         Tab::About => &["Kiri"],
         _ => &[],
     }
@@ -313,7 +302,6 @@ mod tests {
             "settings.tabs.dock" => "Dock",
             "settings.tabs.startMenu" => "Start menu",
             "settings.tabs.overlays" => "Overlays",
-            "settings.tabs.integrations" => "Integrations",
             "settings.tabs.shortcuts" => "Shortcuts",
             "settings.tabs.about" => "About",
             "settings.general.launchAtLogin" => "Launch at login",
@@ -358,7 +346,6 @@ mod tests {
         assert_eq!(matching_tabs("OPACITY", english), vec![Tab::Appearance]);
         assert_eq!(matching_tabs("recycle", english), vec![Tab::Dock]);
         assert_eq!(matching_tabs("login", english), vec![Tab::General]);
-        assert_eq!(matching_tabs("codex", english), vec![Tab::Integrations]);
     }
 
     #[test]

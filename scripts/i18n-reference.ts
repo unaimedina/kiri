@@ -1,109 +1,127 @@
-import { readFileSync, writeFileSync } from "node:fs";
+/**
+ * Writes `docs/TRANSLATION_REFERENCE.md`, the English messages as tables for
+ * people who translate without opening the JSON.
+ *
+ * Usage:
+ *   bun run i18n:reference            # writes the page
+ *   bun run i18n:reference --check    # fails if the committed page is outdated
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { flatten } from "../src/i18n/catalog";
+import { type Catalog, catalogDir, leaves, root } from "./i18n-catalog";
 
-const root = join(import.meta.dir, "..");
-const output = join(root, "docs", "TRANSLATION_REFERENCE.md");
-const source = join(root, "src", "i18n", "locales", "en.json");
-const labels: Record<string, string> = {
-	ui: "Additional interface text",
-	app: "Notch and system controls",
-	settings: "Settings",
-	common: "Shared controls",
-	dock: "Dock",
-	notch: "Notch",
-	overlay: "Overlays",
-	preview: "Settings previews",
-	battery: "Battery status",
-	weather: "Weather",
-	featurePreview: "Settings previews",
-	onboarding: "Welcome and setup",
-	wifiPanel: "Wi-Fi panel",
-	bluetoothPanel: "Bluetooth panel",
-	connectedDevicesPanel: "Connected devices panel",
-	connectedDevices: "Device groups",
-	deviceLooks: "Device appearance",
-	dockExtras: "Dock folders",
-	batteryTooltip: "Battery tooltip",
-	aboutTab: "Settings: About",
-	generalTab: "Settings: General",
-	appearanceTab: "Settings: Appearance",
-	dockTab: "Settings: Dock",
-	notchTab: "Settings: Notch",
-	calendar: "Calendar and timer",
+const PAGE = "docs/TRANSLATION_REFERENCE.md";
+
+const INTRODUCTION = `<!-- Made from src/i18n/locales/en.json with \`bun run i18n:reference\`. Changes made here by hand are lost. -->
+# Kiri's English texts
+
+These are all the texts Kiri shows, for anyone who wants to translate some of them. Pick an area you know, translate as much or as little as you like, and send it in as described in [Help translate Kiri](../TRANSLATING.md). One area, or just a few phrases, is already a useful contribution.
+
+Translate the right-hand column, **English text**. The **Reference key** on the left only tells us which message you mean, so it stays as it is. Anything in double braces, such as \`{{count}}\`, is a placeholder that Kiri replaces with a real value: keep it exactly as written, wherever it falls in your sentence.
+
+The headings follow the way the texts are stored, not always the way the screens look, and one message can turn up in several places. Keys that end in \`_one\` and \`_other\` belong together: they are the singular and the plural of the same message.
+
+The page is made from [\`en.json\`](../src/i18n/locales/en.json) and may contain texts that are not in the latest release yet. CI makes sure it matches that file.
+`;
+
+/** Names for the parts of a key that don't explain themselves. */
+const NAMES: Record<string, string> = {
+	aboutTab: "About page",
+	app: "Notch: timer, shelf and notices",
+	appearanceTab: "Appearance page",
+	batteryTooltip: "Battery details",
+	bluetoothPanel: "Bluetooth",
+	common: "Used in several places",
 	commandCenter: "Command Center",
-	music: "Music controls",
-	previewDock: "Dock preview",
-	previewMediaPlayer: "Music preview"
+	connectedDevices: "Kinds of devices",
+	connectedDevicesPanel: "Connected devices",
+	deviceLooks: "Device drawings",
+	dockExtras: "Windows folders in the dock",
+	dockTab: "Dock page",
+	featurePreview: "Example at the top of a page",
+	generalTab: "General page",
+	nav: "Sidebar",
+	notchTab: "Notch page",
+	onboarding: "Welcome tour",
+	preview: "What the example shows",
+	runDialog: "Run box",
+	settings: "Settings",
+	tray: "Notification icons",
+	useSettings: "Windows dialogs",
+	wifiPanel: "Wi-Fi"
 };
 
-function heading(path: string) {
-	const parts = path.split(".");
+/** The group of messages without one of their own. */
+const TOP_LEVEL = "common";
+
+function partName(part: string): string {
+	if (Object.hasOwn(NAMES, part)) return NAMES[part];
+	const words = part.replace(/([a-z])([A-Z])/g, "$1 $2");
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The heading of a group; `ui` says nothing to a translator. */
+export function heading(group: string): string {
+	const parts = group.split(".");
 	if (parts[0] === "ui") parts.shift();
-	return parts
-		.map(
-			(part) =>
-				labels[part] ??
-				part.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (ch) => ch.toUpperCase())
-		)
-		.join(" → ");
+	return parts.map(partName).join(" → ") || "Everything else";
 }
 
-function cell(text: string) {
-	return text
-		.replace(/&/g, "&amp;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;")
-		.replace(/\|/g, "&#124;")
-		.replace(/`/g, "&#96;")
-		.replace(/([\\*_[\]])/g, "\\$1")
-		.replace(/\r?\n/g, "<br>");
+const HTML: Record<string, string> = {
+	"&": "&amp;",
+	"<": "&lt;",
+	">": "&gt;",
+	"|": "&#124;",
+	"`": "&#96;"
+};
+
+/** A message as a table cell that reads exactly like the message. */
+export function cell(text: string): string {
+	return text.replace(/\r?\n|[&<>|`\\*_[\]]/g, (found) => {
+		if (found.endsWith("\n")) return "<br>";
+		return HTML[found] ?? `\\${found}`;
+	});
 }
 
-export function renderReference(catalog: unknown) {
-	const groups = new Map<string, [string, string][]>();
-	for (const [key, text] of flatten(catalog)) {
-		if (typeof text !== "string") throw new Error(`Invalid English message: ${key}`);
-		const group = key.includes(".") ? key.slice(0, key.lastIndexOf(".")) : "common";
-		if (!groups.has(group)) groups.set(group, []);
-		groups.get(group)!.push([key, text]);
+/** The whole page for an English catalog. */
+export function renderReference(english: Catalog): string {
+	const groups = new Map<string, string[]>();
+	for (const [key, text] of leaves(english)) {
+		if (typeof text !== "string") throw new Error(`${key} is not text`);
+		const end = key.lastIndexOf(".");
+		const group = end < 0 ? TOP_LEVEL : key.slice(0, end);
+		const row = `| \`${key}\` | ${cell(text)} |\n`;
+		const rows = groups.get(group);
+		if (rows) rows.push(row);
+		else groups.set(group, [row]);
 	}
-	let result = `<!-- Generated from src/i18n/locales/en.json by bun run i18n:reference. Do not edit this file directly. -->
-# English phrases to translate
-
-Use this page as your reference when [contributing translations](../TRANSLATING.md). Choose one area and translate a few phrases at a time. You do not need to finish this list.
-
-The **English text** is what you translate. The **Reference key** identifies the message for maintainers; you can copy it into your issue, but you do not need to understand it. Preserve placeholders such as \`{{count}}\` exactly. Use your browser's Find command to look for a phrase you saw in Kiri.
-
-Headings follow the catalog's organization. Shared messages can appear on multiple screens; a screenshot or screen name helps when context is unclear. Entries ending in \`_one\` and \`_other\` are grammatical variants of the same message.
-
-This page is generated from the [current English catalog](../src/i18n/locales/en.json), including text added since the latest release. Update the catalog rather than editing this reference. CI checks that the reference stays up to date.
-`;
-	for (const [group, entries] of groups) {
-		result += `\n## ${heading(group)}\n\n| Reference key | English text |\n| --- | --- |\n`;
-		for (const [key, text] of entries) result += `| \`${key}\` | ${cell(text)} |\n`;
+	let page = INTRODUCTION;
+	for (const [group, rows] of groups) {
+		page += `\n## ${heading(group)}\n\n`;
+		page += "| Reference key | English text |\n| --- | --- |\n";
+		page += rows.join("");
 	}
-	return result;
+	return page;
+}
+
+/** Git may check the page out with Windows line endings. */
+export function isCurrent(page: string, expected: string): boolean {
+	return page.replaceAll("\r\n", "\n") === expected;
 }
 
 if (import.meta.main) {
-	const expected = renderReference(JSON.parse(readFileSync(source, "utf8")));
-	if (process.argv.includes("--check")) {
-		let actual = "";
-		try {
-			actual = readFileSync(output, "utf8").replace(/\r\n/g, "\n");
-		} catch {
-			/* report missing reference */
-		}
-		if (actual !== expected) {
-			console.error(
-				"English phrase reference is out of date. Run bun run i18n:reference and commit docs/TRANSLATION_REFERENCE.md."
-			);
-			process.exit(1);
-		}
-		console.log("English phrase reference is up to date.");
+	const english = readFileSync(join(catalogDir, "en.json"), "utf8");
+	const expected = renderReference(JSON.parse(english));
+	const file = join(root, PAGE);
+	if (!process.argv.includes("--check")) {
+		writeFileSync(file, expected);
+		console.log(`Wrote ${PAGE}.`);
+	} else if (existsSync(file) && isCurrent(readFileSync(file, "utf8"), expected)) {
+		console.log(`${PAGE} is up to date.`);
 	} else {
-		writeFileSync(output, expected);
-		console.log("Updated docs/TRANSLATION_REFERENCE.md from the English catalog.");
+		console.error(
+			`${PAGE} doesn't match en.json. Run \`bun run i18n:reference\` and commit the file.`
+		);
+		process.exit(1);
 	}
 }

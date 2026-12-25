@@ -1,17 +1,29 @@
-//! Status widget arrangement (`src/components/StatusWidgetConfig.tsx`): two zones (left and
-//! right of the clock, at most two widgets each) plus a pool of unused widgets. Chips move
-//! with Rune's in-app drag and drop; placed chips also have move, swap-side and remove buttons.
+//! The status widgets beside the notch's clock: which ones, on which side, in what order. The
+//! editor moves them by drag and drop or with the buttons of each chip.
 use rune::{el, row, text, Cursor, El, PayloadHover, PointerEvent, Tx};
 use serde::{Deserialize, Serialize};
 
 use super::rows::{icon_button, LABEL_X, ROW_X};
+use crate::state::settings::default_for;
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Shell};
 use crate::t;
 use crate::ui::{self, glass, kiri, IconName};
 
-/// Most widgets per zone.
-pub const MAX_PER_ZONE: usize = 2;
+/// Every widget, in the order of the pool: id, label key, icon.
+const WIDGETS: [(&str, &str, IconName); 6] = [
+    ("weather", "settings.widgets.weather", IconName::CloudSun),
+    ("battery", "settings.widgets.battery", IconName::BatteryFull),
+    ("cpu", "settings.widgets.cpu", IconName::Cpu),
+    ("ram", "settings.widgets.ram", IconName::MemoryStick),
+    ("disk", "settings.widgets.disk", IconName::HardDrive),
+    ("net", "settings.widgets.net", IconName::ArrowUpDown),
+];
+
+/// The clock's sides are short.
+const ZONE_LIMIT: usize = 2;
+
+const SETTING: &str = "kiri-status-widgets";
 
 /// `kiri-status-widgets`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,28 +38,41 @@ pub enum Zone {
     Right,
 }
 
-/// (id, label key, icon) — `WIDGET_DEFS`. Icons take the muted text colour, like every
-/// other icon in the window.
-pub const WIDGETS: [(&str, &str, IconName); 6] = [
-    ("weather", "settings.widgets.weather", IconName::CloudSun),
-    ("battery", "settings.widgets.battery", IconName::BatteryFull),
-    ("cpu", "settings.widgets.cpu", IconName::Cpu),
-    ("ram", "settings.widgets.ram", IconName::MemoryStick),
-    ("disk", "settings.widgets.disk", IconName::HardDrive),
-    ("net", "settings.widgets.net", IconName::ArrowUpDown),
-];
-
-impl WidgetConfig {
-    pub fn default_config() -> Self {
-        Self {
-            left: vec!["weather".into()],
-            right: vec!["battery".into()],
+impl Zone {
+    fn other(self) -> Self {
+        match self {
+            Zone::Left => Zone::Right,
+            Zone::Right => Zone::Left,
         }
     }
+}
 
-    /// Parses the setting; anything without `left`/`right` arrays is the default.
+impl WidgetConfig {
+    /// What a new installation shows.
+    pub fn default_config() -> Self {
+        default_for(SETTING)
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default()
+    }
+
+    /// Parses the setting; anything without `left`/`right` arrays is the default. Unknown and
+    /// repeated widgets (the file can be edited by hand) are left out: nothing would show
+    /// them, yet they would take up room.
     pub fn parse(raw: &str) -> Self {
-        serde_json::from_str::<Self>(raw).unwrap_or_else(|_| Self::default_config())
+        let Ok(mut config) = serde_json::from_str::<Self>(raw) else {
+            return Self::default_config();
+        };
+        let mut seen = Vec::new();
+        for zone in [&mut config.left, &mut config.right] {
+            zone.retain(|id| {
+                let new = def(id).is_some() && !seen.contains(id);
+                if new {
+                    seen.push(id.clone());
+                }
+                new
+            });
+        }
+        config
     }
 
     pub fn to_json(&self) -> String {
@@ -87,74 +112,52 @@ impl WidgetConfig {
             .collect()
     }
 
-    pub fn remove(&self, id: &str) -> Self {
-        Self {
-            left: self.left.iter().filter(|x| *x != id).cloned().collect(),
-            right: self.right.iter().filter(|x| *x != id).cloned().collect(),
-        }
+    fn is_full(&self, z: Zone) -> bool {
+        self.zone(z).len() >= ZONE_LIMIT
     }
 
-    /// Moves a placed widget to the other side (appended, no limit — like the web UI).
-    pub fn swap_side(&self, id: &str) -> Self {
-        let mut next = self.remove(id);
-        match self.zone_of(id) {
-            Some(Zone::Left) => next.right.push(id.into()),
-            Some(Zone::Right) => next.left.push(id.into()),
-            None => return self.clone(),
+    /// Without widget `id`, which goes back to the pool.
+    fn without(&self, id: &str) -> Self {
+        let mut next = self.clone();
+        next.left.retain(|x| x != id);
+        next.right.retain(|x| x != id);
+        next
+    }
+
+    /// With `id` at the end of the other side, if there is room.
+    fn swapped(&self, id: &str) -> Self {
+        self.zone_of(id)
+            .and_then(|z| self.drop_on(id, z.other(), None))
+            .unwrap_or_else(|| self.clone())
+    }
+
+    /// With `id` one place earlier (`by` = -1) or later (1) on its side; the ends stay.
+    fn shifted(&self, id: &str, by: isize) -> Self {
+        let mut next = self.clone();
+        if let Some(z) = self.zone_of(id) {
+            let ids = next.zone_mut(z);
+            let from = ids.iter().position(|x| x == id);
+            let to = from.and_then(|i| i.checked_add_signed(by));
+            if let (Some(from), Some(to)) = (from, to.filter(|to| *to < ids.len())) {
+                ids.swap(from, to);
+            }
         }
         next
     }
 
-    /// Moves a widget one place earlier (`-1`) or later (`1`) within its zone.
-    pub fn move_in_side(&self, id: &str, dir: i32) -> Self {
-        let mut next = self.clone();
-        let Some(z) = self.zone_of(id) else {
-            return next;
-        };
-        let arr = next.zone_mut(z);
-        let idx = arr.iter().position(|x| x == id).unwrap_or(0) as i32;
-        let to = idx + dir;
-        if to < 0 || to >= arr.len() as i32 {
-            return self.clone();
+    /// The arrangement after dropping `id` on side `z`, on the widget `over` if there is one
+    /// there. None if that changes nothing or the side is full.
+    pub fn drop_on(&self, id: &str, z: Zone, over: Option<&str>) -> Option<Self> {
+        let same_side = self.zone_of(id) == Some(z);
+        // Within its side a widget takes the other's place; coming from elsewhere it goes in
+        // front of it. Both are the index the other one has now.
+        let target = over.and_then(|over| self.zone(z).iter().position(|x| x == over));
+        if same_side && (target.is_none() || over == Some(id)) || !same_side && self.is_full(z) {
+            return None;
         }
-        arr.swap(idx as usize, to as usize);
-        next
-    }
-
-    /// Drops widget `id` on `target` zone, before the placed widget `over` if given.
-    /// Returns `None` when nothing changes (full zone, same place).
-    pub fn drop_on(&self, id: &str, target: Zone, over: Option<&str>) -> Option<Self> {
-        let source = self.zone_of(id);
-        let mut next = self.clone();
-        match source {
-            None => {
-                if self.zone(target).len() >= MAX_PER_ZONE {
-                    return None;
-                }
-                next.zone_mut(target).push(id.into());
-            }
-            Some(src) if src == target => {
-                let arr = next.zone_mut(target);
-                let old = arr.iter().position(|x| x == id)?;
-                let new = over.and_then(|o| arr.iter().position(|x| x == o))?;
-                if old == new {
-                    return None;
-                }
-                let item = arr.remove(old);
-                arr.insert(new, item);
-            }
-            Some(src) => {
-                if self.zone(target).len() >= MAX_PER_ZONE {
-                    return None;
-                }
-                next.zone_mut(src).retain(|x| x != id);
-                let arr = next.zone_mut(target);
-                match over.and_then(|o| arr.iter().position(|x| x == o)) {
-                    Some(i) => arr.insert(i, id.into()),
-                    None => arr.push(id.into()),
-                }
-            }
-        }
+        let mut next = self.without(id);
+        let ids = next.zone_mut(z);
+        ids.insert(target.unwrap_or(ids.len()), id.to_string());
         Some(next)
     }
 }
@@ -187,11 +190,11 @@ fn ghost(p: &Palette, id: &str) -> El {
 }
 
 fn config(s: &Shell) -> WidgetConfig {
-    WidgetConfig::parse(&s.settings.string("kiri-status-widgets"))
+    WidgetConfig::parse(s.settings.status_widgets_json())
 }
 
 fn save(s: &mut Shell, next: &WidgetConfig) {
-    super::set(s, "kiri-status-widgets", Some(&next.to_json()));
+    super::set(s, SETTING, Some(&next.to_json()));
 }
 
 /// Applies a change to the stored arrangement.
@@ -225,48 +228,48 @@ fn zone_key(z: Zone) -> &'static str {
     }
 }
 
-fn placed_chip(s: &Shell, z: Zone, i: usize, total: usize, id: &'static str) -> El {
+/// The buttons of a placed chip, for those who don't drag. `base` is the chip's key.
+fn chip_buttons(p: &Palette, cfg: &WidgetConfig, z: Zone, base: &str, id: &'static str) -> El {
+    type Change = fn(&WidgetConfig, &str) -> WidgetConfig;
+    let button = |name: &str, icon: IconName, title: String, change: Change| {
+        icon_button(
+            p,
+            &format!("{base}/{name}"),
+            icon,
+            20.,
+            Some(title),
+            move |s: &mut Shell, _: &mut Tx| edit(s, |cfg| change(cfg, id)),
+        )
+    };
+    let ids = cfg.zone(z);
+    let mut buttons = row().ml(4.).items_center();
+    if ids.first().is_some_and(|first| first != id) {
+        let title = t!("startMenu.moveLeft");
+        buttons = buttons.child(button("earlier", IconName::ChevronLeft, title, |c, id| {
+            c.shifted(id, -1)
+        }));
+    }
+    if ids.last().is_some_and(|last| last != id) {
+        let title = t!("startMenu.moveRight");
+        buttons = buttons.child(button("later", IconName::ChevronRight, title, |c, id| {
+            c.shifted(id, 1)
+        }));
+    }
+    if !cfg.is_full(z.other()) {
+        let title = t!("common.swapSide");
+        buttons = buttons.child(button("swap", IconName::ArrowLeftRight, title, |c, id| {
+            c.swapped(id)
+        }));
+    }
+    let title = t!("common.remove");
+    buttons.child(button("remove", IconName::X, title, |c, id| c.without(id)))
+}
+
+fn placed_chip(s: &Shell, cfg: &WidgetConfig, z: Zone, id: &'static str) -> El {
     let p = s.palette();
     let base = format!("{}/{id}", zone_key(z));
     let hovered = s.settings_win.widget_hover == Some((z, Some(id)));
-    let mut buttons = row().key(format!("{base}/buttons")).items_center().ml(4.);
-    if i > 0 {
-        buttons = buttons.child(icon_button(
-            p,
-            &format!("{base}/up"),
-            IconName::ChevronUp,
-            20.,
-            None,
-            move |s: &mut Shell, _: &mut Tx| edit(s, |c| c.move_in_side(id, -1)),
-        ));
-    }
-    if i + 1 < total {
-        buttons = buttons.child(icon_button(
-            p,
-            &format!("{base}/down"),
-            IconName::ChevronDown,
-            20.,
-            None,
-            move |s: &mut Shell, _: &mut Tx| edit(s, |c| c.move_in_side(id, 1)),
-        ));
-    }
-    buttons = buttons
-        .child(icon_button(
-            p,
-            &format!("{base}/swap"),
-            IconName::ArrowLeftRight,
-            20.,
-            Some(t!("common.swapSide")),
-            move |s: &mut Shell, _: &mut Tx| edit(s, |c| c.swap_side(id)),
-        ))
-        .child(icon_button(
-            p,
-            &format!("{base}/remove"),
-            IconName::X,
-            20.,
-            Some(t!("common.remove")),
-            move |s: &mut Shell, _: &mut Tx| edit(s, |c| c.remove(id)),
-        ));
+    let buttons = chip_buttons(p, cfg, z, &base, id);
     let mut chip = draggable(chip_body(p, id), id)
         .key(base.clone())
         .child(buttons);
@@ -295,17 +298,12 @@ fn zone(s: &Shell, cfg: &WidgetConfig, z: Zone) -> El {
         .iter()
         .filter_map(|id| def(id).map(|d| d.0))
         .collect();
-    let total = items.len();
     let label = match z {
         Zone::Left => t!("common.left"),
         Zone::Right => t!("common.right"),
     };
     let hovered = s.settings_win.widget_hover.is_some_and(|(hz, _)| hz == z);
-    let mut chips: Vec<El> = items
-        .iter()
-        .enumerate()
-        .map(|(i, id)| placed_chip(s, z, i, total, id))
-        .collect();
+    let mut chips: Vec<El> = items.iter().map(|id| placed_chip(s, cfg, z, id)).collect();
     if chips.is_empty() {
         chips.push(
             text(t!("common.dropHere"))
@@ -418,57 +416,76 @@ mod tests {
     }
 
     #[test]
-    fn parse_and_serialize() {
-        let c = WidgetConfig::parse(r#"{"left":["weather"],"right":["battery"]}"#);
-        assert_eq!(c, WidgetConfig::default_config());
-        assert_eq!(c.to_json(), r#"{"left":["weather"],"right":["battery"]}"#);
-        assert_eq!(WidgetConfig::parse("nope"), WidgetConfig::default_config());
-        assert_eq!(
-            WidgetConfig::parse(r#"{"left":[]}"#),
-            WidgetConfig::default_config()
-        );
+    fn the_default_survives_reading_and_writing() {
+        let default = WidgetConfig::default_config();
+        assert_eq!(default, cfg(&["weather"], &["battery"]));
+        assert_eq!(WidgetConfig::parse(&default.to_json()), default);
+        for bad in [
+            "",
+            "null",
+            "[1]",
+            r#"{"left":["cpu"]}"#,
+            r#"{"left":[],"right":7}"#,
+        ] {
+            assert_eq!(WidgetConfig::parse(bad), default, "{bad}");
+        }
     }
 
     #[test]
-    fn pool_hides_battery_without_module() {
-        let c = cfg(&["weather"], &[]);
-        assert_eq!(c.pool(false), vec!["cpu", "ram", "disk", "net"]);
-        assert!(c.pool(true).contains(&"battery"));
+    fn only_known_widgets_count_and_only_once() {
+        let raw = r#"{"left":["cpu","moon","cpu"],"right":["net","cpu"]}"#;
+        assert_eq!(WidgetConfig::parse(raw), cfg(&["cpu"], &["net"]));
     }
 
     #[test]
-    fn edits() {
-        let c = cfg(&["weather", "cpu"], &["battery"]);
-        assert_eq!(c.remove("cpu"), cfg(&["weather"], &["battery"]));
-        assert_eq!(c.swap_side("cpu"), cfg(&["weather"], &["battery", "cpu"]));
-        assert_eq!(
-            c.move_in_side("cpu", -1),
-            cfg(&["cpu", "weather"], &["battery"])
-        );
-        assert_eq!(c.move_in_side("cpu", 1), c);
+    fn the_pool_has_what_is_not_placed() {
+        let c = cfg(&["cpu"], &["net"]);
+        assert_eq!(c.pool(true), ["weather", "battery", "ram", "disk"]);
+        assert_eq!(c.pool(false), ["weather", "ram", "disk"]);
     }
 
     #[test]
-    fn drops_respect_limits_and_order() {
-        let c = cfg(&["weather", "cpu"], &["battery"]);
-        // Pool → full zone: refused; → other zone: appended.
-        assert_eq!(c.drop_on("ram", Zone::Left, None), None);
-        assert_eq!(
-            c.drop_on("ram", Zone::Right, None),
-            Some(cfg(&["weather", "cpu"], &["battery", "ram"]))
-        );
-        // Reorder within a zone.
-        assert_eq!(
-            c.drop_on("cpu", Zone::Left, Some("weather")),
-            Some(cfg(&["cpu", "weather"], &["battery"]))
-        );
+    fn a_drop_from_the_pool_needs_room() {
+        let c = cfg(&["cpu", "ram"], &["net"]);
+        assert_eq!(c.drop_on("disk", Zone::Left, None), None);
+        assert_eq!(c.drop_on("disk", Zone::Left, Some("cpu")), None);
+        let end = c.drop_on("disk", Zone::Right, None);
+        assert_eq!(end, Some(cfg(&["cpu", "ram"], &["net", "disk"])));
+        let before = c.drop_on("disk", Zone::Right, Some("net"));
+        assert_eq!(before, Some(cfg(&["cpu", "ram"], &["disk", "net"])));
+    }
+
+    #[test]
+    fn a_drop_on_its_own_side_reorders() {
+        let c = cfg(&["cpu", "ram"], &[]);
+        let swapped = Some(cfg(&["ram", "cpu"], &[]));
+        assert_eq!(c.drop_on("cpu", Zone::Left, Some("ram")), swapped);
+        assert_eq!(c.drop_on("ram", Zone::Left, Some("cpu")), swapped);
+        assert_eq!(c.drop_on("cpu", Zone::Left, Some("cpu")), None);
         assert_eq!(c.drop_on("cpu", Zone::Left, None), None);
-        // Across zones, before the target chip.
-        assert_eq!(
-            c.drop_on("cpu", Zone::Right, Some("battery")),
-            Some(cfg(&["weather"], &["cpu", "battery"]))
-        );
-        let full = cfg(&["weather"], &["battery", "cpu"]);
-        assert_eq!(full.drop_on("weather", Zone::Right, None), None);
+    }
+
+    #[test]
+    fn a_drop_on_the_other_side_moves() {
+        let c = cfg(&["cpu", "ram"], &["net"]);
+        let before = c.drop_on("cpu", Zone::Right, Some("net"));
+        assert_eq!(before, Some(cfg(&["ram"], &["cpu", "net"])));
+        let end = c.drop_on("cpu", Zone::Right, None);
+        assert_eq!(end, Some(cfg(&["ram"], &["net", "cpu"])));
+        assert_eq!(c.drop_on("net", Zone::Left, None), None, "the left is full");
+    }
+
+    #[test]
+    fn the_buttons_move_and_remove() {
+        let c = cfg(&["cpu", "ram"], &["net"]);
+        assert_eq!(c.shifted("cpu", 1), cfg(&["ram", "cpu"], &["net"]));
+        assert_eq!(c.shifted("ram", -1), cfg(&["ram", "cpu"], &["net"]));
+        assert_eq!(c.shifted("cpu", -1), c);
+        assert_eq!(c.shifted("ram", 1), c);
+        assert_eq!(c.shifted("disk", 1), c);
+        assert_eq!(c.swapped("cpu"), cfg(&["ram"], &["net", "cpu"]));
+        assert_eq!(c.swapped("net"), c, "the left is full");
+        assert_eq!(c.swapped("disk"), c);
+        assert_eq!(c.without("ram"), cfg(&["cpu"], &["net"]));
     }
 }

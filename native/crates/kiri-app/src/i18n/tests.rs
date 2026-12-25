@@ -1,284 +1,258 @@
-//! Mirrors scripts/i18n.test.ts.
+//! The rules on invented catalogs, then the bundled ones.
+use serde_json::{json, Value};
+
+use super::language::resolve_language;
+use super::plural::category;
+use super::translator::Translator;
 use super::*;
-use serde_json::json;
 
-fn english() -> Value {
-    json!({
-        "settings": { "title": "Settings", "greeting": "Hello {{name}}" },
-        "items_one": "{{count}} item",
-        "items_other": "{{count}} items"
-    })
-}
-
-fn tr(catalogs: Value) -> Translator {
-    let map = catalogs
-        .as_object()
-        .unwrap()
+fn translator(translations: &[(&str, Value)]) -> Translator {
+    let english = json!({
+        "greeting": "Hello, {{name}}",
+        "kitchen": {
+            "kettle": "Kettle",
+            "teapot": "Teapot",
+            "cups_one": "{{count}} cup",
+            "cups_other": "{{count}} cups"
+        }
+    });
+    let translations = translations
         .iter()
-        .map(|(k, v)| (k.clone(), v.clone()));
-    Translator::new(english(), map)
+        .map(|(code, catalog)| (code.to_string(), catalog.clone()));
+    Translator::new(english, translations)
 }
 
-fn name(v: &str) -> Vec<(&'static str, String)> {
-    vec![("name", v.to_string())]
+fn cups(t: &Translator, locale: &str, count: i64) -> String {
+    t.translate(locale, "kitchen.cups", Some(count), &[])
 }
 
 #[test]
-fn invalid_messages_use_english() {
-    for value in [
-        Value::Null,
+fn a_bad_translation_only_loses_itself() {
+    for bad in [
+        json!(null),
         json!(""),
-        json!("   "),
-        json!(42),
-        json!([]),
-        json!({}),
-        json!("Hello {{wrong}}"),
+        json!(" \n"),
+        json!(3),
+        json!(["Bouilloire"]),
+        json!({"text": "Bouilloire"}),
+        json!("Bouilloire {{size}}"),
     ] {
-        let t = tr(json!({ "fr": { "settings": { "greeting": value } } }));
-        assert_eq!(
-            t.translate("fr", "settings.greeting", None, &name("Ada")),
-            "Hello Ada"
-        );
-        assert_eq!(t.translate("fr", "settings.title", None, &[]), "Settings");
+        let t = translator(&[(
+            "fr",
+            json!({"kitchen": {"kettle": bad, "teapot": "Théière"}}),
+        )]);
+        assert_eq!(t.translate("fr", "kitchen.kettle", None, &[]), "Kettle");
+        assert_eq!(t.translate("fr", "kitchen.teapot", None, &[]), "Théière");
     }
 }
 
 #[test]
-fn valid_entries_survive_alongside_invalid_siblings() {
-    let t = tr(json!({ "fr": { "settings": { "title": "Paramètres", "greeting": "" } } }));
-    assert_eq!(t.translate("fr", "settings.title", None, &[]), "Paramètres");
-    assert_eq!(
-        t.translate("fr", "settings.greeting", None, &name("Ada")),
-        "Hello Ada"
-    );
-    assert_eq!(t.translate("en", "settings.title", None, &[]), "Settings");
+fn a_section_that_is_no_section_falls_back() {
+    let t = translator(&[("fr", json!({"kitchen": "Cuisine"})), ("es", json!([]))]);
+    for locale in ["fr", "es", "nowhere"] {
+        assert_eq!(t.translate(locale, "kitchen.kettle", None, &[]), "Kettle");
+    }
 }
 
 #[test]
-fn interpolation_keeps_text_verbatim() {
-    let t = tr(json!({}));
-    assert_eq!(
-        t.translate("en", "settings.greeting", None, &name("<Ada & Co>")),
-        "Hello <Ada & Co>"
-    );
-    assert_eq!(
-        interpolate(
-            "{{ a }}-{{b}}-{{c}}",
-            &[("a", "1".into()), ("b", "2".into())]
-        ),
-        "1-2-{{c}}"
-    );
-}
-
-#[test]
-fn unsupported_locale_and_missing_keys() {
-    let t = tr(json!({}));
-    assert_eq!(t.translate("zz", "settings.title", None, &[]), "Settings");
-    assert_eq!(t.translate("en", "nope.key", None, &[]), "nope.key");
-    // An object is not a message.
-    assert_eq!(t.translate("en", "settings", None, &[]), "settings");
-}
-
-#[test]
-fn unknown_and_reserved_keys_are_ignored() {
-    let t = tr(json!({ "fr": { "unknown": "x", "constructor": "y" } }));
-    assert_eq!(t.translate("fr", "unknown", None, &[]), "unknown");
-    assert_eq!(t.translate("fr", "constructor", None, &[]), "constructor");
-}
-
-#[test]
-fn invalid_plural_groups_cannot_mask_english() {
-    for value in [
-        json!({}),
-        Value::Null,
-        json!([]),
-        json!(""),
-        json!(" "),
-        json!("{{wrong}}"),
-        json!(12),
+fn placeholders_must_match_in_any_order_and_number() {
+    let greet = |text: &str| {
+        let t = translator(&[("es", json!({ "greeting": text }))]);
+        t.translate("es", "greeting", None, &[("name", "Ana".into())])
+    };
+    assert_eq!(greet("{{ name }}, hola, {{name}}"), "Ana, hola, Ana");
+    for wrong in [
+        "Hola",
+        "Hola, {{nombre}}",
+        "Hola, {name}",
+        "Hola, {{name}} {{x}}",
     ] {
-        let t = tr(json!({ "ru": { "items_one": value.clone(), "items_other": value } }));
-        assert_eq!(t.translate("ru", "items", Some(1), &[]), "1 item");
-        assert_eq!(t.translate("ru", "items", Some(21), &[]), "21 items");
+        assert_eq!(greet(wrong), "Hello, Ana", "{wrong}");
     }
 }
 
 #[test]
-fn missing_russian_forms_use_english_rules() {
-    let t = tr(json!({ "ru": {} }));
-    for n in [0, 2, 5, 21, 22, 101] {
+fn values_go_in_literally() {
+    let t = translator(&[]);
+    let value = r#"<b>"{{name}}" & \ %s"#;
+    assert_eq!(
+        t.translate("en", "greeting", None, &[("name", value.into())]),
+        format!("Hello, {value}")
+    );
+    assert_eq!(t.translate("en", "greeting", None, &[]), "Hello, {{name}}");
+}
+
+#[test]
+fn what_is_not_a_message_shows_its_key() {
+    let t = translator(&[(
+        "fr",
+        json!({"extra": "En trop", "constructor": "Non", "kitchen": {"spoon": "Cuillère"}}),
+    )]);
+    for key in [
+        "extra",
+        "constructor",
+        "__proto__.x",
+        "kitchen",
+        "kitchen.spoon",
+        "",
+        "a..b",
+    ] {
+        assert_eq!(t.translate("fr", key, None, &[]), key);
+    }
+}
+
+#[test]
+fn counts_use_the_forms_of_their_language() {
+    let t = translator(&[(
+        "ru",
+        json!({"kitchen": {
+            "cups_one": "{{count}} чашка",
+            "cups_few": "{{count}} чашки",
+            "cups_many": "{{count}} чашек"
+        }}),
+    )]);
+    let all: Vec<String> = [1, 2, 5, 21].map(|n| cups(&t, "ru", n)).into();
+    assert_eq!(all, ["1 чашка", "2 чашки", "5 чашек", "21 чашка"]);
+    // The caller's own spelling of the count wins.
+    let shown = t.translate("en", "kitchen.cups", Some(3), &[("count", "three".into())]);
+    assert_eq!(shown, "three cups");
+}
+
+#[test]
+fn missing_forms_follow_english_grammar() {
+    let none = translator(&[("ru", json!({}))]);
+    let broken = translator(&[(
+        "ru",
+        json!({"kitchen": {"cups_one": "", "cups_many": "чашек"}}),
+    )]);
+    for t in [none, broken] {
+        assert_eq!(cups(&t, "ru", 1), "1 cup");
+        for n in [0, 2, 5, 21, 22, 101] {
+            assert_eq!(cups(&t, "ru", n), format!("{n} cups"));
+        }
+    }
+    let few = translator(&[("ru", json!({"kitchen": {"cups_few": "{{count}} чашки"}}))]);
+    assert_eq!(cups(&few, "ru", 3), "3 чашки");
+    assert_eq!(cups(&few, "ru", 5), "5 cups");
+}
+
+#[test]
+fn zero_has_its_own_form_or_the_languages() {
+    let one = json!({"cups_one": "{{count}} tasse"});
+    let t = translator(&[("fr", json!({ "kitchen": one }))]);
+    assert_eq!(cups(&t, "fr", 0), "0 tasse");
+    assert_eq!(cups(&t, "fr", 2), "2 cups");
+    let zero = json!({"cups_zero": "{{count}} tazas", "cups_other": "{{count}} tazas o más"});
+    let t = translator(&[("es", json!({ "kitchen": zero }))]);
+    assert_eq!(cups(&t, "es", 0), "0 tazas");
+}
+
+#[test]
+fn the_language_comes_from_the_setting_then_windows() {
+    let cases: [(Option<&str>, &[&str], &str); 13] = [
+        (Some("pt-br"), &["fr"], "pt-BR"),
+        (Some("pt_PT"), &[], "pt-PT"),
+        (Some(" es "), &[], "es"),
+        (Some("pt"), &["pt-BR"], "en"),
+        (Some("pt-AO"), &["fr"], "en"),
+        (Some("fr-CA"), &[], "fr"),
+        (Some("zz"), &["fr"], "en"),
+        (Some("system"), &["de-DE", "pt-BR", "fr"], "pt-BR"),
+        (Some(""), &["it-IT"], "it"),
+        (None, &["es-MX"], "es"),
+        (Some("system"), &["zz"], "en"),
+        (None, &[], "en"),
+        (None, &["pt", "ru"], "ru"),
+    ];
+    for (setting, system, expected) in cases {
+        let system: Vec<String> = system.iter().map(|tag| tag.to_string()).collect();
         assert_eq!(
-            t.translate("ru", "items", Some(n), &[]),
-            format!("{n} items")
+            resolve_language(setting, &system),
+            expected,
+            "{setting:?} {system:?}"
         );
     }
-    assert_eq!(t.translate("ru", "items", Some(1), &[]), "1 item");
 }
 
 #[test]
-fn russian_categories_are_retained() {
-    let t = tr(json!({ "ru": {
-        "items_one": "{{count}} предмет",
-        "items_few": "{{count}} предмета",
-        "items_many": "{{count}} предметов",
-        "items_other": "{{count}} предмета"
-    }}));
-    assert_eq!(t.translate("ru", "items", Some(1), &[]), "1 предмет");
-    assert_eq!(t.translate("ru", "items", Some(2), &[]), "2 предмета");
-    assert_eq!(t.translate("ru", "items", Some(5), &[]), "5 предметов");
-    assert_eq!(t.translate("ru", "items", Some(21), &[]), "21 предмет");
+fn the_language_list_shows_what_is_set() {
+    for (setting, shown) in [
+        (None, "system"),
+        (Some(" "), "system"),
+        (Some("System"), "system"),
+        (Some("RU"), "ru"),
+        (Some("fr_BE"), "fr"),
+        (Some("tlh"), "en"),
+    ] {
+        assert_eq!(normalize_language_setting(setting), shown, "{setting:?}");
+    }
+}
+
+// ---- the bundled catalogs -------------------------------------------------------------------
+
+fn catalog(code: &str) -> Value {
+    let (_, source) = CATALOG_SOURCES.iter().find(|(c, _)| *c == code).unwrap();
+    serde_json::from_str(source).unwrap()
+}
+
+/// Every text of `node` with its dotted key.
+fn leaves(node: &Value, path: String, out: &mut Vec<(String, String)>) {
+    match node {
+        Value::Object(group) => {
+            for (name, child) in group {
+                let path = if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{path}.{name}")
+                };
+                leaves(child, path, out);
+            }
+        }
+        text => out.push((path, text.as_str().unwrap_or_default().to_string())),
+    }
 }
 
 #[test]
-fn partial_plural_group_falls_back_per_form() {
-    let t = tr(json!({ "ru": { "items_few": "{{count}} предмета" } }));
-    assert_eq!(t.translate("ru", "items", Some(2), &[]), "2 предмета");
-    assert_eq!(t.translate("ru", "items", Some(21), &[]), "21 items");
-}
-
-#[test]
-fn french_zero_is_singular() {
-    let t = tr(json!({ "fr": { "items_one": "{{count}} élément" } }));
-    assert_eq!(t.translate("fr", "items", Some(0), &[]), "0 élément");
-    assert_eq!(t.translate("fr", "items", Some(2), &[]), "2 items");
-}
-
-#[test]
-fn shipping_catalogs() {
+fn every_bundled_message_is_used() {
     let t = Translator::bundled();
-    let v = vec![("version", "3.10.2".to_string())];
-    assert_eq!(
-        t.translate("en", "settings.about.version", None, &v),
-        "Version 3.10.2"
-    );
-    assert_eq!(
-        t.translate("en", "ui.dock.countOpenWindows", Some(1), &[]),
-        "1 open window"
-    );
-    assert_eq!(
-        t.translate("en", "ui.dock.countOpenWindows", Some(2), &[]),
-        "2 open windows"
-    );
-    assert_eq!(
-        t.translate("ru", "settings.about.version", None, &v),
-        "Версия 3.10.2"
-    );
-    assert_eq!(
-        t.translate("ru", "ui.dock.countOpenWindows", Some(21), &[]),
-        "21 открытое окно"
-    );
-    assert_eq!(
-        t.translate("ru", "ui.dock.countOpenWindows", Some(3), &[]),
-        "3 открытых окна"
-    );
-    assert_eq!(
-        t.translate("ru", "ui.dock.countOpenWindows", Some(5), &[]),
-        "5 открытых окон"
-    );
-    // Tray labels exist in every locale (native tray parity with src-tauri/src/i18n.rs).
+    assert_eq!(CATALOG_SOURCES.len(), LOCALES.len());
     for (code, _) in LOCALES {
-        for key in [
-            "dock.options.openSettings",
-            "dock.options.restart",
-            "dock.options.quit",
-        ] {
-            let s = t.translate(code, key, None, &[]);
-            assert!(!s.is_empty() && s != key, "{code} {key}");
+        let mut texts = Vec::new();
+        leaves(&catalog(code), String::new(), &mut texts);
+        assert!(!texts.is_empty(), "{code}");
+        for (key, text) in texts {
+            assert!(!text.trim().is_empty(), "{code}: {key}");
+            // A rejected translation would come back in English, or as its key.
+            assert_eq!(t.translate(code, &key, None, &[]), text, "{code}: {key}");
         }
     }
 }
 
 #[test]
-fn shipping_catalogs_validate() {
-    let english: Value = serde_json::from_str(CATALOG_SOURCES[0].1).unwrap();
-    for (code, src) in &CATALOG_SOURCES[1..] {
-        let target: Value = serde_json::from_str(src).unwrap();
-        let issues = validate_catalog(&english, &target, code);
-        assert!(issues.is_empty(), "{code}: {issues:?}");
-    }
-}
-
-#[test]
-fn english_counted_messages() {
+fn bundled_counts_pick_their_form() {
     let t = Translator::bundled();
-    assert_eq!(
-        t.translate("en", "ui.app.openShelfCount", Some(1), &[]),
-        "Open shelf: 1 item"
-    );
-    assert_eq!(
-        t.translate("en", "ui.app.openShelfCount", Some(3), &[]),
-        "Open shelf: 3 items"
-    );
-    assert_eq!(
-        t.translate("en", "ui.app.connectedCount", Some(1), &[]),
-        "1 connected"
-    );
-    assert_eq!(
-        t.translate("en", "ui.app.connectedCount", Some(2), &[]),
-        "2 connected"
-    );
-}
-
-#[test]
-fn language_settings() {
-    assert_eq!(resolve_language(Some("pt-br"), &[]), "pt-BR");
-    assert_eq!(resolve_language(Some("pt_PT"), &[]), "pt-PT");
-    assert_eq!(resolve_language(Some("pt-AO"), &[]), "en");
-    assert_eq!(resolve_language(Some("pt"), &[]), "en");
-    assert_eq!(resolve_language(Some("fr-CA"), &[]), "fr");
-    let sys = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        resolve_language(Some("system"), &sys(&["de-DE", "pt-BR", "fr"])),
-        "pt-BR"
-    );
-    assert_eq!(resolve_language(None, &sys(&["es-MX"])), "es");
-    assert_eq!(resolve_language(Some("system"), &sys(&["zz"])), "en");
-    assert_eq!(resolve_language(Some("zz"), &sys(&["fr"])), "en");
-    for v in [None, Some(""), Some("system")] {
-        assert_eq!(normalize_language_setting(v), "system");
+    let english = catalog("en");
+    for name in ["connectedCount"] {
+        for (count, form) in [(1, "one"), (4, "other")] {
+            let source = english["ui"]["app"][format!("{name}_{form}")]
+                .as_str()
+                .unwrap();
+            assert_eq!(
+                t.translate("en", &format!("ui.app.{name}"), Some(count), &[]),
+                source.replace("{{count}}", &count.to_string())
+            );
+        }
     }
-    assert_eq!(normalize_language_setting(Some("unknown")), "en");
-    assert_eq!(normalize_language_setting(Some("pt-br")), "pt-BR");
-}
-
-#[test]
-fn catalog_validation() {
-    let en = english();
-    assert!(validate_catalog(&en, &json!({}), "fr").is_empty());
-    assert!(
-        validate_catalog(&en, &json!({ "settings": { "title": "Paramètres" } }), "fr").is_empty()
-    );
-    for target in [
-        Value::Null,
-        json!([]),
-        json!({ "unknown": {} }),
-        json!({ "settings": "wrong" }),
-        json!({ "settings": { "title": " " } }),
-        json!({ "settings": { "greeting": "Bonjour {{wrong}}" } }),
-    ] {
-        assert!(!validate_catalog(&en, &target, "fr").is_empty(), "{target}");
+    let windows = &catalog("ru")["ui"]["dock"];
+    for (count, form) in [(21, "one"), (3, "few"), (5, "many")] {
+        let source = windows[format!("countOpenWindows_{form}")]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            t.translate("ru", "ui.dock.countOpenWindows", Some(count), &[]),
+            source.replace("{{count}}", &count.to_string())
+        );
     }
-    assert!(validate_catalog(
-        &en,
-        &json!({ "items_few": "{{count}} предмета", "items_many": "{{count}} предметов" }),
-        "ru"
-    )
-    .is_empty());
-    assert_eq!(
-        validate_catalog(&en, &json!({ "items_fwe": "{{count}} предмета" }), "ru").len(),
-        1
-    );
-    // `few` is not an English/French category.
-    assert_eq!(
-        validate_catalog(&en, &json!({ "items_few": "{{count}} x" }), "fr").len(),
-        1
-    );
-    assert!(validate_catalog(
-        &en,
-        &json!({ "settings": { "greeting": "{{name}}, bonjour {{name}}" } }),
-        "fr"
-    )
-    .is_empty());
 }
 
 #[test]

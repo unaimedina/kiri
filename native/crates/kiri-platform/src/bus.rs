@@ -1,6 +1,6 @@
 //! Backend → UI events.
 //!
-//! Replaces Tauri's `app.emit`/`emit_to`. The app installs one sink with
+//! The app installs one sink with
 //! [`set_sink`]; every service reports through [`emit`]. Platform modules
 //! that must react to events themselves (for example re-registering AppBars
 //! when `kiri-scale` changes) use [`add_listener`].
@@ -23,7 +23,7 @@ pub enum Edge {
     Brightness,
 }
 
-/// One variant per backend→frontend event of the Tauri app.
+/// What the services tell the app.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// `settings-changed` (`external: false`) and `settings-external-changed`
@@ -95,7 +95,6 @@ pub enum Event {
     },
     ShelfDragLeave,
     ShelfDrop(DragPayload),
-    AgentAlert(AgentAlert),
     UpdateAvailable(UpdateCheckResult),
     /// The startup update card changed (`updater::notice`); `None` hides it.
     UpdateNotice(Option<UpdateNotice>),

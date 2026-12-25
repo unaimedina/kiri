@@ -302,7 +302,7 @@ pub fn chip(
         .on_press(on_press)
 }
 
-/// A small secondary button (agent integrations, "Open setup").
+/// A small secondary button ("Open setup").
 pub fn button(
     p: &Palette,
     key: &str,
@@ -352,23 +352,6 @@ pub fn icon_button(
         e = e.label(title.clone()).help(title);
     }
     e.on_press(on_press)
-}
-
-/// Muted paragraph text (notes, empty states).
-pub fn note(p: &Palette, label: impl Into<String>) -> El {
-    text(label.into())
-        .wrap()
-        .font(kiri::CAPTION.lh(18.))
-        .color(p.text_muted.color())
-        .px(4.)
-        .pt(12.)
-}
-
-/// A muted caption as a row control ("Planned").
-pub fn caption(p: &Palette, label: impl Into<String>) -> El {
-    text(label.into())
-        .font(kiri::CAPTION)
-        .color(p.text_muted.color())
 }
 
 /// A line of text in a semantic colour (errors, messages).

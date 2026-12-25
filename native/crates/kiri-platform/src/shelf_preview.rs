@@ -1,399 +1,366 @@
-//! Previews for shelf files: a picture where one can be made, otherwise the
-//! opening text of documents and text files. Files with neither get an icon
-//! for their type in the frontend.
+//! The picture or opening text of each file on the shelf.
+//!
+//! Dropped files are untrusted: every reader here has limits on what it takes in and produces.
 
-use std::io::{Read, Seek};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
 
-use windows::core::HSTRING;
+use image::codecs::png::PngEncoder;
+use windows::core::{Interface, Result, HSTRING};
+use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+use windows::Storage::StorageFile;
+use windows::Storage::Streams::{DataReader, IRandomAccessStream, InMemoryRandomAccessStream};
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::Graphics::Gdi::DeleteObject;
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+};
 
-/// What a shelf tile shows for a file or folder.
+use crate::com::ComScope;
+
+mod office;
+
+/// The side of the square a preview fits in.
+const SIDE: u32 = 256;
+
+type Png = Arc<[u8]>;
+
 #[derive(Clone, Debug, Default)]
 pub struct ShelfPreview {
-    /// A PNG preview.
-    pub thumb: Option<Arc<[u8]>>,
-    /// The opening text of a document or text file, when there's no picture.
+    /// PNG.
+    pub thumb: Option<Png>,
     pub text: Option<String>,
-    /// The item is a folder (for its placeholder icon).
     pub folder: bool,
 }
 
-/// How much opening text a tile shows; it has room for about eight lines.
-const TEXT_PREVIEW_CHARS: usize = 400;
-/// Largest archive entry read for a preview (an embedded thumbnail or the
-/// document body).
-const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
-
-const IMAGE_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff",
-];
-/// Office Open XML and OpenDocument files: zip archives that may carry a
-/// thumbnail, and whose text can be read for the word processor and slide
-/// formats.
-const OFFICE_EXTS: &[&str] = &[
-    "docx", "docm", "dotx", "xlsx", "xlsm", "pptx", "pptm", "odt", "ods", "odp",
-];
-const TEXT_EXTS: &[&str] = &[
-    "txt", "md", "markdown", "log", "csv", "tsv", "json", "xml", "yml", "yaml", "toml", "ini",
-    "cfg", "conf", "env", "js", "jsx", "ts", "tsx", "mjs", "cjs", "py", "rs", "c", "h", "cpp",
-    "hpp", "cs", "java", "kt", "go", "rb", "php", "swift", "html", "htm", "css", "scss", "sh",
-    "ps1", "bat", "cmd", "sql", "lua", "srt", "vtt",
-];
-
-pub fn preview(path: &str) -> ShelfPreview {
-    let p = Path::new(path);
-    let folder = p.is_dir();
-    if folder {
-        return ShelfPreview {
-            thumb: shell_thumbnail(path),
-            text: None,
-            folder,
-        };
-    }
-    let ext = p
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .unwrap_or_default();
-    let ext = ext.as_str();
-
-    let mut text = None;
-    let thumb = if IMAGE_EXTS.contains(&ext) {
-        image_thumbnail(p)
-    } else if ext == "pdf" {
-        pdf_thumbnail(path)
-    } else if OFFICE_EXTS.contains(&ext) {
-        let embedded = office_thumbnail(p);
-        if embedded.is_none() {
-            text = office_text(p, ext);
-        }
-        embedded
-    } else {
-        None
-    };
-    // Anything else Windows can thumbnail (videos, fonts, files with a
-    // third-party previewer), then the opening lines of text files.
-    let thumb = thumb.or_else(|| {
-        if text.is_none() {
-            shell_thumbnail(path)
-        } else {
-            None
-        }
-    });
-    if thumb.is_none() && text.is_none() && TEXT_EXTS.contains(&ext) {
-        text = plain_text(p);
-    }
-    ShelfPreview {
-        thumb,
-        text,
-        folder,
-    }
-}
-
-fn png_bytes(bytes: &[u8]) -> Arc<[u8]> {
-    Arc::from(bytes)
-}
-
-/// Decodes an image (from a file or memory) into a small PNG preview, with
-/// dimension and allocation caps: a small, highly compressed file can still
-/// expand into a huge bitmap.
-fn decode_thumbnail<R: std::io::BufRead + std::io::Seek>(
-    reader: image::ImageReader<R>,
-) -> Option<Arc<[u8]>> {
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    let mut reader = reader.with_guessed_format().ok()?;
-    reader.limits(limits);
-    let thumb = reader.decode().ok()?.thumbnail(256, 256);
-    let mut png = Vec::new();
-    thumb
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .ok()?;
-    Some(png_bytes(&png))
-}
-
-fn image_thumbnail(p: &Path) -> Option<Arc<[u8]>> {
-    let meta = std::fs::metadata(p).ok()?;
-    if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
-        return None;
-    }
-    decode_thumbnail(image::ImageReader::open(p).ok()?)
-}
-
-/// Page one of a PDF, rendered by Windows' built-in PDF engine. Fails for
-/// password-protected files, which then show the PDF icon.
-fn pdf_thumbnail(path: &str) -> Option<Arc<[u8]>> {
-    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
-    use windows::Storage::StorageFile;
-    use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
-
-    com_init();
-    let render = || -> windows::core::Result<Vec<u8>> {
-        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
-        let document = PdfDocument::LoadFromFileAsync(&file)?.join()?;
-        let page = document.GetPage(0)?;
-        let options = PdfPageRenderOptions::new()?;
-        // Height follows the page's aspect ratio. The default output is PNG.
-        options.SetDestinationWidth(256)?;
-        let stream = InMemoryRandomAccessStream::new()?;
-        page.RenderWithOptionsToStreamAsync(&stream, &options)?
-            .join()?;
-        let size = stream.Size()? as u32;
-        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
-        reader.LoadAsync(size)?.join()?;
-        let mut bytes = vec![0u8; size as usize];
-        reader.ReadBytes(&mut bytes)?;
-        Ok(bytes)
-    };
-    render().ok().map(|png| png_bytes(&png))
-}
-
-fn read_entry<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
-    let options = zip::ZipReadOptions::new().enforce_header_consistency(true);
-    let entry = archive.by_name_with_options(name, options).ok()?;
-    if entry.size() > MAX_ENTRY_BYTES {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(entry.size() as usize);
-    entry.take(MAX_ENTRY_BYTES).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
-}
-
-fn open_archive(p: &Path) -> Option<zip::ZipArchive<std::fs::File>> {
-    zip::ZipArchive::new(std::fs::File::open(p).ok()?).ok()
-}
-
-/// The thumbnail Office or LibreOffice saved inside the file, if any.
-fn office_thumbnail(p: &Path) -> Option<Arc<[u8]>> {
-    let mut archive = open_archive(p)?;
-    [
-        "docProps/thumbnail.jpeg",
-        "docProps/thumbnail.jpg",
-        "docProps/thumbnail.png",
-        "Thumbnails/thumbnail.png",
-    ]
-    .iter()
-    .find_map(|name| {
-        let bytes = read_entry(&mut archive, name)?;
-        decode_thumbnail(image::ImageReader::new(std::io::Cursor::new(bytes)))
-    })
-}
-
-/// Opening text of a Word, PowerPoint or OpenDocument text/slide file.
-fn office_text(p: &Path, ext: &str) -> Option<String> {
-    let entry = match ext {
-        "docx" | "docm" | "dotx" => "word/document.xml",
-        "pptx" | "pptm" => "ppt/slides/slide1.xml",
-        "odt" | "odp" => "content.xml",
-        _ => return None,
-    };
-    let xml = read_entry(&mut open_archive(p)?, entry)?;
-    snippet(&xml_text(&String::from_utf8_lossy(&xml)))
-}
-
-/// The text content of an XML document, with a line break at the end of each
-/// paragraph (Word, PowerPoint and OpenDocument paragraph tags).
-fn xml_text(xml: &str) -> String {
-    const PARAGRAPH_ENDS: &[&str] = &["</w:p>", "</a:p>", "</text:p>", "</text:h>"];
-    let mut out = String::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find('<') {
-        out.push_str(&unescape_xml(&rest[..start]));
-        let Some(end) = rest[start..].find('>') else {
-            break;
-        };
-        let tag = &rest[start..start + end + 1];
-        if PARAGRAPH_ENDS.contains(&tag) {
-            out.push('\n');
-        }
-        rest = &rest[start + end + 1..];
-        if out.len() > TEXT_PREVIEW_CHARS * 4 {
-            break;
+impl ShelfPreview {
+    fn picture(thumb: Option<Png>) -> Self {
+        Self {
+            thumb,
+            ..Self::default()
         }
     }
-    out
-}
 
-fn unescape_xml(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
-}
-
-/// The first few kilobytes of a text file, unless it looks binary.
-fn plain_text(p: &Path) -> Option<String> {
-    let mut head = Vec::with_capacity(4096);
-    std::fs::File::open(p)
-        .ok()?
-        .take(4096)
-        .read_to_end(&mut head)
-        .ok()?;
-    if head.contains(&0) {
-        return None;
+    fn text(text: Option<String>) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
     }
-    let text = String::from_utf8_lossy(&head);
-    snippet(text.trim_start_matches('\u{feff}'))
+
+    fn found(self) -> Option<Self> {
+        (self.thumb.is_some() || self.text.is_some()).then_some(self)
+    }
 }
 
-/// Trims text to what a tile can show: blank lines and runs of spaces
-/// collapsed, at most TEXT_PREVIEW_CHARS characters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sort {
+    Image,
+    Pdf,
+    Office,
+    Text,
+    Other,
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .map(|extension| extension.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+fn sort(extension: &str) -> Sort {
+    match extension {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff" => Sort::Image,
+        "pdf" => Sort::Pdf,
+        "docx" | "docm" | "dotx" | "xlsx" | "xlsm" | "pptx" | "pptm" | "odt" | "ods" | "odp" => {
+            Sort::Office
+        }
+        "txt" | "md" | "markdown" | "log" | "csv" | "tsv" | "json" | "xml" | "yml" | "yaml"
+        | "toml" | "ini" | "cfg" | "conf" | "env" | "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs"
+        | "py" | "rs" | "c" | "h" | "cpp" | "hpp" | "cs" | "java" | "kt" | "go" | "rb" | "php"
+        | "swift" | "html" | "htm" | "css" | "scss" | "sh" | "ps1" | "bat" | "cmd" | "sql"
+        | "lua" | "srt" | "vtt" => Sort::Text,
+        _ => Sort::Other,
+    }
+}
+
+/// Up to `limit` bytes; `None` if there are more. Counting them is the only safe way: a file can
+/// grow, and an archive can lie about its sizes.
+fn read_limited(source: impl Read, limit: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    source.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+/// The start of a text for a small card: no blank lines, and single spaces between words.
 fn snippet(text: &str) -> Option<String> {
-    let lines: Vec<String> = text
-        .replace("\r\n", "\n")
-        .lines()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|line| !line.is_empty())
+    const LONGEST: usize = 400;
+    let words = text.lines().flat_map(|line| {
+        let gaps = std::iter::once('\n').chain(std::iter::repeat(' '));
+        gaps.zip(line.split_whitespace())
+    });
+    let short: String = words
+        .flat_map(|(gap, word)| std::iter::once(gap).chain(word.chars()))
+        // The gap before the first word.
+        .skip(1)
+        .take(LONGEST)
         .collect();
-    let joined = lines.join("\n");
-    let trimmed: String = joined.chars().take(TEXT_PREVIEW_CHARS).collect();
-    (!trimmed.is_empty()).then_some(trimmed)
+    (!short.is_empty()).then_some(short)
 }
 
-fn com_init() {
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
-    }
+fn text_file(path: &Path) -> Option<String> {
+    const ENOUGH: usize = 4096;
+    let mut file = BufReader::with_capacity(ENOUGH, File::open(path).ok()?);
+    let start = file.fill_buf().ok()?;
+    let is_binary = start.contains(&0);
+    let text = start.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(start);
+    (!is_binary).then(|| snippet(&String::from_utf8_lossy(text)))?
 }
 
-/// Explorer's thumbnail for a file or folder. Asks for thumbnails only, so a
-/// file Windows can't preview returns nothing rather than its generic icon.
-fn shell_thumbnail(path: &str) -> Option<Arc<[u8]>> {
-    use windows::Win32::Foundation::SIZE;
-    use windows::Win32::UI::Shell::{
-        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK,
-        SIIGBF_THUMBNAILONLY,
+/// Decodes a picture of any known format, unless it would take too much memory.
+fn decode(encoded: &[u8]) -> Option<image::DynamicImage> {
+    const LONGEST_SIDE: u32 = 8192;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(256 << 20);
+    limits.max_image_width = Some(LONGEST_SIDE);
+    limits.max_image_height = Some(LONGEST_SIDE);
+    let mut reader = image::ImageReader::new(Cursor::new(encoded));
+    reader.limits(limits);
+    reader.with_guessed_format().ok()?.decode().ok()
+}
+
+/// A picture that fits the preview, as PNG.
+fn shrink(encoded: &[u8]) -> Option<Png> {
+    let picture = decode(encoded)?;
+    let fits = picture.width() <= SIDE && picture.height() <= SIDE;
+    let small = if fits {
+        picture
+    } else {
+        picture.thumbnail(SIDE, SIDE)
     };
+    let mut png = Vec::new();
+    // PNG can't hold every kind of pixel, such as the ones with decimals.
+    small
+        .into_rgba8()
+        .write_with_encoder(PngEncoder::new(&mut png))
+        .ok()?;
+    Some(png.into())
+}
 
-    com_init();
+fn image_file(path: &Path) -> Option<Png> {
+    const LIMIT: u64 = 32 << 20;
+    if !path.is_file() {
+        return None;
+    }
+    shrink(&read_limited(File::open(path).ok()?, LIMIT)?)
+}
+
+/// The first page. Needs COM.
+fn pdf(path: &str) -> Result<Png> {
+    let file =
+        StorageFile::GetFileFromPathAsync(&HSTRING::from(path.replace('/', "\\")))?.join()?;
+    let page = PdfDocument::LoadFromFileAsync(&file)?.join()?.GetPage(0)?;
+    let options = PdfPageRenderOptions::new()?;
+    options.SetDestinationWidth(SIDE)?;
+    let stream: IRandomAccessStream = InMemoryRandomAccessStream::new()?.cast()?;
+    page.RenderWithOptionsToStreamAsync(&stream, &options)?
+        .join()?;
+    let size = u32::try_from(stream.Size()?).unwrap_or(0);
+    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+    let mut png = vec![0; reader.LoadAsync(size)?.join()? as usize];
+    reader.ReadBytes(&mut png)?;
+    if png.is_empty() {
+        return Err(windows::Win32::Foundation::E_FAIL.into());
+    }
+    Ok(png.into())
+}
+
+/// Explorer's own thumbnail, never a generic icon. Needs COM.
+fn explorer_thumbnail(path: &str) -> Option<Png> {
+    let side = SIDE as i32;
+    // SAFETY: plain shell calls; the bitmap is owned here and deleted once.
     unsafe {
-        let factory: IShellItemImageFactory =
+        let item: IShellItemImageFactory =
             SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
-        let hbitmap = factory
+        let bitmap = item
             .GetImage(
-                SIZE { cx: 256, cy: 256 },
-                SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_BIGGERSIZEOK.0),
+                SIZE { cx: side, cy: side },
+                SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
             )
             .ok()?;
-        if hbitmap.0.is_null() {
-            return None;
-        }
-        let result = crate::util::hbitmap_to_png(hbitmap);
-        let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
-        result
+        let png = crate::util::hbitmap_to_png(bitmap);
+        let _ = DeleteObject(bitmap.into());
+        png
     }
 }
 
-/// Opens a shelf file in its default app.
-pub fn open(path: &str) -> Result<(), String> {
+/// What to show for a file. Nothing in it means that the type's icon is the best there is. Blocks.
+pub fn preview(path: &str) -> ShelfPreview {
+    let _com = ComScope::enter();
+    let file = Path::new(path);
+    let from_explorer = || ShelfPreview::picture(explorer_thumbnail(path));
+    if file.is_dir() {
+        return ShelfPreview {
+            folder: true,
+            ..from_explorer()
+        };
+    }
+    let extension = extension(file);
+    let own = match sort(&extension) {
+        Sort::Image => ShelfPreview::picture(image_file(file)),
+        Sort::Pdf => ShelfPreview::picture(pdf(path).ok()),
+        Sort::Office => office::preview(file, &extension),
+        Sort::Text => {
+            return from_explorer()
+                .found()
+                .unwrap_or_else(|| ShelfPreview::text(text_file(file)))
+        }
+        Sort::Other => ShelfPreview::default(),
+    };
+    own.found().unwrap_or_else(from_explorer)
+}
+
+pub fn open(path: &str) -> std::result::Result<(), String> {
     crate::util::open_path(path)
 }
 
-/// The shelf entries whose files still exist (moved, deleted and unplugged
-/// ones are dropped). Called once at startup.
-pub fn prune(paths: Vec<String>) -> Vec<String> {
+/// The paths that still exist.
+pub fn prune(mut paths: Vec<String>) -> Vec<String> {
+    paths.retain(|path| Path::new(path).exists());
     paths
-        .into_iter()
-        .filter(|p| std::path::Path::new(p).exists())
-        .collect()
-}
-
-/// Generic document icon (64x64 PNG) used as the drag preview for shelf items
-/// that have no thumbnail.
-pub fn drag_icon() -> Option<Vec<u8>> {
-    let page = image::Rgba([246, 246, 246, 255]);
-    let fold = image::Rgba([198, 198, 198, 255]);
-    let line = image::Rgba([152, 152, 152, 255]);
-    let mut img = image::RgbaImage::from_pixel(64, 64, image::Rgba([0, 0, 0, 0]));
-
-    for y in 6..58u32 {
-        for x in 14..50u32 {
-            let in_fold = x >= 38 && y <= 18 && (x - 38) + (y - 6) >= 12;
-            img.put_pixel(x, y, if in_fold { fold } else { page });
-        }
-    }
-    for (i, y) in [22u32, 30, 38, 46].into_iter().enumerate() {
-        let end = if i == 3 { 36 } else { 42 };
-        for x in 20..end {
-            img.put_pixel(x, y, line);
-        }
-    }
-
-    let mut png_bytes: Vec<u8> = Vec::new();
-    img.write_to(
-        &mut std::io::Cursor::new(&mut png_bytes),
-        image::ImageFormat::Png,
-    )
-    .ok()?;
-    Some(png_bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Cursor, Write};
+    use std::path::PathBuf;
 
-    fn office_archive() -> Vec<u8> {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        writer.start_file("word/document.xml", options).unwrap();
-        writer.write_all(b"<document>Hello</document>").unwrap();
-        writer.finish().unwrap().into_inner()
+    /// A file that is deleted at the end of the test.
+    struct Dropped(PathBuf);
+
+    impl Dropped {
+        fn new(name: &str, content: impl AsRef<[u8]>) -> Self {
+            let name = format!("kiri-shelf-{}-{name}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            std::fs::write(&path, content).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &str {
+            self.0.to_str().unwrap()
+        }
+    }
+
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn picture(width: u32, height: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::GrayImage::new(width, height)
+            .write_with_encoder(PngEncoder::new(&mut png))
+            .unwrap();
+        png
     }
 
     #[test]
-    fn reads_deflated_office_entries() {
-        let mut archive = zip::ZipArchive::new(Cursor::new(office_archive())).unwrap();
+    fn a_snippet_has_no_empty_space() {
+        for (text, expected) in [
+            (
+                "fn main() {\r\n\t\r\n\tgo( 1,\t 2 );\r\n}",
+                Some("fn main() {\ngo( 1, 2 );\n}"),
+            ),
+            ("\n \n   last", Some("last")),
+            ("\t\n \r\n", None),
+            ("", None),
+        ] {
+            assert_eq!(snippet(text).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn a_snippet_is_cut_by_letters_and_not_by_bytes() {
+        for word in ["é", "🦊", "ab "] {
+            let cut = snippet(&word.repeat(700)).unwrap();
+            assert_eq!(cut.chars().count(), 400, "{word}");
+        }
+        assert_eq!(snippet(&"o".repeat(400)), Some("o".repeat(400)));
+    }
+
+    #[test]
+    fn only_the_start_of_a_text_file_is_read() {
+        let read = |content: &[u8]| text_file(&Dropped::new("notes.md", content).0);
+        assert_eq!(read(b"\xEF\xBB\xBF# To do").as_deref(), Some("# To do"));
+        assert_eq!(read(b"caf\xE9").as_deref(), Some("caf\u{FFFD}"));
+        assert_eq!(read(b"PK\x03\x04\0\0"), None);
+        assert_eq!(read(b""), None);
+        // The zero is too far to be seen.
+        let long = [&[b'-'; 5000][..], &[0]].concat();
+        assert_eq!(read(&long), Some("-".repeat(400)));
+        assert_eq!(text_file(Path::new("Q:\\gone.md")), None);
+    }
+
+    #[test]
+    fn a_limit_includes_its_last_byte() {
         assert_eq!(
-            read_entry(&mut archive, "word/document.xml").as_deref(),
-            Some(b"<document>Hello</document>".as_slice())
+            read_limited(&b"12345"[..], 5).as_deref(),
+            Some(&b"12345"[..])
         );
-        assert!(read_entry(&mut archive, "missing.xml").is_none());
+        assert_eq!(read_limited(&b"123456"[..], 5), None);
     }
 
     #[test]
-    fn rejects_office_entries_with_inconsistent_header_names() {
-        let mut bytes = office_archive();
-        // The local filename starts at byte 30; leave the directory name intact.
-        assert_eq!(&bytes[..4], b"PK\x03\x04");
-        bytes[30] = b'x';
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
-        assert!(read_entry(&mut archive, "word/document.xml").is_none());
+    fn pictures_keep_their_shape_and_never_grow() {
+        // The content tells the format, not the name.
+        for ((width, height), expected) in [
+            ((300, 900), (85, 256)),
+            ((512, 128), (256, 64)),
+            ((256, 256), (256, 256)),
+            ((40, 7), (40, 7)),
+        ] {
+            let file = Dropped::new("scan.bmp", picture(width, height));
+            let small = image::load_from_memory(&image_file(&file.0).unwrap()).unwrap();
+            assert_eq!((small.width(), small.height()), expected);
+        }
     }
 
     #[test]
-    fn extracts_paragraph_text() {
-        let xml = r#"<w:document><w:body><w:p><w:r><w:t>Hello &amp; welcome</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Second  line</w:t></w:r></w:p></w:body></w:document>"#;
-        assert_eq!(
-            snippet(&xml_text(xml)).as_deref(),
-            Some("Hello & welcome\nSecond line")
-        );
+    fn pictures_that_are_huge_or_broken_are_left_out() {
+        assert!(shrink(&picture(1, 8192)).is_some());
+        assert!(shrink(&picture(1, 8193)).is_none());
+        let whole = picture(64, 64);
+        assert!(shrink(&whole[..whole.len() / 2]).is_none());
+        assert!(shrink(b"GIF, or so it says").is_none());
+        assert!(image_file(&std::env::temp_dir()).is_none());
     }
 
     #[test]
-    fn drag_icon_is_a_png() {
-        let png = drag_icon().unwrap();
-        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+    fn the_last_extension_in_any_case_decides() {
+        for (name, expected) in [
+            ("Budget.XLSX", Sort::Office),
+            ("slides.v2.Odp", Sort::Office),
+            ("photo.txt.WebP", Sort::Image),
+            ("invoice.PDF", Sort::Pdf),
+            ("Cargo.toml", Sort::Text),
+            ("setup.msi", Sort::Other),
+            ("Makefile", Sort::Other),
+            // It is all name.
+            (".conf", Sort::Other),
+        ] {
+            assert_eq!(sort(&extension(Path::new(name))), expected, "{name}");
+        }
     }
 
     #[test]
-    fn trims_snippets() {
-        assert_eq!(
-            snippet("\n\n  a   b \r\n\r\n c\n").as_deref(),
-            Some("a b\nc")
-        );
-        assert_eq!(snippet("   \n  "), None);
-        assert_eq!(
-            snippet(&"x".repeat(1000)).map(|s| s.chars().count()),
-            Some(TEXT_PREVIEW_CHARS)
-        );
+    fn files_that_are_gone_leave_the_shelf() {
+        let kept = Dropped::new("kept.dat", [7]);
+        let deleted = Dropped::new("deleted.dat", [7]).path().to_owned();
+        assert!(preview(&deleted).found().is_none());
+        let shelf = vec![kept.path().to_owned(), deleted];
+        assert_eq!(prune(shelf), [kept.path()]);
     }
 }

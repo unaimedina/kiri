@@ -1,51 +1,60 @@
-//! Radio on/off state through `Windows.Devices.Radios` (Wi-Fi, Bluetooth).
+//! The Wi-Fi and Bluetooth radio switches. Blocking: call off the UI thread.
 
-use windows::Devices::Radios::{Radio, RadioKind, RadioState};
+use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 
-/// The radio's on/off state, or `None` when the machine has no such radio.
-pub fn find_radio_state(kind: RadioKind) -> Result<Option<bool>, String> {
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
-    }
-    let radios = Radio::GetRadiosAsync()
-        .and_then(|op| op.join())
-        .map_err(|e| e.to_string())?;
-    for i in 0..radios.Size().unwrap_or(0) {
-        if let Ok(radio) = radios.GetAt(i) {
-            if radio.Kind().ok() == Some(kind) {
-                return Ok(Some(radio.State().ok() == Some(RadioState::On)));
-            }
-        }
-    }
-    Ok(None)
+use crate::com::ComScope;
+
+/// The first radio of `kind`, if the PC has one.
+fn first(kind: RadioKind) -> windows::core::Result<Option<Radio>> {
+    let radios = Radio::GetRadiosAsync()?.join()?;
+    Ok(radios.into_iter().find(|radio| radio.Kind() == Ok(kind)))
 }
 
-/// Switches the first radio of `kind` on or off (a no-op without one).
+/// Whether the radio of `kind` is on; `None` without such hardware.
+pub fn find_radio_state(kind: RadioKind) -> Result<Option<bool>, String> {
+    let _com = ComScope::enter();
+    let radio = first(kind).map_err(|e| e.to_string())?;
+    Ok(radio.map(|radio| radio.State() == Ok(RadioState::On)))
+}
+
+/// Turns the radio of `kind` on or off and waits for the answer. Nothing to do without one.
 pub fn set_radio_state(kind: RadioKind, enabled: bool) -> Result<(), String> {
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
-    }
-    let radios = Radio::GetRadiosAsync()
-        .and_then(|op| op.join())
+    let _com = ComScope::enter();
+    let Some(radio) = first(kind).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let state = if enabled {
+        RadioState::On
+    } else {
+        RadioState::Off
+    };
+    let access = radio
+        .SetStateAsync(state)
+        .and_then(|request| request.join())
         .map_err(|e| e.to_string())?;
-    for i in 0..radios.Size().unwrap_or(0) {
-        if let Ok(radio) = radios.GetAt(i) {
-            if radio.Kind().ok() == Some(kind) {
-                let target = if enabled {
-                    RadioState::On
-                } else {
-                    RadioState::Off
-                };
-                let _ = radio.SetStateAsync(target).and_then(|op| op.join());
-                return Ok(());
+    if access == RadioAccessStatus::Allowed {
+        Ok(())
+    } else {
+        Err(format!(
+            "Windows refused to switch the radio ({})",
+            access.0
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever this PC has, asking again gives the same kind of answer: closing COM after the
+    /// first call must not break the next. The radios are never switched here.
+    #[test]
+    fn radios_can_be_read_repeatedly() {
+        for kind in [RadioKind::WiFi, RadioKind::Bluetooth] {
+            let first = find_radio_state(kind).is_ok();
+            for _ in 0..3 {
+                assert_eq!(find_radio_state(kind).is_ok(), first);
             }
         }
     }
-    Ok(())
 }

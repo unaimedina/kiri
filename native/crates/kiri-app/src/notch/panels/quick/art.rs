@@ -1,112 +1,133 @@
-//! Device drawings rasterized in colour (`src/devices/DeviceArt.tsx` with `still`).
-//!
-//! `kiri_logic::devices::device_art_document` gives a full SVG per drawing (gradients,
-//! patterns, clips; the earbud cases drawn open). Rune's icons are one-colour masks, so these
-//! go through Rune's SVG rasterizer (`rune::image::svg_rgba`) into [`Pixels`], cached per
-//! drawing, palette and pixel size. A style sheet puts every element where the connect
-//! animation ends (`.device-art.still`): the status light glows, screens are on, waves and
-//! pulses are gone. The CSS motions themselves (arrive, lid swing, pops, waves) are not played.
+//! Device drawings on screen: rasterized at their real pixel size and kept, and the "Looks
+//! like" choices that correct them.
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
-use kiri_logic::devices::{
-    device_art_document, DeviceArtKey, DeviceArtTokens, DEVICE_ART_GRAPHITE, DEVICE_ART_LIGHT,
-};
-use rune::Pixels;
+use kiri_logic::devices::{device_art_svg, DeviceArtKey, DeviceLook};
+use rune::{col, El, Pixels, Tx};
 
-/// The end state of every `.play` animation in `devices.css`.
-fn still_style(tokens: &DeviceArtTokens) -> String {
-    format!(
-        ".accent-glow{{opacity:.85}}.screen-on{{opacity:1}}.wave,.pulse,.wake{{opacity:0}}\
-         .led{{fill:{a};opacity:1}}.blink{{fill:{a}}}",
-        a = tokens.accent
-    )
-}
+use super::style;
+use crate::notch;
+use crate::state::theme::Palette;
+use crate::state::{Settings, Shell};
+use crate::t;
 
-/// The still drawing's SVG document.
-pub fn still_document(key: DeviceArtKey, graphite: bool) -> String {
-    let tokens = if graphite {
-        &DEVICE_ART_GRAPHITE
-    } else {
-        &DEVICE_ART_LIGHT
+/// A drawing `px` pixels square, for a light or a dark background. `None` if it can't be drawn.
+pub fn device_art(kind: DeviceArtKey, on_light: bool, px: u32) -> Option<Pixels> {
+    type Drawings = HashMap<(DeviceArtKey, bool, u32), Option<Pixels>>;
+    static DRAWINGS: OnceLock<Mutex<Drawings>> = OnceLock::new();
+    let drawings = || {
+        let all = DRAWINGS.get_or_init(Default::default);
+        all.lock().unwrap_or_else(PoisonError::into_inner)
     };
-    let doc = device_art_document(key, tokens);
-    doc.replacen(
-        "<defs>",
-        &format!("<style>{}</style><defs>", still_style(tokens)),
-        1,
-    )
-}
-
-/// Rasterizes `svg` (a 100×100 viewBox) to about `px`×`px` straight-alpha RGBA.
-pub fn rasterize(svg: &str, px: u32) -> Option<(u32, u32, Vec<u8>)> {
-    rune::image::svg_rgba(svg.as_bytes(), px.clamp(1, 1024)).ok()
-}
-
-type Cache = Mutex<HashMap<(DeviceArtKey, bool, u32), Pixels>>;
-
-/// A still drawing `px` pixels square, rasterized once and kept.
-pub fn device_art(key: DeviceArtKey, graphite: bool, px: u32) -> Option<Pixels> {
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(image) = cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&(key, graphite, px))
-    {
-        return Some(image.clone());
+    let id = (kind, on_light, px.clamp(1, 1024));
+    // Apart from the match, which would keep the lock while it draws.
+    let known = drawings().get(&id).cloned();
+    if let Some(known) = known {
+        return known;
     }
-    let (w, h, rgba) = rasterize(&still_document(key, graphite), px)?;
-    let image = Pixels::from_rgba(w, h, rgba);
-    cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert((key, graphite, px), image.clone());
-    Some(image)
+    let image = rasterize(id.0, id.1, id.2);
+    drawings().insert(id, image.clone());
+    image
+}
+
+fn rasterize(kind: DeviceArtKey, on_light: bool, px: u32) -> Option<Pixels> {
+    let svg = device_art_svg(kind, on_light);
+    match rune::image::svg_rgba(svg.as_bytes(), px) {
+        Ok((width, height, rgba)) => Some(Pixels::from_rgba(width, height, rgba)),
+        Err(e) => {
+            eprintln!("kiri: drawing {} failed: {e:?}", kind.as_str());
+            None
+        }
+    }
+}
+
+/// The drawing to show `size` logical px large in the notch.
+pub fn notch_art(
+    kind: DeviceArtKey,
+    size: f32,
+    settings: &Settings,
+    p: &Palette,
+) -> Option<Pixels> {
+    let px = size * settings.scale() * crate::win::scale(notch::KEY);
+    device_art(kind, p.is_light, px.round() as u32)
+}
+
+/// The device whose drawing the user can correct.
+#[derive(Clone, Copy)]
+pub(super) struct Pick<'a> {
+    pub name: &'a str,
+    /// What it is drawn as now.
+    pub current: DeviceArtKey,
+    /// What Kiri would draw by itself.
+    pub guess: DeviceArtKey,
+}
+
+/// The "Looks like" choices, with the keys `<prefix>-0`…
+pub(super) fn look_choices(
+    prefix: &str,
+    p: &Palette,
+    looks: &'static [DeviceLook],
+    device: Pick<'_>,
+) -> El {
+    let chips = looks.iter().enumerate().map(|(i, look)| {
+        let name = device.name.to_owned();
+        // Picking the guess clears the pick, so that a better guess of a later version counts.
+        let art = (look.art != device.guess).then_some(look.art);
+        style::chip(
+            &format!("{prefix}-{i}"),
+            p,
+            t!(look.label_key),
+            look.art == device.current,
+            move |s: &mut Shell, _: &mut Tx| super::save_device_look(s, &name, art),
+        )
+    });
+    col()
+        .gap(4.)
+        .child(style::note(p, t!("ui.bluetoothPanel.looksLike")))
+        .child(style::chips().children(chips))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn opaque(rgba: &[u8]) -> usize {
-        rgba.as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|p| p[3] > 200)
-            .count()
-    }
-
     #[test]
-    fn every_drawing_rasterizes_with_paint() {
-        for key in DeviceArtKey::ALL {
-            let (w, h, rgba) = rasterize(&still_document(key, false), 48)
-                .unwrap_or_else(|| panic!("{key:?} failed"));
-            assert_eq!(rgba.len(), (w * h * 4) as usize);
-            assert!(w.max(h) == 48, "{key:?} is {w}x{h}");
-            let n = opaque(&rgba);
-            assert!(n > 48 * 48 / 20, "{key:?} is nearly empty ({n})");
+    fn every_drawing_fills_its_square() {
+        for kind in DeviceArtKey::ALL {
+            for on_light in [false, true] {
+                let svg = device_art_svg(kind, on_light);
+                let (w, h, rgba) = rune::image::svg_rgba(svg.as_bytes(), 48)
+                    .unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
+                assert_eq!((w, h), (48, 48), "{kind:?}");
+                let (pixels, _) = rgba.as_chunks::<4>();
+                let opaque = pixels.iter().filter(|p| p[3] > 200).count();
+                assert!(opaque > 48 * 48 / 10, "{kind:?} is nearly empty");
+            }
         }
     }
 
     #[test]
-    fn earbud_cases_are_drawn() {
-        for key in [DeviceArtKey::StemBuds, DeviceArtKey::RoundBuds] {
-            let (_, _, rgba) = rasterize(&still_document(key, true), 64).unwrap();
-            assert!(opaque(&rgba) > 400);
+    fn drawings_keep_away_from_the_edges() {
+        for kind in DeviceArtKey::ALL {
+            let svg = device_art_svg(kind, false);
+            let (w, _, rgba) = rune::image::svg_rgba(svg.as_bytes(), 100).unwrap();
+            let (pixels, _) = rgba.as_chunks::<4>();
+            let edge = |i: usize| [0, w as usize - 1].contains(&i);
+            for (i, pixel) in pixels.iter().enumerate() {
+                let (x, y) = (i % w as usize, i / w as usize);
+                assert!(
+                    !(edge(x) || edge(y)) || pixel[3] == 0,
+                    "{kind:?} at {x},{y}"
+                );
+            }
         }
     }
 
     #[test]
-    fn still_style_hides_waves() {
-        let doc = still_document(DeviceArtKey::Speaker, false);
-        assert!(doc.contains("<style>") && doc.contains(".wave"));
-    }
-
-    #[test]
-    fn cached_drawings_are_reused() {
-        let a = device_art(DeviceArtKey::Speaker, false, 30).unwrap();
-        let b = device_art(DeviceArtKey::Speaker, false, 30).unwrap();
-        assert_eq!(a.size(), b.size());
+    fn drawings_are_kept_by_size() {
+        let draw = |px| device_art(DeviceArtKey::Speaker, false, px).unwrap().size();
+        assert_eq!(draw(30), draw(30));
+        assert_ne!(draw(30), draw(60));
     }
 }

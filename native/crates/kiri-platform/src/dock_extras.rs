@@ -1,528 +1,458 @@
-//! Drives, known folders, custom folders and the Recycle Bin shown at the
-//! dock's edge. Icons are PNG bytes.
+//! What the dock can show at its edge: drives, folders and the Recycle Bin.
 
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
-use windows::core::{GUID, PCWSTR, PWSTR};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use windows::core::{BSTR, GUID, HSTRING, PWSTR};
+use windows::Win32::Foundation::{ERROR_SUCCESS, E_FAIL};
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+    COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::Diagnostics::Debug::{
+    SetThreadErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE,
+};
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
-    FOLDERID_Videos, SHDefExtractIconW, SHGetFileInfoW, SHGetKnownFolderPath, SHGetStockIconInfo,
-    KF_FLAG_DEFAULT, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGSI_ICON, SHGSI_ICONLOCATION,
-    SHGSI_LARGEICON, SHSTOCKICONINFO, SIID_RECYCLER, SIID_RECYCLERFULL,
+    FOLDERID_Videos, IShellDispatch, SHDefExtractIconW, SHGetKnownFolderPath, SHGetStockIconInfo,
+    SHQueryRecycleBinW, Shell, KF_FLAG_DEFAULT, SHGSI_FLAGS, SHGSI_ICON, SHGSI_ICONLOCATION,
+    SHGSI_LARGEICON, SHQUERYRBINFO, SHSTOCKICONINFO, SIID_RECYCLER, SIID_RECYCLERFULL,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
-use crate::settings::get as get_setting_str;
-use crate::util::icon_to_png;
+use crate::apps::shell_icon::{large_icon_png, shell_icon_png, JUMBO_PX};
+use crate::com::ComScope;
+use crate::util::{icon_to_png, shell_execute};
 
-const DRIVE_REMOVABLE: u32 = 2;
-const DRIVE_FIXED: u32 = 3;
-const DRIVE_REMOTE: u32 = 4;
-const DRIVE_CDROM: u32 = 5;
-const DRIVE_RAMDISK: u32 = 6;
+type Png = Arc<[u8]>;
 
-/// id, display name, known-folder GUID. Order defines the dock and settings order.
-const KNOWN_FOLDERS: &[(&str, &str, GUID)] = &[
-    ("desktop", "Desktop", FOLDERID_Desktop),
-    ("downloads", "Downloads", FOLDERID_Downloads),
-    ("documents", "Documents", FOLDERID_Documents),
-    ("pictures", "Pictures", FOLDERID_Pictures),
-    ("music", "Music", FOLDERID_Music),
-    ("videos", "Videos", FOLDERID_Videos),
-];
+const RECYCLE_BIN: &str = "recycle-bin";
+const RECYCLE_BIN_FOLDER: &str = "shell:RecycleBinFolder";
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct DockExtra {
     pub id: String,
     pub kind: String,
     pub name: String,
     pub path: String,
-    /// PNG bytes.
-    #[serde(skip)]
-    pub icon: Option<Arc<[u8]>>,
+    /// PNG.
+    pub icon: Option<Png>,
     pub removable: bool,
 }
 
-#[derive(Deserialize, Clone, Debug, PartialEq)]
-pub struct CustomFolder {
-    pub name: String,
-    pub path: String,
+// ---- Settings ----
+
+fn setting(name: &str) -> Option<String> {
+    crate::settings::get(&format!("kiri-dock-extras-{name}"))
 }
 
-static DOCK_EXTRA_ICONS: OnceLock<Mutex<HashMap<String, Arc<[u8]>>>> = OnceLock::new();
-
-fn to_wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
+fn enabled(name: &str) -> bool {
+    setting(name).as_deref() != Some("false")
 }
 
-fn icon_cache() -> &'static Mutex<HashMap<String, Arc<[u8]>>> {
-    DOCK_EXTRA_ICONS.get_or_init(|| Mutex::new(HashMap::new()))
+/// Hidden letters are the ones stored, so that a new drive shows up.
+fn hidden_letters(list: &str) -> HashSet<char> {
+    list.split(',')
+        .filter_map(|item| {
+            let mut letters = item.trim().chars();
+            match (letters.next(), letters.next()) {
+                (Some(letter), None) if letter.is_ascii_alphabetic() => {
+                    Some(letter.to_ascii_uppercase())
+                }
+                _ => None,
+            }
+        })
+        .collect()
 }
 
-unsafe fn file_icon(path: &str) -> Option<Arc<[u8]>> {
-    // The shell's large icon (up to 256 px); the 32 px system icon only as a fallback.
-    if let Some(icon) = crate::apps::shell_icon::shell_icon_png(path) {
-        return Some(icon);
+struct KnownFolder {
+    id: &'static str,
+    name: &'static str,
+    guid: GUID,
+}
+
+const KNOWN_FOLDERS: [KnownFolder; 6] = {
+    const fn folder(id: &'static str, name: &'static str, guid: GUID) -> KnownFolder {
+        KnownFolder { id, name, guid }
     }
-    let wide = to_wide(path);
-    let mut info = SHFILEINFOW::default();
-    let res = SHGetFileInfoW(
-        PCWSTR(wide.as_ptr()),
-        Default::default(),
-        Some(&mut info),
-        std::mem::size_of::<SHFILEINFOW>() as u32,
-        SHGFI_ICON | SHGFI_LARGEICON,
-    );
-    if res == 0 || info.hIcon.is_invalid() {
+    [
+        folder("desktop", "Desktop", FOLDERID_Desktop),
+        folder("downloads", "Downloads", FOLDERID_Downloads),
+        folder("documents", "Documents", FOLDERID_Documents),
+        folder("pictures", "Pictures", FOLDERID_Pictures),
+        folder("music", "Music", FOLDERID_Music),
+        folder("videos", "Videos", FOLDERID_Videos),
+    ]
+};
+
+fn chosen_folders(list: &str) -> Vec<&'static KnownFolder> {
+    KNOWN_FOLDERS
+        .iter()
+        .filter(|folder| {
+            list.split(',')
+                .any(|item| item.trim().eq_ignore_ascii_case(folder.id))
+        })
+        .collect()
+}
+
+/// Name and path of each custom folder; broken entries are skipped.
+fn custom_folders(json: &str) -> Vec<(String, String)> {
+    let entries: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
+    let field = |entry: &serde_json::Value, name| Some(entry.get(name)?.as_str()?.to_owned());
+    entries
+        .iter()
+        .filter_map(|entry| Some((field(entry, "name")?, field(entry, "path")?)))
+        .collect()
+}
+
+// ---- Drives ----
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DriveKind {
+    Removable,
+    Fixed,
+    Network,
+    Optical,
+    RamDisk,
+}
+
+impl DriveKind {
+    fn from_windows(kind: u32) -> Option<Self> {
+        Some(match kind {
+            2 => Self::Removable,
+            3 => Self::Fixed,
+            4 => Self::Network,
+            5 => Self::Optical,
+            6 => Self::RamDisk,
+            _ => return None,
+        })
+    }
+
+    fn default_name(self) -> &'static str {
+        match self {
+            Self::Removable => "Removable Disk",
+            Self::Fixed => "Local Disk",
+            Self::Network => "Network Drive",
+            Self::Optical => "DVD Drive",
+            Self::RamDisk => "RAM Disk",
+        }
+    }
+}
+
+fn drive_name(label: Option<&str>, share: Option<&str>, kind: DriveKind, letter: char) -> String {
+    let label = label.map(str::trim);
+    let share = share.and_then(|share| share.trim_end_matches('\\').rsplit('\\').next());
+    let name = [label, share]
+        .into_iter()
+        .flatten()
+        .find(|name| !name.is_empty())
+        .unwrap_or(kind.default_name());
+    format!("{name} ({letter}:)")
+}
+
+/// The label of the volume; `None` when there is none in the drive.
+fn volume_label(root: &str) -> Option<String> {
+    let mut label = [0; 261];
+    // SAFETY: a plain call that writes within the buffer.
+    unsafe {
+        GetVolumeInformationW(
+            &HSTRING::from(root),
+            Some(&mut label),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    Some(until_nul(&label))
+}
+
+fn until_nul(units: &[u16]) -> String {
+    let length = units.iter().position(|unit| *unit == 0);
+    String::from_utf16_lossy(&units[..length.unwrap_or(units.len())])
+}
+
+/// The share a letter is connected to. Answers from what this computer knows, not the network.
+fn connected_share(letter: char) -> Option<String> {
+    use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    let mut share = [0; 1024];
+    let mut length = share.len() as u32;
+    // The device name goes without a backslash: with it, Windows refuses it.
+    // SAFETY: `length` is the size of the buffer.
+    let status = unsafe {
+        WNetGetConnectionW(
+            &HSTRING::from(format!("{letter}:")),
+            Some(PWSTR(share.as_mut_ptr())),
+            &mut length,
+        )
+    };
+    (status == ERROR_SUCCESS).then(|| until_nul(&share))
+}
+
+/// Keeps Windows from asking for a disk when a drive is empty.
+struct QuietErrors(THREAD_ERROR_MODE);
+
+impl QuietErrors {
+    fn enter() -> Self {
+        let mut previous = THREAD_ERROR_MODE::default();
+        // SAFETY: only changes this thread.
+        let _ = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, Some(&mut previous)) };
+        Self(previous)
+    }
+}
+
+impl Drop for QuietErrors {
+    fn drop(&mut self) {
+        // SAFETY: as above.
+        let _ = unsafe { SetThreadErrorMode(self.0, None) };
+    }
+}
+
+fn drive(letter: char) -> Option<DockExtra> {
+    let root = format!("{letter}:\\");
+    // SAFETY: a plain call.
+    let kind = DriveKind::from_windows(unsafe { GetDriveTypeW(&HSTRING::from(&root)) })?;
+    let share = match kind {
+        // A mapping that is not connected could stall on the network.
+        DriveKind::Network => Some(connected_share(letter)?),
+        _ => None,
+    };
+    let label = volume_label(&root);
+    if label.is_none() && !matches!(kind, DriveKind::Fixed | DriveKind::RamDisk) {
         return None;
     }
-    let icon = icon_to_png(info.hIcon);
-    let _ = DestroyIcon(info.hIcon);
-    icon
+    let name = drive_name(label.as_deref(), share.as_deref(), kind, letter);
+    Some(DockExtra {
+        id: format!("drive:{letter}"),
+        kind: "drive".into(),
+        icon: item_icon(&root, &name),
+        name,
+        path: root,
+        removable: matches!(kind, DriveKind::Removable | DriveKind::Optical),
+    })
 }
 
-/// Shell icons for drives and folders are cached by path: the dock re-enumerates
-/// on every poll, and extracting an icon hits the disk.
-fn icon_for_path(path: &str) -> Option<Arc<[u8]>> {
-    cached_icon(path, || unsafe { file_icon(path) })
+fn drives(hidden: &HashSet<char>) -> Vec<DockExtra> {
+    let _quiet = QuietErrors::enter();
+    // SAFETY: a plain call.
+    let present = unsafe { GetLogicalDrives() };
+    ('A'..='Z')
+        .enumerate()
+        .filter(|(bit, letter)| present & (1 << bit) != 0 && !hidden.contains(letter))
+        .filter_map(|(_, letter)| drive(letter))
+        .collect()
 }
 
-unsafe fn stock_icon(full: bool) -> Option<Arc<[u8]>> {
-    let siid = if full {
-        SIID_RECYCLERFULL
-    } else {
-        SIID_RECYCLER
-    };
-    let mut info = SHSTOCKICONINFO {
-        cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32,
-        ..Default::default()
-    };
-    // The stock icon's resource at the jumbo size; the 32 px system icon only as a fallback.
-    if SHGetStockIconInfo(siid, SHGSI_ICONLOCATION, &mut info).is_ok() {
-        let mut large = HICON::default();
-        let size = crate::apps::shell_icon::JUMBO_PX;
-        if SHDefExtractIconW(
-            PCWSTR(info.szPath.as_ptr()),
-            info.iIcon,
-            0,
-            Some(&mut large),
-            None,
-            size,
-        )
-        .is_ok()
-            && !large.is_invalid()
-        {
-            let icon = icon_to_png(large);
-            let _ = DestroyIcon(large);
-            if icon.is_some() {
-                return icon;
-            }
-        }
+// ---- Icons ----
+
+/// They are asked for every few seconds.
+fn cached_icon(key: String, load: impl FnOnce() -> Option<Png>) -> Option<Png> {
+    static ICONS: LazyLock<Mutex<HashMap<String, Png>>> = LazyLock::new(Mutex::default);
+    let known = ICONS.lock().ok().and_then(|icons| icons.get(&key).cloned());
+    if known.is_some() {
+        return known;
     }
-    let mut info = SHSTOCKICONINFO {
-        cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32,
-        ..Default::default()
-    };
-    SHGetStockIconInfo(siid, SHGSI_ICON | SHGSI_LARGEICON, &mut info).ok()?;
-    let icon = icon_to_png(info.hIcon);
-    let _ = DestroyIcon(info.hIcon);
-    icon
-}
-
-fn cached_icon(key: &str, extract: impl FnOnce() -> Option<Arc<[u8]>>) -> Option<Arc<[u8]>> {
-    let cache = icon_cache();
-    if let Ok(guard) = cache.lock() {
-        if let Some(icon) = guard.get(key) {
-            return Some(icon.clone());
-        }
-    }
-    let icon = extract()?;
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(key.to_string(), icon.clone());
+    let icon = load()?;
+    if let Ok(mut icons) = ICONS.lock() {
+        icons.insert(key, icon.clone());
     }
     Some(icon)
 }
 
-fn recycle_bin_icon(full: bool) -> Option<Arc<[u8]>> {
-    let key = if full {
-        "recycle-bin:full"
-    } else {
-        "recycle-bin:empty"
-    };
-    cached_icon(key, || unsafe { stock_icon(full) })
-}
-
-/// Windows reports the share a drive letter maps to, without touching the
-/// network: a disconnected mapping must not stall the dock's poll loop.
-unsafe fn mapped_remote_name(root: &str) -> Option<String> {
-    use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
-    let wide = to_wide(root);
-    let mut buffer = [0u16; 512];
-    let mut len = buffer.len() as u32;
-    let code = WNetGetConnectionW(
-        PCWSTR(wide.as_ptr()),
-        Some(PWSTR(buffer.as_mut_ptr())),
-        &mut len,
-    )
-    .0;
-    if code != 0 {
+/// Encodes an icon and destroys it.
+fn take_icon(icon: HICON) -> Option<Png> {
+    if icon.is_invalid() {
         return None;
     }
-    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-    Some(String::from_utf16_lossy(&buffer[..end]))
-}
-
-unsafe fn drive_label(root: &str) -> Option<String> {
-    let wide = to_wide(root);
-    let mut buffer = [0u16; 261];
-    GetVolumeInformationW(
-        PCWSTR(wide.as_ptr()),
-        Some(&mut buffer),
-        None,
-        None,
-        None,
-        None,
-    )
-    .ok()?;
-    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-    Some(String::from_utf16_lossy(&buffer[..end]).trim().to_string())
-}
-
-const DRIVE_DEFAULT_NAMES: &[(u32, &str)] = &[
-    (DRIVE_REMOVABLE, "Removable Disk"),
-    (DRIVE_FIXED, "Local Disk"),
-    (DRIVE_REMOTE, "Network Drive"),
-    (DRIVE_CDROM, "DVD Drive"),
-    (DRIVE_RAMDISK, "RAM Disk"),
-];
-
-fn drive_display_name(
-    label: Option<&str>,
-    remote: Option<&str>,
-    drive_type: u32,
-    letter: char,
-) -> String {
-    let base = label
-        .filter(|l| !l.is_empty())
-        .map(|l| l.to_string())
-        .or_else(|| {
-            remote
-                .and_then(|unc| unc.trim_end_matches('\\').rsplit('\\').next())
-                .filter(|share| !share.is_empty())
-                .map(|share| share.to_string())
-        })
-        .or_else(|| {
-            DRIVE_DEFAULT_NAMES
-                .iter()
-                .find(|(t, _)| *t == drive_type)
-                .map(|(_, name)| name.to_string())
-        })
-        .unwrap_or_else(|| "Drive".to_string());
-    format!("{} ({}:)", base, letter)
-}
-
-fn list_drives() -> Vec<DockExtra> {
-    let mask = unsafe { GetLogicalDrives() };
-    let mut drives = Vec::new();
-    for slot in 0..26u32 {
-        if mask & (1 << slot) == 0 {
-            continue;
-        }
-        let letter = (b'A' + slot as u8) as char;
-        let root = format!("{}:\\", letter);
-        let wide = to_wide(&root);
-        let drive_type = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };
-        if drive_type != DRIVE_FIXED
-            && drive_type != DRIVE_REMOVABLE
-            && drive_type != DRIVE_REMOTE
-            && drive_type != DRIVE_CDROM
-            && drive_type != DRIVE_RAMDISK
-        {
-            continue;
-        }
-
-        let remote = drive_type == DRIVE_REMOTE;
-        let unc = if remote {
-            match unsafe { mapped_remote_name(&root) } {
-                Some(unc) => Some(unc),
-                None => continue,
-            }
-        } else {
-            None
-        };
-
-        // Fixed and RAM disks always have media; removable, optical and mapped
-        // drives must answer a volume query or they are an empty card reader /
-        // unloaded disc / dead mapping.
-        let label = if drive_type == DRIVE_FIXED || drive_type == DRIVE_RAMDISK {
-            unsafe { drive_label(&root) }
-        } else {
-            match unsafe { drive_label(&root) } {
-                Some(label) => Some(label),
-                None => continue,
-            }
-        };
-
-        drives.push(DockExtra {
-            id: format!("drive:{}", letter),
-            kind: "drive".into(),
-            name: drive_display_name(label.as_deref(), unc.as_deref(), drive_type, letter),
-            path: root.clone(),
-            icon: icon_for_path(&root),
-            removable: drive_type == DRIVE_REMOVABLE || drive_type == DRIVE_CDROM,
-        });
+    // SAFETY: the icon is owned here and destroyed once.
+    unsafe {
+        let png = icon_to_png(icon);
+        let _ = DestroyIcon(icon);
+        png
     }
-    drives
 }
 
-unsafe fn known_folder_path(folder: &GUID) -> Option<String> {
-    use windows::Win32::System::Com::CoTaskMemFree;
-    let path = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None).ok()?;
-    let result = path.to_string().ok();
-    CoTaskMemFree(Some(path.0 as *const core::ffi::c_void));
-    result.filter(|p| !p.is_empty())
+/// The icon of a drive or folder. The name is part of the key because another disk can take the
+/// same letter.
+fn item_icon(path: &str, name: &str) -> Option<Png> {
+    cached_icon(format!("{path}|{name}"), || {
+        shell_icon_png(path).or_else(|| large_icon_png(path))
+    })
 }
 
-fn list_known_folders(enabled: &[String]) -> Vec<DockExtra> {
-    KNOWN_FOLDERS
-        .iter()
-        .filter(|(id, _, _)| enabled.iter().any(|e| e == id))
-        .filter_map(|(id, name, folder)| {
-            let path = unsafe { known_folder_path(folder) }?;
-            Some(DockExtra {
-                id: format!("folder:{}", id),
-                kind: "folder".into(),
-                name: name.to_string(),
-                icon: icon_for_path(&path),
-                path,
-                removable: false,
-            })
-        })
-        .collect()
+fn recycle_bin_icon(full: bool) -> Option<Png> {
+    let stock = |flags: SHGSI_FLAGS| {
+        let mut info = SHSTOCKICONINFO {
+            cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+            ..Default::default()
+        };
+        let which = if full {
+            SIID_RECYCLERFULL
+        } else {
+            SIID_RECYCLER
+        };
+        // SAFETY: `cbSize` is set.
+        unsafe { SHGetStockIconInfo(which, flags, &mut info) }.ok()?;
+        Some(info)
+    };
+    let large = || {
+        let info = stock(SHGSI_ICONLOCATION)?;
+        let file = HSTRING::from(until_nul(&{ info.szPath }));
+        let mut icon = HICON::default();
+        // SAFETY: the icon is owned here from now on.
+        let result =
+            unsafe { SHDefExtractIconW(&file, info.iIcon, 0, Some(&mut icon), None, JUMBO_PX) };
+        result.ok().ok()?;
+        take_icon(icon)
+    };
+    cached_icon(format!("{RECYCLE_BIN}|{full}"), || {
+        large().or_else(|| take_icon(stock(SHGSI_ICON | SHGSI_LARGEICON)?.hIcon))
+    })
 }
 
-fn parse_custom_folders(raw: &str) -> Vec<CustomFolder> {
-    serde_json::from_str::<Vec<CustomFolder>>(raw).unwrap_or_default()
-}
+fn recycle_bin_is_full() -> bool {
+    /// Counting the items of every drive is slow.
+    const KEEP: Duration = Duration::from_secs(60);
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
-fn list_custom_folders(raw: &str) -> Vec<DockExtra> {
-    parse_custom_folders(raw)
-        .into_iter()
-        // A dead UNC path would stall `is_dir` for seconds on every poll, so
-        // only local folders are existence-checked; network folders are trusted.
-        .filter(|folder| {
-            folder.path.starts_with("\\\\") || std::path::Path::new(&folder.path).is_dir()
-        })
-        .map(|folder| DockExtra {
-            id: format!("custom:{}", folder.path.to_lowercase()),
-            kind: "custom".into(),
-            name: folder.name,
-            icon: icon_for_path(&folder.path),
-            path: folder.path,
-            removable: false,
-        })
-        .collect()
-}
-
-/// Drive letters hidden from the extras, e.g. "D,E". Hidden rather than shown
-/// letters are stored, so a newly connected drive appears by default.
-fn parse_hidden_drives(raw: &str) -> Vec<char> {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|letter| letter.len() == 1)
-        .filter_map(|letter| letter.chars().next())
-        .filter(char::is_ascii_alphabetic)
-        .map(|letter| letter.to_ascii_uppercase())
-        .collect()
-}
-
-fn drive_letter(extra: &DockExtra) -> Option<char> {
-    extra.id.strip_prefix("drive:")?.chars().next()
-}
-
-fn parse_enabled_folders(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(|id| id.trim().to_lowercase())
-        .filter(|id| !id.is_empty())
-        .collect()
-}
-
-struct RecycleBinState {
-    full: bool,
-    checked_ms: i64,
-}
-
-static RECYCLE_BIN_STATE: OnceLock<Mutex<RecycleBinState>> = OnceLock::new();
-
-/// Whether the bin holds anything, refreshed at most once a minute: the query
-/// scans every volume and the dock polls every few seconds.
-fn recycle_bin_full() -> bool {
-    use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
-    let state = RECYCLE_BIN_STATE.get_or_init(|| {
-        Mutex::new(RecycleBinState {
-            full: false,
-            checked_ms: 0,
-        })
-    });
-    if let Ok(guard) = state.lock() {
-        if crate::util::now_ms() - guard.checked_ms < 60_000 {
-            return guard.full;
+    if let Ok(Some((at, full))) = LAST.lock().map(|last| *last) {
+        if at.elapsed() < KEEP {
+            return full;
         }
     }
     let mut info = SHQUERYRBINFO {
-        cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+        cbSize: size_of::<SHQUERYRBINFO>() as u32,
         ..Default::default()
     };
-    let full =
-        unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.is_ok() && info.i64NumItems > 0;
-    if let Ok(mut guard) = state.lock() {
-        guard.full = full;
-        guard.checked_ms = crate::util::now_ms();
+    // SAFETY: `cbSize` is set; no path means every drive.
+    let asked = unsafe { SHQueryRecycleBinW(None, &mut info) };
+    let full = asked.is_ok() && { info.i64NumItems } > 0;
+    if let Ok(mut last) = LAST.lock() {
+        *last = Some((Instant::now(), full));
     }
     full
 }
 
-fn recycle_bin_extra() -> DockExtra {
-    let full = recycle_bin_full();
+// ---- Folders ----
+
+fn known_folder_path(folder: &KnownFolder) -> Option<String> {
+    // SAFETY: the path is owned here and freed once, after copying it.
+    unsafe {
+        let raw = SHGetKnownFolderPath(&folder.guid, KF_FLAG_DEFAULT, None).ok()?;
+        let path = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0.cast()));
+        path
+    }
+}
+
+fn folder(id: String, kind: &str, name: String, path: String) -> DockExtra {
     DockExtra {
-        id: "recycle-bin".into(),
-        kind: "recycle-bin".into(),
-        name: "Recycle Bin".into(),
-        path: "shell:RecycleBinFolder".into(),
-        icon: recycle_bin_icon(full),
+        id,
+        kind: kind.into(),
+        icon: item_icon(&path, &name),
+        name,
+        path,
         removable: false,
     }
 }
 
-/// The extras the dock shows, per the `kiri-dock-extras-*` settings. Blocking.
+/// A network folder is taken on trust: looking for one that is offline takes seconds.
+fn worth_showing(path: &str) -> bool {
+    path.starts_with("\\\\") || Path::new(path).is_dir()
+}
+
+/// Everything the settings ask for, in the order the dock shows it. Blocks.
 pub fn get_dock_extras() -> Vec<DockExtra> {
-    let position = get_setting_str("kiri-dock-extras-position").unwrap_or_else(|| "off".into());
-    if position != "left" && position != "right" {
+    if !matches!(setting("position").as_deref(), Some("left" | "right")) {
         return Vec::new();
     }
-    let drives_enabled =
-        get_setting_str("kiri-dock-extras-drives").unwrap_or_else(|| "true".into()) != "false";
-    let bin_enabled =
-        get_setting_str("kiri-dock-extras-recycle-bin").unwrap_or_else(|| "true".into()) != "false";
-    let hidden_drives =
-        parse_hidden_drives(&get_setting_str("kiri-dock-extras-hidden-drives").unwrap_or_default());
-    let folders = get_setting_str("kiri-dock-extras-folders").unwrap_or_else(|| "downloads".into());
-    let custom = get_setting_str("kiri-dock-extras-custom-folders").unwrap_or_else(|| "[]".into());
-
-    {
-        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-        // WIC (used to encode the extracted icons) needs a COM apartment on
-        // this worker thread, same as the app-icon command's thread.
-        let com_initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
-
-        let mut extras = Vec::new();
-        if drives_enabled {
-            extras.extend(
-                list_drives().into_iter().filter(|drive| {
-                    drive_letter(drive).is_none_or(|l| !hidden_drives.contains(&l))
-                }),
-            );
-        }
-        extras.extend(list_known_folders(&parse_enabled_folders(&folders)));
-        extras.extend(list_custom_folders(&custom));
-        if bin_enabled {
-            extras.push(recycle_bin_extra());
-        }
-
-        if com_initialized {
-            unsafe { CoUninitialize() };
-        }
-        extras
+    let _com = ComScope::enter();
+    let mut extras = Vec::new();
+    if enabled("drives") {
+        let hidden = setting("hidden-drives").unwrap_or_default();
+        extras.extend(drives(&hidden_letters(&hidden)));
     }
+    let chosen = setting("folders").unwrap_or_else(|| "downloads".into());
+    extras.extend(chosen_folders(&chosen).into_iter().filter_map(|known| {
+        let path = known_folder_path(known)?;
+        let id = format!("folder:{}", known.id);
+        Some(folder(id, "folder", known.name.into(), path))
+    }));
+    let custom = custom_folders(&setting("custom-folders").unwrap_or_default());
+    extras.extend(
+        custom
+            .into_iter()
+            .filter(|(_, path)| worth_showing(path))
+            .map(|(name, path)| {
+                let id = format!("custom:{}", path.to_lowercase());
+                folder(id, "custom", name, path)
+            }),
+    );
+    if enabled("recycle-bin") {
+        extras.push(DockExtra {
+            id: RECYCLE_BIN.into(),
+            kind: RECYCLE_BIN.into(),
+            name: "Recycle Bin".into(),
+            path: RECYCLE_BIN_FOLDER.into(),
+            icon: recycle_bin_icon(recycle_bin_is_full()),
+            removable: false,
+        });
+    }
+    extras
 }
 
-/// Every connected drive, hidden or not, for the drive picker in Settings.
+/// Every drive, hidden or not, for choosing among them. Blocks.
 pub fn get_dock_drives() -> Vec<DockExtra> {
-    {
-        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-        // WIC encodes the drive icons, as in get_dock_extras.
-        let com_initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
-        let drives = list_drives();
-        if com_initialized {
-            unsafe { CoUninitialize() };
-        }
-        drives
-    }
+    let _com = ComScope::enter();
+    drives(&HashSet::new())
 }
 
-fn shell_execute(file: &str, params: Option<&str>, verb: &str) -> Result<(), String> {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    let file_wide = to_wide(file);
-    let verb_wide = to_wide(verb);
-    let params_wide = params.map(to_wide);
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            PCWSTR(verb_wide.as_ptr()),
-            PCWSTR(file_wide.as_ptr()),
-            params_wide
-                .as_ref()
-                .map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as usize <= 32 {
-        return Err(format!("Could not open {}", file));
-    }
-    Ok(())
-}
-
+/// The error is shown to the user.
 pub fn open_dock_extra(kind: &str, path: &str) -> Result<(), String> {
-    {
-        if kind == "recycle-bin" {
-            shell_execute("explorer.exe", Some("shell:RecycleBinFolder"), "open")
-        } else {
-            shell_execute(path, None, "open")
-        }
-    }
+    let (target, arguments) = if kind == RECYCLE_BIN {
+        ("explorer.exe", Some(RECYCLE_BIN_FOLDER))
+    } else {
+        (path, None)
+    };
+    shell_execute("open", target, arguments).map_err(|_| format!("Could not open {target}"))
 }
 
-/// Ejects a drive the same way Explorer's context menu does: the "Eject" verb
-/// on the drive's `FolderItem` (CSIDL 17 = This PC). `ShellExecuteW` has no
-/// usable "eject" verb for drives, and Shell.Application is an in-proc
-/// Apartment-threaded server, so this must run on a fresh STA thread — a
-/// blocking-pool thread may already be MTA from other commands.
-fn eject_drive_on_sta_thread(root: String) -> Result<(), String> {
-    let failure = root.clone();
-    std::thread::spawn(move || {
-        use windows::core::BSTR;
-        use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
-        };
-        use windows::Win32::System::Variant::VARIANT;
-        use windows::Win32::UI::Shell::{Folder, FolderItem, IShellDispatch, Shell};
-
-        let com_initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
-        let result = unsafe {
-            (|| -> windows::core::Result<()> {
-                let shell: IShellDispatch = CoCreateInstance(&Shell, None, CLSCTX_ALL)?;
-                let drives: Folder = shell.NameSpace(&VARIANT::from(17i32))?;
-                let item: FolderItem =
-                    drives.ParseName(&BSTR::from(root.trim_end_matches('\\')))?;
-                item.InvokeVerb(&VARIANT::from("Eject"))
-            })()
-        };
-        if com_initialized {
-            unsafe { CoUninitialize() };
-        }
-        result.map_err(|_| format!("Could not eject {}", root))
+/// Explorer's own "Eject". Its objects need an apartment of their own.
+fn eject_like_explorer(root: &str) -> windows::core::Result<()> {
+    const THIS_PC: i32 = 17;
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                // SAFETY: balanced below, after every object is released.
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok()?;
+                // SAFETY: plain calls on live COM objects.
+                let result = (|| unsafe {
+                    let shell: IShellDispatch = CoCreateInstance(&Shell, None, CLSCTX_ALL)?;
+                    shell
+                        .NameSpace(&VARIANT::from(THIS_PC))?
+                        .ParseName(&BSTR::from(root.trim_end_matches('\\')))?
+                        .InvokeVerb(&VARIANT::from("Eject"))
+                })();
+                // SAFETY: matches the call above.
+                unsafe { CoUninitialize() };
+                result
+            })
+            .join()
+            .unwrap_or_else(|_| Err(E_FAIL.into()))
     })
-    .join()
-    .unwrap_or_else(|_| Err(format!("Could not eject {}", failure)))
 }
 
+/// Asks Windows to eject a drive. It shows its own message when the drive is in use.
 pub fn eject_dock_extra(path: &str) -> Result<(), String> {
-    eject_drive_on_sta_thread(path.to_string()).or_else(|_| {
-        shell_execute(path, None, "eject").map_err(|_| format!("Could not eject {}", path))
-    })
+    if eject_like_explorer(path).is_ok() {
+        return Ok(());
+    }
+    shell_execute("eject", path, None).map_err(|_| format!("Could not eject {path}"))
 }
 
 #[cfg(test)]
@@ -530,66 +460,114 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes_drive_name_from_label_or_fallback() {
-        assert_eq!(
-            drive_display_name(Some("Windows"), None, DRIVE_FIXED, 'C'),
-            "Windows (C:)"
-        );
-        assert_eq!(
-            drive_display_name(Some(""), None, DRIVE_REMOVABLE, 'E'),
-            "Removable Disk (E:)"
-        );
-        assert_eq!(
-            drive_display_name(None, None, DRIVE_CDROM, 'D'),
-            "DVD Drive (D:)"
-        );
-    }
-
-    #[test]
-    fn parses_hidden_drive_letters() {
-        assert_eq!(parse_hidden_drives(""), Vec::<char>::new());
-        assert_eq!(parse_hidden_drives("d, E,,c"), vec!['D', 'E', 'C']);
-        // Anything but a single letter is ignored.
-        assert_eq!(parse_hidden_drives("D:,EF,1,z"), vec!['Z']);
-    }
-
-    #[test]
-    fn names_remote_drive_after_its_share() {
-        assert_eq!(
-            drive_display_name(None, Some("\\\\server\\projects"), DRIVE_REMOTE, 'Z'),
-            "projects (Z:)"
-        );
-        assert_eq!(
-            drive_display_name(
-                Some("Games"),
-                Some("\\\\server\\projects"),
-                DRIVE_REMOTE,
-                'Z'
+    fn a_drive_always_has_a_name() {
+        let nas = Some(r"\\nas-2\family photos");
+        for (label, share, kind, expected) in [
+            (
+                Some("Backup 2025"),
+                None,
+                DriveKind::Removable,
+                "Backup 2025 (Q:)",
             ),
-            "Games (Z:)"
-        );
+            (Some("  Data "), None, DriveKind::Fixed, "Data (Q:)"),
+            // The label goes before the share.
+            (Some("Photos"), nas, DriveKind::Network, "Photos (Q:)"),
+            (None, nas, DriveKind::Network, "family photos (Q:)"),
+            (
+                Some(""),
+                Some(r"\\nas-2\tv\"),
+                DriveKind::Network,
+                "tv (Q:)",
+            ),
+            // Without either, the type.
+            (Some("\t"), None, DriveKind::Fixed, "Local Disk (Q:)"),
+            (None, Some(""), DriveKind::Network, "Network Drive (Q:)"),
+            (None, None, DriveKind::RamDisk, "RAM Disk (Q:)"),
+        ] {
+            assert_eq!(drive_name(label, share, kind, 'Q'), expected);
+        }
     }
 
     #[test]
-    fn parses_enabled_folders_loosely() {
-        assert_eq!(
-            parse_enabled_folders("Downloads, documents ,pictures"),
-            vec!["downloads", "documents", "pictures"]
-        );
-        assert!(parse_enabled_folders("").is_empty());
+    fn unknown_and_missing_drives_have_no_type() {
+        let known: Vec<u32> = (0..9)
+            .filter(|kind| DriveKind::from_windows(*kind).is_some())
+            .collect();
+        assert_eq!(known, [2, 3, 4, 5, 6]);
     }
 
     #[test]
-    fn parses_custom_folders_and_rejects_junk() {
-        let folders = parse_custom_folders(r#"[{"name":"Projects","path":"D:\\Projects"}]"#);
-        assert_eq!(
-            folders,
-            vec![CustomFolder {
-                name: "Projects".into(),
-                path: "D:\\Projects".into()
-            }]
-        );
-        assert!(parse_custom_folders("not json").is_empty());
-        assert!(parse_custom_folders("[{\"name\":\"x\"}]").is_empty());
+    fn a_hidden_drive_is_one_letter() {
+        for (list, expected) in [
+            ("", ""),
+            (" , ", ""),
+            ("q", "Q"),
+            ("X , f,,q,F", "FQX"),
+            // The rest is not skipped with the wrong ones.
+            ("GH,8,ñ,Q:,w", "W"),
+        ] {
+            let mut letters: Vec<char> = hidden_letters(list).into_iter().collect();
+            letters.sort_unstable();
+            assert_eq!(String::from_iter(letters), expected, "{list}");
+        }
+    }
+
+    #[test]
+    fn known_folders_are_shown_in_the_order_of_windows() {
+        for (list, expected) in [
+            ("videos,music", "music videos"),
+            ("DESKTOP ,, Videos,desktop", "desktop videos"),
+            ("photos, down loads", ""),
+            ("", ""),
+        ] {
+            let ids: Vec<&str> = chosen_folders(list).iter().map(|known| known.id).collect();
+            assert_eq!(ids.join(" "), expected, "{list}");
+        }
+    }
+
+    #[test]
+    fn a_custom_folder_needs_a_name_and_a_path() {
+        let json = r#"[
+            {"path": "F:\\Recipes", "name": "Recetas", "color": "red"},
+            {"path": "F:\\Nameless"},
+            {"path": 5, "name": "Number"},
+            "F:\\Text",
+            {"name": "", "path": "F:\\Blank"}
+        ]"#;
+        let folders = custom_folders(json);
+        let folders: Vec<(&str, &str)> = folders
+            .iter()
+            .map(|(name, path)| (name.as_str(), path.as_str()))
+            .collect();
+        assert_eq!(folders, [("Recetas", "F:\\Recipes"), ("", "F:\\Blank")]);
+        for broken in ["", "{}", "[{]", "7"] {
+            assert_eq!(custom_folders(broken), [], "{broken}");
+        }
+    }
+
+    #[test]
+    fn only_local_folders_are_checked() {
+        let here = std::env::temp_dir();
+        assert!(worth_showing(here.to_str().unwrap()));
+        assert!(!worth_showing(
+            here.join("kiri-no-such-folder").to_str().unwrap()
+        ));
+        // A file is no folder.
+        assert!(!worth_showing(
+            std::env::current_exe().unwrap().to_str().unwrap()
+        ));
+        assert!(worth_showing(r"\\nas-that-is-off\tv"));
+    }
+
+    #[test]
+    fn windows_is_on_a_drive_that_can_be_chosen() {
+        let letter = std::env::var("windir").unwrap().chars().next().unwrap();
+        let id = format!("drive:{}", letter.to_ascii_uppercase());
+        let chosen = get_dock_drives().into_iter().find(|drive| drive.id == id);
+        let drive = chosen.expect("the drive of Windows");
+        assert_eq!((drive.kind.as_str(), drive.removable), ("drive", false));
+        assert!(drive
+            .name
+            .ends_with(&format!("({}:)", letter.to_ascii_uppercase())));
     }
 }

@@ -1,5 +1,5 @@
 //! Typed view of Kiri's flat `kiri-*` string settings with today's defaults
-//! (SETTINGS.md, src/settings/useSettings.ts). Values come from `platform::settings`; writes go
+//! (SETTINGS.md). Values come from `platform::settings`; writes go
 //! through [`Settings::set`] and come back as `Event::SettingChanged`, which `state::dispatch`
 //! applies to `Shell::settings` before the features' `on_event` run.
 use std::collections::BTreeMap;
@@ -87,7 +87,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("kiri-show-update-indicator", "true"),
     ("kiri-announcement-dismissed", ""),
     ("kiri-time-format-24h", "false"),
-    ("kiri-agent-alerts-enabled", "true"),
 ];
 
 /// The default for `key`, if it has one.
@@ -279,7 +278,6 @@ impl Settings {
         auto_update => "kiri-auto-update",
         show_update_indicator => "kiri-show-update-indicator",
         time_format_24h => "kiri-time-format-24h",
-        agent_alerts_enabled => "kiri-agent-alerts-enabled",
     }
 
     /// `kiri-media-visualizer-enabled`, honouring the legacy `kiri-visualizer-enabled`.

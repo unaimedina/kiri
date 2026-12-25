@@ -7,9 +7,11 @@
 //! KIRI_SETTINGS_PREVIEW=1 kiri.exe --snap dock.png --scene dock --settle
 //! ```
 //!
+//! `KIRI_PREVIEW_LANGUAGE=es` shows them in that language, to see whether a translation fits.
+//!
 //! Scenes: one per tab (`general`, `appearance`, `appearance-custom`, `notch`,
-//! `notch-widgets`, `dock`, `dock-extras`, `start`, `overlays`, `integrations`, `shortcuts`,
-//! `about`), `onboarding-0` … `onboarding-7` (one per step), and the `-light` variant of each.
+//! `notch-widgets`, `dock`, `dock-extras`, `start`, `overlays`, `shortcuts`,
+//! `about`), `onboarding-0` … `onboarding-6` (one per step), and the `-light` variant of each.
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
@@ -18,7 +20,6 @@ use rune::{el, AppSpec, Cx, El, Tx};
 
 use super::model::{Tab, UpdateStatus};
 use crate::onboarding;
-use crate::platform::agent_alerts::{BridgeStatus, IntegrationStatus};
 use crate::platform::modules::HardwareCaps;
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Shell};
@@ -37,15 +38,16 @@ thread_local! {
 }
 
 fn base(light: bool, extra: &[(&str, &str)]) -> Shell {
+    let language = std::env::var("KIRI_PREVIEW_LANGUAGE").unwrap_or_else(|_| "en".into());
     let mut map = BTreeMap::new();
-    map.insert("kiri-language".to_string(), "en".to_string());
+    map.insert("kiri-language".to_string(), language.clone());
     if light {
         map.insert("kiri-theme-mode".to_string(), "light".to_string());
     }
     for (k, v) in extra {
         map.insert(k.to_string(), v.to_string());
     }
-    crate::i18n::apply_language_setting(Some("en"));
+    crate::i18n::apply_language_setting(Some(&language));
     let mut s = Shell::new(Settings::from_map(map), None);
     let w = &mut s.settings_win;
     w.caps = HardwareCaps {
@@ -64,26 +66,6 @@ fn base(light: bool, extra: &[(&str, &str)]) -> Shell {
 
 fn tab(s: &mut Shell, tab: Tab) {
     s.settings_win.tab = tab;
-}
-
-fn integrations(s: &mut Shell) {
-    tab(s, Tab::Integrations);
-    let integration = |agent: &str, installed: bool, verified: bool| IntegrationStatus {
-        agent: agent.into(),
-        installed,
-        needs_update: false,
-        verified_at: verified.then_some(1),
-        path: format!("C:\\Users\\you\\.{agent}\\settings.json"),
-    };
-    s.settings_win.agents.status = Some(BridgeStatus {
-        error: None,
-        integrations: vec![
-            integration("claude", true, true),
-            integration("codex", true, false),
-            integration("opencode", false, false),
-        ],
-    });
-    s.settings_win.agents.setup_agent = Some("codex".into());
 }
 
 fn shortcuts(s: &mut Shell) {
@@ -142,7 +124,6 @@ const SCENES: &[(&str, fn(&mut Shell))] = scenes![
         },
     "start" => ["kiri-start-icon" = "windows"] |s: &mut Shell| tab(s, Tab::StartMenu),
     "overlays" => [] |s: &mut Shell| tab(s, Tab::Overlays),
-    "integrations" => ["kiri-agent-alerts-enabled" = "true"] integrations,
     "shortcuts" => [] shortcuts,
     "about" => [] |s: &mut Shell| tab(s, Tab::About),
     "onboarding-0" => [] |s: &mut Shell| onboarding_step(s, 0),
@@ -152,7 +133,6 @@ const SCENES: &[(&str, fn(&mut Shell))] = scenes![
     "onboarding-4" => [] |s: &mut Shell| onboarding_step(s, 4),
     "onboarding-5" => [] |s: &mut Shell| onboarding_step(s, 5),
     "onboarding-6" => [] |s: &mut Shell| onboarding_step(s, 6),
-    "onboarding-7" => [] |s: &mut Shell| onboarding_step(s, 7),
 ];
 
 fn init() -> Shell {

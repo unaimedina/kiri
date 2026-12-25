@@ -16,19 +16,19 @@ on:
     branches: [main]
     tags: ["kiri-v*"]
     # Pushes to main that don't change what the app is built from (docs, the
-    # website, the legacy frontend) release nothing and start no build; their
+    # website) release nothing and start no build; their
     # commits are counted by the next run. Tag pushes ignore this filter.
     paths:
       - "native/**"
       - "installer/**"
-      - "integrations/**"
       - "public/**"
       - "src/i18n/**"
-      - "src-tauri/icons/**"
       # A native test reads its example (docs/SHORTCUTS.md).
       - "docs/SHORTCUTS.md"
       - "VERSION"
       - "LICENSE"
+      - "LICENSES/**"
+      - "NOTICE.md"
       - "package.json"
       - "bun.lock"
       - "scripts/version.mjs"
@@ -76,7 +76,7 @@ jobs:
               exit 1
             fi
             if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-              echo "::error::Release tags must point to a commit on main."
+              echo "::error::$GITHUB_REF_NAME is not on main, and only main is released."
               exit 1
             fi
             printf 'release=true\nversion=%s\ntag=%s\nprevious=\nbump=tag\n' \

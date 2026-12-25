@@ -1,670 +1,509 @@
-//! Wi-Fi networks (`src/components/WifiPanel.tsx`), opened from the Command Center's Wi-Fi
-//! tile: the radio switch, a scan button, the networks with their signal, and per network
-//! connect (with a password field for personal networks), disconnect and forget.
-use crate::notch::NotchPress;
+//! Wi-Fi (`PanelId::Wifi`, from the Command Center's tile): the networks around, joining,
+//! leaving and forgetting them.
 use std::time::{Duration, Instant};
 
-use rune::{secret_input, Cx, El, Key, KeyEvent, SecretInput, Tx};
+use rune::{SecretInput, Tx};
 
-use super::{arm, due, request, style};
+use super::devices::ReadGate;
+use super::request;
 use crate::app;
-use crate::notch::mode::PanelId;
-use crate::notch::NotchRequest;
+use crate::notch::{self, NotchRequest};
 use crate::platform::bus::Event;
 use crate::platform::wifi::{self, WifiNetwork, WifiNetworkList};
-use crate::state::theme::ColorExt;
 use crate::state::Shell;
 use crate::t;
-use crate::ui::IconName;
 
-/// The password field's key.
-pub const PASSWORD_KEY: &str = "wifi-password";
+mod view;
 
-/// Personal networks take a typed password; anything else that isn't open (work networks
-/// with sign-in, WEP) is handed to Windows Settings.
-fn personal(security: &str) -> bool {
-    matches!(security, "wpa" | "wpa2" | "wpa3")
-}
+pub(super) use view::view;
 
-/// The text of a backend error code.
-pub fn error_text(code: &str) -> String {
-    let key = match code {
-        "wrong-password" => "ui.wifiPanel.wrongPassword",
-        "password-required" => "ui.wifiPanel.enterThePassword",
-        "password-length" => "ui.wifiPanel.wiFiPasswordsAre8To63Characters",
-        "unsupported" => "ui.wifiPanel.connectToThisNetworkInWindowsSettings",
-        "not-found" => "ui.wifiPanel.thisNetworkIsOutOfRange",
-        "timeout" => "ui.wifiPanel.couldnTConnectInTime",
-        "no-adapter" => "ui.wifiPanel.noWiFiAdapterFound",
-        "location-denied" => "ui.wifiPanel.locationAccessIsOff",
-        other => return other.to_owned(),
-    };
-    t!(key)
-}
-
-fn signal_icon(signal: u32) -> IconName {
-    match signal {
-        75.. => IconName::Wifi,
-        50.. => IconName::WifiHigh,
-        25.. => IconName::WifiLow,
-        _ => IconName::WifiZero,
-    }
-}
-
-/// What a selected network's actions are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Actions {
-    /// Enterprise/WEP networks that aren't saved: Windows Settings connects them.
-    Windows,
-    /// Connect (or disconnect), forget when saved; `password` shows the field.
-    Connect { password: bool },
-}
-
-pub fn actions_for(n: &WifiNetwork, ask_password: bool) -> Actions {
-    if !n.saved && n.security != "open" && !personal(n.security) {
-        return Actions::Windows;
-    }
-    Actions::Connect {
-        password: ((!n.saved && personal(n.security)) || ask_password) && !n.connected,
-    }
-}
+/// Windows announces a scan's end and each step of joining a network.
+const DEBOUNCE: Duration = Duration::from_millis(250);
+/// The longest the scan button turns: some drivers never say that they are done.
+const SCAN: Duration = Duration::from_secs(8);
+/// How long the radio takes to settle and join a known network.
+const RADIO_SETTLES: Duration = Duration::from_millis(800);
+const PASSWORD_FIELD: &str = "wifi-password";
 
 /// The Wi-Fi panel's state.
 #[derive(Default)]
 pub struct Wifi {
     shown: bool,
-    /// The radio is on (`None` until the first read).
+    /// The radio; `None` until read.
     pub(super) enabled: Option<bool>,
+    /// The radio is being switched, so what is read about it may be old.
+    switching: bool,
     pub(super) list: Option<WifiNetworkList>,
-    scanning: bool,
+    /// The name of the open network.
     pub(super) selected: Option<String>,
-    /// A saved network whose stored password stopped working also gets a field.
-    ask_password: Option<String>,
-    busy: Option<String>,
+    /// The name of a network and what went wrong with it.
     pub(super) error: Option<(String, String)>,
     password: SecretInput,
+    /// The open network's saved password didn't work.
+    ask_again: bool,
+    /// The network being joined.
+    connecting: Option<String>,
+    /// This panel keeps the notch open, for typing.
     pinned: bool,
-    scan_fallback: Option<Instant>,
+    /// While scanning, when to stop waiting for the end.
+    scan_ends: Option<Instant>,
     debounce: Option<Instant>,
+    gate: ReadGate,
 }
 
 fn st(s: &mut Shell) -> &mut Wifi {
     &mut s.notch.panels.quick.wifi
 }
 
-pub(super) fn set_shown(s: &mut Shell, shown: bool, tx: &mut Tx) {
-    st(s).shown = shown;
-    if shown && super::dev_mock() {
-        mock(st(s));
-    } else if shown {
-        refresh_status(s);
-        refresh(s);
-        scan(s, tx);
-    } else {
-        // Unmounting the web view reset its state.
-        collapse(s, tx);
-        let w = st(s);
-        w.scanning = false;
-        w.scan_fallback = None;
-        w.debounce = None;
+impl Wifi {
+    fn network(&self, ssid: &str) -> Option<&WifiNetwork> {
+        let networks = &self.list.as_ref()?.networks;
+        networks.iter().find(|network| network.ssid == ssid)
+    }
+
+    fn is_open(&self, ssid: &str) -> bool {
+        self.selected.as_deref() == Some(ssid)
     }
 }
 
-/// Sample networks (development).
-pub(super) fn mock(w: &mut Wifi) {
-    let net = |ssid: &str, signal, security, connected, saved| WifiNetwork {
-        ssid: ssid.into(),
-        signal,
-        security,
-        connected,
-        saved,
-    };
-    w.enabled = Some(true);
-    w.list = Some(WifiNetworkList {
-        networks: vec![
-            net("Home", 90, "wpa2", true, true),
-            net("Cafe Guest", 60, "open", false, false),
-            net("Neighbour 5G", 40, "wpa3", false, false),
-            net("Office", 20, "enterprise", false, false),
-        ],
-        location_denied: false,
-    });
-    w.selected = Some("Neighbour 5G".into());
-    w.error = Some(("Neighbour 5G".into(), error_text("wrong-password")));
+/// What the row of a network offers when it is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Offer {
+    /// Kiri can't join it: Windows' own settings can.
+    windows: bool,
+    password: bool,
+    connect: bool,
+    disconnect: bool,
+    forget: bool,
+}
+
+/// `ask_again`: its saved password was tried and didn't work.
+fn offer(network: &WifiNetwork, ask_again: bool) -> Offer {
+    let personal = matches!(network.security, "wpa" | "wpa2" | "wpa3");
+    if network.connected {
+        Offer {
+            disconnect: true,
+            forget: network.saved,
+            ..Default::default()
+        }
+    } else if network.saved {
+        Offer {
+            password: personal && ask_again,
+            connect: true,
+            forget: true,
+            ..Default::default()
+        }
+    } else if personal || network.security == "open" {
+        Offer {
+            password: personal,
+            connect: true,
+            ..Default::default()
+        }
+    } else {
+        Offer {
+            windows: true,
+            ..Default::default()
+        }
+    }
+}
+
+/// The text of an error: the platform's codes translated, anything else as it is.
+fn error_text(code: String) -> String {
+    match code.as_str() {
+        "wrong-password" => t!("ui.wifiPanel.wrongPassword"),
+        "password-required" => t!("ui.wifiPanel.errorPasswordMissing"),
+        "password-length" => t!("ui.wifiPanel.errorPasswordLength"),
+        "unsupported" => t!("ui.wifiPanel.errorUseWindows"),
+        "not-found" => t!("ui.wifiPanel.errorOutOfRange"),
+        "timeout" => t!("ui.wifiPanel.errorTimeout"),
+        "no-adapter" => t!("ui.wifiPanel.errorNoAdapter"),
+        "location-denied" => t!("ui.wifiPanel.errorLocation"),
+        _ => code,
+    }
+}
+
+// ---- lifecycle -----------------------------------------------------------------------------
+
+pub(super) fn set_shown(s: &mut Shell, shown: bool, tx: &mut Tx) {
+    st(s).shown = shown;
+    if !shown {
+        close_row(s, tx);
+        let w = st(s);
+        w.scan_ends = None;
+        w.debounce = None;
+    } else if super::dev_mock() {
+        mock(st(s));
+    } else {
+        // The last scan's networks at once, and a new scan.
+        refresh(s);
+        scan(s, tx);
+    }
 }
 
 pub(super) fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
-    if matches!(ev, Event::WifiChanged) && st(s).shown {
-        arm(&mut st(s).debounce, Duration::from_millis(250), tx);
+    let w = st(s);
+    if w.shown && matches!(ev, Event::WifiChanged) {
+        super::arm(&mut w.debounce, DEBOUNCE, tx);
     }
 }
 
 pub(super) fn poll(s: &mut Shell, now: Instant, _: &mut Tx) -> bool {
-    let mut changed = false;
-    if due(&mut st(s).debounce, now) {
-        st(s).scanning = false;
+    let w = st(s);
+    let mut changed = super::due(&mut w.scan_ends, now);
+    if super::due(&mut w.debounce, now) {
+        changed |= w.scan_ends.take().is_some();
         refresh(s);
-        refresh_status(s);
-        changed = true;
-    }
-    if due(&mut st(s).scan_fallback, now) {
-        // Results arrive as a WifiChanged event; stop the spinner regardless.
-        st(s).scanning = false;
-        changed = true;
     }
     changed
 }
 
-fn refresh_status(_: &mut Shell) {
-    app::spawn("wifi-status", wifi::status, |s, status, _| {
-        if let Ok(status) = status {
-            st(s).enabled = Some(status.enabled);
+/// Reads the radio and the networks of the last scan.
+fn refresh(s: &mut Shell) {
+    if !st(s).gate.enter() {
+        return;
+    }
+    let read = || (wifi::status(), wifi::list_networks());
+    app::spawn("wifi-list", read, |s, (status, list), _| {
+        let w = st(s);
+        match status {
+            Ok(status) if !w.switching => w.enabled = Some(status.enabled),
+            Ok(_) => {}
+            Err(e) => eprintln!("kiri: reading the Wi-Fi radio failed: {e}"),
         }
-    });
-}
-
-fn refresh(_: &mut Shell) {
-    app::spawn("wifi-list", wifi::list_networks, |s, list, _| {
-        st(s).list = Some(list.unwrap_or_else(|e| {
-            eprintln!("kiri: wifi list failed: {e}");
+        w.list = Some(list.unwrap_or_else(|e| {
+            eprintln!("kiri: listing Wi-Fi networks failed: {e}");
             WifiNetworkList {
                 networks: Vec::new(),
                 location_denied: false,
             }
         }));
-    });
-}
-
-fn scan(s: &mut Shell, tx: &mut Tx) {
-    st(s).scanning = true;
-    arm(&mut st(s).scan_fallback, Duration::from_secs(8), tx);
-    app::spawn("wifi-scan", wifi::scan, |s, result, _| {
-        if let Err(e) = result {
-            eprintln!("kiri: wifi scan failed: {e}");
-            st(s).scanning = false;
+        if w.gate.leave() {
+            refresh(s);
         }
     });
 }
 
-fn toggle_radio(s: &mut Shell) {
-    let Some(previous) = st(s).enabled else {
-        return;
-    };
-    let next = !previous;
-    st(s).enabled = Some(next);
-    app::spawn(
-        "wifi-radio",
-        move || {
-            let result = wifi::set_enabled(next);
-            if result.is_ok() {
-                // The radio and association take a moment to settle.
-                std::thread::sleep(Duration::from_millis(800));
-            }
-            result
-        },
-        move |s, result, tx| match result {
-            Err(e) => {
-                eprintln!("kiri: wifi toggle failed: {e}");
-                st(s).enabled = Some(previous);
-            }
-            Ok(()) => {
-                refresh_status(s);
-                if next && st(s).shown {
-                    refresh(s);
-                    scan(s, tx);
-                }
-            }
-        },
-    );
+/// Asks for a scan; `WifiChanged` tells when it ends.
+fn scan(s: &mut Shell, tx: &mut Tx) {
+    super::arm(&mut st(s).scan_ends, SCAN, tx);
+    app::spawn("wifi-scan", wifi::scan, |s, result, _| {
+        if let Err(e) = result {
+            eprintln!("kiri: scanning for Wi-Fi networks failed: {e}");
+            st(s).scan_ends = None;
+        }
+    });
 }
 
-fn set_pinned(s: &mut Shell, pinned: bool, tx: &mut Tx) {
-    if st(s).pinned != pinned {
-        st(s).pinned = pinned;
+fn toggle_radio(s: &mut Shell, tx: &mut Tx) {
+    let w = st(s);
+    let Some(before) = w.enabled.filter(|_| !w.switching) else {
+        return;
+    };
+    let on = !before;
+    w.enabled = Some(on);
+    w.switching = true;
+    if !on {
+        close_row(s, tx);
+    }
+    let work = move || {
+        wifi::set_enabled(on)?;
+        std::thread::sleep(RADIO_SETTLES);
+        Ok::<_, String>(())
+    };
+    app::spawn("wifi-radio", work, move |s, result, tx| {
+        let w = st(s);
+        w.switching = false;
+        if let Err(e) = result {
+            eprintln!("kiri: switching the Wi-Fi radio failed: {e}");
+            w.enabled = Some(before);
+        } else if w.shown {
+            refresh(s);
+            if on {
+                scan(s, tx);
+            }
+        }
+    });
+}
+
+// ---- the open network ----------------------------------------------------------------------
+
+/// Keeps the notch open while there is something to type. Only changes are sent, not to
+/// release what someone else pinned.
+fn pin(s: &mut Shell, pinned: bool, tx: &mut Tx) {
+    if std::mem::replace(&mut st(s).pinned, pinned) != pinned {
         request(s, NotchRequest::SetPinned(pinned), tx);
     }
 }
 
-fn collapse(s: &mut Shell, tx: &mut Tx) {
+fn close_row(s: &mut Shell, tx: &mut Tx) {
     let w = st(s);
     w.selected = None;
-    w.ask_password = None;
     w.error = None;
+    w.ask_again = false;
     w.password.clear();
-    set_pinned(s, false, tx);
+    pin(s, false, tx);
 }
 
-fn selected_network(w: &Wifi) -> Option<WifiNetwork> {
-    let ssid = w.selected.as_ref()?;
-    w.list
-        .as_ref()?
-        .networks
-        .iter()
-        .find(|n| &n.ssid == ssid)
-        .cloned()
-}
-
-fn toggle_row(s: &mut Shell, ssid: &str, tx: &mut Tx) {
-    if st(s).selected.as_deref() == Some(ssid) {
-        collapse(s, tx);
+fn press_row(s: &mut Shell, ssid: &str, tx: &mut Tx) {
+    let was_open = st(s).is_open(ssid);
+    close_row(s, tx);
+    if was_open {
         return;
     }
-    collapse(s, tx);
-    st(s).selected = Some(ssid.to_owned());
-    if let Some(n) = selected_network(st(s)) {
-        if let Actions::Connect { password: true } = actions_for(&n, false) {
-            focus_password(s, tx);
-        }
+    let w = st(s);
+    w.selected = Some(ssid.to_owned());
+    if w.network(ssid).is_some_and(|n| offer(n, false).password) {
+        focus_password(s, tx);
     }
 }
 
-/// Takes the keyboard for the password field (the notch never activates on its own) and
-/// keeps the notch open while typing.
 fn focus_password(s: &mut Shell, tx: &mut Tx) {
-    crate::win::focus(crate::notch::KEY);
-    tx.focus_when_shown(PASSWORD_KEY, false);
-    set_pinned(s, true, tx);
+    pin(s, true, tx);
+    crate::win::focus(notch::KEY);
+    tx.focus_when_shown(PASSWORD_FIELD, false);
 }
 
-fn connect(s: &mut Shell, n: WifiNetwork, with_password: bool, _: &mut Tx) {
-    if st(s).busy.is_some() {
+/// Joins the open network, unless its password is still missing.
+fn connect(s: &mut Shell) {
+    let w = st(s);
+    let Some(network) = w.selected.as_deref().and_then(|ssid| w.network(ssid)) else {
+        return;
+    };
+    let offer = offer(network, w.ask_again);
+    if w.connecting.is_some() || !offer.connect || (offer.password && w.password.is_empty()) {
         return;
     }
-    let password = with_password.then(|| st(s).password.expose_secret(str::to_owned));
-    st(s).busy = Some(n.ssid.clone());
-    st(s).error = None;
-    let ssid = n.ssid.clone();
+    let ssid = network.ssid.clone();
+    let password = offer
+        .password
+        .then(|| w.password.expose_secret(str::to_owned));
+    let typed = password.is_some();
+    w.connecting = Some(ssid.clone());
+    w.error = None;
+    let name = ssid.clone();
     app::spawn(
         "wifi-connect",
-        move || wifi::connect(ssid, password),
-        move |s, result, tx| {
-            st(s).busy = None;
-            match result {
-                Ok(()) => collapse(s, tx),
-                Err(code) => {
-                    if n.saved && personal(n.security) && !with_password {
-                        st(s).ask_password = Some(n.ssid.clone());
-                        set_pinned(s, true, tx);
-                    }
-                    st(s).error = Some((n.ssid.clone(), error_text(&code)));
+        move || wifi::connect(name, password),
+        move |s, result, tx| finish_connect(s, &ssid, typed, result, tx),
+    );
+}
+
+fn finish_connect(s: &mut Shell, ssid: &str, typed: bool, result: Result<(), String>, tx: &mut Tx) {
+    let w = st(s);
+    w.connecting = None;
+    // The user may have closed the row, or the panel, meanwhile.
+    if w.shown && w.is_open(ssid) {
+        match result {
+            Ok(()) => close_row(s, tx),
+            Err(e) => {
+                w.error = Some((ssid.to_owned(), error_text(e)));
+                // The saved password may be the old one of the network.
+                let asks = w.network(ssid).is_some_and(|n| offer(n, true).password);
+                if asks && !typed {
+                    w.ask_again = true;
+                    focus_password(s, tx);
                 }
             }
-            refresh(s);
-        },
-    );
+        }
+    } else if let Err(e) = result {
+        eprintln!("kiri: joining a Wi-Fi network failed: {e}");
+    }
+    if st(s).shown {
+        refresh(s);
+    }
 }
 
-fn disconnect() {
-    app::spawn(
-        "wifi-disconnect",
-        wifi::disconnect,
-        |s, result, tx| match result {
-            Ok(()) => collapse(s, tx),
-            Err(e) => eprintln!("kiri: wifi disconnect failed: {e}"),
-        },
-    );
+fn disconnect(s: &mut Shell) {
+    leave(s, "wifi-disconnect", |_| wifi::disconnect());
 }
 
-fn forget(n: WifiNetwork) {
-    let ssid = n.ssid.clone();
+fn forget(s: &mut Shell) {
+    leave(s, "wifi-forget", wifi::forget);
+}
+
+/// Disconnects or forgets the open network, closing its row if that works.
+fn leave(s: &mut Shell, name: &str, work: fn(String) -> Result<(), String>) {
+    let w = st(s);
+    let Some(ssid) = w.selected.clone() else {
+        return;
+    };
+    w.error = None;
+    let network = ssid.clone();
     app::spawn(
-        "wifi-forget",
-        move || wifi::forget(ssid),
+        name,
+        move || work(network),
         move |s, result, tx| {
+            let w = st(s);
+            if !w.shown {
+                return;
+            }
             match result {
-                Ok(()) => collapse(s, tx),
-                Err(code) => st(s).error = Some((n.ssid.clone(), error_text(&code))),
+                Ok(()) if w.is_open(&ssid) => close_row(s, tx),
+                Ok(()) => {}
+                Err(e) => w.error = Some((ssid, error_text(e))),
             }
             refresh(s);
         },
     );
 }
 
-fn open_page(page: &'static str) {
-    crate::app::system_thread(move || {
-        if let Err(e) = wifi::open_settings_page(page.to_owned()) {
-            eprintln!("kiri: opening Wi-Fi settings failed: {e}");
-        }
-    });
-}
-
-fn status_text(w: &Wifi, n: &WifiNetwork) -> String {
-    if w.busy.as_deref() == Some(&n.ssid) {
-        t!("ui.bluetoothPanel.connecting")
-    } else if n.connected {
-        t!("notch.commandCenter.connected")
-    } else if n.saved {
-        t!("ui.wifiPanel.saved")
-    } else if n.security == "open" {
-        t!("ui.dock.open")
-    } else {
-        t!("ui.wifiPanel.secured")
-    }
-}
-
-fn password_field(s: &Shell, connect_with: WifiNetwork, busy: bool) -> El {
-    let p = s.palette();
-    let w = &s.notch.panels.quick.wifi;
-    let field = secret_input(&w.password, style::input_font())
-        .key(PASSWORD_KEY)
-        .grow(1.)
-        .shrink()
-        .color(p.text.color())
-        .placeholder(t!("ui.wifiPanel.password"), p.text_muted.color())
-        .on_secret_edit(|s: &mut Shell| &mut st(s).password)
-        .on_submit(move |s: &mut Shell, tx: &mut Tx| {
-            if !st(s).password.is_empty() {
-                connect(s, connect_with.clone(), true, tx);
-            }
-        })
-        .on_key(|s: &mut Shell, ev: &KeyEvent, tx: &mut Tx| {
-            if ev.key == Key::Escape {
-                collapse(s, tx);
-                return true;
-            }
-            false
-        });
-    let b = style::input_box(p, field, w.password.is_focused());
-    if busy {
-        b.opacity(0.6)
-    } else {
-        b
-    }
-}
-
-fn actions(s: &Shell, n: &WifiNetwork) -> El {
-    let p = s.palette();
-    let w = &s.notch.panels.quick.wifi;
-    let busy = w.busy.as_deref() == Some(&n.ssid);
-    let ask = w.ask_password.as_deref() == Some(&n.ssid);
-    match actions_for(n, ask) {
-        Actions::Windows => style::row_actions()
-            .child(style::note(
-                p,
-                t!("ui.wifiPanel.thisNetworkNeedsASignInWindowsHandles"),
-            ))
-            .child(style::button_row().child(style::button(
-                "wifi-windows",
-                p,
-                t!("dock.options.openSettings"),
-                false,
-                false,
-                |_, _| open_page("wifi"),
-            ))),
-        Actions::Connect { password } => {
-            let typed = !w.password.is_empty();
-            let mut col = style::row_actions();
-            if password {
-                col = col.child(password_field(s, n.clone(), busy));
-            }
-            let primary = if n.connected {
-                style::button(
-                    "wifi-disconnect",
-                    p,
-                    t!("ui.bluetoothPanel.disconnect"),
-                    false,
-                    false,
-                    |_, _| disconnect(),
-                )
-            } else {
-                let label = if busy {
-                    style::Label::Busy
-                } else {
-                    style::Label::Text(t!("ui.bluetoothPanel.connect"))
-                };
-                let target = n.clone();
-                style::button(
-                    "wifi-connect",
-                    p,
-                    label,
-                    true,
-                    busy || (password && !typed),
-                    move |s, tx| connect(s, target.clone(), password, tx),
-                )
-            };
-            let mut buttons = style::button_row().child(primary);
-            if n.saved {
-                let target = n.clone();
-                buttons = buttons.child(style::button(
-                    "wifi-forget",
-                    p,
-                    t!("ui.wifiPanel.forget"),
-                    false,
-                    busy,
-                    move |_, _| forget(target.clone()),
-                ));
-            }
-            col.child(buttons)
-        }
-    }
-}
-
-fn body(s: &Shell) -> El {
-    let p = s.palette();
-    let muted = p.text_muted.color();
-    let w = &s.notch.panels.quick.wifi;
-    if w.enabled == Some(false) {
-        return style::empty().child(style::empty_text(p, t!("ui.wifiPanel.wiFiIsOff")));
-    }
-    let Some(list) = &w.list else {
-        return style::empty().child(style::spinner(18., muted));
+/// Sample data (tests and the development harnesses).
+pub(super) fn mock(w: &mut Wifi) {
+    let network = |ssid: &str, signal, security, joined| WifiNetwork {
+        ssid: ssid.into(),
+        signal,
+        security,
+        connected: joined,
+        saved: joined,
     };
-    if list.location_denied {
-        return style::empty()
-            .child(style::icon(IconName::MapPin, 18., muted))
-            .child(style::empty_text(
-                p,
-                t!("ui.wifiPanel.windowsOnlyListsWiFiNetworksForAppsWithLocation"),
-            ))
-            .child(style::button(
-                "wifi-location",
-                p,
-                t!("ui.wifiPanel.locationSettings"),
-                false,
-                false,
-                |_, _| open_page("location"),
-            ));
-    }
-    if list.networks.is_empty() {
-        return style::empty().child(style::empty_text(
-            p,
-            if w.scanning {
-                t!("ui.wifiPanel.lookingForNetworks")
-            } else {
-                t!("ui.wifiPanel.noNetworksFound")
-            },
-        ));
-    }
-    let rows = list.networks.iter().map(|n| {
-        let expanded = w.selected.as_deref() == Some(&n.ssid);
-        let ssid = n.ssid.clone();
-        let mut main = style::row_main(
-            &crate::notch::stable_key("wifi-main", &n.ssid),
-            p,
-            expanded,
-            true,
-        )
-        .notch_press(move |s: &mut Shell, tx: &mut Tx| toggle_row(s, &ssid, tx))
-        .child(style::row_icon(p, signal_icon(n.signal), n.connected))
-        .child(style::row_text(p, n.ssid.clone(), status_text(w, n)));
-        if n.security != "open" {
-            main = main.child(style::icon(
-                IconName::Lock,
-                11.,
-                p.text_muted.with_alpha(0.45).color(),
-            ));
-        }
-        let mut r =
-            style::row_box(&crate::notch::stable_key("wifi-row", &n.ssid), p, expanded).child(main);
-        if expanded {
-            r = r.child(actions(s, n));
-        }
-        if let Some((_, text)) = w.error.as_ref().filter(|(ssid, _)| ssid == &n.ssid) {
-            r = r.child(style::error(text.clone()));
-        }
-        r
+    w.enabled = Some(true);
+    w.list = Some(WifiNetworkList {
+        networks: vec![
+            network("Home", 90, "wpa2", true),
+            network("Cafe Guest", 60, "open", false),
+            network("Neighbour 5G", 40, "wpa3", false),
+            network("Office", 20, "enterprise", false),
+        ],
+        location_denied: false,
     });
-    style::list("wifi-list").children(rows)
-}
-
-pub(super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
-    let p = s.palette();
-    let muted = p.text_muted.color();
-    let w = &s.notch.panels.quick.wifi;
-    let enabled = w.enabled.unwrap_or(false);
-    let can_scan = enabled && !w.scanning;
-    let refresh_icon = if w.scanning {
-        style::spinner_icon(IconName::RefreshCw, 14., muted)
-    } else {
-        style::icon(IconName::RefreshCw, 14., muted)
-    };
-    style::panel()
-        .child(
-            style::header()
-                .child(style::icon_button(
-                    "wifi-back",
-                    p,
-                    style::icon(IconName::ChevronLeft, 14., muted),
-                    false,
-                    |s, tx| request(s, NotchRequest::Show(PanelId::CommandCenter), tx),
-                ))
-                .child(style::title(p, t!("notch.commandCenter.wifi")))
-                .child(style::icon_button(
-                    "wifi-scan",
-                    p,
-                    refresh_icon,
-                    !can_scan,
-                    scan,
-                ))
-                .child(style::switch("wifi-switch", p, enabled, |s, _| {
-                    toggle_radio(s)
-                })),
-        )
-        .child(style::body(body(s)))
-        .child(style::footer(
-            "wifi-more",
-            p,
-            t!("ui.wifiPanel.moreWiFiSettings"),
-            |_, _| open_page("wifi"),
-        ))
+    w.selected = Some("Neighbour 5G".into());
+    w.error = Some(("Neighbour 5G".into(), error_text("wrong-password".into())));
 }
 
 #[cfg(test)]
 mod tests {
+    use rune::Runtime;
+
     use super::*;
+    use crate::notch::mode::PanelId;
     use crate::notch::panels::quick::test_util::{runtime, settle, shell};
+    use crate::notch::stable_key;
 
-    fn net(security: &'static str, saved: bool, connected: bool) -> WifiNetwork {
-        WifiNetwork {
-            ssid: "n".into(),
-            signal: 80,
-            security,
-            connected,
-            saved,
-        }
-    }
-
-    #[test]
-    fn decides_the_actions_like_the_web_panel() {
-        assert_eq!(
-            actions_for(&net("wpa2", false, false), false),
-            Actions::Connect { password: true }
-        );
-        assert_eq!(
-            actions_for(&net("wpa2", true, false), false),
-            Actions::Connect { password: false }
-        );
-        assert_eq!(
-            actions_for(&net("wpa2", true, false), true),
-            Actions::Connect { password: true }
-        );
-        assert_eq!(
-            actions_for(&net("open", false, false), false),
-            Actions::Connect { password: false }
-        );
-        assert_eq!(
-            actions_for(&net("enterprise", false, false), false),
-            Actions::Windows
-        );
-        assert_eq!(
-            actions_for(&net("enterprise", true, false), false),
-            Actions::Connect { password: false }
-        );
-        assert_eq!(
-            actions_for(&net("wpa3", false, true), false),
-            Actions::Connect { password: false }
-        );
-    }
-
-    #[test]
-    fn signal_bars() {
-        assert_eq!(signal_icon(100), IconName::Wifi);
-        assert_eq!(signal_icon(60), IconName::WifiHigh);
-        assert_eq!(signal_icon(30), IconName::WifiLow);
-        assert_eq!(signal_icon(5), IconName::WifiZero);
-    }
-
-    #[test]
-    fn unknown_error_codes_pass_through() {
-        assert_eq!(error_text("weird"), "weird");
-    }
-
+    /// The sample networks with every row closed.
     fn mocked() -> Shell {
         let mut s = shell();
-        mock(&mut s.notch.panels.quick.wifi);
-        s.notch.panels.quick.wifi.selected = None;
-        s.notch.panels.quick.wifi.error = None;
+        let w = st(&mut s);
+        mock(w);
+        w.shown = true;
+        w.selected = None;
+        w.error = None;
         s
     }
 
-    fn panel_view(s: &Shell, cx: &mut Cx<Shell>) -> El {
-        view(s, cx)
+    fn panel() -> Runtime<Shell> {
+        let mut rt = runtime(mocked(), view, (300., 264.));
+        settle(&mut rt);
+        rt
+    }
+
+    fn press(rt: &mut Runtime<Shell>, ssid: &str) {
+        rt.click(&format!("{}/wifi-main", stable_key("wifi-row", ssid)));
+        settle(rt);
     }
 
     #[test]
-    fn a_row_expands_on_press_and_the_back_button_asks_for_the_command_center() {
-        let mut rt = runtime(mocked(), panel_view, (300., 264.));
-        let cafe = crate::notch::stable_key("wifi-main", "Cafe Guest");
-        assert!(rt.find(&cafe).is_some(), "the networks are listed");
-        rt.click(&cafe);
-        settle(&mut rt);
-        assert_eq!(
-            rt.state.notch.panels.quick.wifi.selected.as_deref(),
-            Some("Cafe Guest")
-        );
-        assert!(
-            rt.find("wifi-connect").is_some(),
-            "an open network can connect"
-        );
-        assert!(rt.find(PASSWORD_KEY).is_none(), "and needs no password");
-        rt.click(&cafe);
-        settle(&mut rt);
-        assert_eq!(rt.state.notch.panels.quick.wifi.selected, None);
+    fn what_each_network_offers() {
+        let check = |security, connected, saved, again, expected: &[&str]| {
+            let network = WifiNetwork {
+                ssid: "x".into(),
+                signal: 50,
+                security,
+                connected,
+                saved,
+            };
+            let offer = offer(&network, again);
+            let named = [
+                (offer.windows, "windows"),
+                (offer.password, "password"),
+                (offer.connect, "connect"),
+                (offer.disconnect, "disconnect"),
+                (offer.forget, "forget"),
+            ];
+            let offered: Vec<_> = named.iter().filter(|o| o.0).map(|o| o.1).collect();
+            assert_eq!(offered, expected, "{security} {connected} {saved} {again}");
+        };
+        for security in ["wep", "enterprise"] {
+            check(security, false, false, false, &["windows"]);
+            check(security, false, true, true, &["connect", "forget"]);
+        }
+        for security in ["wpa", "wpa2", "wpa3"] {
+            check(security, false, false, false, &["password", "connect"]);
+            check(security, false, true, false, &["connect", "forget"]);
+            let again = ["password", "connect", "forget"];
+            check(security, false, true, true, &again);
+            check(security, true, true, true, &["disconnect", "forget"]);
+        }
+        check("open", false, false, false, &["connect"]);
+        check("open", true, false, false, &["disconnect"]);
+    }
+
+    #[test]
+    fn unknown_errors_are_shown_as_they_are() {
+        assert_eq!(error_text("Odd (12)".into()), "Odd (12)");
+        assert_eq!(error_text("wrong-password".into()), "Wrong password");
+    }
+
+    #[test]
+    fn an_open_network_connects_without_a_password() {
+        let mut rt = panel();
+        press(&mut rt, "Cafe Guest");
+        assert!(rt.find("wifi-connect").is_some());
+        assert!(rt.find(PASSWORD_FIELD).is_none());
+        press(&mut rt, "Cafe Guest");
+        assert!(rt.find("wifi-connect").is_none());
         rt.click("wifi-back");
         settle(&mut rt);
         assert_eq!(
             rt.state.notch.requests,
-            vec![NotchRequest::Show(PanelId::CommandCenter)]
+            [NotchRequest::Show(PanelId::CommandCenter)]
         );
     }
 
     #[test]
-    fn a_personal_network_asks_for_a_password_and_pins_the_notch() {
-        let mut rt = runtime(mocked(), panel_view, (300., 264.));
-        rt.click(&crate::notch::stable_key("wifi-main", "Neighbour 5G"));
-        settle(&mut rt);
-        assert!(rt.find(PASSWORD_KEY).is_some());
-        assert!(rt
-            .state
-            .notch
-            .requests
-            .contains(&NotchRequest::SetPinned(true)));
-        // Escape-free collapse: pressing the row again unpins.
-        rt.click(&crate::notch::stable_key("wifi-main", "Neighbour 5G"));
-        settle(&mut rt);
+    fn typing_a_password_keeps_the_notch_open() {
+        let mut rt = panel();
+        press(&mut rt, "Neighbour 5G");
+        assert!(rt.find(PASSWORD_FIELD).is_some());
+        assert_eq!(rt.state.notch.requests, [NotchRequest::SetPinned(true)]);
+        st(&mut rt.state).password.replace_str("secret");
+        press(&mut rt, "Neighbour 5G");
         assert_eq!(
             rt.state.notch.requests.last(),
             Some(&NotchRequest::SetPinned(false))
         );
+        assert!(st(&mut rt.state).password.is_empty());
+    }
+
+    #[test]
+    fn a_failed_saved_password_is_asked_for() {
+        let mut s = mocked();
+        let mut tx = Tx::default();
+        let w = st(&mut s);
+        let home = &mut w.list.as_mut().unwrap().networks[0];
+        home.connected = false;
+        w.selected = Some("Home".into());
+        connect(&mut s);
+        assert_eq!(st(&mut s).connecting.as_deref(), Some("Home"));
+        finish_connect(&mut s, "Home", false, Err("timeout".into()), &mut tx);
+        let w = st(&mut s);
+        assert!(w.ask_again && w.pinned && w.error.is_some());
+        connect(&mut s);
+        assert!(st(&mut s).connecting.is_none(), "no password typed yet");
+    }
+
+    #[test]
+    fn a_late_result_leaves_another_row_and_a_hidden_panel_alone() {
+        let mut s = mocked();
+        let mut tx = Tx::default();
+        let fail = || Err("timeout".to_owned());
+        st(&mut s).selected = Some("Cafe Guest".into());
+        finish_connect(&mut s, "Home", false, fail(), &mut tx);
+        finish_connect(&mut s, "Home", false, Ok(()), &mut tx);
+        assert!(st(&mut s).error.is_none());
+        assert_eq!(st(&mut s).selected.as_deref(), Some("Cafe Guest"));
+        set_shown(&mut s, false, &mut tx);
+        finish_connect(&mut s, "Home", false, fail(), &mut tx);
+        assert!(st(&mut s).error.is_none() && !st(&mut s).pinned);
+        assert!(s.notch.requests.is_empty());
     }
 }

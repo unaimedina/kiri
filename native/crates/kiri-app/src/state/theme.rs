@@ -1,8 +1,8 @@
-//! `Shell::theme`: the active palette, backed by `kiri_logic::theme` (port of src/theme.ts).
+//! `Shell::theme`: the active palette, backed by `kiri_logic::theme`.
 //!
 //! Views read `s.theme.palette` and convert colours with [`ColorExt::color`]; never hardcode
 //! a colour that the palette or `ui::kiri` already names.
-pub use kiri_logic::theme::{Palette, Rgba, ThemeMode, ThemeValues};
+pub use kiri_logic::theme::{Palette, Rgba, ThemeMode};
 
 use super::settings::Settings;
 
@@ -45,9 +45,8 @@ pub struct Theme {
 
 impl Theme {
     pub fn from_settings(s: &Settings, accent: Option<String>) -> Self {
-        let values = ThemeValues::from_cache(|k| s.raw(k).map(str::to_string));
         Self {
-            palette: values.palette(accent.as_deref()),
+            palette: kiri_logic::theme::palette_from_settings(|key| s.raw(key), accent.as_deref()),
             accent,
         }
     }

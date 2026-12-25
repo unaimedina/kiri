@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path class="line wire" d="M24 38 V44 A26 26 0 0 0 76 44 V38"/>
+  <rect class="shade" x="46" y="70" width="8" height="20"/>
+  <rect class="shade" x="28" y="86" width="44" height="9" rx="4.5"/>
+  <rect class="body" x="33" y="5" width="34" height="56" rx="17"/>
+  <path class="line on-body" d="M43 22 H57 M43 32 H57"/>
+  <path class="shade" d="M33 42 H67 V44 A17 17 0 0 1 33 44 Z"/>
+</svg>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g>
+    <ellipse class="shade" cx="15" cy="40" rx="8" ry="11" transform="rotate(-24 15 40)"/>
+    <rect class="body" x="29" y="16" width="15" height="70" rx="7.5"/>
+    <circle class="body" cx="28" cy="31" r="17"/>
+    <path class="line on-body" d="M36.5 72 V78"/>
+    <circle class="ink" cx="29" cy="28" r="3.5"/>
+  </g>
+  <g>
+    <ellipse class="shade" cx="85" cy="40" rx="8" ry="11" transform="rotate(24 85 40)"/>
+    <rect class="body" x="56" y="16" width="15" height="70" rx="7.5"/>
+    <circle class="body" cx="72" cy="31" r="17"/>
+    <path class="line on-body" d="M63.5 72 V78"/>
+    <circle class="ink" cx="71" cy="28" r="3.5"/>
+  </g>
+</svg>
