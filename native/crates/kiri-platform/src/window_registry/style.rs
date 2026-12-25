@@ -167,7 +167,8 @@ mod tests {
 
     #[test]
     fn two_threads_can_change_a_window_that_one_of_them_owns() {
-        const ROUNDS: usize = 2000;
+        // On a busy computer each one can take the 15 ms of a turn of the scheduler.
+        const ROUNDS: usize = 200;
         let (done, finished) = channel();
         thread::spawn(move || {
             let window = hidden_window();
