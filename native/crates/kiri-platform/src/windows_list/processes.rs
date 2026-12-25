@@ -37,20 +37,29 @@ pub(super) fn package_app_id(pid: u32) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Ids are multiples of four, so nobody has this one.
+    const NOBODY: u32 = 0x7FFF_FFF1;
+
     #[test]
-    fn processes_are_found_in_the_list() {
-        let own = std::env::current_exe().unwrap();
-        assert_eq!(
-            listed_name(std::process::id()).as_deref(),
-            own.file_name().and_then(|name| name.to_str())
-        );
-        // Ids are multiples of 4.
-        assert_eq!(listed_name(u32::MAX - 3), None);
+    fn the_list_has_the_names_of_other_processes() {
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "9", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let name = listed_name(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(name.is_some_and(|name| name.eq_ignore_ascii_case("ping.exe")));
+        // This one can't be opened.
+        assert_eq!(listed_name(4).as_deref(), Some("System"));
+        assert_eq!(listed_name(NOBODY), None);
     }
 
     #[test]
-    fn a_plain_program_has_no_package() {
-        assert_eq!(package_app_id(std::process::id()), None);
-        assert_eq!(package_app_id(u32::MAX - 3), None);
+    fn only_packages_have_an_id() {
+        for pid in [std::process::id(), 4, NOBODY] {
+            assert_eq!(package_app_id(pid), None, "{pid}");
+        }
     }
 }

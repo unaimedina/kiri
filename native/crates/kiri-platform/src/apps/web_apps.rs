@@ -118,47 +118,76 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arguments_are_read_from_the_command_line() {
-        let line = "--profile-directory=\"Profile 1\" --app-id=abcdef --ip-aumid=Package_Pub!App";
-        let read = |flag| argument(line, flag);
-        assert_eq!(read("--app-id=").as_deref(), Some("abcdef"));
-        assert_eq!(read("--profile-directory=").as_deref(), Some("Profile 1"));
-        assert_eq!(read("--ip-aumid=").as_deref(), Some("Package_Pub!App"));
-        assert_eq!(read("--missing="), None);
-        assert_eq!(argument("--app-id=", "--app-id="), None);
-    }
-
-    #[test]
-    fn names_tell_the_size_of_pictures() {
-        assert!(area("256") > area("64"));
-        assert!(area("512x512") > area("192x192"));
-        assert_eq!(area("icon-192x192"), 192 * 192);
-        for none in ["icon", "x", "box", ""] {
-            assert_eq!(area(none), 0, "{none}");
+    fn a_value_ends_at_its_quote_or_at_a_space() {
+        const LINE: &str = r#"vivaldi.exe --app-id=kbpnmcjg "--unused" --profile-directory="Work & play" --lang= --ip-aumid=Radio_x7!Main"#;
+        for (flag, value) in [
+            ("--app-id=", Some("kbpnmcjg")),
+            ("--profile-directory=", Some("Work & play")),
+            // The last one.
+            ("--ip-aumid=", Some("Radio_x7!Main")),
+            ("--lang=", None),
+            ("--guest=", None),
+        ] {
+            assert_eq!(argument(LINE, flag).as_deref(), value, "{flag}");
         }
-        area(&"9".repeat(99));
-        area(&format!("{0}x{0}", u64::MAX));
+        assert_eq!(argument("--app-id=\"", "--app-id="), None);
     }
 
     #[test]
-    fn the_profile_in_use_comes_before_the_others() {
-        let data = std::env::temp_dir().join(format!("kiri-web-app-{}", std::process::id()));
-        let add = |profile: &str, folder: &str, picture: &str| {
-            let folder = data.join(profile).join("Web Applications").join(folder);
-            std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join(picture), b"").unwrap();
+    fn pictures_are_compared_by_the_size_in_their_name() {
+        for (name, expected) in [
+            ("48", 48 * 48),
+            ("maskable-96x96", 96 * 96),
+            ("banner_1200x630", 1200 * 630),
+            // The largest number wins.
+            ("v2-icon-128", 128 * 128),
+            ("favicon", 0),
+            ("xx", 0),
+            ("32x", 0),
+            ("", 0),
+        ] {
+            assert_eq!(area(name), expected, "{name}");
+        }
+        // Too large to be a number, or to be multiplied.
+        assert_eq!(area(&"7".repeat(40)), 0);
+        assert_eq!(area(&u64::MAX.to_string()), u64::MAX);
+    }
+
+    #[test]
+    fn a_web_app_may_be_in_any_profile() {
+        let data = std::env::temp_dir().join(format!("kiri-profiles-{}", std::process::id()));
+        for picture in [
+            r"Default\Web Applications\_crx_radio\1.png",
+            r"Default\Web Applications\_crx_radio\notes 999.txt",
+            r"Work\Web Applications\Manifest Resources\radio\Icons\180.png",
+            r"Work\Web Applications\Manifest Resources\radio\Icons Maskable\512.webp",
+            r"Work\Web Applications\Manifest Resources\radio\48.ico",
+            r"Work\Web Applications\maps\96x96.png",
+        ] {
+            let picture = data.join(picture);
+            std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+            std::fs::write(picture, "").unwrap();
+        }
+        let find = |app: &str, profile: &str| {
+            let picture = find_picture(&data, app, profile)?;
+            Some(picture.file_name()?.to_string_lossy().into_owned())
         };
-        add("Default", "_crx_app", "512.png");
-        add("Profile 1", "Manifest Resources\\app\\Icons", "64.png");
-        add("Profile 1", "Manifest Resources\\app\\Icons", "256.png");
-        let find = |app, profile| {
-            let found = find_picture(&data, app, profile)?;
-            Some(found.file_name()?.to_str()?.to_owned())
-        };
-        assert_eq!(find("app", "Profile 1").as_deref(), Some("256.png"));
-        assert_eq!(find("app", "Default").as_deref(), Some("512.png"));
-        assert!(find("app", "Missing").is_some());
-        assert_eq!(find("other", "Default"), None);
-        std::fs::remove_dir_all(data).unwrap();
+        let found = [
+            find("radio", "Default"),
+            find("radio", "Work"),
+            // Only another profile has it.
+            find("maps", "Default"),
+            find("maps", "Deleted profile"),
+            find("mail", "Work"),
+        ];
+        std::fs::remove_dir_all(&data).unwrap();
+        let expected = [
+            Some("1.png"),
+            Some("512.webp"),
+            Some("96x96.png"),
+            Some("96x96.png"),
+            None,
+        ];
+        assert_eq!(found.each_ref().map(Option::as_deref), expected);
     }
 }

@@ -233,72 +233,99 @@ pub fn list_devices() -> Vec<UsbConnection> {
 mod tests {
     use super::*;
 
-    fn device(id: &str, class: &'static str, connected: bool) -> UsbConnection {
+    /// A change such as `+dock disk`: something arrived (or left, with `-`), its id and class.
+    fn change(text: &str) -> UsbConnection {
+        let (id, class) = text[1..].split_once(' ').unwrap();
         UsbConnection {
-            id: id.into(),
-            name: format!("{id} {class}"),
-            class,
-            connected,
+            id: id.to_owned(),
+            name: format!("The {class} of {id}"),
+            class: KINDS
+                .map(Kind::class)
+                .into_iter()
+                .find(|known| *known == class)
+                .unwrap(),
+            connected: text.starts_with('+'),
+        }
+    }
+
+    #[track_caller]
+    fn check_merge<const N: usize, const M: usize>(changes: [&str; N], expected: [&str; M]) {
+        assert_eq!(merge(changes.map(change)), expected.map(change));
+    }
+
+    #[test]
+    fn the_interfaces_of_a_device_are_one_change() {
+        check_merge([], []);
+        // A capture card, a sound card with a drive for its software, and a microphone.
+        check_merge(
+            [
+                "+capture audio-in",
+                "+capture audio-out",
+                "+sound disk",
+                "+mic audio-in",
+                "+capture camera",
+                "+sound audio-out",
+                "+capture disk",
+            ],
+            ["+capture camera", "+sound audio-out", "+mic audio-in"],
+        );
+    }
+
+    #[test]
+    fn leaving_and_coming_back_are_two_changes() {
+        check_merge(["-key disk", "+key disk"], ["-key disk", "+key disk"]);
+        check_merge(
+            ["+cam audio-in", "-cam audio-in", "-cam camera"],
+            ["+cam audio-in", "-cam camera"],
+        );
+    }
+
+    #[test]
+    fn two_drives_in_one_device_keep_the_name_of_the_first() {
+        let first = change("+enclosure disk");
+        let second = UsbConnection {
+            name: "Bay 2".to_owned(),
+            ..first.clone()
+        };
+        for [one, other] in [[&first, &second], [&second, &first]] {
+            let merged = merge([one.clone(), other.clone()]);
+            assert!(merged.iter().eq([one]));
         }
     }
 
     #[test]
-    fn a_device_is_reported_once_by_its_most_telling_interface() {
-        let merged = merge([
-            device("webcam", "audio-in", true),
-            device("drive-a", "disk", true),
-            device("webcam", "camera", true),
-            device("drive-b", "disk", true),
-            device("headset", "audio-in", true),
-            device("headset", "audio-out", true),
-        ]);
-        let expected = [
-            device("webcam", "camera", true),
-            device("drive-a", "disk", true),
-            device("drive-b", "disk", true),
-            device("headset", "audio-out", true),
-        ];
-        assert_eq!(merged, expected);
-        assert!(merge([]).is_empty());
-    }
-
-    #[test]
-    fn a_quick_replug_keeps_both_directions() {
-        let changes = [
-            device("drive", "disk", false),
-            device("drive", "disk", true),
-        ];
-        assert_eq!(merge(changes.clone()), changes);
-    }
-
-    #[test]
-    fn the_first_of_two_equal_interfaces_stays() {
-        let mut other = device("card-reader", "disk", true);
-        other.name = "Second slot".into();
-        let first = device("card-reader", "disk", true);
-        assert_eq!(merge([first.clone(), other]), [first]);
-    }
-
-    #[test]
-    fn devices_from_before_the_start_are_listed_but_not_reported() {
+    fn only_what_happens_after_the_listing_is_told() {
         let mut present = Present::new();
-        assert_eq!(present.arrive("a".into(), device("a", "disk", true)), None);
-        assert_eq!(present.interfaces.len(), 1);
+        let mut told = Vec::new();
+        told.extend(present.arrive("#1".to_owned(), change("+old disk")));
+        told.extend(present.arrive("#2".to_owned(), change("+brief disk")));
+        told.extend(present.leave("#2"));
+        assert_eq!(told, []);
+
         present.live = true;
-        let later = device("b", "disk", true);
-        assert_eq!(present.arrive("b".into(), later.clone()), Some(later));
-        assert_eq!(present.leave("a"), Some(device("a", "disk", false)));
-        assert_eq!(present.leave("a"), None);
-        assert_eq!(present.interfaces.len(), 1);
+        told.extend(present.arrive("#3".to_owned(), change("+new disk")));
+        told.extend(present.leave("#1"));
+        // It isn't there any more, or never was.
+        told.extend(present.leave("#1"));
+        told.extend(present.leave("#4"));
+        assert_eq!(told, ["+new disk", "-old disk"].map(change));
+        // Told again, it is the same interface.
+        present.arrive("#3".to_owned(), change("+new disk"));
+        assert_eq!(present.interfaces, [("#3".to_owned(), change("+new disk"))]);
     }
 
     #[test]
-    fn usb_is_told_by_the_instance_ids() {
-        let check =
-            |ids: &[&str]| any_usb(&ids.iter().map(ToString::to_string).collect::<Vec<_>>());
-        assert!(check(&["SWD\\x", "USB\\VID_046D&PID_0825"]));
-        assert!(check(&["usbstor\\disk&ven_x"]));
-        assert!(!check(&["PCI\\VEN_8086", "SWD\\MMDEVAPI\\x"]));
-        assert!(!check(&[]));
+    fn one_usb_instance_is_enough() {
+        for (ids, expected) in [
+            ("USB\\VID_1532&PID_0E05\\6", true),
+            ("SWD\\WPDBUSENUM\\{e1}|UsbStor\\Disk&Ven_Acme\\9", true),
+            ("HID\\VID_1532|SWD\\MMDEVAPI\\{e2}", false),
+            ("PCI\\USB\\1", false),
+            ("", false),
+        ] {
+            let ids: Vec<String> = ids.split('|').map(str::to_owned).collect();
+            assert_eq!(any_usb(&ids), expected, "{ids:?}");
+        }
+        assert!(!any_usb(&[]));
     }
 }

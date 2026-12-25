@@ -40,11 +40,136 @@ pub(super) fn features(tab: Tab) -> &'static [(Feature, &'static str)] {
     }
 }
 
-fn flag(on: bool) -> String {
-    if on {
-        t!("preview.on")
+/// The settings behind a scene in one line.
+pub(super) fn description(feature: Feature, s: &Settings, autostart: bool) -> String {
+    match feature {
+        Feature::Clock => clock(s, autostart),
+        Feature::Battery => t!("preview.battery", threshold = s.low_battery_threshold()),
+        Feature::Theme => theme(s),
+        Feature::Resting => resting(s),
+        // No setting changes it, so it says what the scene is about.
+        Feature::Device => t!("ui.featurePreview.usbAlertWakesTheNotch"),
+        Feature::Music => music(s),
+        Feature::Dock => dock(s),
+        Feature::Volume => t!(
+            "preview.volume",
+            enabled = on_off(s.volume_overlay_enabled()),
+            edge = on_off(s.volume_edge_enabled())
+        ),
+        Feature::Brightness => t!(
+            "preview.brightness",
+            enabled = on_off(s.brightness_overlay_enabled()),
+            edge = on_off(s.brightness_edge_enabled())
+        ),
+    }
+}
+
+fn clock(s: &Settings, autostart: bool) -> String {
+    let format = match s.time_format_24h() {
+        true => t!("ui.featurePreview.24HourTime"),
+        false => t!("ui.featurePreview.12HourTime"),
+    };
+    t!(
+        "preview.clock",
+        format = format,
+        autostart = on_off(autostart),
+        indicator = on_off(s.show_update_indicator())
+    )
+}
+
+fn theme(s: &Settings) -> String {
+    let percent = |share: f32| (share * 100.).round() as i32;
+    let name = match s.theme_mode() {
+        ThemeMode::Adaptive => t!("preview.themes.adaptive"),
+        ThemeMode::Custom => t!("preview.themes.custom"),
+        ThemeMode::Dark => t!("preview.themes.dark"),
+        ThemeMode::Light => t!("preview.themes.light"),
+    };
+    t!(
+        "preview.theme",
+        theme = name,
+        opacity = percent(s.theme_opacity()),
+        scale = percent(s.scale()),
+        corners = on_off(s.corners_enabled())
+    )
+}
+
+fn resting(s: &Settings) -> String {
+    let mode = s.notch_mode();
+    // The delay is for coming back, which a fixed notch never has to.
+    let visibility = match mode {
+        EdgeMode::Fixed => t!("ui.featurePreview.alwaysVisible"),
+        EdgeMode::Smart | EdgeMode::Peek => {
+            t!("preview.edgeDelay", delay = s.notch_edge_delay())
+        }
+    };
+    t!(
+        "preview.resting",
+        mode = mode_name(mode),
+        visibility = visibility,
+        weather = weather_unit(s),
+        panel = first_panel(s)
+    )
+}
+
+fn weather_unit(s: &Settings) -> String {
+    if !s.weather_enabled() {
+        return on_off(false);
+    }
+    let letter = if s.temp_fahrenheit() { 'F' } else { 'C' };
+    format!("°{letter}")
+}
+
+/// The panel that a click on the resting notch opens. The chosen one may be turned off.
+fn first_panel(s: &Settings) -> String {
+    if s.notch_remember_panel() {
+        return t!("preview.remembered");
+    }
+    let chosen = s.notch_default_panel();
+    let opened = effective_default_panel(chosen.as_str(), |id| panel_enabled(s, id));
+    t!(&format!("preview.panels.{opened}"))
+}
+
+fn music(s: &Settings) -> String {
+    let layout = match s.media_compact_layout() {
+        true => t!("common.mediaLayout.compact"),
+        false => t!("common.mediaLayout.classic"),
+    };
+    t!(
+        "preview.music",
+        enabled = on_off(s.music_mode_enabled()),
+        compact = on_off(s.music_compact_notch()),
+        layout = layout,
+        glow = on_off(s.media_compact_glow_enabled())
+    )
+}
+
+fn dock(s: &Settings) -> String {
+    let mode = if s.dock_enabled() {
+        t!("preview.dockMode", mode = mode_name(s.dock_mode()))
     } else {
-        t!("preview.off")
+        t!("ui.featurePreview.dockOff")
+    };
+    let side = match s.dock_extras_position() {
+        DockExtrasPosition::Off => on_off(false),
+        DockExtrasPosition::Left => t!("common.left"),
+        DockExtrasPosition::Right => t!("common.right"),
+    };
+    t!(
+        "preview.dock",
+        mode = mode,
+        icons = on_off(s.dock_icon_only()),
+        position = side,
+        previews = on_off(s.dock_preview_enabled())
+    )
+}
+
+// ---- values of settings ----
+
+fn on_off(on: bool) -> String {
+    match on {
+        true => t!("preview.on"),
+        false => t!("preview.off"),
     }
 }
 
@@ -54,107 +179,6 @@ fn mode_name(mode: EdgeMode) -> String {
         EdgeMode::Smart => t!("common.behavior.smart"),
         EdgeMode::Peek => t!("common.behavior.peek"),
     }
-}
-
-fn percent(fraction: f32) -> i32 {
-    (fraction * 100.).round() as i32
-}
-
-/// The settings behind a scene in one line.
-pub(super) fn description(feature: Feature, s: &Settings, autostart: bool) -> String {
-    match feature {
-        Feature::Clock => t!(
-            "preview.clock",
-            format = if s.time_format_24h() {
-                t!("ui.featurePreview.24HourTime")
-            } else {
-                t!("ui.featurePreview.12HourTime")
-            },
-            autostart = flag(autostart),
-            indicator = flag(s.show_update_indicator())
-        ),
-        Feature::Battery => t!("preview.battery", threshold = s.low_battery_threshold()),
-        Feature::Theme => t!(
-            "preview.theme",
-            theme = match s.theme_mode() {
-                ThemeMode::Dark => t!("preview.themes.dark"),
-                ThemeMode::Light => t!("preview.themes.light"),
-                ThemeMode::Custom => t!("preview.themes.custom"),
-                ThemeMode::Adaptive => t!("preview.themes.adaptive"),
-            },
-            opacity = percent(s.theme_opacity()),
-            scale = percent(s.scale()),
-            corners = flag(s.corners_enabled())
-        ),
-        Feature::Resting => resting(s),
-        // No setting changes it, so it says what the scene is about.
-        Feature::Device => t!("ui.featurePreview.usbAlertWakesTheNotch"),
-        Feature::Music => t!(
-            "preview.music",
-            enabled = flag(s.music_mode_enabled()),
-            compact = flag(s.music_compact_notch()),
-            layout = if s.media_compact_layout() {
-                t!("common.mediaLayout.compact")
-            } else {
-                t!("common.mediaLayout.classic")
-            },
-            glow = flag(s.media_compact_glow_enabled())
-        ),
-        Feature::Dock => t!(
-            "preview.dock",
-            mode = if s.dock_enabled() {
-                t!("preview.dockMode", mode = mode_name(s.dock_mode()))
-            } else {
-                t!("ui.featurePreview.dockOff")
-            },
-            icons = flag(s.dock_icon_only()),
-            position = match s.dock_extras_position() {
-                DockExtrasPosition::Left => t!("common.left"),
-                DockExtrasPosition::Right => t!("common.right"),
-                DockExtrasPosition::Off => t!("preview.off"),
-            },
-            previews = flag(s.dock_preview_enabled())
-        ),
-        Feature::Volume => t!(
-            "preview.volume",
-            enabled = flag(s.volume_overlay_enabled()),
-            edge = flag(s.volume_edge_enabled())
-        ),
-        Feature::Brightness => t!(
-            "preview.brightness",
-            enabled = flag(s.brightness_overlay_enabled()),
-            edge = flag(s.brightness_edge_enabled())
-        ),
-    }
-}
-
-fn resting(s: &Settings) -> String {
-    let mode = s.notch_mode();
-    let visibility = if mode == EdgeMode::Fixed {
-        t!("ui.featurePreview.alwaysVisible")
-    } else {
-        t!("preview.edgeDelay", delay = s.notch_edge_delay())
-    };
-    let weather = match (s.weather_enabled(), s.temp_fahrenheit()) {
-        (false, _) => t!("preview.off"),
-        (true, true) => "°F".to_string(),
-        (true, false) => "°C".to_string(),
-    };
-    let panel = if s.notch_remember_panel() {
-        t!("preview.remembered")
-    } else {
-        // The one a click opens, which is not the stored one if that is off.
-        let stored = s.notch_default_panel().as_str();
-        let panel = effective_default_panel(stored, |id| panel_enabled(s, id));
-        t!(&format!("preview.panels.{panel}"))
-    };
-    t!(
-        "preview.resting",
-        mode = mode_name(mode),
-        visibility = visibility,
-        weather = weather,
-        panel = panel
-    )
 }
 
 #[cfg(test)]

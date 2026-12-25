@@ -270,8 +270,8 @@ pub fn wait_for_parent(parent: u32, stop_event: &str) -> Wake {
         .ok();
         let process = match OpenProcess(PROCESS_SYNCHRONIZE, false, parent) {
             Ok(process) => process,
-            // Only a missing PID is an exited parent. Access denied or another
-            // failure must not restore the taskbar over a live Kiri.
+            // Windows says "invalid parameter" for an id that nobody has. After any
+            // other error Kiri may be alive and still need the taskbar hidden.
             Err(error) => {
                 let gone = error.code() == ERROR_INVALID_PARAMETER.to_hresult();
                 let stopped = event.is_some_and(|event| {
@@ -310,172 +310,177 @@ fn wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::{Child, Command, Stdio};
+    use std::time::Duration;
 
-    fn os(args: &[&str]) -> Vec<OsString> {
-        args.iter().map(OsString::from).collect()
+    use windows::core::{Owned, HSTRING};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Threading::{CreateEventW, SetEvent};
+
+    fn parse(line: &str) -> Option<Helper> {
+        let words: Vec<OsString> = line.split(' ').map(OsString::from).collect();
+        parse_args(&words)
     }
 
     #[test]
-    fn normal_starts_are_not_helpers() {
+    fn a_helper_is_asked_for_first() {
         assert_eq!(parse_args(&[]), None);
-        assert_eq!(parse_args(&os(&["--minimized"])), None);
-        assert_eq!(parse_args(&os(&["1234", WATCHDOG_FLAG])), None);
-    }
-
-    #[test]
-    fn helper_flags_parse_their_arguments() {
-        assert_eq!(
-            parse_args(&os(&[WATCHDOG_FLAG, "1234", "C:\\k\\taskbar_hidden.flag"])),
-            Some(Helper::Watch {
-                parent: 1234,
-                marker: PathBuf::from("C:\\k\\taskbar_hidden.flag"),
-            })
-        );
-        assert_eq!(
-            parse_args(&os(&[LAUNCH_FLAG, "77", "m"])),
-            Some(Helper::Launch {
-                parent: 77,
-                marker: PathBuf::from("m"),
-            })
-        );
-    }
-
-    #[test]
-    fn malformed_helper_invocations_do_nothing() {
-        for args in [
-            vec![WATCHDOG_FLAG],
-            vec![WATCHDOG_FLAG, "12"],
-            vec![WATCHDOG_FLAG, "x", "m"],
-            vec![WATCHDOG_FLAG, "0", "m"],
-            vec![WATCHDOG_FLAG, "12", ""],
-            vec![LAUNCH_FLAG, "12", "m", "extra"],
+        for line in [
+            "",
+            "--quit",
+            "9120 --taskbar-watchdog",
+            "--taskbar-watchdogs 9120 m",
         ] {
-            assert_eq!(parse_args(&os(&args)), Some(Helper::Invalid), "{args:?}");
+            assert_eq!(parse(line), None, "{line}");
         }
     }
 
     #[test]
-    fn a_clean_exit_or_a_failed_wait_restores_nothing() {
-        for owner in [None, Some(10), Some(11)] {
-            assert_eq!(plan_after_wake(Wake::Stopped, owner, 10), None);
-            assert_eq!(plan_after_wake(Wake::Failed, owner, 10), None);
-        }
-    }
-
-    #[test]
-    fn a_killed_kiri_gets_its_taskbar_and_flyout_back() {
+    fn a_helper_gets_a_process_and_a_marker() {
+        let (parent, marker) = (9120, PathBuf::from(r"E:\data\hidden"));
         assert_eq!(
-            plan_after_wake(Wake::ParentExited, Some(10), 10),
-            Some(RestorePlan {
-                taskbar: true,
-                flyout: true,
+            parse(r"--taskbar-watchdog-launch 9120 E:\data\hidden"),
+            Some(Helper::Launch {
+                parent,
+                marker: marker.clone()
             })
+        );
+        assert_eq!(
+            parse(r"--taskbar-watchdog 9120 E:\data\hidden"),
+            Some(Helper::Watch { parent, marker })
         );
     }
 
     #[test]
-    fn a_marker_already_restored_or_taken_over_is_left_alone() {
-        // Gone: Kiri restored the taskbar before it died. Another pid: a
-        // replacement Kiri (restart, update) hid it again.
-        for owner in [None, Some(11)] {
+    fn a_helper_asked_wrongly_is_still_no_kiri() {
+        for flag in [WATCHDOG_FLAG, LAUNCH_FLAG] {
+            // Nothing, no marker, an empty one, no number, nobody, and too much.
+            for rest in [
+                "",
+                " 9120",
+                " 9120 ",
+                " kiri m",
+                " -4 m",
+                " 0 m",
+                " 9120 m m",
+            ] {
+                let line = format!("{flag}{rest}");
+                assert_eq!(parse(&line), Some(Helper::Invalid), "{line:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_what_a_dead_kiri_left_is_restored() {
+        const KIRI: u32 = 9120;
+        // The marker is Kiri's, of a newer Kiri, or already gone.
+        for owner in [Some(KIRI), Some(5504), None] {
+            let taskbar = owner == Some(KIRI);
+            assert_eq!(keep_restoring(owner, KIRI), taskbar);
             assert_eq!(
-                plan_after_wake(Wake::ParentExited, owner, 10),
+                plan_after_wake(Wake::ParentExited, owner, KIRI),
                 Some(RestorePlan {
-                    taskbar: false,
-                    flyout: true,
+                    taskbar,
+                    flyout: true
                 })
             );
-            assert!(!keep_restoring(owner, 10));
-        }
-        assert!(keep_restoring(Some(10), 10));
-    }
-
-    #[test]
-    fn the_watchdog_is_released_only_after_the_taskbar_is_back() {
-        assert!(may_release_watchdog(false));
-        assert!(!may_release_watchdog(true));
-    }
-
-    #[test]
-    fn stop_events_are_per_process() {
-        assert_ne!(stop_event_name(1), stop_event_name(2));
-        assert!(stop_event_name(42).starts_with("Local\\"));
-    }
-
-    #[test]
-    fn a_process_that_does_not_exist_has_ended() {
-        // Process ids are multiples of four.
-        assert_eq!(
-            wait_for_parent(u32::MAX - 1, "Local\\KiriWatchdogTest-none"),
-            Wake::ParentExited
-        );
-    }
-
-    fn sleeper() -> std::process::Child {
-        // A harmless stand-in for Kiri that lives long enough to be killed.
-        std::process::Command::new("ping")
-            .args(["-n", "30", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .expect("ping starts")
-    }
-
-    #[test]
-    fn a_killed_process_wakes_the_watchdog_as_a_dirty_exit() {
-        let mut child = sleeper();
-        let pid = child.id();
-        let name = format!("Local\\KiriWatchdogTest-dirty-{}-{pid}", std::process::id());
-        let event = unsafe {
-            windows::Win32::System::Threading::CreateEventW(
-                None,
-                true,
-                false,
-                windows::core::PCWSTR(wide(&name).as_ptr()),
-            )
-        }
-        .expect("event");
-        let waiter = std::thread::spawn(move || wait_for_parent(pid, &name));
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        child.kill().expect("kill");
-        let _ = child.wait();
-        assert_eq!(waiter.join().unwrap(), Wake::ParentExited);
-        unsafe {
-            let _ = windows::Win32::Foundation::CloseHandle(event);
+            for wake in [Wake::Stopped, Wake::Failed] {
+                assert_eq!(plan_after_wake(wake, owner, KIRI), None, "{wake:?}");
+            }
         }
     }
 
     #[test]
-    fn the_stop_event_wakes_the_watchdog_as_a_clean_exit() {
-        let mut child = sleeper();
-        let pid = child.id();
-        let name = format!("Local\\KiriWatchdogTest-clean-{}-{pid}", std::process::id());
-        let event = unsafe {
-            windows::Win32::System::Threading::CreateEventW(
-                None,
-                true,
-                false,
-                windows::core::PCWSTR(wide(&name).as_ptr()),
-            )
+    fn the_watchdog_stays_while_the_taskbar_is_hidden() {
+        assert_eq!([true, false].map(may_release_watchdog), [false, true]);
+    }
+
+    #[test]
+    fn each_kiri_has_its_own_event() {
+        let names = [9120, 9124].map(stop_event_name);
+        assert_ne!(names[0], names[1]);
+        // Seen in this session only.
+        assert!(names.iter().all(|name| name.starts_with(r"Local\")));
+    }
+
+    /// A process that stands for Kiri, and the event it would set on a clean exit.
+    struct Stand {
+        process: Child,
+        event: Owned<HANDLE>,
+        event_name: String,
+    }
+
+    impl Stand {
+        fn start(test: &str) -> Self {
+            let process = Command::new("ping")
+                .args(["127.0.0.1", "-n", "45"])
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let event_name = format!(r"Local\KiriTest-{test}-{}", process.id());
+            // SAFETY: the handle is owned here only.
+            let event = unsafe {
+                Owned::new(CreateEventW(None, true, false, &HSTRING::from(&event_name)).unwrap())
+            };
+            Self {
+                process,
+                event,
+                event_name,
+            }
         }
-        .expect("event");
-        let waiter = std::thread::spawn(move || wait_for_parent(pid, &name));
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        unsafe {
-            windows::Win32::System::Threading::SetEvent(event).expect("set");
+
+        /// What a watchdog that was already waiting tells after `end`.
+        fn wake_after(&mut self, end: impl FnOnce(&mut Self)) -> Wake {
+            let (pid, name) = (self.process.id(), self.event_name.clone());
+            let watchdog = std::thread::spawn(move || wait_for_parent(pid, &name));
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(!watchdog.is_finished());
+            end(self);
+            watchdog.join().unwrap()
         }
-        assert_eq!(waiter.join().unwrap(), Wake::Stopped);
-        // Set before the parent exits: still a clean exit.
-        child.kill().expect("kill");
-        let _ = child.wait();
-        assert_eq!(
-            wait_for_parent(
-                pid,
-                &format!("Local\\KiriWatchdogTest-clean-{}-{pid}", std::process::id())
-            ),
-            Wake::Stopped
-        );
-        unsafe {
-            let _ = windows::Win32::Foundation::CloseHandle(event);
+
+        fn wake_now(&self) -> Wake {
+            wait_for_parent(self.process.id(), &self.event_name)
         }
+
+        fn say_goodbye(&self) {
+            // SAFETY: the event is open.
+            unsafe { SetEvent(*self.event) }.unwrap();
+        }
+
+        fn kill(&mut self) {
+            self.process.kill().unwrap();
+            self.process.wait().unwrap();
+        }
+    }
+
+    impl Drop for Stand {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
+    }
+
+    #[test]
+    fn a_death_without_goodbye_is_noticed() {
+        let mut kiri = Stand::start("killed");
+        assert_eq!(kiri.wake_after(Stand::kill), Wake::ParentExited);
+        // Its handle is still open here, so this is not the case below.
+        assert_eq!(kiri.wake_now(), Wake::ParentExited);
+    }
+
+    #[test]
+    fn a_goodbye_counts_before_and_after_the_death() {
+        let mut kiri = Stand::start("clean");
+        assert_eq!(kiri.wake_after(|kiri| kiri.say_goodbye()), Wake::Stopped);
+        kiri.kill();
+        assert_eq!(kiri.wake_now(), Wake::Stopped);
+    }
+
+    #[test]
+    fn an_id_that_nobody_has_is_of_a_dead_process() {
+        // Windows only gives multiples of four.
+        let wake = wait_for_parent(0xFFFF_FFFE, r"Local\KiriTest-nobody");
+        assert_eq!(wake, Wake::ParentExited);
     }
 }

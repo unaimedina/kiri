@@ -69,38 +69,49 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn unusable_translations_fall_back_to_english() {
-        let english = json!({"a": "Settings"});
-        for bad in [
-            json!(null),
-            json!(""),
-            json!("  "),
-            json!(12),
-            json!("{unknown}"),
+    fn a_label_comes_from_the_first_catalog_with_a_good_one() {
+        let english = json!({"menu": {"help": "Help", "blank": ""}});
+        for (translated, expected) in [
+            (json!("Aide"), "Aide"),
+            (json!(" Hilfe "), " Hilfe "),
+            // Missing, empty, not a text, and with a value nobody fills in.
+            (Value::Null, "Help"),
+            (json!("\t"), "Help"),
+            (json!(["Aide"]), "Help"),
+            (json!(false), "Help"),
+            (json!("Aide {{name}}"), "Help"),
+            (json!("Aide }"), "Help"),
         ] {
-            assert_eq!(pick(&json!({"a": bad}), &english, "/a"), "Settings");
+            let catalog = json!({"menu": {"help": translated}});
+            assert_eq!(
+                pick(&catalog, &english, "/menu/help"),
+                expected,
+                "{catalog}"
+            );
         }
-        assert_eq!(pick(&json!({}), &english, "/a"), "Settings");
-        assert_eq!(
-            pick(&json!({"a": "Paramètres"}), &english, "/a"),
-            "Paramètres"
-        );
-        assert_eq!(pick(&json!({}), &json!({}), "/a"), LAST_RESORT);
+        assert_eq!(pick(&Value::Null, &english, "/menu/help"), "Help");
+        // Not even in English.
+        assert_eq!(pick(&english, &english, "/menu/exit"), LAST_RESORT);
     }
 
     #[test]
-    fn every_locale_has_a_full_menu() {
-        for locale in CATALOGS
-            .map(|(code, _)| code)
-            .into_iter()
-            .chain(["unknown"])
-        {
+    fn the_menu_is_complete_in_every_language() {
+        let labels = |locale| {
             let menu = tray_messages(locale);
-            for label in [menu.settings, menu.restart, menu.quit] {
-                assert!(!label.is_empty() && label != LAST_RESORT, "{locale}");
+            [menu.settings, menu.restart, menu.quit]
+        };
+        let english = labels("en");
+        for (locale, _) in CATALOGS {
+            for label in labels(locale) {
+                assert!(
+                    is_usable(&label) && label != LAST_RESORT,
+                    "{locale}: {label:?}"
+                );
             }
+            assert_eq!(labels(locale) == english, locale == "en", "{locale}");
         }
-        assert_ne!(tray_messages("es").quit, tray_messages("en").quit);
-        assert_eq!(tray_messages(""), tray_messages("en"));
+        for unknown in ["", "tlh", "EN"] {
+            assert_eq!(labels(unknown), english, "{unknown:?}");
+        }
     }
 }

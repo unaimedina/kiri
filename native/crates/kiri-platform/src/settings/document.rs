@@ -112,79 +112,112 @@ pub(super) fn differences(before: &Settings, after: &Settings) -> Vec<(String, O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{self, Cursor};
+    use std::io::{self, repeat, Cursor};
 
-    fn settings(json: &str) -> Settings {
-        parse(json.as_bytes()).unwrap()
+    const MARK: &str = "\u{feff}";
+
+    #[test]
+    fn an_object_is_read_with_or_without_the_mark() {
+        let json = r#"{"kiri-scale":"1.1","kiri-dock-mode":"smart"}"#;
+        let plain = parse(json.as_bytes()).unwrap();
+        // In the order of the file.
+        assert!(plain.keys().eq(["kiri-scale", "kiri-dock-mode"]));
+        assert_eq!(parse(format!("{MARK}{json}").as_bytes()).unwrap(), plain);
     }
 
     #[test]
-    fn a_byte_order_mark_is_accepted() {
-        assert_eq!(
-            settings("\u{feff}{\"kiri-theme\":\"dark\"}")["kiri-theme"],
-            "dark"
-        );
-    }
-
-    #[test]
-    fn only_an_object_is_settings() {
-        for text in ["", "[]", "\"kiri\"", "{\"kiri-theme\":"] {
-            assert!(parse(text.as_bytes()).is_err(), "{text}");
+    fn anything_else_is_an_error() {
+        for bytes in [
+            &b""[..],
+            b"null",
+            b"7",
+            b"[{}]",
+            b"{\"kiri-scale\"}",
+            b"{} {}",
+            MARK.as_bytes(),
+        ] {
+            let error = parse(bytes).unwrap_err();
+            assert!(error.contains("JSON"), "{bytes:?}: {error}");
         }
-        assert!(parse(b"{\"a\":\"\xff\"}").unwrap_err().contains("UTF-8"));
+        let latin1 = parse(b"{\"city\":\"M\xE1laga\"}").unwrap_err();
+        assert!(latin1.contains("UTF-8"), "{latin1}");
+    }
+
+    /// An object that takes exactly `size` bytes.
+    fn object_of(size: u64) -> Vec<u8> {
+        let mut json = br#"{"kiri-city":"Logro"#.to_vec();
+        json.extend("ño".bytes());
+        json.resize(size as usize - 2, b'.');
+        json.extend(br#""}"#);
+        json
     }
 
     #[test]
-    fn an_import_may_have_exactly_the_limit() {
-        let (start, end) = ("{\"note\":\"ñ", "\"}");
-        let fill = MAX_IMPORT_BYTES as usize - start.len() - end.len();
-        let text = format!("{start}{}{end}", "x".repeat(fill));
-        assert!(read_import(Cursor::new(&text), MAX_IMPORT_BYTES).is_ok());
-        assert!(read_import(Cursor::new(&text), MAX_IMPORT_BYTES + 1).is_err());
+    fn an_import_has_a_limit() {
+        let most = object_of(MAX_IMPORT_BYTES);
+        assert_eq!(read_import(&most[..], MAX_IMPORT_BYTES).unwrap().len(), 1);
+        let more = object_of(MAX_IMPORT_BYTES + 1);
+        // Whether the disk tells or not.
+        for size in [MAX_IMPORT_BYTES + 1, 0] {
+            let error = read_import(&more[..], size).unwrap_err();
+            assert!(error.contains("larger"), "{error}");
+        }
     }
 
     #[test]
-    fn a_file_that_grows_is_not_read_to_the_end() {
-        let mut endless = Cursor::new(vec![b' '; MAX_IMPORT_BYTES as usize * 2]);
-        let error = read_import(&mut endless, 10).unwrap_err();
-        assert!(error.contains("1 MiB"), "{error}");
-        assert_eq!(endless.position(), MAX_IMPORT_BYTES + 1);
-    }
-
-    #[test]
-    fn a_read_error_keeps_its_cause() {
-        struct Unplugged;
-        impl Read for Unplugged {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                Err(io::Error::other("drive unplugged"))
+    fn an_endless_file_is_left_at_the_limit() {
+        let mut read = 0;
+        struct Counter<'a, R>(R, &'a mut u64);
+        impl<R: Read> Read for Counter<'_, R> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                let count = self.0.read(buffer)?;
+                *self.1 += count as u64;
+                Ok(count)
             }
         }
-        assert!(read_import(Unplugged, 1)
-            .unwrap_err()
-            .contains("drive unplugged"));
+        assert!(read_import(Counter(repeat(b'{'), &mut read), 3).is_err());
+        assert_eq!(read, MAX_IMPORT_BYTES + 1);
     }
 
     #[test]
-    fn exports_from_before_the_rename_can_be_imported() {
-        let old = format!(
-            "{{\"{}theme\":\"dark\",\"other\":1}}",
-            crate::legacy::KEY_PREFIX
-        );
-        let imported = read_import(old.as_bytes(), 1).unwrap();
-        assert_eq!(imported, settings(r#"{"kiri-theme":"dark","other":1}"#));
+    fn the_user_is_told_why_a_file_could_not_be_read() {
+        struct Offline;
+        impl Read for Offline {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("the share is offline"))
+            }
+        }
+        // Half of it was read.
+        let half = Cursor::new("{\"kiri-").chain(Offline);
+        let error = read_import(half, 90).unwrap_err();
+        assert!(error.ends_with("the share is offline"), "{error}");
     }
 
     #[test]
-    fn differences_are_new_changed_and_gone_keys() {
-        let before = settings(r#"{"same":"1","changed":"1","gone":"1"}"#);
-        let after = settings(r#"{"new":[2],"changed":"2","same":"1"}"#);
-        assert_eq!(
-            differences(&before, &after),
-            [
-                ("new".into(), Some("[2]".into())),
-                ("changed".into(), Some("2".into())),
-                ("gone".into(), None),
-            ]
-        );
+    fn an_old_export_gets_the_new_names() {
+        let old = crate::legacy::KEY_PREFIX;
+        let json = format!(r#"{{"zoom":2,"{old}scale":"0.9","{old}language":"ru"}}"#);
+        let settings = read_import(json.as_bytes(), json.len() as u64).unwrap();
+        let expected = r#"{"kiri-language":"ru","kiri-scale":"0.9","zoom":2}"#;
+        assert_eq!(Value::Object(settings).to_string(), expected);
+    }
+
+    #[test]
+    fn a_difference_is_a_key_with_its_new_value() {
+        let parse = |json: &str| parse(json.as_bytes()).unwrap();
+        let before = parse(r#"{"mode":"peek","left":true,"size":4,"theme":"dark"}"#);
+        assert_eq!(differences(&before, &before), []);
+        let after = parse(r#"{"size":4.5,"extra":{"a":null},"mode":"peek","theme":"light"}"#);
+        let found: Vec<String> = differences(&before, &after)
+            .into_iter()
+            .map(|(key, value)| format!("{key}: {}", value.as_deref().unwrap_or("(gone)")))
+            .collect();
+        let expected = [
+            "size: 4.5",
+            r#"extra: {"a":null}"#,
+            "theme: light",
+            "left: (gone)",
+        ];
+        assert_eq!(found, expected);
     }
 }

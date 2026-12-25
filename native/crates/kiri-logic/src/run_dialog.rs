@@ -177,38 +177,24 @@ pub fn history_matches(history: &[String], text: &str, max: usize) -> Vec<String
         .collect()
 }
 
-/// Expands `%NAME%` references like `ExpandEnvironmentStrings`: names `lookup` knows are
-/// replaced, unknown ones and a lone `%` stay as typed.
+/// Puts the values of `%NAME%` variables in a text. What `lookup` doesn't know stays as typed, and
+/// its last `%` can still be the first of another variable.
 pub fn expand_env(text: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('%') {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 1..];
-        match after.find('%') {
-            Some(end) => {
-                let name = &after[..end];
-                match (!name.is_empty()).then(|| lookup(name)).flatten() {
-                    Some(value) => {
-                        out.push_str(&value);
-                        rest = &after[end + 1..];
-                    }
-                    None => {
-                        // Keep the first `%`; the closing one may open the next name.
-                        out.push('%');
-                        out.push_str(name);
-                        rest = &after[end..];
-                    }
-                }
-            }
-            None => {
-                out.push_str(&rest[start..]);
-                rest = "";
-            }
+    // Between two `%`, a piece is either a name or plain text.
+    let mut pieces = text.split('%').peekable();
+    let mut expanded = pieces.next().unwrap_or_default().to_owned();
+    while let Some(piece) = pieces.next() {
+        let may_be_name = !piece.is_empty() && pieces.peek().is_some();
+        if let Some(value) = may_be_name.then(|| lookup(piece)).flatten() {
+            expanded.push_str(&value);
+            // The `%` before the next piece closed this name.
+            expanded.push_str(pieces.next().unwrap_or_default());
+        } else {
+            expanded.push('%');
+            expanded.push_str(piece);
         }
     }
-    out.push_str(rest);
-    out
+    expanded
 }
 
 /// A path as the Run field shows it after Browse: quoted when it contains a space.
@@ -374,25 +360,33 @@ mod tests {
     }
 
     #[test]
-    fn expands_known_variables_only() {
-        let lookup = |name: &str| match name.to_ascii_uppercase().as_str() {
-            "APPDATA" => Some("C:\\Users\\u\\AppData\\Roaming".to_string()),
-            "TEMP" => Some("C:\\Temp".to_string()),
+    fn variables_get_their_value_and_the_rest_stays() {
+        let lookup = |name: &str| match name.to_lowercase().as_str() {
+            "music" => Some(r"E:\Music".to_string()),
+            // A value is not looked at again.
+            "loop" => Some("%music%".to_string()),
+            "blank" => Some(String::new()),
             _ => None,
         };
-        assert_eq!(
-            expand_env("%appdata%", lookup),
-            "C:\\Users\\u\\AppData\\Roaming"
-        );
-        assert_eq!(
-            expand_env("%TEMP%\\x %temp%", lookup),
-            "C:\\Temp\\x C:\\Temp"
-        );
-        assert_eq!(expand_env("%nope%", lookup), "%nope%");
-        assert_eq!(expand_env("100% %temp%", lookup), "100% C:\\Temp");
-        assert_eq!(expand_env("50%", lookup), "50%");
-        assert_eq!(expand_env("%%", lookup), "%%");
-        assert_eq!(expand_env("%nope%temp%", lookup), "%nopeC:\\Temp");
+        for (typed, expanded) in [
+            ("", ""),
+            ("control panel", "control panel"),
+            ("%music%", r"E:\Music"),
+            (r"%MUSIC%\live %Music%", r"E:\Music\live E:\Music"),
+            ("%music%%blank%%music%", r"E:\MusicE:\Music"),
+            ("%loop%", "%music%"),
+            ("%films%", "%films%"),
+            // The last % of an unknown name starts a known one.
+            (r"%films%music%\a", r"%filmsE:\Music\a"),
+            // Alone, in pairs, and one too many.
+            ("20% off", "20% off"),
+            ("5 % of %music%", r"5 % of E:\Music"),
+            ("%%", "%%"),
+            ("%%music%%", r"%E:\Music%"),
+            ("%music%%", r"E:\Music%"),
+        ] {
+            assert_eq!(expand_env(typed, lookup), expanded, "{typed}");
+        }
     }
 
     #[test]

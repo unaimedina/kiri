@@ -45,35 +45,58 @@ impl Drop for ComScope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_OK};
-    use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+    use std::thread;
+    use windows::core::HRESULT;
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::System::Com::{COINIT, COINIT_APARTMENTTHREADED};
 
-    #[test]
-    fn scopes_leave_no_initialization_behind() {
-        std::thread::spawn(|| {
-            for _ in 0..3 {
-                assert!(ComScope::enter().owned);
+    /// Tries to initialize COM and undoes it.
+    fn probe(model: COINIT) -> HRESULT {
+        // SAFETY: only a success is balanced.
+        unsafe {
+            let result = CoInitializeEx(None, model);
+            if result.is_ok() {
+                CoUninitialize();
             }
-            // S_FALSE would mean one was still open.
-            assert_eq!(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }, S_OK);
-            unsafe { CoUninitialize() };
-        })
-        .join()
-        .unwrap();
+            result
+        }
+    }
+
+    /// Each test needs a thread where nobody has used COM.
+    fn on_new_thread(test: fn()) {
+        thread::spawn(test).join().unwrap();
     }
 
     #[test]
-    fn an_existing_sta_is_left_alone() {
-        std::thread::spawn(|| {
-            assert!(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
-            assert!(!ComScope::enter().owned);
+    fn com_ends_with_the_last_scope() {
+        on_new_thread(|| {
+            let outer = ComScope::enter();
+            drop(ComScope::enter());
             assert_eq!(
-                unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) },
-                RPC_E_CHANGED_MODE
+                probe(COINIT_MULTITHREADED),
+                S_FALSE,
+                "the outer one is open"
             );
+            drop(outer);
+            // Were it still initialized, the model could not change.
+            assert_eq!(probe(COINIT_APARTMENTTHREADED), S_OK);
+        });
+    }
+
+    #[test]
+    fn a_thread_with_its_own_apartment_keeps_it() {
+        on_new_thread(|| {
+            // SAFETY: balanced below.
+            assert_eq!(
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) },
+                S_OK
+            );
+            let scope = ComScope::enter();
+            assert!(!scope.owned);
+            drop(scope);
+            assert_eq!(probe(COINIT_MULTITHREADED), RPC_E_CHANGED_MODE);
+            // SAFETY: matches the one above.
             unsafe { CoUninitialize() };
-        })
-        .join()
-        .unwrap();
+        });
     }
 }

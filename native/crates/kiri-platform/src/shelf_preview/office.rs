@@ -7,7 +7,7 @@ use std::path::Path;
 use zip::read::ZipReadOptions;
 use zip::ZipArchive;
 
-use super::{shrink, snippet, ShelfPreview};
+use super::{read_limited, shrink, snippet, ShelfPreview};
 
 const THUMBNAILS: [&str; 4] = [
     "docProps/thumbnail.jpeg",
@@ -16,28 +16,22 @@ const THUMBNAILS: [&str; 4] = [
     "Thumbnails/thumbnail.png",
 ];
 
-/// Where each type keeps its opening text. Spreadsheets have none worth showing.
-fn text_entry(extension: &str) -> Option<&'static str> {
-    match extension {
-        "docx" | "docm" | "dotx" => Some("word/document.xml"),
-        "pptx" | "pptm" => Some("ppt/slides/slide1.xml"),
-        "odt" | "odp" => Some("content.xml"),
-        _ => None,
-    }
-}
+/// The entry with the opening text, and the types that have it. The cells of a spreadsheet make no
+/// readable text.
+const TEXTS: [(&str, &[&str]); 3] = [
+    ("content.xml", &["odt", "odp"]),
+    ("ppt/slides/slide1.xml", &["pptx", "pptm"]),
+    ("word/document.xml", &["docx", "docm", "dotx"]),
+];
 
-/// The content of an entry, if it is small and its two headers agree: an archive that disagrees
-/// with itself is made to deceive.
+/// The content of an entry of a reasonable size. ZIP describes each one twice; when the
+/// descriptions differ, someone has tampered with the file.
 fn entry<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
     const LIMIT: u64 = 8 << 20;
-    let options = ZipReadOptions::new().enforce_header_consistency(true);
-    let entry = archive.by_name_with_options(name, options).ok()?;
-    if entry.size() > LIMIT {
-        return None;
-    }
-    let mut content = Vec::new();
-    entry.take(LIMIT + 1).read_to_end(&mut content).ok()?;
-    (content.len() as u64 <= LIMIT).then_some(content)
+    let strict = ZipReadOptions::new().enforce_header_consistency(true);
+    let file = archive.by_name_with_options(name, strict).ok()?;
+    let is_small = file.size() <= LIMIT;
+    is_small.then(|| read_limited(file, LIMIT))?
 }
 
 fn unescape(text: &str) -> String {
@@ -96,8 +90,10 @@ pub(super) fn preview(path: &Path, extension: &str) -> ShelfPreview {
     if thumbnail.is_some() {
         return ShelfPreview::picture(thumbnail);
     }
-    let text = text_entry(extension)
-        .and_then(|name| entry(&mut archive, name))
+    let text = TEXTS
+        .iter()
+        .find(|(_, types)| types.contains(&extension))
+        .and_then(|(name, _)| entry(&mut archive, name))
         .and_then(|xml| snippet(&xml_text(&String::from_utf8_lossy(&xml))));
     ShelfPreview::text(text)
 }
@@ -108,62 +104,86 @@ mod tests {
     use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
 
-    const DOCUMENT: &str = "word/document.xml";
+    const SLIDE: &str = "ppt/slides/slide1.xml";
 
-    fn archive(content: &[u8]) -> Vec<u8> {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        writer.start_file(DOCUMENT, options).unwrap();
-        writer.write_all(content).unwrap();
-        writer.finish().unwrap().into_inner()
+    /// A presentation with one slide, compressed.
+    fn presentation(slide: &[u8]) -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        let mut zip = zip::ZipWriter::new(&mut bytes);
+        zip.start_file(SLIDE, SimpleFileOptions::default()).unwrap();
+        zip.write_all(slide).unwrap();
+        zip.finish().unwrap();
+        bytes.into_inner()
     }
 
-    fn read(archive: Vec<u8>, name: &str) -> Option<Vec<u8>> {
-        entry(&mut ZipArchive::new(Cursor::new(archive)).ok()?, name)
-    }
-
-    #[test]
-    fn entries_are_read_by_name() {
-        let bytes = archive(b"<document>Hello</document>");
-        assert_eq!(
-            read(bytes.clone(), DOCUMENT).as_deref(),
-            Some(&b"<document>Hello</document>"[..])
-        );
-        assert_eq!(read(bytes, "missing.xml"), None);
+    fn slide_of(presentation: &[u8]) -> Option<Vec<u8>> {
+        let mut archive = ZipArchive::new(Cursor::new(presentation)).unwrap();
+        assert_eq!(entry(&mut archive, "ppt/slides/slide2.xml"), None);
+        entry(&mut archive, SLIDE)
     }
 
     #[test]
-    fn an_archive_that_contradicts_itself_is_refused() {
-        let mut bytes = archive(b"x");
-        // The first letter of the name in the local header.
-        bytes[30] = b'W';
-        assert_eq!(read(bytes, DOCUMENT), None);
+    fn a_slide_can_be_read_unless_it_was_tampered_with() {
+        let mut file = presentation(b"<p:sld/>");
+        assert_eq!(slide_of(&file).as_deref(), Some(&b"<p:sld/>"[..]));
+        // A ZIP starts with the name of the first entry, after 30 bytes; the list at the end has
+        // it too.
+        assert_eq!(&file[30..33], b"ppt");
+        file[32] = b'x';
+        assert_eq!(slide_of(&file), None);
     }
 
     #[test]
-    fn entries_that_expand_too_much_are_refused() {
-        assert_eq!(read(archive(&vec![b' '; (8 << 20) + 1]), DOCUMENT), None);
-        assert!(read(archive(&vec![b' '; 8 << 20]), DOCUMENT).is_some());
+    fn a_small_file_can_hold_too_much() {
+        const MOST: usize = 8 * 1024 * 1024;
+        let mut slide = vec![b'\n'; MOST];
+        let file = presentation(&slide);
+        assert!(file.len() < MOST / 100);
+        assert_eq!(slide_of(&file).map(|slide| slide.len()), Some(MOST));
+        slide.push(b'\n');
+        assert_eq!(slide_of(&presentation(&slide)), None);
     }
 
     #[test]
-    fn paragraphs_become_lines() {
-        let xml = "<?xml version=\"1.0\"?><w:p><w:t>Hello &amp; welcome</w:t></w:p>\
-                   <w:p><w:t>Second  </w:t><w:t>line</w:t></w:p>";
+    fn each_type_has_its_text_somewhere() {
+        for (extension, expected) in [
+            ("pptm", "Q3 results\nUp 4 %"),
+            // It would be in another entry, or nowhere.
+            ("docx", ""),
+            ("xlsx", ""),
+        ] {
+            let slide = "<a:p><a:t>Q3 results</a:t></a:p><a:p><a:t>Up 4 %</a:t></a:p>";
+            let name = format!("kiri-office-{}.{extension}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            std::fs::write(&path, presentation(slide.as_bytes())).unwrap();
+            let text = preview(&path, extension).text.unwrap_or_default();
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(text, expected, "{extension}");
+        }
+    }
+
+    #[test]
+    fn only_paragraphs_break_the_line() {
+        let xml = "<?xml version='1.0' encoding='UTF-8'?>\n<office:body>\
+                   <text:h text:level='1'>Salt &lt; Sugar</text:h >\
+                   <text:p>One <text:span>and</text:span> the same</text:p></office:body>";
         assert_eq!(
             snippet(&xml_text(xml)).as_deref(),
-            Some("Hello & welcome\nSecond line")
+            Some("Salt < Sugar\nOne and the same")
         );
     }
 
     #[test]
-    fn entities_are_decoded_once_and_broken_xml_is_tolerated() {
-        assert_eq!(
-            xml_text("<t>&amp;lt; &#65; & &quot;</t>"),
-            "&lt; &#65; & \""
-        );
-        assert_eq!(xml_text("<t>start</t><unclosed"), "start");
-        assert_eq!(xml_text(""), "");
+    fn strange_xml_gives_what_it_can() {
+        for (xml, expected) in [
+            // Decoding twice would give a quote.
+            ("<t>&amp;quot;</t>", "&quot;"),
+            ("<t>R&D &apos;25&apos; &#8364; &</t>", "R&D '25' &#8364; &"),
+            ("<t>cut</t><w:t xml:spa", "cut"),
+            ("no tags", ""),
+            ("", ""),
+        ] {
+            assert_eq!(xml_text(xml), expected);
+        }
     }
 }

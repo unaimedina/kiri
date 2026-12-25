@@ -104,19 +104,20 @@ pub fn get_shortcut_icon_location(path: &str) -> Option<String> {
     (is_picture && file.is_file()).then_some(location)
 }
 
-fn icon_file_line(shortcut: &str) -> Option<&str> {
-    shortcut
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("IconFile="))
-        .map(str::trim)
-        .filter(|file| !file.is_empty())
+/// The first value of a key in a text of `key=value` lines, which is what a `.url` is.
+fn ini_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim())
 }
 
-/// The icon file of a `.url`. For the shell they all look the same.
+/// The file a `.url` takes its icon from. The shell only gives the icon of the browser.
 pub fn url_shortcut_icon_file(path: &str) -> Option<String> {
-    let content = std::fs::read(path).ok()?;
-    let file = expand_variables(icon_file_line(&String::from_utf8_lossy(&content))?);
-    Path::new(&file).is_file().then_some(file)
+    let bytes = std::fs::read(path).ok()?;
+    ini_value(&String::from_utf8_lossy(&bytes), "IconFile")
+        .map(expand_variables)
+        .filter(|icon| Path::new(icon).is_file())
 }
 
 // ---- Programs ----
@@ -261,19 +262,20 @@ pub fn get_window_relaunch_command(hwnd: HWND) -> Option<String> {
     window_property(hwnd, 2)
 }
 
-/// The program of a relaunch command that is nothing else: with arguments, the program alone
-/// doesn't tell which app it is.
+/// The program a relaunch command starts, if it passes no arguments. Those may choose the app, so
+/// the program alone would open another one.
 pub fn relaunch_executable(command: &str) -> Option<String> {
     let command = command.trim();
-    let program = match command.strip_prefix('"') {
-        Some(quoted) => match quoted.split_once('"')? {
-            (program, rest) if rest.trim().is_empty() => program,
-            _ => return None,
-        },
-        None => command,
-    };
-    (ends_with_ignoring_case(program, ".exe") && Path::new(program).is_file())
-        .then(|| program.to_owned())
+    let unquoted = command
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'));
+    // Arguments and stray quotes need no check: no file is called like that.
+    let program = Path::new(unquoted.unwrap_or(command));
+    let is_program = program
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+        && program.is_file();
+    is_program.then(|| program.to_str().map(str::to_owned))?
 }
 
 /// The id of the package a process belongs to. The handle needs
@@ -292,115 +294,165 @@ mod tests {
     use super::*;
     use crate::com::ComScope;
 
-    #[test]
-    fn known_variables_are_expanded_and_the_rest_stays() {
-        let system = expand_variables("%SystemRoot%\\System32");
-        assert!(ends_with_ignoring_case(&system, "\\system32") && !system.contains('%'));
-        for same in [
-            "%KIRI_NOT_A_REAL_VAR%\\x",
-            "50% done",
-            "C:\\plain\\path",
-            "%%",
-            "a % b % c",
-        ] {
-            assert_eq!(expand_variables(same), same);
+    /// A folder of its own for a test, removed at the end.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("kiri-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            Self(folder)
         }
-        let mixed = expand_variables("%KIRI_NO%%SystemRoot%");
-        assert!(mixed.starts_with("%KIRI_NO%") && !mixed.ends_with('%'));
+
+        /// The path of a new file.
+        fn file(&self, name: &str, content: &str) -> String {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, content).unwrap();
+            path.to_str().unwrap().to_owned()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn this_program() -> String {
+        let path = std::env::current_exe().unwrap();
+        path.into_os_string().into_string().unwrap()
     }
 
     #[test]
-    fn web_shortcuts_name_their_icon() {
-        let shortcut = "[{000214A0-0000-0000-C000-000000000046}]\r\nProp3=19,2\r\n\
-                        [InternetShortcut]\r\nIconIndex=0\r\n\
-                        IconFile=c:\\windows\\Google Messages.ico\r\n";
+    fn only_variables_that_exist_are_replaced() {
+        let windows = std::env::var("windir").unwrap();
+        for (text, expected) in [
+            ("%windir%\\Fonts", format!("{windows}\\Fonts")),
+            ("%KIRI_MISSING%%windir%", format!("%KIRI_MISSING%{windows}")),
+            ("%KIRI_MISSING%.ico", "%KIRI_MISSING%.ico".into()),
+            ("battery at 7%", "battery at 7%".into()),
+            ("x %% y", "x %% y".into()),
+            ("1 % 2 % 3", "1 % 2 % 3".into()),
+            ("E:\\music", "E:\\music".into()),
+            ("", String::new()),
+        ] {
+            assert_eq!(expand_variables(text), expected);
+        }
+    }
+
+    #[test]
+    fn the_icon_of_a_web_shortcut_is_a_file_that_exists() {
+        let folder = Folder::new("url");
+        let icon = folder.file("weather radar.ico", "");
+        let icon_of = |lines: &str| {
+            let shortcut = folder.file(
+                "Radar.url",
+                &format!("[InternetShortcut]\r\nURL=https://radar.test/?a=b\r\n{lines}\r\n"),
+            );
+            url_shortcut_icon_file(&shortcut)
+        };
         assert_eq!(
-            icon_file_line(shortcut),
-            Some("c:\\windows\\Google Messages.ico")
+            icon_of(&format!("IconFile={icon}\r\nIconIndex=3")),
+            Some(icon.clone())
         );
-        assert_eq!(icon_file_line("IconFile=\r\nIconFile=x"), None);
+        assert_eq!(icon_of(&format!("  IconFile= {icon} ")), Some(icon.clone()));
+        // Only the first one counts.
+        assert_eq!(icon_of(&format!("IconFile=\r\nIconFile={icon}")), None);
+        assert_eq!(icon_of(&format!("IconFile={icon}.old")), None);
+        assert_eq!(icon_of("HotKey=0"), None);
+        assert_eq!(url_shortcut_icon_file(&format!("{icon}.url")), None);
     }
 
     #[test]
-    fn shortcuts_give_their_target_and_arguments() {
+    fn a_shortcut_gives_back_what_was_saved_in_it() {
         let _com = ComScope::enter();
-        let path = std::env::temp_dir().join(format!("kiri-link-{}.lnk", std::process::id()));
-        let program = std::env::current_exe().unwrap();
+        let folder = Folder::new("lnk");
+        let file = folder.0.join("Saved.lnk");
+        let (program, arguments) = (this_program(), "/tray \"two words\"");
+        // SAFETY: plain calls on live COM objects.
         unsafe {
             let link: IShellLinkW =
                 CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
-            link.SetPath(&HSTRING::from(program.as_path())).unwrap();
-            link.SetArguments(&HSTRING::from("--one two")).unwrap();
-            link.cast::<IPersistFile>()
-                .unwrap()
-                .Save(&HSTRING::from(path.as_path()), true)
-                .unwrap();
+            link.SetArguments(&HSTRING::from(arguments)).unwrap();
+            link.SetPath(&HSTRING::from(&program)).unwrap();
+            let storage: IPersistFile = link.cast().unwrap();
+            storage.Save(&HSTRING::from(file.as_path()), true).unwrap();
         }
-        let (target, arguments) = resolve_shortcut(path.to_str().unwrap()).unwrap();
-        assert!(target.eq_ignore_ascii_case(program.to_str().unwrap()));
-        assert_eq!(arguments, "--one two");
-        assert_eq!(get_shortcut_icon_location(path.to_str().unwrap()), None);
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(resolve_shortcut("C:\\does\\not\\exist.lnk"), None);
+        let file = file.to_str().unwrap();
+        let (target, saved) = resolve_shortcut(file).unwrap();
+        assert_eq!(target.to_lowercase(), program.to_lowercase());
+        assert_eq!(saved, arguments);
+        // It has no picture of its own.
+        assert_eq!(get_shortcut_icon_location(file), None);
+        assert_eq!(resolve_shortcut(&format!("{file}.lnk")), None);
     }
 
     #[test]
-    fn version_folders_compare_by_number() {
-        let version = squirrel_version;
-        assert!(version("app-1.0.10000") > version("app-1.0.9264"));
-        assert!(version("App-3.2") < version("app-3.10"));
-        assert!(version("app-1.0") < version("app-1.0.0"));
+    fn versions_are_numbers_and_not_text() {
+        let ascending = [
+            "app-0.9",
+            "APP-2",
+            "app-2.0",
+            "app-2.9.80",
+            "App-2.10",
+            "app-12.1",
+        ];
+        let versions = ascending.map(|folder| squirrel_version(folder).unwrap());
+        assert!(versions.is_sorted(), "{versions:?}");
         for other in [
-            "app-beta",
-            "app-1.0-rc",
+            "packages",
             "app-",
-            "app-1..2",
-            "current",
-            "é",
-            "apé-1",
+            "app-next",
+            "app-3.1-beta",
+            "app-3..1",
+            "app-+3",
+            "ñ",
+            "abñ-3",
         ] {
-            assert_eq!(version(other), None, "{other}");
+            assert_eq!(squirrel_version(other), None, "{other}");
         }
     }
 
     #[test]
-    fn updated_programs_are_found_in_their_new_folder() {
-        let root = std::env::temp_dir().join(format!("kiri-squirrel-{}", std::process::id()));
-        let program = |folder: &str| root.join(folder).join("Discord.exe");
-        for folder in ["app-1.0.9264", "app-1.0.10000", "current"] {
-            std::fs::create_dir_all(root.join(folder)).unwrap();
-            std::fs::write(program(folder), b"").unwrap();
-        }
-        // Half installed: no program yet.
-        std::fs::create_dir_all(root.join("app-1.0.20000")).unwrap();
-        let find = |path: PathBuf| moved_squirrel_exe(path.to_str().unwrap()).map(PathBuf::from);
-        assert_eq!(
-            find(program("app-1.0.9262")),
-            Some(program("app-1.0.10000"))
-        );
-        assert_eq!(find(program("app-1.0.9264")), None);
-        assert_eq!(find(root.join("Discord.exe")), None);
-        for folder in ["app-1.0.9264", "app-1.0.10000"] {
-            std::fs::remove_dir_all(root.join(folder)).unwrap();
-        }
-        assert_eq!(find(program("app-1.0.9262")), Some(program("current")));
-        std::fs::remove_dir_all(root).unwrap();
+    fn an_update_moves_the_program_to_the_newest_folder() {
+        let folder = Folder::new("squirrel");
+        let slack = |version: &str| folder.0.join(version).join("slack.exe");
+        let find = |path: &Path| moved_squirrel_exe(path.to_str().unwrap()).map(PathBuf::from);
+        let deleted = slack("app-4.8.0");
+
+        folder.file("current\\slack.exe", "");
+        assert_eq!(find(&deleted), Some(slack("current")));
+        folder.file("app-4.9.33\\slack.exe", "");
+        folder.file("app-4.41.2\\slack.exe", "");
+        // An update that hasn't finished.
+        folder.file("app-5.0.0\\slack.partial", "");
+        assert_eq!(find(&deleted), Some(slack("app-4.41.2")));
+
+        assert_eq!(find(&slack("app-4.9.33")), None, "it is still there");
+        assert_eq!(find(&folder.0.join("slack.exe")), None, "it had no version");
     }
 
     #[test]
-    fn a_relaunch_command_with_arguments_is_no_program() {
-        let own = std::env::current_exe().unwrap();
-        let own = own.to_str().unwrap();
-        assert_eq!(relaunch_executable(own).as_deref(), Some(own));
-        assert_eq!(
-            relaunch_executable(&format!(" \"{own}\" ")).as_deref(),
-            Some(own)
-        );
+    fn a_relaunch_command_is_a_program_only_without_arguments() {
+        let program = this_program();
         for command in [
-            format!("\"{own}\" --profile-directory=Default"),
-            format!("{own} --argument"),
-            format!("\"{own}"),
-            "C:\\does\\not\\exist.exe".into(),
+            program.clone(),
+            format!("\"{program}\""),
+            format!("\t\"{program}\"  "),
+        ] {
+            assert_eq!(relaunch_executable(&command).as_ref(), Some(&program));
+        }
+        for command in [
+            format!("\"{program}\" -silent"),
+            format!("\"{program}\" \"{program}\""),
+            format!("{program} -silent"),
+            format!("\"{program}"),
+            format!("{program}\""),
+            "Q:\\gone\\player.exe".to_owned(),
+            // A file, but no program.
+            format!("{}\\win.ini", std::env::var("windir").unwrap()),
+            "\"".to_owned(),
             String::new(),
         ] {
             assert_eq!(relaunch_executable(&command), None, "{command}");
@@ -408,17 +460,21 @@ mod tests {
     }
 
     #[test]
-    fn bare_names_lead_to_programs() {
-        for name in ["explorer", "\"Explorer.EXE\"", "cmd"] {
-            let path = resolve_executable_path(name).unwrap();
-            assert!(Path::new(&path).is_file(), "{path}");
+    fn programs_are_found_by_name() {
+        let find = resolve_executable_path;
+        for name in ["regedit", " \"NOTEPAD.exe\" ", "powershell"] {
+            assert!(
+                find(name).is_some_and(|path| Path::new(&path).is_file()),
+                "{name}"
+            );
         }
         for name in [
-            "",
-            "C:\\Windows\\notepad.exe",
-            "kiri-definitely-not-installed",
+            " ",
+            "sub/regedit",
+            "C:\\Windows\\regedit.exe",
+            "kiri-no-such-program",
         ] {
-            assert_eq!(resolve_executable_path(name), None);
+            assert_eq!(find(name), None, "{name}");
         }
     }
 }

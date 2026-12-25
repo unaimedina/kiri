@@ -151,12 +151,11 @@ fn is_win(vk: u16) -> bool {
     vk == VK_LWIN || vk == VK_RWIN
 }
 
-/// Top-row `1`-`9` → zero-based dock slot.
+/// The dock slot, from 0, of a digit above the letters. Their key codes are their characters.
 pub fn win_number_index(vk: u16) -> Option<u8> {
-    match vk {
-        0x31..=0x39 => Some((vk - 0x31) as u8),
-        _ => None,
-    }
+    let digit = u8::try_from(vk).ok().filter(u8::is_ascii_digit)?;
+    // 0 has no slot.
+    digit.checked_sub(b'1')
 }
 
 const CLAIM_SLOTS: usize = 11;
@@ -431,684 +430,605 @@ impl WinKeyState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::RefCell;
 
-    struct TestEnv {
+    const CTRL: u16 = 0xA2;
+    const V: u16 = b'V' as u16;
+    const X: u16 = b'X' as u16;
+    const R: u16 = VK_R;
+    const SIX: u16 = b'6' as u16;
+
+    /// What Kiri may do, and the keys the system believes are down.
+    #[derive(Clone)]
+    struct Pc {
         taskbar_hidden: bool,
-        start_enabled: bool,
-        win_number_enabled: bool,
-        run_enabled: bool,
-        elevated_foreground: bool,
-        physically_down: Cell<bool>,
-        modifier_down: Cell<bool>,
+        start: bool,
+        numbers: bool,
+        run: bool,
+        elevated: bool,
+        down: RefCell<Vec<u16>>,
     }
 
-    impl Default for TestEnv {
+    impl Default for Pc {
         fn default() -> Self {
             Self {
                 taskbar_hidden: true,
-                start_enabled: true,
-                win_number_enabled: true,
-                run_enabled: true,
-                elevated_foreground: false,
-                physically_down: Cell::new(false),
-                modifier_down: Cell::new(false),
+                start: true,
+                numbers: true,
+                run: true,
+                elevated: false,
+                down: RefCell::default(),
             }
         }
     }
 
-    impl Env for TestEnv {
+    impl Pc {
+        fn sees(&self, vk: u16, down: bool) {
+            let mut keys = self.down.borrow_mut();
+            keys.retain(|key| *key != vk);
+            if down {
+                keys.push(vk);
+            }
+        }
+
+        fn is_down(&self, vk: u16) -> bool {
+            self.down.borrow().contains(&vk)
+        }
+    }
+
+    impl Env for Pc {
         fn taskbar_hidden(&self) -> bool {
             self.taskbar_hidden
         }
         fn start_enabled(&self) -> bool {
-            self.start_enabled
+            self.start
         }
         fn win_number_enabled(&self) -> bool {
-            self.win_number_enabled
+            self.numbers
         }
         fn run_enabled(&self) -> bool {
-            self.run_enabled
+            self.run
         }
         fn foreground_blocks_injection(&self) -> bool {
-            self.elevated_foreground
+            self.elevated
         }
         fn win_physically_down(&self) -> bool {
-            self.physically_down.get()
+            self.is_down(VK_LWIN) || self.is_down(VK_RWIN)
         }
         fn modifier_down(&self) -> bool {
-            self.modifier_down.get()
+            self.is_down(CTRL)
         }
     }
 
-    fn key(vk: u16, down: bool, time: u32) -> KeyEvent {
-        KeyEvent {
-            vk,
-            scan: vk + 0x100,
-            extended: false,
-            down,
-            time,
+    /// Someone at a keyboard whose events go through the hook to the system.
+    #[derive(Clone, Default)]
+    struct Desk {
+        pc: Pc,
+        hook: WinKeyState,
+        clock: u32,
+    }
+
+    impl Desk {
+        fn with(change: impl FnOnce(&mut Pc)) -> Self {
+            let mut desk = Self::default();
+            change(&mut desk.pc);
+            desk
+        }
+
+        fn wait(&mut self, ms: u32) {
+            self.clock = self.clock.wrapping_add(ms);
+        }
+
+        fn event(&mut self, vk: u16, down: bool) -> Outcome {
+            self.wait(35);
+            let event = KeyEvent {
+                vk,
+                scan: !vk,
+                extended: vk == CTRL,
+                down,
+                time: self.clock,
+            };
+            let outcome = self.hook.on_key(event, &self.pc);
+            if !outcome.swallow {
+                self.pc.sees(vk, down);
+            }
+            for action in &outcome.actions {
+                if let Action::Inject(keys) = action {
+                    keys.iter().for_each(|key| self.pc.sees(key.vk, !key.up));
+                }
+            }
+            outcome
+        }
+
+        /// Also a repeat, when the key is already down.
+        fn press(&mut self, vk: u16) -> Outcome {
+            self.event(vk, true)
+        }
+
+        fn release(&mut self, vk: u16) -> Outcome {
+            self.event(vk, false)
+        }
+
+        /// Presses and releases.
+        fn tap(&mut self, vk: u16) -> [Outcome; 2] {
+            [self.press(vk), self.release(vk)]
+        }
+
+        /// The key goes up where the hook can't see it.
+        fn release_unseen(&mut self, vk: u16) {
+            self.pc.sees(vk, false);
         }
     }
 
-    const E: u16 = b'E' as u16;
-    const S: u16 = b'S' as u16;
-    const D1: u16 = b'1' as u16;
-    const D3: u16 = b'3' as u16;
-    const SHIFT: u16 = 0xA0;
+    fn passed() -> Outcome {
+        Outcome::pass()
+    }
 
-    fn swallowed() -> Outcome {
+    fn hidden() -> Outcome {
         Outcome::swallow()
     }
-    fn toggled() -> Outcome {
-        Outcome::swallow().with(Action::ToggleStart)
+
+    fn does(action: Action) -> Outcome {
+        Outcome {
+            swallow: true,
+            actions: vec![action],
+        }
     }
-    fn injected(vk: u16) -> Outcome {
-        Outcome::swallow().with(Action::Inject(vec![
-            InjectedKey {
-                vk: VK_LWIN,
-                scan: 0,
-                extended: true,
-                up: false,
-            },
-            InjectedKey {
-                vk,
-                scan: vk + 0x100,
-                extended: false,
-                up: false,
-            },
+
+    /// The same after telling Explorer that Win is not alone.
+    fn does_masked(action: Action) -> Outcome {
+        Outcome {
+            swallow: true,
+            actions: vec![Action::SendMask, action],
+        }
+    }
+
+    /// The system gets the Win that was held back, and then the key.
+    fn shortcut(win: u16, vk: u16) -> Outcome {
+        let key = |vk, scan, extended| InjectedKey {
+            vk,
+            scan,
+            extended,
+            up: false,
+        };
+        does(Action::Inject(vec![
+            key(win, 0, true),
+            key(vk, !vk, vk == CTRL),
         ]))
     }
 
-    #[test]
-    fn lone_press_toggles_kiri_start_and_never_reaches_the_shell() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), swallowed());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 90), &env), toggled());
-        assert!(s.is_idle());
-        // The right Win key too.
-        assert_eq!(s.on_key(key(VK_RWIN, true, 2000), &env), swallowed());
-        assert_eq!(s.on_key(key(VK_RWIN, false, 2080), &env), toggled());
+    /// The reasons for leaving Win to Windows.
+    fn native_pcs() -> [Desk; 3] {
+        [
+            Desk::with(|pc| pc.start = false),
+            Desk::with(|pc| pc.taskbar_hidden = false),
+            Desk::with(|pc| pc.elevated = true),
+        ]
     }
 
     #[test]
-    fn press_while_kiri_menu_is_open_toggles_it_closed_without_native_start() {
-        // Kiri's own window is the foreground: nothing blocks injection, so the second
-        // press is held back exactly like the first and only toggles Kiri's menu.
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        for t in [0u32, 400, 800, 1200] {
-            assert_eq!(s.on_key(key(VK_LWIN, true, t), &env), swallowed());
-            assert_eq!(s.on_key(key(VK_LWIN, false, t + 60), &env), toggled());
+    fn the_nine_slots_are_the_digits_from_one() {
+        let slots: Vec<(u16, u8)> = (0..=0x231)
+            .filter_map(|vk| Some((vk, win_number_index(vk)?)))
+            .collect();
+        let digits: Vec<(u16, u8)> = "123456789".encode_utf16().zip(0..).collect();
+        assert_eq!(slots, digits);
+    }
+
+    // ---- Win alone ----
+
+    #[test]
+    fn win_alone_opens_and_closes_the_menu_of_kiri() {
+        let mut desk = Desk::default();
+        // Slowly or quickly, and with both keys.
+        for (win, pause) in [(VK_LWIN, 0), (VK_RWIN, 120), (VK_LWIN, 9000), (VK_LWIN, 0)] {
+            desk.wait(pause);
+            assert_eq!(desk.tap(win), [hidden(), does(Action::ToggleStart)]);
+            assert!(desk.hook.is_idle());
+        }
+        assert!(!desk.pc.win_physically_down());
+    }
+
+    #[test]
+    fn holding_win_is_one_press() {
+        let mut desk = Desk::default();
+        desk.press(VK_LWIN);
+        desk.wait(REPEAT_GAP_MS - 100);
+        for _ in 0..20 {
+            assert_eq!(desk.press(VK_LWIN), hidden());
+        }
+        assert_eq!(desk.release(VK_LWIN), does(Action::ToggleStart));
+        // A release out of nowhere.
+        assert_eq!(desk.release(VK_LWIN), passed());
+    }
+
+    #[test]
+    fn the_clock_of_windows_starts_again() {
+        let mut desk = Desk::default();
+        desk.wait(u32::MAX - 60);
+        assert_eq!(desk.press(VK_RWIN), hidden());
+        assert_eq!(desk.press(VK_RWIN), hidden());
+        assert!(desk.clock < 100);
+        assert_eq!(desk.release(VK_RWIN), does(Action::ToggleStart));
+    }
+
+    #[test]
+    fn windows_keeps_its_menu_when_kiri_has_none() {
+        for mut desk in native_pcs() {
+            assert_eq!(desk.press(VK_LWIN), passed());
+            desk.wait(450);
+            assert_eq!(desk.press(VK_LWIN), passed());
+            assert_eq!(desk.release(VK_LWIN), passed());
         }
     }
 
+    // ---- shortcuts of Windows ----
+
     #[test]
-    fn auto_repeat_is_swallowed_and_toggles_once() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), swallowed());
-        for t in [500, 533, 566, 600, 633] {
-            assert_eq!(s.on_key(key(VK_LWIN, true, t), &env), swallowed());
+    fn a_shortcut_reaches_windows_in_order() {
+        let mut desk = Desk::default();
+        desk.press(VK_RWIN);
+        assert_eq!(desk.press(V), shortcut(VK_RWIN, V));
+        assert_eq!(desk.release(V), passed());
+        // From here on, Windows sees everything.
+        desk.wait(450);
+        assert_eq!(desk.press(VK_RWIN), passed());
+        assert_eq!(desk.tap(X), [passed(), passed()]);
+        assert_eq!(desk.release(VK_RWIN), passed());
+
+        // With another modifier: only the first key brings Win with it.
+        desk.press(VK_LWIN);
+        assert_eq!(desk.press(CTRL), shortcut(VK_LWIN, CTRL));
+        assert_eq!(desk.tap(V), [passed(), passed()]);
+        assert_eq!(desk.release(CTRL), passed());
+        assert_eq!(desk.release(VK_LWIN), passed());
+        assert!(desk.hook.is_idle() && desk.pc.down.borrow().is_empty());
+    }
+
+    #[test]
+    fn win_l_locks() {
+        let mut desk = Desk::default();
+        desk.press(VK_LWIN);
+        assert_eq!(desk.press(VK_L), does(Action::Lock));
+        // Usually it goes up on the lock screen; if not, it is no longer a press.
+        assert!(desk.hook.is_idle());
+        assert_eq!(desk.release(VK_LWIN), passed());
+    }
+
+    #[test]
+    fn keys_without_win_are_not_looked_at() {
+        let mut desk = Desk::default();
+        for key in [V, SIX, R, VK_L, CTRL] {
+            assert_eq!(desk.tap(key), [passed(), passed()]);
         }
-        assert_eq!(s.on_key(key(VK_LWIN, false, 700), &env), toggled());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 720), &env), Outcome::pass());
+        assert_eq!(desk.hook, WinKeyState::new());
+    }
+
+    // ---- Win+number and Win+R ----
+
+    /// The keys that Kiri takes with Win, and what they do.
+    fn taken_keys() -> [(u16, Action); 2] {
+        [(SIX, Action::DockWinNumber(5)), (R, Action::OpenRun)]
     }
 
     #[test]
-    fn shortcuts_are_forwarded_in_order_and_do_not_toggle() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        // Win+E
-        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), swallowed());
-        assert_eq!(s.on_key(key(E, true, 50), &env), injected(E));
-        assert_eq!(s.on_key(key(E, false, 90), &env), Outcome::pass());
-        // Repeats after forwarding reach the shell like the forwarded press.
-        assert_eq!(s.on_key(key(VK_LWIN, true, 600), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 700), &env), Outcome::pass());
-        // Win+Shift+S: the first other key carries the Win press, the rest flow.
-        assert_eq!(s.on_key(key(VK_LWIN, true, 5000), &env), swallowed());
-        assert_eq!(s.on_key(key(SHIFT, true, 5040), &env), injected(SHIFT));
-        assert_eq!(s.on_key(key(S, true, 5080), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(S, false, 5120), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(SHIFT, false, 5130), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 5140), &env), Outcome::pass());
-        assert!(s.is_idle());
-    }
-
-    #[test]
-    fn win_l_locks_directly() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        assert_eq!(
-            s.on_key(key(VK_L, true, 40), &env),
-            Outcome::swallow().with(Action::Lock)
-        );
-        // The secure desktop eats the keyups; if one arrives it goes to the shell.
-        assert_eq!(s.on_key(key(VK_LWIN, false, 60), &env), Outcome::pass());
-        assert!(s.is_idle());
-    }
-
-    #[test]
-    fn win_number_goes_to_the_dock_and_never_opens_a_menu() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        assert_eq!(
-            s.on_key(key(D3, true, 30), &env),
-            Outcome::swallow().with(Action::DockWinNumber(2))
-        );
-        // Auto-repeat of the digit does not re-activate the slot.
-        assert_eq!(s.on_key(key(D3, true, 530), &env), swallowed());
-        assert_eq!(s.on_key(key(D3, false, 560), &env), swallowed());
-        // Pressing it again in the same Win press does.
-        assert_eq!(
-            s.on_key(key(D3, true, 600), &env),
-            Outcome::swallow().with(Action::DockWinNumber(2))
-        );
-        assert_eq!(s.on_key(key(D3, false, 640), &env), swallowed());
-        // Win stops repeating once a digit was pressed; a later digit still counts.
-        assert_eq!(
-            s.on_key(key(b'4' as u16, true, 4000), &env),
-            Outcome::swallow().with(Action::DockWinNumber(3))
-        );
-        // Released after a combo: no toggle, nothing reaches the shell.
-        assert_eq!(s.on_key(key(VK_LWIN, false, 4100), &env), swallowed());
-    }
-
-    #[test]
-    fn win_number_when_win_is_not_held_back_masks_the_release() {
-        let env = TestEnv {
-            start_enabled: false,
-            ..TestEnv::default()
-        };
-        let mut s = WinKeyState::default();
-        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), Outcome::pass());
-        env.physically_down.set(true);
-        assert_eq!(
-            s.on_key(key(D1, true, 30), &env),
-            Outcome::swallow()
-                .with(Action::SendMask)
-                .with(Action::DockWinNumber(0))
-        );
-        assert_eq!(s.on_key(key(D1, false, 60), &env), swallowed());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 90), &env), Outcome::pass());
-        // With the dock's Win+Number off the digit reaches the shell untouched.
-        let env = TestEnv {
-            start_enabled: false,
-            win_number_enabled: false,
-            ..TestEnv::default()
-        };
-        env.physically_down.set(true);
-        s.on_key(key(VK_LWIN, true, 5000), &env);
-        assert_eq!(s.on_key(key(D1, true, 5030), &env), Outcome::pass());
-    }
-
-    #[test]
-    fn the_native_start_is_kept_when_kiri_cannot_take_over() {
-        for env in [
-            TestEnv {
-                start_enabled: false,
-                ..TestEnv::default()
-            },
-            TestEnv {
-                taskbar_hidden: false,
-                ..TestEnv::default()
-            },
-            TestEnv {
-                elevated_foreground: true,
-                ..TestEnv::default()
-            },
-        ] {
-            let mut s = WinKeyState::default();
-            assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), Outcome::pass());
-            env.physically_down.set(true);
-            assert_eq!(s.on_key(key(VK_LWIN, true, 500), &env), Outcome::pass());
-            assert_eq!(s.on_key(key(VK_LWIN, false, 600), &env), Outcome::pass());
-        }
-    }
-
-    #[test]
-    fn a_missed_keyup_of_a_held_back_press_does_not_stick() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        // No keyup (secure desktop). Much later a new lone press still toggles once.
-        assert_eq!(s.on_key(key(VK_LWIN, true, 60_000), &env), swallowed());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 60_100), &env), toggled());
-
-        // Typing long after a lost keyup is not a Win shortcut.
-        s.on_key(key(VK_LWIN, true, 70_000), &env);
-        assert_eq!(s.on_key(key(E, true, 75_000), &env), Outcome::pass());
-        assert!(s.is_idle());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 75_100), &env), Outcome::pass());
-    }
-
-    #[test]
-    fn a_missed_keyup_of_a_passed_on_press_does_not_block_kiri_start() {
-        let mut env = TestEnv {
-            elevated_foreground: true,
-            ..TestEnv::default()
-        };
-        let mut s = WinKeyState::default();
-        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), Outcome::pass());
-        // Keyup lost. The elevated app goes away and Win is pressed again soon after:
-        // the OS says Win was up, so it's a new press and Kiri takes it.
-        env.elevated_foreground = false;
-        env.physically_down.set(false);
-        assert_eq!(s.on_key(key(VK_LWIN, true, 800), &env), swallowed());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 860), &env), toggled());
-    }
-
-    #[test]
-    fn wrapping_hook_time_is_handled() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, u32::MAX - 10), &env);
-        assert_eq!(s.on_key(key(VK_LWIN, true, 20), &env), swallowed());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 60), &env), toggled());
-    }
-
-    const R: u16 = b'R' as u16;
-
-    #[test]
-    fn win_r_opens_kiri_run_once_and_hides_the_r_from_everyone() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), swallowed());
-        assert_eq!(
-            s.on_key(key(R, true, 40), &env),
-            Outcome::swallow().with(Action::OpenRun)
-        );
-        // Auto-repeat of R doesn't open it again; its keyup is swallowed too.
-        assert_eq!(s.on_key(key(R, true, 540), &env), swallowed());
-        assert_eq!(s.on_key(key(R, false, 560), &env), swallowed());
-        // R again while Win is still down: Win+R again.
-        assert_eq!(
-            s.on_key(key(R, true, 580), &env),
-            Outcome::swallow().with(Action::OpenRun)
-        );
-        assert_eq!(s.on_key(key(R, false, 590), &env), swallowed());
-        // Released after a combo: no Start toggle, nothing reaches the shell.
-        assert_eq!(s.on_key(key(VK_LWIN, false, 600), &env), swallowed());
-        assert!(s.is_idle());
-        // R released after Win: still swallowed.
-        s.on_key(key(VK_LWIN, true, 5000), &env);
-        assert_eq!(
-            s.on_key(key(R, true, 5040), &env),
-            Outcome::swallow().with(Action::OpenRun)
-        );
-        assert_eq!(s.on_key(key(VK_LWIN, false, 5080), &env), swallowed());
-        assert_eq!(s.on_key(key(R, false, 5100), &env), swallowed());
-    }
-
-    #[test]
-    fn win_r_with_win_passed_on_masks_the_release() {
-        let env = TestEnv {
-            start_enabled: false,
-            ..TestEnv::default()
-        };
-        let mut s = WinKeyState::default();
-        assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), Outcome::pass());
-        env.physically_down.set(true);
-        assert_eq!(
-            s.on_key(key(R, true, 30), &env),
-            Outcome::swallow()
-                .with(Action::SendMask)
-                .with(Action::OpenRun)
-        );
-        assert_eq!(s.on_key(key(R, false, 60), &env), swallowed());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 90), &env), Outcome::pass());
-    }
-
-    #[test]
-    fn win_r_stays_native_when_kiri_cannot_take_it() {
-        // Run turned off (setting or policy), taskbar not replaced, or an elevated app in
-        // front: Win+R reaches Explorer, which opens its own Run dialog.
-        for env in [
-            TestEnv {
-                run_enabled: false,
-                ..TestEnv::default()
-            },
-            TestEnv {
-                taskbar_hidden: false,
-                ..TestEnv::default()
-            },
-            TestEnv {
-                elevated_foreground: true,
-                ..TestEnv::default()
-            },
-        ] {
-            let mut s = WinKeyState::default();
-            let first = s.on_key(key(VK_LWIN, true, 0), &env);
-            env.physically_down.set(true);
-            let r = s.on_key(key(R, true, 40), &env);
-            if first.swallow {
-                // Held back (only with Run off): forwarded as a shortcut.
-                assert_eq!(r, injected(R));
-            } else {
-                assert_eq!(r, Outcome::pass());
+    fn a_taken_key_works_once_each_time_it_is_pressed() {
+        for (key, action) in taken_keys() {
+            let mut desk = Desk::default();
+            desk.press(VK_LWIN);
+            for _ in 0..2 {
+                assert_eq!(desk.press(key), does(action.clone()));
+                desk.wait(450);
+                assert_eq!(desk.press(key), hidden(), "a repeat");
+                assert_eq!(desk.release(key), hidden());
             }
-            assert_eq!(s.on_key(key(R, false, 80), &env), Outcome::pass());
+            // Win stopped repeating at the first one, and is still down.
+            desk.wait(REPEAT_GAP_MS * 3);
+            assert_eq!(desk.press(b'9' as u16), does(Action::DockWinNumber(8)));
+            assert_eq!(desk.release(VK_LWIN), hidden(), "no menu");
+            assert!(desk.hook.is_idle());
         }
     }
 
     #[test]
-    fn win_shift_r_is_an_ordinary_shortcut() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        assert_eq!(s.on_key(key(SHIFT, true, 30), &env), injected(SHIFT));
-        assert_eq!(s.on_key(key(R, true, 60), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(R, false, 90), &env), Outcome::pass());
-        // With Win passed on (Kiri's Start off), Shift reaches the shell first.
-        let env = TestEnv {
-            start_enabled: false,
-            ..TestEnv::default()
+    fn a_taken_key_with_a_win_that_windows_knows_about() {
+        for (key, action) in taken_keys() {
+            let mut desk = Desk::with(|pc| pc.start = false);
+            desk.press(VK_LWIN);
+            assert_eq!(desk.tap(key), [does_masked(action), hidden()]);
+            assert_eq!(desk.release(VK_LWIN), passed());
+        }
+    }
+
+    #[test]
+    fn a_key_that_kiri_may_not_take_is_a_shortcut() {
+        // Turned off, with and without Kiri's menu.
+        for start in [true, false] {
+            for key in [SIX, R] {
+                let mut desk = Desk::with(|pc| {
+                    pc.start = start;
+                    pc.numbers = false;
+                    pc.run = false;
+                });
+                desk.press(VK_LWIN);
+                let expected = if start {
+                    shortcut(VK_LWIN, key)
+                } else {
+                    passed()
+                };
+                assert_eq!(desk.tap(key), [expected, passed()]);
+            }
+        }
+        // The Run of Windows, when Kiri's couldn't come to the front or has no place.
+        for mut desk in native_pcs().into_iter().filter(|desk| desk.pc.start) {
+            desk.press(VK_LWIN);
+            assert_eq!(desk.tap(R), [passed(), passed()]);
+        }
+    }
+
+    #[test]
+    fn a_modifier_makes_it_another_shortcut() {
+        for start in [true, false] {
+            for key in [SIX, R] {
+                // Before Win.
+                let mut desk = Desk::with(|pc| pc.start = start);
+                desk.press(CTRL);
+                desk.press(VK_LWIN);
+                let expected = if start {
+                    shortcut(VK_LWIN, key)
+                } else {
+                    passed()
+                };
+                assert_eq!(desk.tap(key), [expected, passed()]);
+                // After it.
+                let mut desk = Desk::with(|pc| pc.start = start);
+                desk.press(VK_LWIN);
+                desk.press(CTRL);
+                assert_eq!(desk.tap(key), [passed(), passed()]);
+            }
+        }
+        // Win is still alone with a key that was down before.
+        let mut desk = Desk::default();
+        desk.press(CTRL);
+        assert_eq!(desk.tap(VK_LWIN), [hidden(), does(Action::ToggleStart)]);
+    }
+
+    #[test]
+    fn a_taken_key_is_hidden_until_it_goes_up() {
+        for key in [SIX, R, VK_L] {
+            let mut desk = Desk::default();
+            desk.press(VK_LWIN);
+            desk.press(key);
+            desk.release(VK_LWIN);
+            // Win went up first. The app in front must not get the rest.
+            desk.wait(450);
+            assert_eq!(desk.press(key), hidden());
+            assert_eq!(desk.release(key), hidden());
+            // This is for the app.
+            assert_eq!(desk.tap(key), [passed(), passed()]);
+        }
+    }
+
+    #[test]
+    fn a_key_that_was_down_before_win_goes_up_normally() {
+        for key in [SIX, R, V] {
+            let mut desk = Desk::default();
+            assert_eq!(desk.press(key), passed());
+            desk.press(VK_LWIN);
+            assert_eq!(desk.release(key), passed());
+            assert_eq!(desk.release(VK_LWIN), does(Action::ToggleStart));
+        }
+    }
+
+    // ---- releases nobody saw ----
+
+    #[test]
+    fn a_win_that_went_up_unseen_is_forgotten() {
+        for key in [V, R, SIX] {
+            let mut desk = Desk::default();
+            desk.press(VK_LWIN);
+            desk.wait(REPEAT_GAP_MS);
+            assert_eq!(desk.tap(key), [passed(), passed()], "typing");
+            assert!(desk.hook.is_idle());
+            assert_eq!(desk.release(VK_LWIN), passed());
+        }
+        // The next Win is a new press.
+        let mut desk = Desk::default();
+        desk.press(VK_LWIN);
+        desk.wait(45_000);
+        assert_eq!(desk.tap(VK_LWIN), [hidden(), does(Action::ToggleStart)]);
+    }
+
+    #[test]
+    fn a_win_that_windows_saw_go_up_is_forgotten() {
+        for key in [V, R, SIX] {
+            let mut desk = Desk::with(|pc| pc.elevated = true);
+            desk.press(VK_LWIN);
+            desk.release_unseen(VK_LWIN);
+            // The elevated window has closed.
+            desk.pc.elevated = false;
+            let mut typing = desk.clone();
+            assert_eq!(typing.press(key), passed());
+            assert_eq!(desk.tap(VK_LWIN), [hidden(), does(Action::ToggleStart)]);
+        }
+    }
+
+    #[test]
+    fn a_release_missed_after_a_taken_key() {
+        // The key brought a window that hides the keyboard from the hook.
+        for (key, _) in taken_keys() {
+            let mut desk = Desk::default();
+            desk.press(VK_LWIN);
+            desk.tap(key);
+            // The hook is told.
+            let mut told = desk.clone();
+            told.hook.forget_held_back();
+            assert!(told.hook.is_idle());
+            assert_eq!(told.press(V), passed());
+            // Or finds out by the silence, which a late release doesn't break.
+            desk.wait(PRESS_SILENCE_MS);
+            let mut late = desk.clone();
+            assert_eq!(late.release(X), passed());
+            for mut desk in [desk, late] {
+                assert_eq!(desk.press(V), passed());
+                assert!(desk.hook.is_idle());
+            }
+        }
+    }
+
+    #[test]
+    fn a_taken_key_that_went_up_unseen_can_be_typed() {
+        for key in [VK_L, R, SIX] {
+            let mut desk = Desk::default();
+            desk.press(VK_LWIN);
+            desk.press(key);
+            desk.wait(PRESS_SILENCE_MS * 2);
+            assert_eq!(desk.tap(key), [passed(), passed()]);
+        }
+    }
+
+    #[test]
+    fn a_press_that_windows_knows_about_is_never_forgotten() {
+        let mut desk = Desk::default();
+        desk.press(VK_LWIN);
+        desk.press(V);
+        desk.hook.forget_held_back();
+        assert!(!desk.hook.is_idle());
+        assert_eq!(desk.press(VK_LWIN), passed());
+        assert_eq!(desk.release(VK_LWIN), passed());
+    }
+
+    #[test]
+    fn an_old_press_ends_without_any_key() {
+        let is_idle_at = |desk: &Desk, clock: u32| {
+            let mut hook = desk.hook.clone();
+            hook.drop_stale(clock, &desk.pc);
+            hook.is_idle()
         };
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        env.physically_down.set(true);
-        assert_eq!(s.on_key(key(SHIFT, true, 30), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(R, true, 60), &env), Outcome::pass());
+        // Held back: Windows can't tell whether it is down.
+        let mut desk = Desk::default();
+        desk.press(VK_LWIN);
+        desk.press(SIX);
+        let last = desk.clock;
+        assert!(!is_idle_at(&desk, last + PRESS_SILENCE_MS - 1));
+        assert!(is_idle_at(&desk, last + PRESS_SILENCE_MS));
+        // The event came while this was being asked.
+        assert!(!is_idle_at(&desk, last - 1));
+
+        // Passed on: it can.
+        let mut desk = Desk::default();
+        desk.press(VK_LWIN);
+        desk.press(V);
+        let last = desk.clock;
+        assert!(!is_idle_at(&desk, last + 120_000));
+        desk.release_unseen(VK_LWIN);
+        assert!(!is_idle_at(&desk, last + REPEAT_GAP_MS - 1));
+        assert!(is_idle_at(&desk, last + REPEAT_GAP_MS));
     }
 
-    #[test]
-    fn r_without_win_is_typing() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        assert_eq!(s.on_key(key(R, true, 0), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(R, false, 30), &env), Outcome::pass());
-        // A lost Win keyup long ago doesn't turn R into Win+R.
-        s.on_key(key(VK_LWIN, true, 1000), &env);
-        assert_eq!(s.on_key(key(R, true, 9000), &env), Outcome::pass());
-    }
+    // ---- every way of pressing a few keys ----
 
-    #[test]
-    fn other_keys_without_win_pass_untouched() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        assert_eq!(s.on_key(key(E, true, 0), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(D1, true, 0), &env), Outcome::pass());
-        assert_eq!(s, WinKeyState::default());
-    }
-
-    #[test]
-    fn a_missed_release_after_a_combo_does_not_turn_typing_into_shortcuts() {
-        // Win+3 brings an elevated window, or Win+R leads to a UAC prompt: the release of Win
-        // is never seen, and Win had stopped repeating.
-        for combo in [D3, R] {
-            let env = TestEnv::default();
-            let mut s = WinKeyState::default();
-            s.on_key(key(VK_LWIN, true, 0), &env);
-            s.on_key(key(combo, true, 40), &env);
-            s.on_key(key(combo, false, 90), &env);
-            let mut told = s.clone();
-            // Nobody noticed: the silence says so.
-            assert_eq!(s.on_key(key(E, true, 90_000), &env), Outcome::pass());
-            assert!(s.is_idle());
-            // The hook noticed.
-            told.forget_held_back();
-            assert_eq!(told.on_key(key(E, true, 200), &env), Outcome::pass());
-        }
-    }
-
-    #[test]
-    fn a_late_key_up_does_not_revive_a_dead_press() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        s.on_key(key(D3, true, 40), &env);
-        s.on_key(key(D3, false, 90), &env);
-        assert_eq!(s.on_key(key(E, false, 20_000), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(E, true, 20_100), &env), Outcome::pass());
-    }
-
-    #[test]
-    fn a_press_the_system_knows_about_is_not_forgotten() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        s.on_key(key(E, true, 50), &env);
-        s.forget_held_back();
-        assert_eq!(s.on_key(key(VK_LWIN, true, 600), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(VK_LWIN, false, 700), &env), Outcome::pass());
-    }
-
-    #[test]
-    fn stale_presses_end_by_themselves_so_the_hook_can_be_refreshed() {
-        let env = TestEnv::default();
-        // Held back: only the silence can tell.
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        s.on_key(key(D3, true, 40), &env);
-        s.drop_stale(5_000, &env);
-        assert!(!s.is_idle());
-        s.drop_stale(PRESS_SILENCE_MS + 40, &env);
-        assert!(s.is_idle());
-        // Forwarded: the system knows whether Win is still down.
-        s.on_key(key(VK_LWIN, true, 20_000), &env);
-        s.on_key(key(E, true, 20_050), &env);
-        env.physically_down.set(true);
-        s.drop_stale(60_000, &env);
-        assert!(!s.is_idle());
-        env.physically_down.set(false);
-        s.drop_stale(60_000, &env);
-        assert!(s.is_idle());
-    }
-
-    #[test]
-    fn digits_and_r_with_another_modifier_are_ordinary_shortcuts() {
-        for vk in [D1, R] {
-            // Ctrl went down before Win: the press is still held back, then forwarded.
-            let env = TestEnv::default();
-            env.modifier_down.set(true);
-            let mut s = WinKeyState::default();
-            assert_eq!(s.on_key(key(VK_LWIN, true, 0), &env), swallowed());
-            assert_eq!(s.on_key(key(vk, true, 40), &env), injected(vk));
-            assert_eq!(s.on_key(key(vk, false, 80), &env), Outcome::pass());
-            // Win passed on.
-            let env = TestEnv {
-                start_enabled: false,
-                ..TestEnv::default()
-            };
-            env.modifier_down.set(true);
-            env.physically_down.set(true);
-            let mut s = WinKeyState::default();
-            s.on_key(key(VK_LWIN, true, 0), &env);
-            assert_eq!(s.on_key(key(vk, true, 40), &env), Outcome::pass());
-        }
-        // Alone, it doesn't change what a lone press does.
-        let env = TestEnv::default();
-        env.modifier_down.set(true);
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        assert_eq!(s.on_key(key(VK_LWIN, false, 90), &env), toggled());
-    }
-
-    #[test]
-    fn a_claimed_key_stays_claimed_until_it_is_released() {
-        let env = TestEnv::default();
-        for vk in [D3, R, VK_L] {
-            let mut s = WinKeyState::default();
-            s.on_key(key(VK_LWIN, true, 0), &env);
-            s.on_key(key(vk, true, 40), &env);
-            s.on_key(key(VK_LWIN, false, 80), &env);
-            // Win is up: the repeats and the release don't reach the app in front.
-            assert_eq!(s.on_key(key(vk, true, 540), &env), swallowed());
-            assert_eq!(s.on_key(key(vk, false, 560), &env), swallowed());
-            // The next press is typing.
-            assert_eq!(s.on_key(key(vk, true, 700), &env), Outcome::pass());
-            assert_eq!(s.on_key(key(vk, false, 760), &env), Outcome::pass());
-        }
-    }
-
-    #[test]
-    fn a_claimed_key_whose_release_was_missed_can_be_typed_again() {
-        let env = TestEnv::default();
-        let mut s = WinKeyState::default();
-        s.on_key(key(VK_LWIN, true, 0), &env);
-        s.on_key(key(VK_L, true, 40), &env);
-        assert_eq!(s.on_key(key(VK_L, true, 30_000), &env), Outcome::pass());
-        assert_eq!(s.on_key(key(VK_L, false, 30_050), &env), Outcome::pass());
-    }
-
-    #[test]
-    fn the_release_of_a_key_held_before_win_is_not_swallowed() {
-        let env = TestEnv::default();
-        for vk in [D3, R, E] {
-            let mut s = WinKeyState::default();
-            assert_eq!(s.on_key(key(vk, true, 0), &env), Outcome::pass());
-            s.on_key(key(VK_LWIN, true, 50), &env);
-            assert_eq!(s.on_key(key(vk, false, 90), &env), Outcome::pass());
-            // And the press is still a lone one.
-            assert_eq!(s.on_key(key(VK_LWIN, false, 120), &env), toggled());
-        }
-    }
-
-    // ---- every short sequence of keys ----
-
-    const WALK_KEYS: [u16; 6] = [VK_LWIN, SHIFT, E, D3, R, VK_L];
-
-    /// The keyboard and what the system sees of it.
+    /// A desk, with what its keyboard looks like.
     #[derive(Clone, Default)]
-    struct World {
-        state: WinKeyState,
-        time: u32,
-        /// Keys that are down, the last one pressed at the end.
-        held: Vec<u16>,
-        /// Keys the system believes are down.
-        system: Vec<u16>,
-        /// Another key went down during the Win press.
-        combo: bool,
-        locked: bool,
-        trace: Vec<(u16, bool)>,
+    struct Session {
+        desk: Desk,
+        /// The keys that are down, in the order they were pressed.
+        fingers: Vec<u16>,
+        /// Something else was pressed since Win was.
+        win_is_accompanied: bool,
+        history: String,
     }
 
-    impl World {
-        fn system_sees(&mut self, vk: u16, down: bool) {
+    impl Session {
+        fn play(&mut self, vk: u16, down: bool) {
+            let repeats = down && self.fingers.contains(&vk);
+            self.fingers.retain(|key| *key != vk);
             if down {
-                if !self.system.contains(&vk) {
-                    self.system.push(vk);
-                }
-            } else {
-                self.system.retain(|k| *k != vk);
+                self.fingers.push(vk);
             }
-        }
+            self.history += &format!(" {}{vk:X}", if down { '+' } else { '-' });
+            let history = &self.history;
+            let was_known = self.desk.pc.is_down(vk);
+            let was_held_back = self.desk.hook.holds_back();
 
-        fn feed(&mut self, vk: u16, down: bool, env: &TestEnv) {
-            let repeat = down && self.held.contains(&vk);
-            self.held.retain(|k| *k != vk);
-            if down {
-                self.held.push(vk);
-            }
-            self.trace.push((vk, down));
-            self.time += 60;
-            env.physically_down.set(self.system.contains(&VK_LWIN));
-            env.modifier_down.set(self.system.contains(&SHIFT));
-            let known = self.system.contains(&vk);
-            let was_held_back = self.state.holds_back();
-            let out = self.state.on_key(key(vk, down, self.time), env);
+            let outcome = self.desk.event(vk, down);
 
-            if out.swallow {
-                assert!(
-                    !known || down,
-                    "swallowed a release the system waits for: {:?}",
-                    self.trace
-                );
-            } else {
-                self.system_sees(vk, down);
-            }
-            if vk == VK_LWIN {
-                if down && !repeat {
-                    self.combo = false;
-                    self.locked = false;
-                }
-                let lone = !down && was_held_back && !self.combo && !self.locked;
-                assert_eq!(
-                    out.actions.contains(&Action::ToggleStart),
-                    lone,
-                    "{:?}",
-                    self.trace
-                );
-            } else if down && !repeat {
-                self.combo = true;
-            }
-            if repeat {
-                assert!(out.actions.is_empty(), "{:?}", self.trace);
-            }
-            for action in out.actions {
-                match action {
-                    Action::Inject(keys) => {
-                        assert!(self.held.contains(&VK_LWIN), "{:?}", self.trace);
-                        for k in keys {
-                            self.system_sees(k.vk, !k.up);
-                        }
-                    }
-                    Action::SendMask => {
-                        assert!(self.system.contains(&VK_LWIN), "{:?}", self.trace)
-                    }
-                    Action::Lock => self.locked = true,
+            let hides_a_release = outcome.swallow && !down && was_known;
+            assert!(!hides_a_release, "Windows still waits for it:{history}");
+            assert!(!repeats || outcome.actions.is_empty(), "twice:{history}");
+            let opens_menu = outcome.actions.contains(&Action::ToggleStart);
+            let is_lone_win = vk == VK_LWIN && !down && was_held_back && !self.win_is_accompanied;
+            assert_eq!(opens_menu, is_lone_win, "the menu:{history}");
+            for action in &outcome.actions {
+                let is_possible = match action {
+                    Action::ToggleStart => true,
+                    Action::SendMask => self.desk.pc.is_down(VK_LWIN),
                     Action::DockWinNumber(_) | Action::OpenRun => {
-                        assert!(self.held.contains(&VK_LWIN), "{:?}", self.trace);
-                        assert!(!self.system.contains(&SHIFT), "{:?}", self.trace);
+                        self.fingers.contains(&VK_LWIN) && !self.desk.pc.is_down(CTRL)
                     }
-                    Action::ToggleStart => {}
-                }
+                    Action::Lock | Action::Inject(_) => self.fingers.contains(&VK_LWIN),
+                };
+                assert!(is_possible, "{action:?}:{history}");
+            }
+            if !repeats && down {
+                self.win_is_accompanied = vk != VK_LWIN;
             }
         }
 
-        /// Whatever happened, letting go of every key leaves nothing down.
-        fn check_release(&self, env: &TestEnv) {
-            for newest_first in [false, true] {
-                let mut end = self.clone();
-                let mut order = end.held.clone();
-                if newest_first {
-                    order.reverse();
-                }
-                for vk in order {
-                    end.feed(vk, false, env);
-                }
-                assert!(end.system.is_empty(), "{:?} {:?}", end.system, end.trace);
-                assert!(end.state.is_idle(), "{:?}", end.trace);
-                assert_eq!(end.state.claims, [None; CLAIM_SLOTS], "{:?}", end.trace);
+        /// Whatever was pressed, nothing stays down when the hands leave the keyboard.
+        fn let_go(mut self, last_first: bool) {
+            let mut fingers = self.fingers.clone();
+            if last_first {
+                fingers.reverse();
             }
-        }
-
-        fn walk(&self, depth: usize, env: &TestEnv) {
-            self.check_release(env);
-            if depth == 0 {
-                return;
-            }
-            for vk in WALK_KEYS {
-                let mut next = self.clone();
-                next.feed(vk, !self.held.contains(&vk), env);
-                next.walk(depth - 1, env);
-            }
-            // Only the last key pressed repeats.
-            if let (Some(&last), Some((_, true))) = (self.held.last(), self.trace.last()) {
-                let mut next = self.clone();
-                next.feed(last, true, env);
-                next.walk(depth - 1, env);
-            }
+            fingers.into_iter().for_each(|key| self.play(key, false));
+            let Self { desk, history, .. } = self;
+            assert!(desk.pc.down.borrow().is_empty(), "Windows:{history}");
+            assert!(desk.hook.is_idle(), "{history}");
+            assert!(desk.hook.claims.iter().all(Option::is_none), "{history}");
         }
     }
 
     #[test]
-    fn no_sequence_leaves_a_key_stuck() {
-        for bits in 0u8..32 {
-            let on = |bit: u8| bits & (1 << bit) != 0;
-            let env = TestEnv {
-                taskbar_hidden: on(0),
-                start_enabled: on(1),
-                win_number_enabled: on(2),
-                run_enabled: on(3),
-                elevated_foreground: on(4),
-                ..TestEnv::default()
+    fn no_key_stays_down_whatever_is_pressed() {
+        const EVENTS: usize = 5;
+        for switches in 0..1 << 5 {
+            let is_on = |switch: u32| switches >> switch & 1 == 1;
+            let desk = Desk::with(|pc| {
+                pc.taskbar_hidden = is_on(0);
+                pc.start = is_on(1);
+                pc.numbers = is_on(2);
+                pc.run = is_on(3);
+                pc.elevated = is_on(4);
+            });
+            let start = Session {
+                desk,
+                ..Session::default()
             };
-            World::default().walk(5, &env);
+            // Each round adds one event to every session.
+            let mut sessions = vec![(start, None)];
+            for _ in 0..EVENTS {
+                let mut longer: Vec<(Session, Option<u16>)> = Vec::new();
+                for (session, repeating) in sessions {
+                    for key in [VK_LWIN, CTRL, V, SIX, R, VK_L] {
+                        let mut next = session.clone();
+                        let down = !session.fingers.contains(&key);
+                        next.play(key, down);
+                        longer.push((next, down.then_some(key)));
+                    }
+                    // A keyboard only repeats the last key, until another event.
+                    if let Some(key) = repeating {
+                        let mut next = session;
+                        next.play(key, true);
+                        longer.push((next, repeating));
+                    }
+                }
+                for (session, _) in &longer {
+                    session.clone().let_go(false);
+                    session.clone().let_go(true);
+                }
+                sessions = longer;
+            }
         }
     }
 }

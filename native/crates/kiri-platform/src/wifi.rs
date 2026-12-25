@@ -205,13 +205,25 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
     radio::set_radio_state(RadioKind::WiFi, enabled)
 }
 
-pub fn open_settings_page(page: String) -> Result<(), String> {
-    let uri = match page.as_str() {
-        "wifi" => "ms-settings:network-wifi",
-        "location" => "ms-settings:privacy-location",
-        _ => return Err(format!("Unknown settings page: {page}")),
-    };
-    open_path(uri)
+/// A page of Windows' Settings.
+#[derive(Clone, Copy, Debug)]
+pub enum SettingsPage {
+    Networks,
+    /// Where apps get the access to the location that the list of networks needs.
+    Location,
+}
+
+impl SettingsPage {
+    fn uri(self) -> &'static str {
+        match self {
+            Self::Networks => "ms-settings:network-wifi",
+            Self::Location => "ms-settings:privacy-location",
+        }
+    }
+}
+
+pub fn open_settings_page(page: SettingsPage) -> Result<(), String> {
+    open_path(page.uri())
 }
 
 /// Emits `Event::WifiChanged` from now on, until the process ends. Returns at once.
@@ -240,72 +252,95 @@ mod tests {
     use super::*;
     use profile::Security;
 
-    fn seen(name: &str, signal: u32, profile: Option<&str>, connected: bool) -> Seen {
+    /// A network with this signal, and the name of its profile if it is saved.
+    fn seen(name: &str, signal: u32, profile: &str) -> Seen {
         Seen {
             ssid: Ssid::from(name),
             signal,
-            security: Security::Wpa2,
+            security: Security::Wpa3,
             tkip: false,
-            connected,
-            profile: profile.map(str::to_owned),
+            connected: false,
+            profile: Some(profile.to_owned()).filter(|profile| !profile.is_empty()),
         }
     }
 
     #[test]
-    fn a_network_seen_twice_is_listed_once() {
-        let networks = tidy(vec![
-            seen("Home", 40, None, false),
-            seen("Home", 70, Some("Home 2"), true),
-        ]);
-        assert_eq!(networks, [seen("Home", 70, Some("Home 2"), true)]);
-    }
-
-    #[test]
-    fn the_most_useful_networks_come_first() {
-        let names: Vec<_> = tidy(vec![
-            seen("strongest", 100, None, false),
-            seen("beta", 50, None, false),
-            seen("Alpha", 50, None, false),
-            seen("saved weak", 10, Some("x"), false),
-            seen("saved strong", 90, Some("y"), false),
-            seen("current", 5, Some("z"), true),
-        ])
-        .iter()
-        .map(|network| network.ssid.name())
-        .collect();
-        assert_eq!(
-            names,
-            [
-                "current",
-                "saved strong",
-                "saved weak",
-                "strongest",
-                "Alpha",
-                "beta"
-            ]
-        );
-    }
-
-    #[test]
-    fn only_real_cables_count_as_ethernet() {
-        let mut row = MIB_IF_ROW2 {
-            Type: IF_TYPE_ETHERNET_CSMACD,
-            OperStatus: IfOperStatusUp,
-            MediaConnectState: MediaConnectStateConnected,
-            ..Default::default()
+    fn repeated_networks_become_one_with_the_best_of_each() {
+        let current = Seen {
+            connected: true,
+            ..seen("Cafetería", 22, "")
         };
-        assert!(!is_live_cable(&row));
-        row.InterfaceAndOperStatusFlags._bitfield = 0b101;
-        assert!(is_live_cable(&row));
-        row.Type = 71;
-        assert!(!is_live_cable(&row));
+        let merged = tidy(vec![
+            seen("Cafetería", 61, ""),
+            seen("Library", 48, ""),
+            seen("Cafetería", 35, "Cafetería (old)"),
+            current,
+        ]);
+        let expected = Seen {
+            connected: true,
+            ..seen("Cafetería", 61, "Cafetería (old)")
+        };
+        assert_eq!(merged, [expected, seen("Library", 48, "")]);
     }
 
     #[test]
-    fn unknown_settings_pages_are_refused() {
-        assert_eq!(
-            open_settings_page("vpn".into()).unwrap_err(),
-            "Unknown settings page: vpn"
-        );
+    fn networks_go_by_use_then_signal_then_name() {
+        let expected = [
+            Seen {
+                connected: true,
+                ..seen("in use", 1, "")
+            },
+            seen("office", 77, "office"),
+            seen("train", 30, "train"),
+            seen("Neighbour", 99, ""),
+            seen("attic", 64, ""),
+            seen("Basement", 64, ""),
+            seen("cellar", 64, ""),
+        ];
+        let mut backwards = expected.to_vec();
+        backwards.reverse();
+        assert_eq!(tidy(backwards), expected);
+        assert!(tidy(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn a_cable_needs_a_card_a_connector_and_a_signal() {
+        let cable = || {
+            let mut row = MIB_IF_ROW2 {
+                Type: IF_TYPE_ETHERNET_CSMACD,
+                OperStatus: IfOperStatusUp,
+                MediaConnectState: MediaConnectStateConnected,
+                ..Default::default()
+            };
+            // Hardware and connector, among others.
+            row.InterfaceAndOperStatusFlags._bitfield = 0b1000_0101;
+            row
+        };
+        assert!(is_live_cable(&cable()));
+        type Remove = fn(&mut MIB_IF_ROW2);
+        let without: [(&str, Remove); 5] = [
+            ("hardware", |row| {
+                row.InterfaceAndOperStatusFlags._bitfield = 0b100
+            }),
+            ("connector", |row| {
+                row.InterfaceAndOperStatusFlags._bitfield = 0b001
+            }),
+            // 131 is a tunnel.
+            ("Ethernet", |row| row.Type = 131),
+            ("link", |row| row.OperStatus = Default::default()),
+            ("signal", |row| row.MediaConnectState = Default::default()),
+        ];
+        for (what, remove) in without {
+            let mut row = cable();
+            remove(&mut row);
+            assert!(!is_live_cable(&row), "without {what}");
+        }
+    }
+
+    #[test]
+    fn the_pages_are_of_the_settings_of_windows() {
+        for page in [SettingsPage::Networks, SettingsPage::Location] {
+            assert!(page.uri().starts_with("ms-settings:"), "{page:?}");
+        }
     }
 }

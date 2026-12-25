@@ -335,47 +335,51 @@ fn entries(s: &Shell) -> Vec<DeviceEntry> {
     pc.into_iter().chain(paired).chain(wired).collect()
 }
 
-/// A time in minutes, at least one; `None` for the 0 of an unknown one.
-fn duration(seconds: Option<u64>) -> Option<String> {
-    let seconds = seconds.filter(|seconds| *seconds > 0)?;
-    let minutes = ((seconds + 30) / 60).max(1);
+/// A time to the nearest minute, and never "0 min".
+fn duration(seconds: u64) -> String {
+    const MINUTE: u64 = 60;
+    let minutes = (seconds.max(MINUTE) + MINUTE / 2) / MINUTE;
     let (hours, rest) = (minutes / 60, minutes % 60);
-    Some(match (hours, rest) {
-        (0, _) => t!("ui.connectedDevicesPanel.minutesMin", minutes = minutes),
-        (_, 0) => t!("ui.connectedDevicesPanel.hoursH", hours = hours),
-        _ => t!(
+    if hours == 0 {
+        t!("ui.connectedDevicesPanel.minutesMin", minutes = minutes)
+    } else if rest == 0 {
+        t!("ui.connectedDevicesPanel.hoursH", hours = hours)
+    } else {
+        t!(
             "ui.connectedDevicesPanel.hoursHRestMin",
             hours = hours,
             rest = rest
-        ),
-    })
+        )
+    }
 }
 
 fn pc_status(pc: &BatteryDetails) -> String {
-    if pc.charging {
-        match duration(pc.seconds_to_full) {
-            Some(time) => t!("ui.connectedDevicesPanel.chargingTimeLeft", value1 = time),
-            None => t!("notch.status.charging"),
-        }
-    } else if pc.plugged_in {
-        t!("ui.featurePreview.pluggedIn")
+    let estimate = if pc.charging {
+        pc.seconds_to_full
     } else {
-        match duration(pc.seconds_left) {
-            Some(time) => t!("ui.connectedDevicesPanel.value1Left", value1 = time),
-            None => t!("ui.connectedDevicesPanel.onBattery"),
-        }
+        pc.seconds_left
+    };
+    // Windows gives 0 when it doesn't know.
+    let time = estimate.filter(|seconds| *seconds > 0).map(duration);
+    match (pc.charging, pc.plugged_in, time) {
+        (true, _, Some(time)) => t!("ui.connectedDevicesPanel.chargingTimeLeft", value1 = time),
+        (true, _, None) => t!("notch.status.charging"),
+        // Full, or kept from charging further.
+        (false, true, _) => t!("ui.featurePreview.pluggedIn"),
+        (false, false, Some(time)) => t!("ui.connectedDevicesPanel.value1Left", value1 = time),
+        (false, false, None) => t!("ui.connectedDevicesPanel.onBattery"),
     }
 }
 
-/// The second line of a row.
+/// What a row says under the name.
 fn status(d: &Devices, entry: &DeviceEntry) -> String {
-    if entry.kind == EntryKind::ThisPc {
-        return d.battery.as_ref().map(pc_status).unwrap_or_default();
-    }
-    match entry.battery {
-        _ if entry.wired && entry.id == JACK_ID => t!("ui.connectedDevicesPanel.headphoneJack"),
+    let is_pc = entry.kind == EntryKind::ThisPc;
+    match (&d.battery, &entry.battery) {
+        (Some(pc), _) if is_pc => pc_status(pc),
+        (None, _) if is_pc => String::new(),
+        _ if entry.id == JACK_ID => t!("ui.connectedDevicesPanel.headphoneJack"),
         _ if entry.wired => t!("ui.connectedDevicesPanel.usb"),
-        BatteryLevels::Parts { .. } => t!("ui.connectedDevicesPanel.partsHint"),
+        (_, BatteryLevels::Parts { .. }) => t!("ui.connectedDevicesPanel.partsHint"),
         _ => t!("notch.commandCenter.connected"),
     }
 }
@@ -445,12 +449,16 @@ mod tests {
 
     #[test]
     fn times() {
-        let shown = |seconds| duration(Some(seconds)).unwrap_or_default();
-        assert_eq!(shown(0), "");
-        assert_eq!(shown(10), "1 min");
-        assert_eq!(shown(45 * 60), "45 min");
-        assert_eq!(shown(59 * 60 + 50), "1 h");
-        assert_eq!(shown(190 * 60), "3 h 10 min");
+        for (seconds, shown) in [
+            (1, "1 min"),
+            (89, "1 min"),
+            (90, "2 min"),
+            (26 * 60, "26 min"),
+            (2 * 3600 - 30, "2 h"),
+            (5 * 3600 + 7 * 60, "5 h 7 min"),
+        ] {
+            assert_eq!(duration(seconds), shown);
+        }
     }
 
     #[test]

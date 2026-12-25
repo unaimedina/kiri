@@ -13,38 +13,58 @@ use crate::com::ComScope;
 use crate::devices::container::{gather, instance_ids};
 use crate::types::{BtBatteryEvent, BtBudsEvent, BtConnectionEvent, BtDevice, BudsBattery};
 
-/// The same device in another listing. Its id can be the one of its other link.
-fn find<'a>(devices: &'a [BtDevice], id: &str, name: &str) -> Option<&'a BtDevice> {
-    let by_id = devices.iter().find(|device| device.id == id);
-    by_id.or_else(|| devices.iter().find(|device| device.name == name))
+/// A device to look for in other listings. When it has two links, the id can be the one of either.
+struct Known {
+    id: String,
+    name: String,
+}
+
+impl Known {
+    fn new(device: &BtDevice) -> Self {
+        Self {
+            id: device.id.clone(),
+            name: device.name.clone(),
+        }
+    }
+
+    /// Another device may have the same name, so the one with the same id goes first.
+    fn find_in<'a>(&self, devices: &'a [BtDevice]) -> Option<&'a BtDevice> {
+        devices
+            .iter()
+            .filter(|device| device.id == self.id || device.name == self.name)
+            .min_by_key(|device| device.id != self.id)
+    }
+
+    /// The battery, if it is still connected.
+    fn battery_in(&self, devices: &[BtDevice]) -> Option<u8> {
+        let device = self.find_in(devices)?;
+        device.battery.filter(|_| device.connected)
+    }
 }
 
 /// The devices that connected or disconnected. Pairing or removing one doesn't count.
 fn changes<'a>(before: &[BtDevice], now: &'a [BtDevice]) -> Vec<&'a BtDevice> {
     now.iter()
         .filter(|device| {
-            find(before, &device.id, &device.name)
+            Known::new(device)
+                .find_in(before)
                 .is_some_and(|old| old.connected != device.connected)
         })
         .collect()
 }
 
-fn battery_of(devices: &[BtDevice], id: &str, name: &str) -> Option<u8> {
-    find(devices, id, name)
-        .filter(|device| device.connected)?
-        .battery
-}
-
-/// Windows often learns the battery a moment after the connection.
-fn report_late_battery(id: String, name: String) {
+/// Looks for the battery of a device that has just connected without telling it. It gives up
+/// after a few seconds: many devices never do.
+fn report_late_battery(device: Known) {
+    const PAUSES: [Duration; 2] = [Duration::from_millis(1500), Duration::from_millis(2000)];
     thread::spawn(move || {
-        for wait in [1500, 2000] {
-            thread::sleep(Duration::from_millis(wait));
-            let devices = list_devices().unwrap_or_default();
-            if let Some(battery) = battery_of(&devices, &id, &name) {
-                bus::emit(Event::BluetoothBattery(BtBatteryEvent { id, battery }));
-                return;
-            }
+        let battery = PAUSES.into_iter().find_map(|pause| {
+            thread::sleep(pause);
+            device.battery_in(&list_devices().ok()?)
+        });
+        if let Some(battery) = battery {
+            let id = device.id;
+            bus::emit(Event::BluetoothBattery(BtBatteryEvent { id, battery }));
         }
     });
 }
@@ -108,7 +128,7 @@ fn report(device: &BtDevice) {
         return;
     }
     if device.battery.is_none() {
-        report_late_battery(device.id.clone(), device.name.clone());
+        report_late_battery(Known::new(device));
     }
     if device.kind == "audio" {
         report_buds(device.id.clone(), device.name.clone());
@@ -158,58 +178,76 @@ pub fn start_notifications() {
 mod tests {
     use super::*;
 
-    fn device(id: &str, name: &str, connected: bool, battery: Option<u8>) -> BtDevice {
+    fn device(id: &str, name: &str, battery: Option<u8>) -> BtDevice {
         BtDevice {
-            id: id.into(),
-            name: name.into(),
-            kind: "audio",
+            id: id.to_owned(),
+            name: name.to_owned(),
+            kind: "mouse",
             form: None,
-            connected,
+            connected: true,
             battery,
-            can_connect: true,
+            can_connect: false,
         }
     }
 
-    fn changed(before: &[BtDevice], now: &[BtDevice]) -> Vec<(String, bool)> {
-        changes(before, now)
-            .into_iter()
-            .map(|device| (device.id.clone(), device.connected))
-            .collect()
+    fn off(device: BtDevice) -> BtDevice {
+        BtDevice {
+            connected: false,
+            ..device
+        }
+    }
+
+    /// The ids of what changed.
+    fn changed<'a>(before: &[BtDevice], now: &'a [BtDevice]) -> Vec<&'a str> {
+        let devices = changes(before, now).into_iter();
+        devices.map(|device| device.id.as_str()).collect()
     }
 
     #[test]
-    fn only_known_devices_change() {
-        let on = |id| device(id, id, true, Some(72));
-        let off = |id| device(id, id, false, None);
+    fn a_change_needs_a_before_and_an_after() {
+        let pen = || device("7A", "Stylus", None);
+        let pad = || device("7B", "Trackpad", Some(33));
+        let new = || device("7C", "New", None);
+        // A battery is no change.
+        let same = [pen(), device("7B", "Trackpad", Some(32))];
+        assert!(changed(&[pen(), pad()], &same).is_empty());
         assert_eq!(
-            changed(&[off("a"), on("b")], &[on("a"), on("b"), on("c")]),
-            [("a".to_owned(), true)]
+            changed(&[off(pen()), pad()], &[pen(), off(pad())]),
+            ["7A", "7B"]
         );
-        assert_eq!(
-            changed(&[on("a"), on("b"), on("c")], &[off("a"), on("b")]),
-            [("a".to_owned(), false)]
-        );
+        // Paired and removed.
+        assert!(changed(&[pen()], &[pen(), new()]).is_empty());
+        assert!(changed(&[pen(), new()], &[pen()]).is_empty());
     }
 
     #[test]
-    fn a_device_listed_by_its_other_link_is_the_same() {
-        let old = [device("old-classic-id", "Headphones", true, None)];
-        assert!(changed(&old, &[device("new-le-id", "Headphones", true, None)]).is_empty());
-        assert_eq!(
-            changed(&old, &[device("new-le-id", "Headphones", false, None)]),
-            [("new-le-id".to_owned(), false)]
-        );
+    fn a_device_can_come_back_with_another_id() {
+        let before = [device("Bluetooth#22", "Speaker", None)];
+        let now = device("BluetoothLE#22", "Speaker", None);
+        assert!(changed(&before, std::slice::from_ref(&now)).is_empty());
+        assert_eq!(changed(&before, &[off(now)]), ["BluetoothLE#22"]);
     }
 
     #[test]
-    fn the_late_battery_is_of_the_same_connected_device() {
-        let devices = [
-            device("le-id", "Headphones", true, Some(64)),
-            device("off", "off", false, Some(10)),
+    fn the_id_says_more_than_the_name() {
+        // Two mice of the same model.
+        let list = [
+            device("m1", "MX Anywhere", Some(15)),
+            device("m2", "MX Anywhere", Some(95)),
+            off(device("m3", "Old mouse", Some(50))),
         ];
-        assert_eq!(battery_of(&devices, "le-id", "x"), Some(64));
-        assert_eq!(battery_of(&devices, "classic-id", "Headphones"), Some(64));
-        assert_eq!(battery_of(&devices, "off", "off"), None);
-        assert_eq!(battery_of(&devices, "nope", "nope"), None);
+        for (id, name, battery) in [
+            ("m2", "MX Anywhere", Some(95)),
+            ("m2", "Renamed", Some(95)),
+            ("m9", "MX Anywhere", Some(15)),
+            ("m3", "Old mouse", None),
+            ("m9", "Unknown", None),
+        ] {
+            let known = Known {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            };
+            assert_eq!(known.battery_in(&list), battery, "{id} {name}");
+        }
     }
 }

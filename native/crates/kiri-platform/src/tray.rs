@@ -333,53 +333,62 @@ fn hosted_by_explorer(path: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn found(id: &str, path: &str, tooltip: &str) -> Found {
-        Found {
-            id: id.into(),
-            path: path.into(),
-            tooltip: tooltip.into(),
+    #[test]
+    fn an_app_has_all_the_icons_of_its_program() {
+        let icons = [
+            (r"D:\sync\Sync.exe", "a", "Up to date"),
+            (r"D:\backup\backup.exe", "b", ""),
+            (r"D:\SYNC\sync.exe", "c", "2 conflicts"),
+            // Of Windows, and of Kiri itself.
+            (r"C:\WINDOWS\Explorer.exe", "d", "Eject"),
+            (r"d:\tools\KIRI.exe", "e", "Kiri"),
+        ];
+        let list = |own| {
+            let found = icons.map(|(path, id, tooltip)| Found {
+                id: id.to_owned(),
+                path: path.to_owned(),
+                tooltip: tooltip.to_owned(),
+            });
+            by_app(found.into(), own)
+                .into_iter()
+                .map(|(path, icons)| {
+                    let icons = icons.iter().map(|(id, tooltip)| format!("{id}={tooltip}"));
+                    format!("{path}: {}", icons.collect::<Vec<_>>().join("; "))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut expected = vec![
+            r"D:\backup\backup.exe: b=",
+            // The path is the one of its first icon.
+            r"D:\sync\Sync.exe: a=Up to date; c=2 conflicts",
+        ];
+        assert_eq!(list(Some(r"D:\Tools\kiri.exe")), expected);
+        expected.push(r"d:\tools\KIRI.exe: e=Kiri");
+        assert_eq!(list(None), expected);
+        assert!(by_app(Vec::new(), None).is_empty());
+    }
+
+    #[test]
+    fn explorer_is_told_by_the_whole_file_name() {
+        for (path, expected) in [
+            ("explorer.exe", true),
+            ("C:/Windows/EXPLORER.exe", true),
+            (r"D:\old\Windows\explorer.exe", true),
+            (r"D:\Tools\iexplorer.exe", false),
+            (r"D:\explorer.exe\tool.exe", false),
+            (r"C:\Windows\System32\ctfmon.exe", false),
+            ("", false),
+        ] {
+            assert_eq!(hosted_by_explorer(path), expected, "{path}");
         }
     }
 
     #[test]
-    fn icons_of_one_executable_are_one_app() {
-        let apps = by_app(
-            vec![
-                found("1", r"C:\Zed\zed.exe", "Zed"),
-                found("2", r"C:\Apps\Mail.exe", "Inbox"),
-                found("3", r"C:\Windows\explorer.exe", "Bluetooth"),
-                found("4", r"c:\apps\mail.exe", ""),
-                found("5", r"C:\Kiri\KIRI.exe", "Kiri"),
-            ],
-            Some(r"C:\Kiri\kiri.exe"),
-        );
-        let pair = |id: &str, name: &str| (id.to_owned(), name.to_owned());
-        assert_eq!(
-            apps,
-            [
-                (
-                    r"C:\Apps\Mail.exe".to_owned(),
-                    vec![pair("2", "Inbox"), pair("4", "")]
-                ),
-                (r"C:\Zed\zed.exe".to_owned(), vec![pair("1", "Zed")]),
-            ]
-        );
-    }
-
-    #[test]
-    fn only_explorer_itself_hosts_system_icons() {
-        assert!(hosted_by_explorer(r"C:\Windows\explorer.exe"));
-        assert!(hosted_by_explorer(r"C:\WINDOWS\Explorer.EXE"));
-        assert!(!hosted_by_explorer(
-            r"C:\Windows\System32\SecurityHealthSystray.exe"
-        ));
-        assert!(!hosted_by_explorer(r"C:\Apps\Discord.exe"));
-    }
-
-    #[test]
-    fn an_unknown_id_is_an_icon_that_is_gone() {
-        assert_eq!(click("no such icon"), Err(Failure::NotRunning));
-        assert_eq!(open_menu(""), Err(Failure::NotRunning));
+    fn an_id_nobody_gave_opens_nothing() {
+        for id in ["", "sync", "{not-a-guid}", "-1:-1"] {
+            assert_eq!(click(id), Err(Failure::NotRunning), "{id:?}");
+            assert_eq!(open_menu(id), Err(Failure::NotRunning), "{id:?}");
+        }
     }
 
     #[test]

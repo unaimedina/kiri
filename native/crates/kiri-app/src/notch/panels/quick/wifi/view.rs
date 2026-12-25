@@ -9,7 +9,7 @@ use super::{
 use crate::app;
 use crate::notch::mode::PanelId;
 use crate::notch::{stable_key, NotchPress, NotchRequest};
-use crate::platform::wifi::{self, WifiNetwork};
+use crate::platform::wifi::{self, SettingsPage, WifiNetwork};
 use crate::state::theme::{ColorExt, Palette};
 use crate::state::Shell;
 use crate::t;
@@ -24,9 +24,9 @@ fn signal_icon(signal: u32) -> IconName {
     }
 }
 
-fn open_settings(page: &'static str) {
+fn open_settings(page: SettingsPage) {
     app::system_thread(move || {
-        if let Err(e) = wifi::open_settings_page(page.to_owned()) {
+        if let Err(e) = wifi::open_settings_page(page) {
             eprintln!("kiri: opening Windows settings failed: {e}");
         }
     });
@@ -40,7 +40,7 @@ pub(in super::super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         .child(header(w, p))
         .child(style::body(body(w, p)))
         .child(style::footer("wifi-more", p, more, |_, _| {
-            open_settings("wifi")
+            open_settings(SettingsPage::Networks)
         }))
 }
 
@@ -87,7 +87,7 @@ fn body(w: &Wifi, p: &Palette) -> El {
                 settings,
                 false,
                 false,
-                |_, _| open_settings("location"),
+                |_, _| open_settings(SettingsPage::Location),
             ));
     }
     if list.networks.is_empty() {
@@ -153,7 +153,7 @@ fn actions(w: &Wifi, network: &WifiNetwork, p: &Palette) -> El {
                 settings,
                 false,
                 false,
-                |_, _| open_settings("wifi"),
+                |_, _| open_settings(SettingsPage::Networks),
             )));
     }
     if offer.password {

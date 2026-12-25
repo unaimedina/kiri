@@ -127,125 +127,125 @@ mod tests {
     use super::*;
     use DeviceArtKey::*;
 
-    fn audio(name: &str, form: Option<&str>) -> DeviceArtKey {
-        device_art_for(DeviceIdentity {
-            kind: "audio",
-            form,
-            name,
-        })
+    const HEADSET: Option<&str> = Some("headset");
+
+    #[track_caller]
+    fn check(kind: &str, form: Option<&str>, name: &str, art: DeviceArtKey) {
+        let device = DeviceIdentity { kind, form, name };
+        assert_eq!(device_art_for(device), art, "{form:?} {name:?}");
     }
 
-    fn assert_all(expected: DeviceArtKey, form: Option<&str>, names: &[&str]) {
-        for name in names {
-            assert_eq!(audio(name, form), expected, "{name}");
+    /// Every name in a list with one per line.
+    #[track_caller]
+    fn check_audio(form: Option<&str>, names: &str, art: DeviceArtKey) {
+        for name in names.lines().map(str::trim).filter(|name| !name.is_empty()) {
+            check("audio", form, name, art);
         }
     }
 
     #[test]
-    fn stems_show_in_the_name_only() {
-        let names = [
-            "Ana's AirPods",
-            "Air Pods Pro",
-            "EarPods",
-            "HUAWEI FreeBuds 5i",
-        ];
-        assert_all(StemBuds, Some("headset"), &names);
-        assert_all(StemBuds, None, &["FreeBuds Pro", "Stem One"]);
+    fn earbuds_with_a_stem() {
+        let names = "Marta’s AirPods Pro
+            air pods 4
+            Earpods
+            HUAWEI FreeBuds SE 2
+            Free Buds 6
+            Acme Stem 40";
+        for form in [None, HEADSET, Some("earbuds")] {
+            check_audio(form, names, StemBuds);
+        }
     }
 
     #[test]
-    fn headphones_named_after_earbuds() {
-        assert_all(
-            Headphones,
-            Some("headset"),
-            &["Ana's AirPods Max", "FreeBuds Studio"],
-        );
+    fn earbuds_without_a_stem() {
+        let names = "Galaxy Buds3 FE
+            CMF Buds
+            JBL Tune 220TWS
+            Acme TWS
+            LG Tone Free T90S
+            Nothing Ear
+            Ear (2)
+            Acme In Ear 20
+            Jabra Earbud";
+        check_audio(HEADSET, names, RoundBuds);
+        // The name says nothing, but Windows does.
+        check_audio(Some("earbuds"), "Momentum 4\nJBL", RoundBuds);
     }
 
     #[test]
-    fn earbuds_by_name_or_form() {
-        let names = [
-            "Galaxy Buds2 Pro",
-            "Pixel Buds",
-            "LG TONE Free FN6",
-            "Tune 225TWS",
-            "Nothing Ear (a)",
-            "Ear (1)",
-            "Generic In-Ear",
-        ];
-        assert_all(RoundBuds, Some("headset"), &names);
-        assert_all(RoundBuds, Some("earbuds"), &["QX-7"]);
+    fn neckbands() {
+        let names = "Acme Neckband
+            neck band pro
+            Smart Collar
+            WI-SP500
+            WI-C310
+            boAt Rockerz 330
+            Rockerz 103 Pro
+            JBL Tune 205BT
+            Tune290 BT
+            Bullets Wireless 2
+            realme Buds Wireless 5 ANC
+            HBS-835
+            LG Tone Style
+            Samsung Level U2
+            boAt Probass Curve ANC
+            HONOR FreeLace";
+        check_audio(HEADSET, names, Neckband);
+        check_audio(Some("neckband"), "Momentum 4\nJBL", Neckband);
     }
 
     #[test]
-    fn neckbands_say_headset() {
-        let names = [
-            "Sports Neckband",
-            "Neck Band 3",
-            "Collar X",
-            "WI-C100",
-            "WI-1000XM2",
-            "boAt Rockerz 255 Pro+",
-            "JBL Tune 215BT",
-            "OnePlus Bullets Wireless Z2",
-            "realme Buds Wireless 3",
-            "LG HBS-910",
-            "LG Tone Ultra",
-            "Level U Pro",
-            "ProBass Curve",
-            "HUAWEI FreeLace Pro",
-        ];
-        assert_all(Neckband, Some("headset"), &names);
-        assert_all(Neckband, Some("neckband"), &["QX-7"]);
+    fn headphones() {
+        let names = "AirPods Max USB-C
+            HUAWEI FreeBuds Studio 2
+            boAt Rockerz 551
+            Rockerz 400
+            JBL Tune 570BT
+            JBL Tune 300BT
+            WH-CH720N
+            Wireless 7
+            Ecosystem
+            Soundcore Space One
+            Acme On-Ear 12
+            Around Ear 700";
+        check_audio(HEADSET, names, Headphones);
+        // Nothing to go by.
+        check("audio", None, "", Headphones);
+        check("audio", None, "Momentum 4", Headphones);
     }
 
     #[test]
-    fn near_misses_are_headphones() {
-        let names = [
-            "boAt Rockerz 450",
-            "JBL Tune 510BT",
-            "Wireless 2",
-            "WH-1000XM5",
-            "Audio System",
-            "Soundcore Life Q30",
-            "Acme Over-Ear 500",
-        ];
-        assert_all(Headphones, Some("headset"), &names);
-        assert_all(Headphones, None, &["", "QX-7"]);
+    fn speakers() {
+        let names = "JBL Charge 5
+            JBL PartyBox 110
+            Kitchen speaker
+            Echo Dot
+            Nest Mini
+            SoundLink Flex
+            Samsung Soundbar
+            Sound bar
+            WONDERBOOM 4
+            soundcore Motion 300";
+        check_audio(None, names, Speaker);
+        check_audio(Some("speaker"), "Momentum 4\nJBL", Speaker);
+        // Another brand's pulse, and one that is worn.
+        check("audio", None, "Acme Pulse", Headphones);
+        check("audio", Some("headphones"), "Soundcore Q45", Headphones);
     }
 
     #[test]
-    fn speakers_by_name_or_form() {
-        let names = [
-            "JBL Flip 6",
-            "Bose SoundLink",
-            "Sound Bar",
-            "Soundcore 3",
-            "UE BOOM 3",
-        ];
-        assert_all(Speaker, None, &names);
-        assert_all(Speaker, Some("speaker"), &["QX-7"]);
-    }
-
-    #[test]
-    fn other_kinds_have_one_drawing_whatever_the_name() {
-        let kinds = [
+    fn only_audio_looks_at_the_name() {
+        for (kind, art) in [
+            ("keyboard", Keyboard),
+            ("mouse", Mouse),
+            ("gamepad", Controller),
             ("phone", Phone),
             ("wearable", Watch),
-            ("gamepad", Controller),
-            ("mouse", Mouse),
-            ("keyboard", Keyboard),
             ("computer", Device),
             ("other", Device),
-            ("teapot", Device),
-        ];
-        for (kind, art) in kinds {
-            let device = DeviceIdentity {
-                kind,
-                form: None,
-                name: "AirPods",
-            };
-            assert_eq!(device_art_for(device), art, "{kind}");
+            ("", Device),
+        ] {
+            check(kind, Some("speaker"), "JBL Charge 5", art);
         }
     }
 }

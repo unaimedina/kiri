@@ -108,13 +108,14 @@ pub unsafe fn process_image_path(pid: u32) -> Option<String> {
 
 // ---- names -----------------------------------------------------------------------------------
 
-/// The best name for a window's app: its Start menu name if it has one, because programs often
-/// describe themselves badly.
+/// The name to show for the app of a window. The Start menu knows better than the program, whose
+/// own description may be anything.
 pub fn app_display_name(exe_path: &str, aumid: Option<&str>) -> String {
-    aumid
-        .filter(|id| id.contains('!'))
-        .and_then(installed_app_name)
-        .or_else(|| installed_app_name(exe_path))
+    let package_app = aumid.filter(|id| id.contains('!'));
+    [package_app, Some(exe_path)]
+        .into_iter()
+        .flatten()
+        .find_map(installed_app_name)
         // SAFETY: no precondition.
         .unwrap_or_else(|| unsafe { friendly_process_name(exe_path) })
 }
@@ -124,35 +125,54 @@ pub fn installed_app_name(path_or_aumid: &str) -> Option<String> {
     find_installed(&lock(INSTALLED_APPS_CACHE.get()?), path_or_aumid)
 }
 
-fn find_installed(apps: &[AppInfo], path_or_aumid: &str) -> Option<String> {
-    if path_or_aumid.contains('!') && !path_or_aumid.contains('\\') {
-        return apps
-            .iter()
-            .find(|app| same(&app.path, path_or_aumid))
-            .map(|app| app.name.clone());
-    }
-    let packaged = package_family_from_windows_apps_path(path_or_aumid).and_then(|family| {
-        only_name(apps.iter().filter(|app| {
-            app.path
-                .split_once('!')
-                .is_some_and(|(owner, _)| same(owner, &family))
-        }))
-    });
-    packaged.or_else(|| {
-        let file = Path::new(path_or_aumid).file_name()?.to_str()?;
-        only_name(
-            apps.iter()
-                .filter(|app| app.executable.as_deref().is_some_and(|exe| same(exe, file))),
-        )
-    })
+/// What an installed app can have in common with a window's app.
+enum Clue<'a> {
+    Id(&'a str),
+    Family(String),
+    Program(&'a str),
 }
 
-/// The name `apps` agree on. Web apps share their browser's executable, and must not give it
-/// their name.
-fn only_name<'a>(mut apps: impl Iterator<Item = &'a AppInfo>) -> Option<String> {
-    let first = &apps.next()?.name;
-    apps.all(|app| same(&app.name, first))
-        .then(|| first.clone())
+impl<'a> Clue<'a> {
+    /// What a path or AUMID tells, the surest first.
+    fn all(path_or_aumid: &'a str) -> Vec<Self> {
+        let is_id = path_or_aumid.contains('!') && !path_or_aumid.contains('\\');
+        if is_id {
+            return vec![Self::Id(path_or_aumid)];
+        }
+        let family = package_family_from_windows_apps_path(path_or_aumid).map(Self::Family);
+        let program = Path::new(path_or_aumid)
+            .file_name()
+            .and_then(|file| file.to_str())
+            .map(Self::Program);
+        family.into_iter().chain(program).collect()
+    }
+
+    fn fits(&self, app: &AppInfo) -> bool {
+        match self {
+            Self::Id(id) => same(&app.path, id),
+            Self::Family(family) => app
+                .path
+                .split_once('!')
+                .is_some_and(|(owner, _)| same(owner, family)),
+            Self::Program(file) => app.executable.as_deref().is_some_and(|exe| same(exe, file)),
+        }
+    }
+}
+
+fn find_installed(apps: &[AppInfo], path_or_aumid: &str) -> Option<String> {
+    Clue::all(path_or_aumid).iter().find_map(|clue| {
+        let mut names: Vec<&str> = apps
+            .iter()
+            .filter(|app| clue.fits(app))
+            .map(|app| app.name.as_str())
+            .collect();
+        names.dedup_by(|a, b| same(a, b));
+        // With several, any would be a guess: a browser runs all its web apps.
+        match names[..] {
+            [name] => Some(name.to_owned()),
+            _ => None,
+        }
+    })
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -262,151 +282,156 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_app_of_a_package_may_be_named_like_a_program() {
-        assert!(is_aumid_path("Python.Manager_qbz5n2kfra8p0!Py.Manager.Exe"));
-        assert!(!is_aumid_path("notepad.exe"));
-        assert!(!is_aumid_path("C:\\Apps\\Hey!.exe"));
-    }
+    const TERMINAL: &str = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
+    const WEB_APP: &str = "kbpnmcjgoaefhdilkbpnmcjgoaefhdil";
 
-    const NETFLIX: &str = "4DF9E0F8.Netflix_mcm4njqhnhss8!Netflix.App";
-    const WEB_APP: &str = "edhbnieanoeijlkpgkminebadpibapgm";
-
-    fn app(name: &str, path: &str, executable: Option<&str>) -> AppInfo {
-        AppInfo {
-            name: name.into(),
-            path: path.into(),
-            executable: executable.map(Into::into),
-            ..Default::default()
-        }
+    #[track_caller]
+    fn check_id(text: &str, expected: bool) {
+        assert_eq!(is_aumid_path(text), expected, "{text:?}");
     }
 
     #[test]
-    fn tells_ids_from_paths() {
-        for id in [
-            NETFLIX,
-            &format!("{APPS_FOLDER}{NETFLIX}"),
-            "SHELL:appsfolder\\x",
-            "Microsoft.VisualStudioCode",
-            " \"Microsoft.VisualStudioCode\" ",
-        ] {
-            assert!(is_aumid_path(id), "{id}");
-        }
-        for path in [r"C:\Windows\explorer.exe", "msedge.exe", "a/b", "ab", ""] {
-            assert!(!is_aumid_path(path), "{path}");
-        }
+    fn ids_and_files_are_told_apart() {
+        check_id(TERMINAL, true);
+        check_id(&format!("{APPS_FOLDER}{TERMINAL}"), true);
+        check_id(r"Shell:APPSFOLDER\7", true);
+        check_id("Mozilla.Thunderbird", true);
+        check_id("\t\"Mozilla.Thunderbird\"\n", true);
+        // The app inside a package can have the name of a program.
+        check_id("Contoso.Tools_2gq8vkr5e1nzt!Bin.Runner.EXE", true);
+
+        check_id(r"D:\Tools\7zFM.exe", false);
+        check_id("mspaint.exe", false);
+        check_id("bin/tool", false);
+        check_id(r"D:\Tools\Wow!.exe", false);
+        check_id("id", false);
+        check_id("", false);
     }
 
     #[test]
-    fn finds_browsers_in_any_case() {
-        assert!(is_browser_host_process(r"C:\Edge\MSEdge.exe"));
-        assert!(!is_browser_host_process(r"C:\Windows\explorer.exe"));
+    fn the_case_of_a_browser_does_not_matter() {
+        assert!(is_browser_host_process(r"D:\Vivaldi\VIVALDI.EXE"));
+        assert!(!is_browser_host_process(r"D:\Vivaldi\update_notifier.exe"));
     }
 
     #[test]
-    fn package_family_comes_from_the_package_folder() {
+    fn a_folder_of_windows_apps_gives_the_family() {
+        let family = |path: &str| package_family_from_windows_apps_path(path);
         assert_eq!(
-            package_family_from_windows_apps_path(
-                r"C:\Program Files\WindowsApps\5319275A.WhatsAppDesktop_2.2634.101.0_x64__cv1g1gvanyjgm\WhatsApp.Root.exe"
-            )
-            .as_deref(),
-            Some("5319275A.WhatsAppDesktop_cv1g1gvanyjgm")
+            family(
+                r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21.3231.0_x64__8wekyb3d8bbwe\wt.exe"
+            ),
+            Some("Microsoft.WindowsTerminal_8wekyb3d8bbwe".into())
         );
-        // Letters whose lowercase has another length don't matter.
+        // In lowercase, these letters take more bytes.
         assert_eq!(
-            package_family_from_windows_apps_path(r"C:\İİ\windowsapps\A_1_x64__p\a.exe").as_deref(),
-            Some("A_p")
+            family("E:/ȺȺİ/WINDOWSAPPS/Notes_7_arm64__me/notes.exe"),
+            Some("Notes_me".into())
         );
-        for path in [
-            r"C:\Windows\explorer.exe",
-            r"C:\Program Files\App\app.exe",
-            r"C:\Program Files\WindowsApps",
-            r"C:\Program Files\WindowsApps\A_1_x64__\a.exe",
+        for none in [
+            r"D:\Tools\7zFM.exe",
+            r"E:\WindowsApps",
+            r"E:\WindowsApps\Notes_7_arm64__\notes.exe",
+            r"E:\WindowsApps\__me\notes.exe",
         ] {
-            assert_eq!(package_family_from_windows_apps_path(path), None, "{path}");
+            assert_eq!(family(none), None, "{none}");
         }
     }
 
     #[test]
-    fn web_apps_have_a_32_letter_id() {
-        for id in [
-            format!("Chrome.{WEB_APP}"),
-            format!("Chrome._crx_{WEB_APP}"),
-        ] {
-            assert_eq!(browser_web_app_id_from_aumid(&id).as_deref(), Some(WEB_APP));
+    fn web_apps_are_told_from_their_browser() {
+        let id_in = |id: &str| browser_web_app_id_from_aumid(id);
+        for prefix in ["Vivaldi.", "MSEdge._crx_"] {
+            let id = format!("{prefix}{WEB_APP}");
+            assert_eq!(id_in(&id).as_deref(), Some(WEB_APP), "{id}");
+            assert!(is_browser_pwa_aumid(&id), "{id}");
         }
-        for id in [
-            NETFLIX.to_owned(),
-            "MSEdge".to_owned(),
-            format!("Chrome.{}", &WEB_APP[1..]),
-            format!("Chrome.z{}", &WEB_APP[1..]),
-        ] {
-            assert_eq!(browser_web_app_id_from_aumid(&id), None, "{id}");
+        // One letter less, and one that is not between a and p.
+        let short = &WEB_APP[..31];
+        for id in [format!("Vivaldi.{short}"), format!("Vivaldi.{short}q")] {
+            assert_eq!(id_in(&id), None, "{id}");
+            assert!(!is_browser_pwa_aumid(&id), "{id}");
         }
-    }
-
-    #[test]
-    fn a_browser_is_not_its_web_app() {
-        for id in [
-            &format!("Chrome.{WEB_APP}"),
-            &format!("Chrome._crx_{WEB_APP}"),
-            "Brave._crx_agimnkijcamfeangaknmldooml",
-            NETFLIX,
-        ] {
+        // Without a whole id, but still no browser.
+        for id in ["Brave._crx_kbpnmcjgoaefhdil", TERMINAL] {
+            assert_eq!(id_in(id), None, "{id}");
             assert!(is_browser_pwa_aumid(id), "{id}");
         }
-        for id in ["MSEdge", "Chrome", "Brave"] {
-            assert!(!is_browser_pwa_aumid(id), "{id}");
+        for browser in ["Vivaldi", "Chrome.Beta"] {
+            assert!(!is_browser_pwa_aumid(browser), "{browser}");
+        }
+    }
+
+    /// The apps of a computer: name, path and program.
+    fn start_menu() -> Vec<AppInfo> {
+        [
+            ("Terminal", TERMINAL, ""),
+            // Two apps in a package.
+            ("Mail", "Post_x1!Mail", ""),
+            ("Calendar", "Post_x1!Calendar", ""),
+            // The same app twice.
+            ("Krita", r"D:\Krita\bin\krita.exe", "krita.exe"),
+            ("KRITA", r"D:\Menu\Krita.lnk", "Krita.EXE"),
+            // A browser and its web app.
+            ("Vivaldi", r"D:\Vivaldi\vivaldi.exe", "vivaldi.exe"),
+            ("Trello", r"D:\Menu\Trello.lnk", "vivaldi.exe"),
+        ]
+        .map(|(name, path, program)| AppInfo {
+            name: name.to_owned(),
+            path: path.to_owned(),
+            executable: Some(program.to_owned()).filter(|program| !program.is_empty()),
+            ..AppInfo::default()
+        })
+        .into()
+    }
+
+    #[test]
+    fn an_installed_name_is_never_a_guess() {
+        let apps = start_menu();
+        for (key, name) in [
+            (TERMINAL, Some("Terminal")),
+            (
+                "MICROSOFT.windowsterminal_8WEKYB3D8BBWE!app",
+                Some("Terminal"),
+            ),
+            ("Post_x1!Contacts", None),
+            (
+                r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_9_x64__8wekyb3d8bbwe\x.exe",
+                Some("Terminal"),
+            ),
+            (
+                r"C:\Program Files\WindowsApps\Post_3_x64__x1\post.exe",
+                None,
+            ),
+            (r"F:\Portable\KRITA.exe", Some("Krita")),
+            (r"D:\Vivaldi\vivaldi.exe", None),
+            (r"D:\Tools\7zFM.exe", None),
+            ("", None),
+        ] {
+            assert_eq!(find_installed(&apps, key).as_deref(), name, "{key}");
         }
     }
 
     #[test]
-    fn installed_names_need_a_clear_match() {
-        let apps = [
-            app("Netflix", NETFLIX, None),
-            app("One", "Pair_p!One", None),
-            app("Two", "Pair_p!Two", None),
-            app("Editor", r"C:\e\edit.exe", Some("edit.exe")),
-            app("EDITOR", r"C:\e\edit.lnk", Some("Edit.exe")),
-            app("Chrome", r"C:\c\chrome.exe", Some("chrome.exe")),
-            app("Gmail", r"C:\c\gmail.lnk", Some("chrome.exe")),
-        ];
-        let find = |key: &str| find_installed(&apps, key);
-        assert_eq!(find(&NETFLIX.to_uppercase()).as_deref(), Some("Netflix"));
-        assert_eq!(find("Other_p!App"), None);
-        assert_eq!(
-            find(r"C:\Program Files\WindowsApps\4DF9E0F8.Netflix_1.0_x64__mcm4njqhnhss8\n.exe")
-                .as_deref(),
-            Some("Netflix")
-        );
-        assert_eq!(find(r"C:\WindowsApps\Pair_1.0_x64__p\pair.exe"), None);
-        assert_eq!(find(r"D:\EDIT.EXE").as_deref(), Some("Editor"));
-        assert_eq!(find(r"C:\c\chrome.exe"), None);
-    }
-
-    #[test]
-    fn a_program_without_a_description_uses_its_file_name() {
-        // SAFETY: no precondition.
-        unsafe {
-            assert_eq!(friendly_process_name(r"C:\missing\foo_bar.exe"), "Foo_bar");
-            assert_eq!(friendly_process_name(""), UNKNOWN_APP);
+    fn programs_are_named_by_description_or_by_file() {
+        let notepad = std::env::var("SystemRoot").unwrap() + r"\System32\notepad.exe";
+        assert!(!file_description(&notepad).unwrap().is_empty());
+        for (path, name) in [(r"Q:\nowhere\éclair-2.exe", "Éclair-2"), ("", UNKNOWN_APP)] {
+            // SAFETY: no precondition.
+            assert_eq!(unsafe { friendly_process_name(path) }, name);
         }
     }
 
     #[test]
-    fn reads_a_real_description() {
-        let explorer = format!(r"{}\explorer.exe", std::env::var("WINDIR").unwrap());
-        assert!(file_description(&explorer).is_some());
-    }
-
-    #[test]
-    fn finds_the_executable_of_a_process() {
+    fn a_process_tells_its_program() {
         // SAFETY: no precondition.
-        let own = unsafe { process_image_path(std::process::id()) }.unwrap();
+        let image = |pid| unsafe { process_image_path(pid) };
+        let this = std::env::current_exe().unwrap();
         assert!(same(
-            &own,
-            &std::env::current_exe().unwrap().to_string_lossy()
+            &image(std::process::id()).unwrap(),
+            this.to_str().unwrap()
         ));
-        assert_eq!(unsafe { process_image_path(0) }, None);
+        // The idle "process" can't be opened.
+        assert_eq!(image(0), None);
     }
 }

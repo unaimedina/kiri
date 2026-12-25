@@ -154,21 +154,46 @@ fn on_request(id: &str, request: &DevicePairingRequestedEventArgs) -> Result<()>
     }
 }
 
-/// The error is a code the app translates, except for the unusual ones.
+/// The failures that have a message in the app, by its code.
+const PROBLEMS: [(&str, &[DevicePairingResultStatus]); 4] = [
+    ("not-ready", &[DevicePairingResultStatus::NotReadyToPair]),
+    (
+        "timeout",
+        &[DevicePairingResultStatus::AuthenticationTimeout],
+    ),
+    (
+        "cancelled",
+        &[
+            DevicePairingResultStatus::PairingCanceled,
+            DevicePairingResultStatus::RejectedByHandler,
+            DevicePairingResultStatus::AuthenticationFailure,
+            DevicePairingResultStatus::OperationAlreadyInProgress,
+        ],
+    ),
+    (
+        "failed",
+        &[
+            DevicePairingResultStatus::Failed,
+            DevicePairingResultStatus::ConnectionRejected,
+            DevicePairingResultStatus::NoSupportedProfiles,
+        ],
+    ),
+];
+
+/// The error is a code of [`PROBLEMS`], or a text for the user.
 fn outcome(status: DevicePairingResultStatus) -> std::result::Result<(), String> {
-    type Status = DevicePairingResultStatus;
-    let code = match status {
-        Status::Paired | Status::AlreadyPaired => return Ok(()),
-        Status::AuthenticationTimeout => "timeout",
-        Status::AuthenticationFailure
-        | Status::PairingCanceled
-        | Status::OperationAlreadyInProgress
-        | Status::RejectedByHandler => "cancelled",
-        Status::ConnectionRejected | Status::NoSupportedProfiles | Status::Failed => "failed",
-        Status::NotReadyToPair => "not-ready",
-        DevicePairingResultStatus(other) => return Err(format!("Couldn't pair ({other})")),
-    };
-    Err(code.into())
+    let is_paired = status == DevicePairingResultStatus::Paired
+        || status == DevicePairingResultStatus::AlreadyPaired;
+    if is_paired {
+        return Ok(());
+    }
+    let problem = PROBLEMS
+        .iter()
+        .find(|(_, statuses)| statuses.contains(&status));
+    Err(match problem {
+        Some((code, _)) => (*code).to_owned(),
+        None => format!("Couldn't pair ({})", status.0),
+    })
 }
 
 /// Pairs a device that [`discovery`] found, asking the user when it needs a PIN.
@@ -207,75 +232,104 @@ pub fn pair(id: String) -> std::result::Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
 
     #[test]
-    fn results_become_codes() {
-        let code = |status| outcome(DevicePairingResultStatus(status)).err();
-        assert_eq!([0, 3].map(code), [None, None]);
-        for (statuses, expected) in [
-            (vec![7], "timeout"),
-            (vec![9, 14, 15, 17], "cancelled"),
-            (vec![4, 10, 19], "failed"),
-            (vec![1], "not-ready"),
-            (vec![12], "Couldn't pair (12)"),
+    fn each_result_has_a_code_or_a_number() {
+        // The numbers are those of Windows.
+        for (status, error) in [
+            (0, None),
+            (3, None),
+            (1, Some("not-ready")),
+            (4, Some("failed")),
+            (7, Some("timeout")),
+            (9, Some("cancelled")),
+            (10, Some("failed")),
+            (14, Some("cancelled")),
+            (15, Some("cancelled")),
+            (17, Some("cancelled")),
+            (19, Some("failed")),
+            (5, Some("Couldn't pair (5)")),
+            (77, Some("Couldn't pair (77)")),
         ] {
-            for status in statuses {
-                assert_eq!(code(status).as_deref(), Some(expected), "{status}");
-            }
+            let result = outcome(DevicePairingResultStatus(status));
+            assert_eq!(result.err().as_deref(), error, "{status}");
         }
     }
 
     #[test]
-    fn old_searches_are_ignored() {
-        let device = |id: &str, name: &str| BtNearbyDevice {
-            id: id.into(),
-            name: name.into(),
-            kind: "other",
-        };
+    fn a_search_only_lists_what_it_found() {
         let mut nearby = Nearby {
-            search: 0,
+            search: 40,
             devices: BTreeMap::new(),
         };
-        let old = nearby.restart();
-        let search = nearby.restart();
-        let mut add = |search, found: BtNearbyDevice| {
-            nearby.change(search, |devices| {
-                devices.insert(found.id.clone(), found);
-            })
+        let mut names = |search: u64, id: &str, name: Option<&str>| {
+            let list = nearby.change(search, |devices| {
+                if let Some(name) = name {
+                    let device = BtNearbyDevice {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                        kind: "keyboard",
+                    };
+                    devices.insert(id.to_owned(), device);
+                } else {
+                    devices.remove(id);
+                }
+            })?;
+            let names: Vec<String> = list.into_iter().map(|device| device.name).collect();
+            Some(names.join(", "))
         };
-        assert_eq!(add(old, device("0", "Old")), None);
-        assert_eq!(add(search, device("1", "beta")).unwrap().len(), 1);
+        assert_eq!(names(40, "k9", Some("numpad")).as_deref(), Some("numpad"));
         assert_eq!(
-            add(search, device("2", "Alpha")).unwrap(),
-            [device("2", "Alpha"), device("1", "beta")]
+            names(40, "k1", Some("Zebra")).as_deref(),
+            Some("numpad, Zebra")
         );
+        assert_eq!(
+            names(40, "k5", Some("Ergo")).as_deref(),
+            Some("Ergo, numpad, Zebra")
+        );
+        // The same device with a better name.
+        assert_eq!(
+            names(40, "k9", Some("Pad")).as_deref(),
+            Some("Ergo, Pad, Zebra")
+        );
+        assert_eq!(names(40, "k1", None).as_deref(), Some("Ergo, Pad"));
+
+        assert_eq!(nearby.restart(), 41);
+        let late = nearby.change(40, |_| panic!("the search 40 has ended"));
+        assert_eq!(late, None);
+        assert_eq!(nearby.change(41, |_| {}), Some(Vec::new()));
     }
 
-    /// One test, because there is a single prompt.
+    /// There is only one prompt, so everything about it is in one test.
     #[test]
-    fn prompts_get_the_answer_of_the_user() {
-        let request = || BtPairingRequest {
-            id: "x".into(),
-            kind: "provide",
-            pin: None,
+    fn a_question_waits_for_its_answer() {
+        const SOON: Duration = Duration::from_secs(8);
+        let question = || BtPairingRequest {
+            id: "k9".to_owned(),
+            kind: "confirm",
+            pin: Some("550913".to_owned()),
         };
-        let answered = |accept, pin: Option<&str>| {
-            let pin = pin.map(str::to_owned);
-            let user = std::thread::spawn(move || {
-                while lock(&PROMPT).is_none() {
-                    std::thread::yield_now();
-                }
-                pairing_respond(accept, pin);
+        // An answer without a question is lost.
+        pairing_respond(true, Some("early".to_owned()));
+        for (accept, typed, expected) in [
+            (true, None, Some("")),
+            (true, Some("0000"), Some("0000")),
+            (false, None, None),
+            (false, Some("0000"), None),
+        ] {
+            let answer = thread::scope(|scope| {
+                scope.spawn(|| {
+                    while lock(&PROMPT).is_none() {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    pairing_respond(accept, typed.map(str::to_owned));
+                });
+                ask(question(), SOON)
             });
-            let answer = ask(request(), Duration::from_secs(5));
-            user.join().unwrap();
-            answer
-        };
-        // Nobody is waiting.
-        pairing_respond(true, None);
-        assert_eq!(answered(true, Some("1234")).as_deref(), Some("1234"));
-        assert_eq!(answered(true, None).as_deref(), Some(""));
-        assert_eq!(answered(false, Some("1234")), None);
-        assert_eq!(ask(request(), Duration::ZERO), None);
+            assert_eq!(answer.as_deref(), expected, "{accept} {typed:?}");
+        }
+        // Nobody answers.
+        assert_eq!(ask(question(), Duration::from_millis(5)), None);
     }
 }

@@ -341,183 +341,229 @@ pub fn read_rfcomm_battery(classic_id: &str, name: &str, wait: Duration) -> Opti
 mod tests {
     use super::*;
 
-    fn level(level: u8) -> Option<BudLevel> {
-        Some(BudLevel {
-            level,
-            charging: false,
-        })
-    }
-
-    fn charging(level: u8) -> Option<BudLevel> {
-        Some(BudLevel {
-            level,
-            charging: true,
-        })
-    }
-
-    fn battery(
-        left: Option<BudLevel>,
-        right: Option<BudLevel>,
-        case: Option<BudLevel>,
-    ) -> BudsBattery {
-        BudsBattery { left, right, case }
+    /// Levels as text: left, right and case, with `+` while charging and `?` when unknown.
+    fn show(battery: &BudsBattery) -> String {
+        [&battery.left, &battery.right, &battery.case]
+            .map(|level| match level {
+                Some(BudLevel { level, charging }) => {
+                    format!("{level}{}", if *charging { "+" } else { "" })
+                }
+                None => "?".to_owned(),
+            })
+            .join(" ")
     }
 
     #[test]
-    fn instance_ids_tell_vendor_and_product() {
-        let airpods =
-            "BTHENUM\\{0000110B-0000-1000-8000-00805F9B34FB}_VID&0001004C_PID&200E\\7&1E98";
-        assert_eq!(vendor_product(airpods), Some((APPLE_VENDOR, 0x200E)));
-        assert_eq!(
-            vendor_product("bthenum\\{x}_vid&000105d6_pid&000a\\x"),
-            Some((0x0001_05D6, 0x000A))
-        );
-        for id in [
-            "BTHENUM\\DEV_E80F6884BD6E\\7&1E98",
-            "BTHLE\\VID&0201_PID&200E",
-            "x_VID&+001004C_PID&200E",
-            "x_VID&0001004C_PID&20",
+    fn a_model_is_a_vendor_and_a_product() {
+        let id = |tail: &str| format!("BTHENUM\\{{0000111E-0000-1000-8000-00805F9B34FB}}{tail}");
+        for (tail, expected) in [
+            (
+                "_VID&0001004C_PID&2013\\8&2B&0",
+                Some((APPLE_VENDOR, 0x2013)),
+            ),
+            (
+                "_vid&0002054c_pid&0df0\\8&2b&0",
+                Some((0x0002_054C, 0x0DF0)),
+            ),
+            ("_LOCALMFG&0002\\8&2B&0", None),
+            // Without who assigned the vendor.
+            ("_VID&004C_PID&2013", None),
+            // Cut short.
+            ("_VID&0001004C_PID&201", None),
+            ("_VID&0001004C", None),
+            // A sign is no digit.
+            ("_VID&0001004C_PID&+013", None),
         ] {
-            assert_eq!(vendor_product(id), None, "{id}");
+            assert_eq!(vendor_product(&id(tail)), expected, "{tail}");
         }
     }
 
-    /// A whole pairing message, padded with what is encrypted.
-    fn pairing(model: [u8; 2], status: u8, buds: u8, case: u8) -> Vec<u8> {
-        let mut message = vec![0x07, 25, 0x01, model[0], model[1], status, buds, case];
-        message.resize(27, 0);
+    // ---- Apple: kind, length, and in the pairing message: 1, model, status, buds, case ----
+
+    /// A pairing message of the third AirPods. The rest of a real one is encrypted.
+    fn airpods(status: u8, buds: u8, case: u8) -> Vec<u8> {
+        let mut message = vec![0xEE; 2 + 25];
+        message[..8].copy_from_slice(&[7, 25, 1, 0x13, 0x20, status, buds, case]);
         message
     }
 
     #[test]
-    fn apple_levels_follow_the_bud_that_broadcasts() {
-        assert_eq!(
-            apple_battery(&pairing([0x0E, 0x20], 0x55, 0xA8, 0x45)),
-            Some((0x200E, battery(level(100), level(80), charging(50))))
-        );
-        assert_eq!(
-            apple_battery(&pairing([0x0E, 0x20], 0x75, 0x8A, 0x15)),
-            Some((0x200E, battery(charging(100), level(80), level(50))))
-        );
-    }
-
-    #[test]
-    fn apple_levels_can_be_unknown() {
-        let (model, found) = apple_battery(&pairing([0x14, 0x20], 0x55, 0xF6, 0x0F)).unwrap();
-        assert_eq!(model, 0x2014);
-        assert_eq!(found, battery(None, level(60), None));
-        assert!(!found.is_split());
-    }
-
-    #[test]
-    fn other_apple_messages_are_skipped() {
-        let nearby = [0x10, 0x02, 0x0B, 0x1C];
-        let message = [&nearby[..], &pairing([0x24, 0x20], 0x75, 0x99, 0x09)].concat();
-        let all = battery(level(90), level(90), level(90));
-        assert_eq!(apple_battery(&message), Some((0x2024, all)));
-        let short = [
-            0x07, 0x0F, 0x00, 0x14, 0x20, 0x3E, 0x78, 0x1D, 0x85, 0x57, 0xF0, 0xF5, 0xFF, 0xE4,
-            0x33, 0x0A, 0x00,
-        ];
-        for nothing in [&nearby[..], &short, &[0x07, 0x19, 0x01, 0x0E], &[]] {
-            assert_eq!(apple_battery(nothing), None);
+    fn the_bud_that_talks_comes_first() {
+        // The bit 5 of the status says that it is the left one. In the case byte, the upper half
+        // tells what is charging: the one that talks, the other one and the case.
+        for (status, buds, case, expected) in [
+            (0x0B, 0x7A, 0x26, "70+ 100 60"),
+            (0x2B, 0x7A, 0x26, "100 70+ 60"),
+            (0x2B, 0x35, 0x53, "50+ 30 30+"),
+            (0x01, 0x00, 0x00, "0 0 0"),
+            // F is unknown, and B would be 110 %.
+            (0x01, 0x4F, 0x0F, "40 ? ?"),
+            (0x21, 0xB4, 0x7F, "40+ ? ?"),
+        ] {
+            let (model, battery) = apple_battery(&airpods(status, buds, case)).unwrap();
+            assert_eq!(model, 0x2013);
+            assert_eq!(
+                show(&battery),
+                expected,
+                "{status:02X} {buds:02X} {case:02X}"
+            );
         }
     }
 
     #[test]
-    fn the_last_fast_pair_update_counts() {
-        let model = [3, 1, 0, 3, 0xAA, 0xBB, 0xCC];
-        let first = [3, 3, 0, 3, 0x57, 0xC1, 0x7F];
-        let second = [3, 3, 0, 3, 0x57, 0x41, 0x28];
-        let mut stream = [model, first].concat();
-        let update = battery(level(87), charging(65), None);
-        assert_eq!(fast_pair_battery(&stream), Some(update));
-        stream.extend(second);
-        assert_eq!(fast_pair_battery(&stream).unwrap().case, level(40));
-        // Half an update adds nothing.
-        stream.extend(&first[..5]);
-        assert_eq!(fast_pair_battery(&stream).unwrap().case, level(40));
-        assert_eq!(fast_pair_battery(&first[..5]), None);
-        assert_eq!(fast_pair_battery(&model), None);
-        let too_much = fast_pair_battery(&[3, 3, 0, 3, 101, 100, 0]).unwrap();
-        assert_eq!(too_much, battery(None, level(100), level(0)));
+    fn a_broadcast_can_have_other_messages() {
+        let handoff = [0x0C, 3, 0x51, 0x07, 0x19];
+        let both = [&handoff[..], &airpods(0x20, 0x68, 0x02)].concat();
+        let (_, battery) = apple_battery(&both).unwrap();
+        assert_eq!(show(&battery), "80 60 20");
+
+        let whole = airpods(0x20, 0x68, 0x02);
+        // One byte less, both as sent and as announced.
+        let mut shorter = whole[..26].to_vec();
+        let cut = apple_battery(&shorter);
+        shorter[1] = 24;
+        for nothing in [
+            cut,
+            apple_battery(&shorter),
+            apple_battery(&handoff),
+            apple_battery(&[7]),
+            apple_battery(&[]),
+        ] {
+            assert_eq!(nothing, None);
+        }
     }
+
+    // ---- Fast Pair: group, code, length in two bytes ----
+
+    #[test]
+    fn fast_pair_tells_each_change() {
+        let address = [3, 2, 0, 6, 0x5A, 0x11, 0x22, 0x33, 0x44, 0x55];
+        let in_case = [3, 3, 0, 3, 0x80 | 60, 45, 0xFF];
+        let taken_out = [3, 3, 0, 3, 61, 46, 25];
+        let after = |received: &[&[u8]]| {
+            let battery = fast_pair_battery(&received.concat())?;
+            Some(show(&battery))
+        };
+        assert_eq!(after(&[&address]), None);
+        assert_eq!(after(&[&address, &in_case]).unwrap(), "60+ 45 ?");
+        assert_eq!(
+            after(&[&in_case, &address, &taken_out]).unwrap(),
+            "61 46 25"
+        );
+        // The rest of the last one hasn't arrived.
+        assert_eq!(after(&[&in_case, &taken_out[..6]]).unwrap(), "60+ 45 ?");
+        assert_eq!(after(&[&in_case[..3]]), None);
+        assert_eq!(after(&[]), None);
+        // Out of range, and too short for three levels.
+        assert_eq!(after(&[&[3, 3, 0, 3, 100, 101, 0x80]]).unwrap(), "100 ? 0+");
+        assert_eq!(after(&[&[3, 3, 0, 2, 50, 50]]), None);
+    }
+
+    // ---- Galaxy Buds: start, size in two bytes, id, payload, checksum, end ----
 
     fn galaxy(id: u8, payload: &[u8]) -> Vec<u8> {
-        let size = payload.len() as u16 + 3;
-        let [low, high] = size.to_le_bytes();
-        // The upper bits of the size are flags.
-        let head = [0xFD, low, high | 0x20, id];
-        [&head, payload, &[0, 0, 0xDD]].concat()
+        let mut message = vec![0xFD, payload.len() as u8 + 3, 0, id];
+        message.extend(payload);
+        message.extend([0x5C, 0xA3, 0xDD]);
+        message
+    }
+
+    /// A short status: version, left, right, two of no interest, places, case.
+    fn galaxy_shows(left: u8, right: u8, places: u8, case: u8) -> String {
+        let message = galaxy(0x60, &[8, left, right, 2, 1, places, case]);
+        show(&galaxy_battery(&message).unwrap())
     }
 
     #[test]
-    fn galaxy_buds_in_the_case_tell_its_level() {
-        let full = galaxy(0x61, &[13, 0, 76, 81, 1, 0, 0x13, 55, 0, 0]);
-        let first = battery(level(76), level(81), level(55));
-        assert_eq!(galaxy_battery(&full), Some(first));
-        let worn = galaxy(0x60, &[13, 70, 80, 1, 0, 0x11, 55, 0]);
-        let stream = [&[0x00, 0xDD], &full[..], &worn].concat();
-        let last = battery(level(70), level(80), None);
-        assert_eq!(galaxy_battery(&stream), Some(last));
-        let alone = galaxy(0x60, &[13, 70, 0, 1, 0, 0x30, 40, 0]);
-        assert_eq!(
-            galaxy_battery(&alone),
-            Some(battery(level(70), None, level(40)))
-        );
-        let silent_case = galaxy(0x60, &[13, 70, 80, 1, 0, 0x33, 0]);
-        assert_eq!(galaxy_battery(&silent_case).unwrap().case, None);
+    fn the_case_of_the_galaxy_buds_talks_through_them() {
+        assert_eq!(galaxy_shows(33, 92, 0x34, 47), "33 92 47");
+        assert_eq!(galaxy_shows(33, 92, 0x14, 47), "33 92 47");
+        // Both worn, or in a pocket.
+        assert_eq!(galaxy_shows(33, 92, 0x12, 47), "33 92 ?");
+        // The left one is off.
+        assert_eq!(galaxy_shows(0, 58, 0x04, 21), "? 58 21");
+        // An empty case doesn't tell its level.
+        assert_eq!(galaxy_shows(33, 92, 0x44, 0), "33 92 ?");
+        assert_eq!(galaxy_shows(33, 200, 0x33, 101), "33 ? ?");
     }
 
     #[test]
-    fn the_first_galaxy_buds_only_tell_two_levels() {
-        let message = [0xFE, 0, 9, 0x60, 0, 64, 72, 1, 0, 0x11, 0, 0, 0xEE];
-        assert_eq!(
-            galaxy_battery(&message),
-            Some(battery(level(64), level(72), None))
-        );
+    fn the_last_galaxy_status_counts() {
+        // The long status has one byte more before the levels.
+        let mut long = galaxy(0x61, &[8, 1, 18, 19, 2, 1, 0x33, 74, 9, 9, 9]);
+        // Flags, which are not part of the size.
+        long[2] |= 0x10;
+        assert_eq!(show(&galaxy_battery(&long).unwrap()), "18 19 74");
+        let short = galaxy(0x60, &[8, 17, 16, 2, 1, 0x11, 74]);
+        let other = galaxy(0x77, &[1]);
+        let noise = [0xAA, 0xDD, 0x00];
+        let stream = [&noise[..], &long, &noise, &short, &other, &short[..5]].concat();
+        assert_eq!(show(&galaxy_battery(&stream).unwrap()), "17 16 ?");
     }
 
     #[test]
-    fn broken_galaxy_messages_are_ignored() {
-        let mut cut = galaxy(0x60, &[13, 70, 80, 1, 0, 0x11, 55, 0]);
-        cut.pop();
-        for stream in [
-            galaxy(0x40, &[1, 2, 3]),
-            galaxy(0x60, &[13, 70]),
-            cut,
+    fn the_first_galaxy_buds_have_another_format() {
+        let mut message = vec![0xFE, 0, 8, 0x60, 3, 39, 97, 1, 0, 0x5C, 0xA3, 0xEE];
+        assert_eq!(show(&galaxy_battery(&message).unwrap()), "39 97 ?");
+        // With the end of the new one.
+        *message.last_mut().unwrap() = 0xDD;
+        assert_eq!(galaxy_battery(&message), None);
+    }
+
+    #[test]
+    fn what_is_no_galaxy_status_tells_nothing() {
+        let whole = galaxy(0x60, &[8, 33, 92, 2, 1, 0x34, 47]);
+        for message in [
+            whole[..whole.len() - 1].to_vec(),
+            galaxy(0x60, &[8, 33]),
+            galaxy(0x60, &[8, 33, 92, 2, 1]),
+            galaxy(0x61, &[]),
+            galaxy(0x42, &[33, 92, 0x34, 47]),
+            // Too small to have an id and a checksum.
             vec![0xFD, 0, 0, 0xDD],
-            vec![0xFD, 2, 0, 0, 0, 0xDD],
+            vec![0xFD, 1, 0, 0x60, 0xDD],
+            Vec::new(),
         ] {
-            assert_eq!(galaxy_battery(&stream), None);
+            assert_eq!(galaxy_battery(&message), None, "{message:02X?}");
         }
     }
 
     #[test]
-    fn no_radio_noise_breaks_the_parsers() {
-        let mut seed = 0x2545_F491_u32;
-        for length in 0..600 {
-            let noise: Vec<u8> = (0..length)
-                .map(|_| {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    // Often a byte that means something.
-                    [0xFD, 0xFE, 0x07, 0x03, 0x60, 0xDD, 0xEE, (seed >> 16) as u8]
-                        [(seed >> 28) as usize % 8]
-                })
-                .collect();
-            let _ = apple_battery(&noise);
-            let _ = fast_pair_battery(&noise);
-            let _ = galaxy_battery(&noise);
+    fn anything_can_be_received() {
+        // Pieces of real messages in every order, cut anywhere.
+        let pieces: [&[u8]; 9] = [
+            &[0xFD],
+            &[0xFE, 0],
+            &[4, 0, 0x60],
+            &[0x61, 0xFF],
+            &[0xDD, 0xEE],
+            &[7, 25],
+            &[3, 3, 0],
+            &[3, 0x80],
+            &[0xFF; 30],
+        ];
+        for mut order in 0..pieces.len().pow(5) {
+            let mut received = Vec::new();
+            for _ in 0..5 {
+                received.extend(pieces[order % pieces.len()]);
+                order /= pieces.len();
+            }
+            // They may find something, but have to end.
+            let _ = apple_battery(&received);
+            let _ = fast_pair_battery(&received);
+            let _ = galaxy_battery(&received);
         }
     }
 
     #[test]
-    fn generic_channels_are_only_for_galaxy_buds() {
-        let ids = |name| -> Vec<GUID> { channels(name).into_iter().map(|(id, _)| id).collect() };
-        assert_eq!(ids("Pixel Buds"), [FAST_PAIR, GALAXY]);
-        assert_eq!(
-            ids("Ana's Galaxy Buds+ (1A2B)"),
-            [FAST_PAIR, GALAXY, GALAXY_SERIAL, GALAXY_FIRST]
-        );
+    fn the_serial_port_is_only_opened_on_galaxy_buds() {
+        let count = |name| channels(name).len();
+        assert_eq!(count("WF-C700N"), 2);
+        assert_eq!(count("Galaxy Watch7"), 2);
+        let all: Vec<GUID> = channels("GALAXY BUDS Live de Marta")
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(all, [FAST_PAIR, GALAXY, GALAXY_SERIAL, GALAXY_FIRST]);
     }
 }

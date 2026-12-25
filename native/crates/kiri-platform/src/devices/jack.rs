@@ -9,8 +9,8 @@ use windows::Win32::Devices::FunctionDiscovery::{
 };
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
-    eCapture, eRender, EDataFlow, ERole, Headphones, Headset, IMMDevice, IMMDeviceEnumerator,
-    IMMEndpoint, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, Microphone,
+    self, eCapture, eRender, EDataFlow, ERole, EndpointFormFactor, IMMDevice, IMMDeviceEnumerator,
+    IMMEndpoint, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
     PKEY_AudioEndpoint_FormFactor, DEVICE_STATE, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::StructuredStorage::{PropVariantToGUID, PropVariantToUInt32};
@@ -56,21 +56,46 @@ struct Endpoint {
     adapter: String,
 }
 
+/// What an endpoint says about the jack.
+enum Part {
+    Output(Plugged),
+    Microphone,
+}
+
+impl Endpoint {
+    fn part(&self) -> Option<Part> {
+        match (EndpointFormFactor(self.form), self.output) {
+            (Audio::Headphones, true) => Some(Part::Output(Plugged::Headphones)),
+            (Audio::Headset, true) => Some(Part::Output(Plugged::Headset)),
+            // An array is the laptop's own microphone, there with nothing plugged in.
+            (Audio::Microphone | Audio::Headset, false)
+                if !self.name.to_lowercase().contains("array") =>
+            {
+                Some(Part::Microphone)
+            }
+            _ => None,
+        }
+    }
+}
+
 fn identify(endpoints: &[Endpoint]) -> Option<Plugged> {
-    let output = endpoints
-        .iter()
-        .find(|end| end.output && (end.form == Headphones.0 || end.form == Headset.0))?;
-    let has_microphone = endpoints.iter().any(|end| {
-        !end.output
-            && (end.form == Microphone.0 || end.form == Headset.0)
-            && end.adapter == output.adapter
-            // Built-in microphone arrays are always active.
-            && !end.name.to_ascii_lowercase().contains("array")
-    });
-    Some(if output.form == Headset.0 || has_microphone {
+    let mut output = None;
+    let mut microphone_adapters = Vec::new();
+    for endpoint in endpoints {
+        match endpoint.part() {
+            Some(Part::Output(plugged)) => {
+                output.get_or_insert((plugged, &endpoint.adapter));
+            }
+            Some(Part::Microphone) => microphone_adapters.push(&endpoint.adapter),
+            None => {}
+        }
+    }
+    let (plugged, adapter) = output?;
+    // Some drivers show a headset as headphones and a microphone.
+    Some(if microphone_adapters.contains(&adapter) {
         Plugged::Headset
     } else {
-        Plugged::Headphones
+        plugged
     })
 }
 
@@ -219,65 +244,91 @@ pub fn list_devices() -> Vec<WiredAudioConnection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Media::Audio::{Headphones, Headset, LineLevel, Microphone, Speakers};
 
-    const REALTEK: &str = "Realtek(R) Audio";
-    const INTEL: &str = "Intel Smart Sound Technology";
+    /// The codec with the jack, and the chip some laptops have for the microphones of the lid.
+    const CODEC: &str = "Conexant ISST Audio";
+    const LID: &str = "AMD Audio Device";
 
-    fn endpoint(output: bool, form: i32, name: &str, adapter: &str) -> Endpoint {
+    fn output(form: EndpointFormFactor) -> Endpoint {
         Endpoint {
-            output,
-            form,
+            output: true,
+            form: form.0,
+            name: "Altavoces".into(),
+            adapter: CODEC.into(),
+        }
+    }
+
+    fn input(form: EndpointFormFactor, name: &str, adapter: &str) -> Endpoint {
+        Endpoint {
+            output: false,
+            form: form.0,
             name: name.into(),
             adapter: adapter.into(),
         }
     }
 
     #[test]
-    fn the_endpoints_tell_what_is_plugged_in() {
-        let speakers = || endpoint(true, 1, "Speakers", REALTEK);
-        let headphones = || endpoint(true, 3, "Headphones", REALTEK);
-        let array = |adapter| endpoint(false, 4, "Microphone Array", adapter);
-        let microphone = |adapter| endpoint(false, 4, "Microphone", adapter);
-        let headset = || endpoint(true, 5, "Headset", REALTEK);
-
+    fn nothing_plugged_in_is_nothing() {
         assert_eq!(identify(&[]), None);
-        assert_eq!(identify(&[speakers(), array(INTEL)]), None);
-        for (endpoints, expected) in [
-            (
-                vec![speakers(), array(INTEL), headphones()],
-                Plugged::Headphones,
-            ),
-            (vec![headset()], Plugged::Headset),
-            (vec![headphones(), microphone(REALTEK)], Plugged::Headset),
-            (vec![headphones(), microphone(INTEL)], Plugged::Headphones),
-            (vec![headphones(), array(REALTEK)], Plugged::Headphones),
+        let laptop = [
+            input(Microphone, "Internal Mic Array", CODEC),
+            output(Speakers),
+            output(LineLevel),
+        ];
+        assert_eq!(identify(&laptop), None);
+        assert_eq!(identify(&[input(Microphone, "Mic in", CODEC)]), None);
+    }
+
+    #[test]
+    fn a_microphone_makes_a_headset() {
+        let with = |extra: Endpoint| identify(&[extra, output(Speakers), output(Headphones)]);
+        // On the same jack.
+        for form in [Microphone, Headset] {
+            assert_eq!(with(input(form, "Mic in", CODEC)), Some(Plugged::Headset));
+        }
+        // Built in, or on another adapter.
+        for microphone in [
+            input(Microphone, "MICROPHONE ARRAY", CODEC),
+            input(Microphone, "Mic in", LID),
+            input(LineLevel, "Line in", CODEC),
         ] {
-            assert_eq!(identify(&endpoints), Some(expected));
+            assert_eq!(with(microphone), Some(Plugged::Headphones));
+        }
+        // Windows says it itself.
+        assert_eq!(identify(&[output(Headset)]), Some(Plugged::Headset));
+    }
+
+    #[test]
+    fn only_a_container_without_hardware_is_of_the_jack() {
+        for (ids, expected) in [
+            (&[][..], true),
+            (&["SWD\\MMDEVAPI\\{0.0.1.00000000}.{a1}"], true),
+            (&["Swd\\MMDevApi\\{b2}", "SWD\\MMDEVAPI\\{c3}"], true),
+            (&["SWD\\MMDEVAPI\\{b2}", "USB\\VID_1B1C&PID_0A6B\\5"], false),
+            (&["BTHENUM\\DEV_7C96D2"], false),
+        ] {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            assert_eq!(only_endpoints(&ids), expected, "{ids:?}");
         }
     }
 
     #[test]
-    fn a_jack_container_holds_nothing_but_endpoints() {
-        let check =
-            |ids: &[&str]| only_endpoints(&ids.iter().map(ToString::to_string).collect::<Vec<_>>());
-        let endpoint = "SWD\\MMDEVAPI\\{0.0.0.00000000}.{guid}";
-        assert!(check(&[]));
-        assert!(check(&[endpoint]));
-        assert!(check(&["swd\\mmdevapi\\x"]));
-        assert!(!check(&[endpoint, "USB\\VID_0020&PID_0B21\\1"]));
-        assert!(!check(&["BTHENUM\\DEV_0011"]));
-    }
-
-    #[test]
-    fn a_swap_is_a_removal_and_an_arrival() {
-        use Plugged::{Headphones, Headset};
-        assert!(changes(None, None).is_empty());
-        assert!(changes(Some(Headset), Some(Headset)).is_empty());
-        assert_eq!(changes(None, Some(Headphones)), [Headphones.report(true)]);
-        assert_eq!(changes(Some(Headset), None), [Headset.report(false)]);
-        assert_eq!(
-            changes(Some(Headphones), Some(Headset)),
-            [Headphones.report(false), Headset.report(true)]
-        );
+    fn each_change_of_the_plug_is_told() {
+        let told = |before, now| -> Vec<(&str, bool)> {
+            changes(before, now)
+                .iter()
+                .map(|change| (change.class, change.connected))
+                .collect()
+        };
+        let (headphones, headset) = (Some(Plugged::Headphones), Some(Plugged::Headset));
+        assert_eq!(told(None, headset), [("jack-headset", true)]);
+        assert_eq!(told(headphones, None), [("jack-headphones", false)]);
+        // Another plug: the first one left.
+        let swap = [("jack-headset", false), ("jack-headphones", true)];
+        assert_eq!(told(headset, headphones), swap);
+        for same in [None, headphones] {
+            assert!(told(same, same).is_empty());
+        }
     }
 }

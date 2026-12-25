@@ -8,8 +8,7 @@ use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 
 use crate::com::ComScope;
 
-/// "Unknown" in a byte of the power status.
-const UNKNOWN: u8 = 255;
+const UNKNOWN_PERCENT: u8 = 255;
 const FLAG_CHARGING: u8 = 8;
 const FLAG_NO_BATTERY: u8 = 128;
 /// A trickle of power gives absurd estimates; beyond a day they say nothing.
@@ -80,21 +79,24 @@ pub fn open_saver_settings() -> Result<(), String> {
 }
 
 fn from_status(status: &SYSTEM_POWER_STATUS) -> BatteryDetails {
-    let flag = status.BatteryFlag;
-    let present = flag != UNKNOWN && flag & FLAG_NO_BATTERY == 0;
-    let plugged_in = status.ACLineStatus == 1;
-    BatteryDetails {
-        present,
-        plugged_in,
-        percent: (present && status.BatteryLifePercent != UNKNOWN)
-            .then(|| status.BatteryLifePercent.min(100)),
-        charging: present && flag & FLAG_CHARGING != 0,
-        // Unknown is u32::MAX, which the limit drops too.
-        seconds_left: (present && !plugged_in)
-            .then(|| estimate(status.BatteryLifeTime.into()))
-            .flatten(),
+    let mut details = BatteryDetails {
+        plugged_in: status.ACLineStatus == 1,
         ..Default::default()
+    };
+    // Unknown flags have every bit, so this one too.
+    if status.BatteryFlag & FLAG_NO_BATTERY != 0 {
+        return details;
     }
+    details.present = true;
+    details.charging = status.BatteryFlag & FLAG_CHARGING != 0;
+    if status.BatteryLifePercent != UNKNOWN_PERCENT {
+        details.percent = Some(status.BatteryLifePercent.min(100));
+    }
+    if !details.plugged_in {
+        // An unknown time is a huge one, and gives none.
+        details.seconds_left = estimate(status.BatteryLifeTime.into());
+    }
+    details
 }
 
 fn read_report() -> windows::core::Result<Report> {
@@ -174,108 +176,160 @@ fn mode_name(guid: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    fn status(ac: u8, flag: u8, percent: u8, life: u32) -> BatteryDetails {
-        from_status(&SYSTEM_POWER_STATUS {
-            ACLineStatus: ac,
-            BatteryFlag: flag,
-            BatteryLifePercent: percent,
-            BatteryLifeTime: life,
+    const HOUR: u32 = 3600;
+
+    /// On battery at 41 %, without an estimate.
+    fn unplugged() -> SYSTEM_POWER_STATUS {
+        SYSTEM_POWER_STATUS {
+            BatteryLifePercent: 41,
+            BatteryLifeTime: u32::MAX,
             ..Default::default()
-        })
+        }
     }
 
     #[test]
-    fn reads_the_power_status() {
-        let on_battery = status(0, 1, 72, 10_800);
-        assert!(on_battery.present && !on_battery.plugged_in && !on_battery.charging);
-        assert_eq!(on_battery.percent, Some(72));
-        assert_eq!(on_battery.seconds_left, Some(10_800));
-
-        let charging = status(1, 8, 87, u32::MAX);
-        assert!(charging.plugged_in && charging.charging);
-        assert_eq!(charging.seconds_left, None);
-
+    fn a_laptop_tells_its_charge() {
         assert_eq!(
-            status(1, 128, 255, u32::MAX),
+            from_status(&SYSTEM_POWER_STATUS {
+                BatteryLifeTime: 2 * HOUR,
+                ..unplugged()
+            }),
             BatteryDetails {
-                plugged_in: true,
+                present: true,
+                percent: Some(41),
+                seconds_left: Some(7200),
                 ..Default::default()
             }
         );
-        assert_eq!(status(255, 255, 255, u32::MAX), BatteryDetails::default());
-    }
-
-    #[test]
-    fn unlikely_times_left_are_dropped() {
-        for (ac, life, expected) in [
-            (0, 0, None),
-            (0, 86_400, Some(86_400)),
-            (0, 86_401, None),
-            (1, 3_600, None),
-        ] {
-            assert_eq!(status(ac, 1, 50, life).seconds_left, expected);
-        }
-    }
-
-    #[test]
-    fn time_to_full_needs_power_going_in() {
-        assert_eq!(seconds_to_full(40_000, 50_000, 20_000), Some(1_800));
-        for (remaining, full, rate) in [
-            (50_000, 50_000, 20_000),
-            (51_000, 50_000, 20_000),
-            (40_000, 50_000, 0),
-            (40_000, 50_000, -5_000),
-            (0, 50_000, 1),
-        ] {
-            assert_eq!(seconds_to_full(remaining, full, rate), None);
-        }
-    }
-
-    #[test]
-    fn health_is_a_share_of_the_design_capacity() {
-        assert_eq!(health(45_000, 50_000), Some(90));
-        assert_eq!(health(51_000, 50_000), Some(100));
-        for (full, design) in [(45_000, 0), (0, 50_000), (-1, 50_000), (45_000, -1)] {
-            assert_eq!(health(full, design), None);
-        }
-    }
-
-    #[test]
-    fn the_report_overrides_the_charging_flag() {
-        let mut details = status(1, 8, 80, u32::MAX);
-        let mut report = Report {
-            charging: Some(false),
-            remaining_mwh: Some(40_000),
-            full_mwh: Some(50_000),
-            design_mwh: None,
-            rate_mw: Some(20_000),
-        };
-        add_report(&mut details, &report);
-        assert!(!details.charging);
+        // The time left is of no use with the charger.
         assert_eq!(
-            (details.seconds_to_full, details.health_percent),
-            (None, None)
+            from_status(&SYSTEM_POWER_STATUS {
+                ACLineStatus: 1,
+                // Charging, and low.
+                BatteryFlag: 8 | 2,
+                BatteryLifeTime: 2 * HOUR,
+                ..unplugged()
+            }),
+            BatteryDetails {
+                present: true,
+                percent: Some(41),
+                plugged_in: true,
+                charging: true,
+                ..Default::default()
+            }
         );
-        report.charging = Some(true);
-        add_report(&mut details, &report);
-        assert_eq!(details.seconds_to_full, Some(1_800));
     }
 
     #[test]
-    fn power_modes_have_names() {
-        for (guid, name) in [
-            (
-                "DED574B5-45A0-4F42-8737-46345C09C238",
-                Some("Best performance"),
-            ),
-            ("00000000-0000-0000-0000-000000000000", Some("Balanced")),
-            (
-                " 961cc777-2547-4f9d-8174-7d86181b8a7a ",
-                Some("Best power efficiency"),
-            ),
-            ("ab6534a3-bc02-4c44-94d1-a8535b2eb070", None),
+    fn without_a_battery_only_the_plug_counts() {
+        for (line, flag, plugged_in) in [(1, 128, true), (1, 255, true), (255, 255, false)] {
+            let status = SYSTEM_POWER_STATUS {
+                ACLineStatus: line,
+                BatteryFlag: flag,
+                ..unplugged()
+            };
+            let expected = BatteryDetails {
+                plugged_in,
+                ..Default::default()
+            };
+            assert_eq!(from_status(&status), expected, "{line} {flag}");
+        }
+    }
+
+    #[test]
+    fn odd_numbers_are_not_shown() {
+        let percent = |percent| {
+            let status = SYSTEM_POWER_STATUS {
+                BatteryLifePercent: percent,
+                ..unplugged()
+            };
+            from_status(&status).percent
+        };
+        assert_eq!(
+            [0, 100, 103, 255].map(percent),
+            [Some(0), Some(100), Some(100), None]
+        );
+        let left = |seconds| {
+            let status = SYSTEM_POWER_STATUS {
+                BatteryLifeTime: seconds,
+                ..unplugged()
+            };
+            from_status(&status).seconds_left
+        };
+        assert_eq!([0, 24 * HOUR + 1, u32::MAX].map(left), [None; 3]);
+        assert_eq!([1, 24 * HOUR].map(left), [Some(1), Some(86_400)]);
+    }
+
+    #[test]
+    fn a_full_charge_is_as_far_as_the_power_takes_it() {
+        // 12 Wh at 36 W.
+        assert_eq!(seconds_to_full(48_000, 60_000, 36_000), Some(1200));
+        for (why, remaining, full, rate) in [
+            ("it is full", 60_000, 60_000, 36_000),
+            ("it is more than full", 60_500, 60_000, 36_000),
+            ("no power", 48_000, 60_000, 0),
+            ("it is draining", 48_000, 60_000, -9_000),
+            ("it would take days", 48_000, 60_000, 100),
         ] {
-            assert_eq!(mode_name(guid), name);
+            assert_eq!(seconds_to_full(remaining, full, rate), None, "{why}");
+        }
+    }
+
+    #[test]
+    fn batteries_wear_out() {
+        for (full, design, expected) in [
+            (31_000, 62_000, Some(50)),
+            (62_000, 62_000, Some(100)),
+            (64_500, 62_000, Some(100)),
+            (0, 62_000, None),
+            (31_000, 0, None),
+            (-31_000, 62_000, None),
+            (31_000, -62_000, None),
+        ] {
+            assert_eq!(health(full, design), expected, "{full} of {design}");
+        }
+    }
+
+    #[test]
+    fn the_battery_knows_better_than_the_flag() {
+        let with = |charging, was_charging| {
+            let mut details = BatteryDetails {
+                present: true,
+                charging: was_charging,
+                ..Default::default()
+            };
+            let report = Report {
+                charging,
+                remaining_mwh: Some(48_000),
+                full_mwh: Some(60_000),
+                design_mwh: Some(75_000),
+                rate_mw: Some(36_000),
+            };
+            add_report(&mut details, &report);
+            assert_eq!(details.health_percent, Some(80));
+            (details.charging, details.seconds_to_full)
+        };
+        assert_eq!(with(Some(true), false), (true, Some(1200)));
+        assert_eq!(with(Some(false), true), (false, None));
+        assert_eq!(with(None, true), (true, Some(1200)));
+
+        let mut details = BatteryDetails {
+            charging: true,
+            ..Default::default()
+        };
+        let before = details.clone();
+        add_report(&mut details, &Report::default());
+        assert_eq!(details, before);
+    }
+
+    #[test]
+    fn a_power_mode_is_known_by_its_id() {
+        for (id, name) in POWER_MODES {
+            assert_eq!(mode_name(id), Some(name));
+            assert_eq!(mode_name(&format!("{}\r\n", id.to_uppercase())), Some(name));
+        }
+        for unknown in ["", "381b4222-f694-41f0-9685-ff5bb260df2e"] {
+            assert_eq!(mode_name(unknown), None);
         }
     }
 }

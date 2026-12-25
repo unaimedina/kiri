@@ -177,105 +177,160 @@ impl Profile<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Security::*;
 
     #[test]
-    fn algorithms_have_the_names_the_app_knows() {
-        let label =
-            |algorithm, secured| Security::new(DOT11_AUTH_ALGORITHM(algorithm), secured).label();
-        assert_eq!(label(1, false), "open");
-        assert_eq!(label(1, true), "wep");
-        assert_eq!(label(4, true), "wpa");
-        assert_eq!(label(7, true), "wpa2");
-        assert_eq!(label(9, true), "wpa3");
-        assert_eq!(label(10, true), "owe");
-        assert_eq!([3, 6, 8, 11].map(|id| label(id, true)), ["enterprise"; 4]);
-        assert_eq!(label(99, true), "other");
+    fn the_app_knows_each_protection_by_name() {
+        // The numbers are those of Windows.
+        for (algorithm, name) in [
+            (1, "wep"),
+            (2, "wep"),
+            (3, "enterprise"),
+            (4, "wpa"),
+            (5, "other"),
+            (6, "enterprise"),
+            (7, "wpa2"),
+            (8, "enterprise"),
+            (9, "wpa3"),
+            (10, "owe"),
+            (11, "enterprise"),
+            (0x8000_0000_u32 as i32, "other"),
+        ] {
+            let security = Security::new(DOT11_AUTH_ALGORITHM(algorithm), true);
+            assert_eq!(security.label(), name, "{algorithm}");
+        }
+        assert_eq!(Security::new(DOT11_AUTH_ALGO_80211_OPEN, false), Open);
     }
 
     #[test]
-    fn passwords_have_eight_characters_or_are_a_key() {
-        assert!(!is_valid_password("short"));
-        assert!(is_valid_password("eight ch"));
-        assert!(is_valid_password(&"a".repeat(63)));
-        assert!(is_valid_password(&"ñ".repeat(63)));
-        assert!(!is_valid_password(&"g".repeat(64)));
-        assert!(is_valid_password(&"ab".repeat(32)));
+    fn a_password_has_from_8_to_63_letters() {
+        let key = "0123456789abcdefABCDEF9876543210".repeat(2);
+        for (password, valid) in [
+            ("tulipan", false),
+            ("tulipan ", true),
+            // Letters and not bytes: with these, 63 are 126.
+            (&"ж".repeat(63), true),
+            (&"ж".repeat(64), false),
+            // Or it is the key itself, of 64 digits.
+            (&key, true),
+            (&key[1..], true),
+            (&key.replace('0', "z"), false),
+            ("", false),
+        ] {
+            assert_eq!(is_valid_password(password), valid, "{password}");
+        }
     }
 
     #[test]
-    fn the_plan_depends_on_the_password_and_the_saved_profile() {
-        use Security::{Enterprise, Open, Wpa2};
-        let good = Some("password1");
-        assert_eq!(plan(Enterprise, Some("x"), None), Ok(Plan::UseSaved("x")));
+    fn a_plan_uses_what_there_is() {
+        let saved = Some("Casa 5G");
+        let typed = Some("girasoles");
+        for security in [Wpa, Wpa2, Wpa3] {
+            assert_eq!(plan(security, saved, None), Ok(Plan::UseSaved("Casa 5G")));
+            assert_eq!(plan(security, saved, typed), Ok(Plan::Write(saved)));
+            assert_eq!(plan(security, None, typed), Ok(Plan::Write(None)));
+            assert_eq!(plan(security, None, None), Err("password-required".into()));
+            for profile in [saved, None] {
+                let problem = plan(security, profile, Some("corta"));
+                assert_eq!(problem, Err("password-length".into()));
+            }
+        }
+        // Kiri can't write a profile for these, but Windows may have one.
+        for security in [Wep, Owe, Enterprise, Other] {
+            assert_eq!(plan(security, saved, None), Ok(Plan::UseSaved("Casa 5G")));
+            for password in [None, typed] {
+                let problem = plan(security, None, password);
+                assert_eq!(problem, Err("unsupported".into()));
+            }
+        }
         assert_eq!(plan(Open, None, None), Ok(Plan::Write(None)));
-        assert_eq!(plan(Wpa2, None, good), Ok(Plan::Write(None)));
-        assert_eq!(plan(Wpa2, Some("x"), good), Ok(Plan::Write(Some("x"))));
-        for (security, password, code) in [
-            (Wpa2, None, "password-required"),
-            (Enterprise, None, "unsupported"),
-            (Enterprise, good, "unsupported"),
-            (Open, good, "unsupported"),
-            (Wpa2, Some("short"), "password-length"),
-        ] {
-            assert_eq!(plan(security, None, password), Err(code.into()));
-        }
+        assert_eq!(plan(Open, None, typed), Err("unsupported".into()));
     }
 
     #[test]
-    fn security_reasons_are_a_range() {
-        assert!([0x4_0000, 0x4_0005, 0x4_8014, 0x4_FFFF]
+    fn the_reasons_of_the_security_are_together() {
+        let blamed: Vec<u32> = [0, 0x3_FFFF, 0x4_0000, 0x4_8003, 0x4_FFFF, 0x5_0000]
             .into_iter()
-            .all(is_security_failure));
-        assert!(![0, 0x3_0000, 0x5_0000].into_iter().any(is_security_failure));
+            .filter(|reason| is_security_failure(*reason))
+            .collect();
+        assert_eq!(blamed, [0x4_0000, 0x4_8003, 0x4_FFFF]);
     }
 
-    fn xml(
-        name: &str,
-        ssid: &str,
-        security: Security,
-        tkip: bool,
-        password: Option<&str>,
-    ) -> String {
-        Profile {
-            name,
-            ssid: &Ssid::from(ssid),
-            security,
-            tkip,
-            password,
-        }
-        .to_xml()
+    /// The text of the first element with this name.
+    fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+        let (_, rest) = xml.split_once(&format!("<{name}>"))?;
+        Some(rest.split_once(&format!("</{name}>"))?.0)
     }
 
     #[test]
-    fn profiles_escape_what_the_user_types() {
-        let xml = xml(
-            "Café & <Home>",
-            "Café",
-            Security::Wpa2,
-            false,
-            Some("p&ss<word>"),
+    fn a_profile_can_have_any_text() {
+        let xml = Profile {
+            name: "\"Tom's\" > <b>",
+            ssid: &Ssid::from("Bö&"),
+            security: Wpa2,
+            tkip: false,
+            password: Some("1 < 2 && 'x'"),
+        }
+        .to_xml();
+        assert_eq!(
+            element(&xml, "name"),
+            Some("&quot;Tom&apos;s&quot; &gt; &lt;b&gt;")
         );
-        for part in [
-            "<name>Café &amp; &lt;Home&gt;</name>",
-            "<hex>436166C3A9</hex>",
-            "<authentication>WPA2PSK</authentication><encryption>AES</encryption>",
-            "<keyType>passPhrase</keyType>",
-            "<keyMaterial>p&amp;ss&lt;word&gt;</keyMaterial>",
-        ] {
-            assert!(xml.contains(part), "{part} in {xml}");
-        }
-        assert!(!xml.contains("transitionMode"));
+        assert_eq!(
+            element(&xml, "SSID"),
+            Some("<hex>42C3B626</hex><name>Bö&amp;</name>")
+        );
+        assert_eq!(
+            element(&xml, "keyMaterial"),
+            Some("1 &lt; 2 &amp;&amp; &apos;x&apos;")
+        );
     }
 
     #[test]
-    fn profiles_follow_the_security_of_the_network() {
-        let guest = xml("Guest", "Guest", Security::Open, false, None);
-        assert!(guest.contains("<authentication>open</authentication><encryption>none<"));
-        assert!(!guest.contains("sharedKey"));
-        let home = xml("Home", "Home", Security::Wpa3, true, Some("password1"));
-        assert!(home.contains("<authentication>WPA3SAE</authentication><encryption>AES<"));
-        assert!(home.contains("transitionMode"));
-        let old = xml("Old", "Old", Security::Wpa2, true, Some(&"ab".repeat(32)));
-        assert!(old.contains("<encryption>TKIP<") && old.contains("networkKey"));
+    fn a_profile_says_how_the_network_is_protected() {
+        let key = "5e".repeat(32);
+        for (security, tkip, password, expected) in [
+            (Open, false, None, ["open", "none", ""]),
+            (
+                Wpa,
+                true,
+                Some("girasoles"),
+                ["WPAPSK", "TKIP", "passPhrase"],
+            ),
+            (
+                Wpa,
+                false,
+                Some("girasoles"),
+                ["WPAPSK", "AES", "passPhrase"],
+            ),
+            (Wpa2, true, Some(&key), ["WPA2PSK", "TKIP", "networkKey"]),
+            (
+                Wpa2,
+                false,
+                Some("girasoles"),
+                ["WPA2PSK", "AES", "passPhrase"],
+            ),
+            // It never uses the old cipher.
+            (
+                Wpa3,
+                true,
+                Some("girasoles"),
+                ["WPA3SAE", "AES", "passPhrase"],
+            ),
+        ] {
+            let xml = Profile {
+                name: "Oficina",
+                ssid: &Ssid::from("Oficina"),
+                security,
+                tkip,
+                password,
+            }
+            .to_xml();
+            let found = ["authentication", "encryption", "keyType"]
+                .map(|name| element(&xml, name).unwrap_or_default());
+            assert_eq!(found, expected, "{security:?}");
+            assert_eq!(xml.contains("<transitionMode "), security == Wpa3);
+            assert_eq!(xml.contains("<sharedKey>"), password.is_some());
+        }
     }
 }

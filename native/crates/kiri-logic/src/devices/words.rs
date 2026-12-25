@@ -99,32 +99,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn words_match_whole_and_without_their_number() {
-        let words = Words::of("Ana's Galaxy Buds2 Pro");
-        assert!(words.has("buds") && words.has("pro") && words.has("ana"));
-        assert!(!words.has("bud") && !words.has("gal"));
-        assert!(!Words::of("Audio System").has("stem"));
-        assert!(!Words::of("").has(""));
+    fn a_word_is_whole_and_loses_its_number() {
+        let words = Words::of("Marta’s Pixel_Buds3a PRO");
+        for word in ["marta", "s", "pixel", "buds", "pro"] {
+            assert!(words.has(word), "{word}");
+        }
+        for word in ["mart", "bud", "buds3a", "PRO", "3", ""] {
+            assert!(!words.has(word), "{word}");
+        }
+        assert!(words.has_any(&["max", "pixel"]) && !words.has_any(&["max", "pix"]));
+        assert!(!Words::of("- ()").has(""));
     }
 
     #[test]
-    fn phrases_match_apart_or_glued() {
-        assert!(Words::of("Sound Bar 5").has_phrase("sound bar"));
-        assert!(Words::of("SOUNDBAR").has_phrase("sound bar"));
-        assert!(Words::of("In-Ear").has_phrase("in ear"));
-        assert!(!Words::of("Sound of a bar").has_phrase("sound bar"));
+    fn a_phrase_can_be_glued() {
+        for (name, found) in [
+            ("My party box", true),
+            ("PartyBox310", true),
+            ("PARTY-BOX", true),
+            ("Party in a box", false),
+            ("Box party", false),
+            ("Party", false),
+        ] {
+            assert_eq!(Words::of(name).has_phrase("party box"), found, "{name}");
+        }
     }
 
     #[test]
-    fn model_numbers_and_codes() {
-        assert_eq!(Words::of("Tune 215BT").model("tune"), Some((215, "bt")));
-        assert_eq!(Words::of("Tune215 BT").model("tune"), Some((215, "bt")));
-        assert_eq!(Words::of("Rockerz 255").model("rockerz"), Some((255, "")));
-        assert_eq!(Words::of("Rockerz Pro").model("rockerz"), None);
-        assert!(Words::of("WI-C100").has_code("wi"));
-        assert!(Words::of("WI-1000X").has_code("wi"));
-        assert!(!Words::of("Wireless 2").has_code("wi"));
-        assert!(!Words::of("Wi-Fi 6").has_code("wi"));
-        assert!(Words::of("Tune 225TWS").has_tail("tws"));
+    fn a_model_is_the_number_of_its_family() {
+        for (name, model) in [
+            ("JBL Vibe 200TWS", Some((200, "tws"))),
+            ("Vibe200 TWS", Some((200, "tws"))),
+            ("Vibe-31", Some((31, ""))),
+            ("Vibe 100 Beam", Some((100, "beam"))),
+            // Another word is in between.
+            ("Vibe Beam 2", None),
+            ("Vibe", None),
+            ("200", None),
+        ] {
+            assert_eq!(Words::of(name).model("vibe"), model, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_code_has_a_hyphen_and_a_number() {
+        for (name, found) in [
+            ("MW-D85", true),
+            ("Acme mw-900", true),
+            ("MW 900", false),
+            ("MW-Pro 900", false),
+            ("MW2-D85", false),
+            ("XMW-D85", false),
+        ] {
+            assert_eq!(Words::of(name).has_code("mw"), found, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_tail_comes_after_a_number() {
+        assert!(Words::of("Endurance 131NC").has_tail("nc"));
+        for name in ["Endurance NC", "Endurance 131 NC", "131NCX"] {
+            assert!(!Words::of(name).has_tail("nc"), "{name}");
+        }
     }
 }

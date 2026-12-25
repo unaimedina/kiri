@@ -109,99 +109,118 @@ mod tests {
     use super::*;
     use DeviceArtKey::*;
 
-    #[track_caller]
-    fn check(class: &str, name: &str, art: DeviceArtKey, shown: &str) {
-        let device = UsbIdentity { class, name };
-        assert_eq!(usb_art_for(device), art, "{name}");
-        assert_eq!(usb_display_name(device), shown);
+    fn art(class: &str, name: &str) -> DeviceArtKey {
+        usb_art_for(UsbIdentity { class, name })
+    }
+
+    fn shown(class: &str, name: &str) -> String {
+        usb_display_name(UsbIdentity { class, name })
     }
 
     #[test]
-    fn drives_by_name() {
-        check(
-            "disk",
-            "Acme Stick 3.0 USB Device",
-            FlashDrive,
-            "Acme Stick 3.0",
-        );
-        check(
-            "disk",
-            "Samsung PSSD T7 SCSI Disk Device",
-            Ssd,
-            "Samsung PSSD T7",
-        );
-        check("disk", "Samsung T7", Ssd, "Samsung T7");
-        check(
-            "disk",
-            "Acme Extreme Portable USB Device",
-            Ssd,
-            "Acme Extreme Portable",
-        );
-        check(
-            "disk",
-            "Generic- SD/MMC usb device",
-            SdCard,
-            "Generic- SD/MMC",
-        );
-        check("disk", "Acme SSD Reader", Ssd, "Acme SSD Reader");
-        check("mystery", "Asda Thing", FlashDrive, "Asda Thing");
-    }
-
-    #[test]
-    fn driver_names_are_no_names() {
-        for name in [
-            "USB Mass Storage Device",
-            "mass storage",
-            "USB Disk USB Device",
-            "Drive Device",
-            "USB Device",
-            "SCSI Disk Device",
-            "  ",
+    fn a_drive_is_drawn_by_its_name() {
+        for (expected, names) in [
+            (
+                Ssd,
+                &[
+                    "Samsung PSSD T9 SCSI Disk Device",
+                    "Samsung T5",
+                    "Crucial X10 Pro",
+                    "SanDisk Extreme Portable",
+                    "Realtek NVMe",
+                    // More an SSD than a reader.
+                    "Orico SSD Card Slot",
+                ][..],
+            ),
+            (
+                SdCard,
+                &[
+                    "Multi-Card USB Device",
+                    "Apple SDXC",
+                    "USB3.0 CF Slot",
+                    "microSD",
+                ],
+            ),
+            (
+                FlashDrive,
+                &[
+                    "Kingston DataTraveler",
+                    // Other products with the same letters.
+                    "Samsung T3",
+                    "Acme T7",
+                    "Crucial X4",
+                    "Discard",
+                    "",
+                ],
+            ),
         ] {
-            check("disk", name, FlashDrive, "USB drive");
+            for name in names {
+                assert_eq!(art("disk", name), expected, "{name}");
+            }
         }
-        check("camera", "USB Device", Webcam, "USB camera");
-        check("audio-in", "", Microphone, "USB microphone");
-        check("audio-out", "", HeadphonesWired, "USB audio");
+        // A class nobody has heard of.
+        assert_eq!(art("printer", "LaserJet"), FlashDrive);
     }
 
     #[test]
-    fn only_whole_words_go() {
-        check("disk", "MyUSB Device", FlashDrive, "MyUSB Device");
-        check("disk", "ñSCSI Device", FlashDrive, "ñSCSI Device");
-        let speakers = "Speakers (Acme USB Audio)";
-        check("audio-out", speakers, HeadphonesWired, speakers);
-    }
-
-    #[test]
-    fn wired_audio() {
-        check(
-            "audio-out",
-            "Acme Type-C Earphones",
-            EarbudsUsbc,
-            "Acme Type-C Earphones",
-        );
-        check("audio-out", "EarPods", EarbudsUsbc, "EarPods");
-        check(
-            "jack-headset",
-            "Wired earphones",
-            EarbudsJack,
-            "Wired earphones",
-        );
-        check(
-            "jack-headphones",
-            "Wired headphones",
-            HeadphonesWired,
-            "Wired headphones",
-        );
-        for (class, audio) in [
-            ("jack-headset", true),
-            ("audio-out", true),
-            ("audio-in", true),
-            ("disk", false),
-            ("camera", false),
+    fn the_name_loses_what_windows_adds() {
+        for (name, expected) in [
+            ("Kingston DataTraveler USB Device", "Kingston DataTraveler"),
+            ("WD Elements SCSI Disk Device", "WD Elements"),
+            (" JetFlash  usb disk device ", "JetFlash"),
+            ("Bay 4 scsi device", "Bay 4"),
+            ("Samsung PSSD T9", "Samsung PSSD T9"),
+            // Not a word of its own.
+            ("TurboUSB Device", "TurboUSB Device"),
+            ("東USB Device", "東USB Device"),
+            ("USB Device Tester", "USB Device Tester"),
         ] {
-            assert_eq!(is_wired_audio(class), audio, "{class}");
+            assert_eq!(shown("disk", name), expected);
+        }
+    }
+
+    #[test]
+    fn a_name_that_says_nothing_is_replaced() {
+        for name in [
+            "",
+            "\t ",
+            "SCSI Device",
+            "usb disk device",
+            "USB Mass Storage",
+            "Mass Storage Device",
+            "Disk USB Device",
+            "USB Drive",
+        ] {
+            assert_eq!(shown("disk", name), "USB drive", "{name:?}");
+        }
+        for (class, expected) in [
+            ("camera", "USB camera"),
+            ("audio-in", "USB microphone"),
+            ("audio-out", "USB audio"),
+            ("printer", "USB drive"),
+        ] {
+            assert_eq!(shown(class, "USB Device"), expected);
+        }
+    }
+
+    #[test]
+    fn audio_on_a_cable() {
+        for (class, name, expected) in [
+            ("audio-out", "Moondrop USB-C Earphone", EarbudsUsbc),
+            ("audio-out", "Ear Pods", EarbudsUsbc),
+            ("audio-out", "Altavoces (FiiO K3)", HeadphonesWired),
+            ("audio-in", "Blue Yeti Buds", Microphone),
+            // What is on a jack has no name of its own.
+            ("jack-headphones", "Earbuds", HeadphonesWired),
+            ("jack-headset", "Headphones", EarbudsJack),
+        ] {
+            assert_eq!(art(class, name), expected, "{name}");
+            assert_eq!(shown(class, name), name);
+            assert!(is_wired_audio(class), "{class}");
+        }
+        assert_eq!(art("camera", "Earbuds cam"), Webcam);
+        for class in ["camera", "disk", "audio", "jack", ""] {
+            assert!(!is_wired_audio(class), "{class}");
         }
     }
 }

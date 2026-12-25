@@ -21,26 +21,31 @@ use crate::util::resolve_shortcut;
 
 // ---- What counts as an app ----
 
-/// Whether it is the uninstaller or the manual of an app.
+/// Whether a shortcut is one of those that installers put next to the app: to change or remove it,
+/// or to read about it.
 fn is_helper_name(name: &str) -> bool {
-    const HELPERS: [&str; 11] = [
-        "uninstall",
-        "uninstaller",
+    /// How a word starts, for those that come in several forms (`Uninstaller`).
+    const STEMS: [&str; 2] = ["uninstall", "troubleshoot"];
+    const WORDS: [&str; 7] = [
+        // To change it.
         "installer",
-        "setup",
-        "help",
-        "readme",
-        "manual",
-        "documentation",
-        "troubleshoot",
-        "troubleshooting",
         "repair",
+        "setup",
+        // To read about it.
+        "documentation",
+        "help",
+        "manual",
+        "readme",
     ];
     let name = name.to_lowercase();
-    name.contains("release notes")
-        || name
-            .split(|character: char| !character.is_alphanumeric())
-            .any(|word| HELPERS.contains(&word))
+    let words: Vec<&str> = name
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words
+        .iter()
+        .any(|word| WORDS.contains(word) || STEMS.iter().any(|stem| word.starts_with(stem)))
+        || words.windows(2).any(|pair| pair == ["release", "notes"])
 }
 
 /// The same by its file, which doesn't depend on the language.
@@ -430,121 +435,192 @@ mod tests {
     use super::super::tests::app;
     use super::*;
 
-    const WINDOWS: &str = "C:\\Windows";
+    const WINDOWS: &str = r"C:\Windows";
 
-    fn shortcut(path: &str, target: Option<&str>) -> Shortcut {
-        let mut folders: Vec<&str> = path.split('\\').collect();
-        let file = folders.pop().unwrap();
-        let stem = file.rsplit_once('.').unwrap().0.to_owned();
+    /// The shortcut at a path below the menu, which is in `S:\Menu`. Windows shows the folders
+    /// translated: here, in capitals.
+    fn shortcut(place: &str, target: &str) -> Shortcut {
+        let place = Path::new(place);
+        let folders: Vec<String> = place
+            .parent()
+            .into_iter()
+            .flat_map(Path::iter)
+            .map(|folder| folder.to_string_lossy().to_lowercase())
+            .collect();
+        let stem = place.file_stem().unwrap().to_string_lossy().into_owned();
         Shortcut {
-            path: format!("M:\\{path}"),
-            folder_name: folders.first().map(|name| format!("<{name}>")),
-            folders: folders.iter().map(|name| name.to_lowercase()).collect(),
+            path: Path::new("S:\\Menu")
+                .join(place)
+                .to_string_lossy()
+                .into_owned(),
+            folder_name: folders.first().map(|folder| folder.to_uppercase()),
+            folders,
             name: stem.clone(),
             stem,
-            target: target.map(str::to_owned),
-            is_web: has_ending(file, ".url"),
+            target: Some(target.to_owned()).filter(|target| !target.is_empty()),
+            is_web: place
+                .extension()
+                .is_some_and(|extension| extension == "url"),
         }
     }
 
-    #[test]
-    fn helpers_are_told_by_whole_words() {
-        for name in [
-            "Uninstall Brave",
-            "7-Zip Help",
-            "Readme",
-            "Get Help",
-            "Git Release Notes",
-        ] {
-            assert!(is_helper_name(name), "{name}");
-        }
-        for name in ["Helper", "Photo Remover", "7-Zip File Manager", "Brave"] {
-            assert!(!is_helper_name(name), "{name}");
-        }
+    #[track_caller]
+    fn check_helper(name: &str, expected: bool) {
+        assert_eq!(is_helper_name(name), expected, "{name}");
     }
 
     #[test]
-    fn the_list_only_has_apps() {
+    fn helpers_say_what_they_are_for() {
+        check_helper("Uninstall Audacity", true);
+        check_helper("Audacity uninstaller", true);
+        check_helper("Repair LibreOffice", true);
+        check_helper("Blender-Setup", true);
+        check_helper("Visual Studio Installer", true);
+        check_helper("GIMP (Help)", true);
+        check_helper("README", true);
+        check_helper("Rufus Manual", true);
+        check_helper("Python 3.13 Documentation", true);
+        check_helper("Network Troubleshooting", true);
+        check_helper("LibreOffice 25 Release Notes", true);
+    }
+
+    #[test]
+    fn apps_can_have_parts_of_those_words() {
+        check_helper("Audacity", false);
+        check_helper("Helpdesk", false);
+        check_helper("Manually", false);
+        check_helper("Setups 2000", false);
+        check_helper("Notes", false);
+        check_helper("Press Release Editor", false);
+        check_helper("", false);
+    }
+
+    #[test]
+    fn what_opens_a_document_or_a_page_is_no_app() {
         for (name, path) in [
-            ("Docs", "https://example.com"),
-            ("Desinstalar Telegram", "C:\\Telegram Desktop\\unins000.exe"),
+            // Names in other languages: the file tells.
+            ("Audacity entfernen", r"D:\Audacity\unins001.exe"),
+            ("Eliminar GIMP", r"D:\GIMP\Uninst.exe"),
             (
-                "Ayuda WinRAR",
-                "{6D809377-6AF0-444B-8957-A3773F02200E}\\WinRAR\\winrar.chm",
+                "Aide de VLC",
+                r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\VLC\vlc.CHM",
             ),
-            ("Downloads", "shell:Downloads"),
-            ("Thing", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"),
-            ("", "C:\\x.exe"),
+            ("Licence", r"D:\VLC\COPYING.txt"),
+            ("Forum", "HTTPS://forum.test/"),
+            ("Portal 2", "steam://rungameid/620"),
+            ("Pictures", "shell:My Pictures"),
+            ("Control Panel", "::{26EE0668-A00A-44D7-9371-BEB064C98683}"),
+            ("", r"D:\VLC\vlc.exe"),
+            ("VLC", ""),
         ] {
-            assert!(!is_app(name, path), "{path}");
+            assert!(!is_app(name, path), "{name}: {path}");
         }
-        assert!(is_app("Brave", "C:\\Program Files\\Brave\\brave.exe"));
-        assert!(is_app("X", "shell:AppsFolder\\X!App"));
+        for path in [
+            r"D:\VLC\vlc.exe",
+            "Shell:AppsFolder\\VideoLAN.VLC_p!VLC",
+            "VideoLAN.VLC",
+        ] {
+            assert!(is_app("VLC", path), "{path}");
+        }
     }
 
     #[test]
-    fn shortcuts_add_what_is_missing() {
-        let mut apps = vec![app("Discord", "com.discord", None)];
-        add_shortcuts(
-            &mut apps,
-            &[
-                shortcut("discord.lnk", Some("C:\\Discord.exe")),
-                shortcut("Steam\\Steam.lnk", Some("C:\\Steam\\Steam.exe")),
-                shortcut("Store app.lnk", Some("C:\\Windows\\explorer.exe")),
-                shortcut("Install X.lnk", Some("C:\\x.exe")),
-                shortcut("Quitar X.lnk", Some("C:\\X\\unins000.exe")),
-                shortcut("Google Messages.url", None),
-                shortcut("Node.js\\Node.js website.url", None),
-                shortcut("a\\b\\c\\d\\Too deep.lnk", Some("C:\\deep.exe")),
-            ],
-        );
-        assert_eq!(
-            apps[1..],
-            [
-                app("Steam", "M:\\Steam\\Steam.lnk", Some("Steam.exe")),
-                app("Store app", "M:\\Store app.lnk", None),
-                app("Google Messages", "M:\\Google Messages.url", None),
-            ]
-        );
-    }
-
-    #[test]
-    fn tools_are_the_ones_windows_puts_away() {
-        let tools = [
-            shortcut(
-                "Administrative Tools\\Component Services.lnk",
-                Some("C:\\Windows\\System32\\comexp.msc"),
-            ),
-            shortcut("Accessories\\Run.lnk", Some("C:\\Windows\\explorer.exe")),
-            shortcut("Steam\\Steam.lnk", Some("C:\\Steam.exe")),
-        ];
-        let check = |name, path| is_tool(&app(name, path, None), &tools, WINDOWS);
-        assert!(check("Servicios", "{1AC14E77-0000}\\comexp.msc"));
-        assert!(check("Servicios", "C:\\windows\\System32\\COMEXP.msc"));
-        assert!(!check("Servicios", "C:\\Apps\\comexp.msc"));
-        assert!(!check("Servicios", "C:\\Windows.old\\comexp.msc"));
-        assert!(check("component services", "any id"));
-        assert!(check("X", "m:\\accessories\\run.lnk"));
-        assert!(check("System Tools", "any id"));
-        assert!(!check("File Explorer", "C:\\Windows\\explorer.exe"));
-        assert!(!check("Steam", "C:\\Steam.exe"));
-    }
-
-    #[test]
-    fn folders_have_the_name_windows_shows() {
+    fn only_missing_apps_come_from_the_shortcuts() {
+        let known = app("Audacity", "org.audacity", None);
+        let mut apps = vec![known.clone()];
         let menu = [
-            shortcut("Root.lnk", Some("C:\\Root.exe")),
-            shortcut("Accessories\\Paint.lnk", Some("C:\\Paint.exe")),
-            shortcut("Node\\Prompt.lnk", Some("C:\\Windows\\System32\\cmd.exe")),
-            shortcut("Steam\\Deep\\Steam.lnk", Some("C:\\Steam\\Steam.exe")),
+            // Already there.
+            ("Sound\\AUDACITY.lnk", r"D:\Audacity\audacity.exe"),
+            ("VideoLAN\\VLC.lnk", r"D:\VLC\vlc.exe"),
+            ("VLC.lnk", r"D:\Old\vlc.exe"),
+            // A Store app.
+            ("Sticky Notes.lnk", r"C:\Windows\Explorer.exe"),
+            ("No target.lnk", ""),
+            // The page of an app, and a page the user keeps like one.
+            ("VideoLAN\\VideoLAN website.url", ""),
+            ("Train times.url", ""),
+            // Not apps.
+            ("Installer for fonts.lnk", r"D:\Fonts\fonts.exe"),
+            ("Install more fonts.lnk", r"D:\Fonts\more.exe"),
+            ("Entfernen.lnk", r"D:\Fonts\uninstall.exe"),
+            ("Help.url", ""),
+            // Three folders are fine, but no more.
+            ("1\\2\\3\\Third.lnk", r"D:\third.exe"),
+            ("1\\2\\3\\4\\Fourth.lnk", r"D:\fourth.exe"),
+        ]
+        .map(|(place, target)| shortcut(place, target));
+        add_shortcuts(&mut apps, &menu);
+        let expected = [
+            known,
+            app("VLC", r"S:\Menu\VideoLAN\VLC.lnk", Some("vlc.exe")),
+            app("Sticky Notes", r"S:\Menu\Sticky Notes.lnk", None),
+            app("No target", r"S:\Menu\No target.lnk", None),
+            app("Train times", r"S:\Menu\Train times.url", None),
+            app("Third", r"S:\Menu\1\2\3\Third.lnk", Some("third.exe")),
         ];
-        let find = |name, path| folder_of(&app(name, path, None), &menu, WINDOWS);
-        assert_eq!(find("x", "m:\\steam\\deep\\steam.lnk"), Some("<Steam>"));
-        assert_eq!(find("x", "c:\\STEAM\\steam.exe"), Some("<Steam>"));
-        assert_eq!(find("steam", "Valve.Steam!App"), Some("<Steam>"));
-        assert_eq!(find("Steam", "C:\\Other\\x.exe"), None);
-        assert_eq!(find("cmd", "C:\\Windows\\System32\\cmd.exe"), None);
-        assert_eq!(find("Root", "M:\\Root.lnk"), None);
-        assert_eq!(find("Paint", "M:\\Accessories\\Paint.lnk"), None);
+        assert_eq!(apps, expected);
+    }
+
+    #[test]
+    fn windows_tools_are_found_by_place_name_or_program() {
+        let menu = [
+            shortcut(
+                "System Tools\\Disk Cleanup.lnk",
+                r"C:\Windows\System32\cleanmgr.exe",
+            ),
+            shortcut("Accessories\\This PC.lnk", r"C:\Windows\explorer.exe"),
+            shortcut("VideoLAN\\VLC.lnk", r"C:\Windows\vlc.exe"),
+        ];
+        for (name, path, expected) in [
+            // By the shortcut itself.
+            ("-", r"s:\menu\SYSTEM TOOLS\disk cleanup.lnk", true),
+            // By name.
+            ("DISK CLEANUP", "Some.Id", true),
+            ("Maintenance", "Some.Id", true),
+            // By program, but only one of Windows.
+            ("Liberador", r"c:\WINDOWS\system32\CleanMgr.exe", true),
+            (
+                "Liberador",
+                r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cleanmgr.exe",
+                true,
+            ),
+            ("Liberador", r"D:\Portable\cleanmgr.exe", false),
+            ("Liberador", r"C:\Windows.bak\cleanmgr.exe", false),
+            // Everything runs in Explorer.
+            ("Explorador", r"C:\Windows\explorer.exe", false),
+            // Another folder.
+            ("VLC", r"C:\Windows\vlc.exe", false),
+        ] {
+            let found = is_tool(&app(name, path, None), &menu, WINDOWS);
+            assert_eq!(found, expected, "{name}: {path}");
+        }
+    }
+
+    #[test]
+    fn an_app_is_in_the_folder_of_its_shortcut() {
+        let menu = [
+            shortcut("VideoLAN\\Players\\VLC.lnk", r"D:\VLC\vlc.exe"),
+            shortcut(
+                "Python\\Python shell.lnk",
+                r"C:\Windows\System32\conhost.exe",
+            ),
+            shortcut("System Tools\\Clock.lnk", r"D:\clock.exe"),
+            shortcut("Loose.lnk", r"D:\loose.exe"),
+        ];
+        for (name, path, folder) in [
+            // By shortcut, target or name.
+            ("-", r"S:\MENU\videolan\players\vlc.LNK", Some("VIDEOLAN")),
+            ("-", r"d:\vlc\VLC.exe", Some("VIDEOLAN")),
+            ("vlc", "VideoLAN.VLC_p!VLC", Some("VIDEOLAN")),
+            // Another program with the same name.
+            ("VLC", r"E:\Copy\player.exe", None),
+            // Python starts it, but it isn't Python's.
+            ("Console", r"C:\Windows\System32\conhost.exe", None),
+            ("Clock", r"S:\Menu\System Tools\Clock.lnk", None),
+            ("Loose", r"S:\Menu\Loose.lnk", None),
+        ] {
+            let found = folder_of(&app(name, path, None), &menu, WINDOWS);
+            assert_eq!(found, folder, "{name}: {path}");
+        }
     }
 }

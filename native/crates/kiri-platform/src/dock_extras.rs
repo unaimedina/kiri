@@ -460,63 +460,114 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drives_are_named_by_label_share_or_type() {
-        use DriveKind::{Fixed, Network, Optical, Removable};
-        let share = Some("\\\\server\\projects");
-        for (label, share, kind, letter, expected) in [
-            (Some("Windows"), None, Fixed, 'C', "Windows (C:)"),
-            (Some(" "), None, Removable, 'E', "Removable Disk (E:)"),
-            (None, None, Optical, 'D', "DVD Drive (D:)"),
-            (None, share, Network, 'Z', "projects (Z:)"),
-            (Some("Games"), share, Network, 'Z', "Games (Z:)"),
-            (None, Some("\\\\nas\\media\\\\"), Network, 'Y', "media (Y:)"),
+    fn a_drive_always_has_a_name() {
+        let nas = Some(r"\\nas-2\family photos");
+        for (label, share, kind, expected) in [
+            (
+                Some("Backup 2025"),
+                None,
+                DriveKind::Removable,
+                "Backup 2025 (Q:)",
+            ),
+            (Some("  Data "), None, DriveKind::Fixed, "Data (Q:)"),
+            // The label goes before the share.
+            (Some("Photos"), nas, DriveKind::Network, "Photos (Q:)"),
+            (None, nas, DriveKind::Network, "family photos (Q:)"),
+            (
+                Some(""),
+                Some(r"\\nas-2\tv\"),
+                DriveKind::Network,
+                "tv (Q:)",
+            ),
+            // Without either, the type.
+            (Some("\t"), None, DriveKind::Fixed, "Local Disk (Q:)"),
+            (None, Some(""), DriveKind::Network, "Network Drive (Q:)"),
+            (None, None, DriveKind::RamDisk, "RAM Disk (Q:)"),
         ] {
-            assert_eq!(drive_name(label, share, kind, letter), expected);
+            assert_eq!(drive_name(label, share, kind, 'Q'), expected);
         }
-        assert_eq!(DriveKind::from_windows(1), None);
     }
 
     #[test]
-    fn hidden_drives_are_single_letters() {
-        assert!(hidden_letters("").is_empty());
-        assert_eq!(hidden_letters("d, E,,c"), HashSet::from(['D', 'E', 'C']));
-        assert_eq!(hidden_letters("D:,EF,1,z"), HashSet::from(['Z']));
+    fn unknown_and_missing_drives_have_no_type() {
+        let known: Vec<u32> = (0..9)
+            .filter(|kind| DriveKind::from_windows(*kind).is_some())
+            .collect();
+        assert_eq!(known, [2, 3, 4, 5, 6]);
     }
 
     #[test]
-    fn folders_keep_their_own_order() {
-        let ids = |list| -> Vec<_> { chosen_folders(list).iter().map(|known| known.id).collect() };
-        assert_eq!(
-            ids("pictures, documents ,Downloads"),
-            ["downloads", "documents", "pictures"]
-        );
-        assert!(ids("").is_empty());
-        assert!(ids("none").is_empty());
+    fn a_hidden_drive_is_one_letter() {
+        for (list, expected) in [
+            ("", ""),
+            (" , ", ""),
+            ("q", "Q"),
+            ("X , f,,q,F", "FQX"),
+            // The rest is not skipped with the wrong ones.
+            ("GH,8,ñ,Q:,w", "W"),
+        ] {
+            let mut letters: Vec<char> = hidden_letters(list).into_iter().collect();
+            letters.sort_unstable();
+            assert_eq!(String::from_iter(letters), expected, "{list}");
+        }
     }
 
     #[test]
-    fn broken_custom_folders_are_skipped() {
-        let projects = ("Projects".to_owned(), "D:\\Projects".to_owned());
-        let json = r#"[{"name":"x"},{"name":"Projects","path":"D:\\Projects","extra":1}]"#;
-        assert_eq!(custom_folders(json), [projects]);
-        assert!(custom_folders("not json").is_empty());
-        assert!(custom_folders("").is_empty());
+    fn known_folders_are_shown_in_the_order_of_windows() {
+        for (list, expected) in [
+            ("videos,music", "music videos"),
+            ("DESKTOP ,, Videos,desktop", "desktop videos"),
+            ("photos, down loads", ""),
+            ("", ""),
+        ] {
+            let ids: Vec<&str> = chosen_folders(list).iter().map(|known| known.id).collect();
+            assert_eq!(ids.join(" "), expected, "{list}");
+        }
     }
 
     #[test]
-    fn network_folders_are_not_looked_for() {
-        assert!(worth_showing("\\\\offline\\share"));
-        assert!(!worth_showing("C:\\does\\not\\exist"));
-        assert!(worth_showing("C:\\"));
-    }
-
-    #[test]
-    fn the_system_drive_is_listed() {
-        let system = std::env::var("SystemDrive").unwrap();
-        let drives = get_dock_drives();
-        let found = drives
+    fn a_custom_folder_needs_a_name_and_a_path() {
+        let json = r#"[
+            {"path": "F:\\Recipes", "name": "Recetas", "color": "red"},
+            {"path": "F:\\Nameless"},
+            {"path": 5, "name": "Number"},
+            "F:\\Text",
+            {"name": "", "path": "F:\\Blank"}
+        ]"#;
+        let folders = custom_folders(json);
+        let folders: Vec<(&str, &str)> = folders
             .iter()
-            .find(|drive| drive.path == format!("{system}\\"));
-        assert!(!found.unwrap().removable);
+            .map(|(name, path)| (name.as_str(), path.as_str()))
+            .collect();
+        assert_eq!(folders, [("Recetas", "F:\\Recipes"), ("", "F:\\Blank")]);
+        for broken in ["", "{}", "[{]", "7"] {
+            assert_eq!(custom_folders(broken), [], "{broken}");
+        }
+    }
+
+    #[test]
+    fn only_local_folders_are_checked() {
+        let here = std::env::temp_dir();
+        assert!(worth_showing(here.to_str().unwrap()));
+        assert!(!worth_showing(
+            here.join("kiri-no-such-folder").to_str().unwrap()
+        ));
+        // A file is no folder.
+        assert!(!worth_showing(
+            std::env::current_exe().unwrap().to_str().unwrap()
+        ));
+        assert!(worth_showing(r"\\nas-that-is-off\tv"));
+    }
+
+    #[test]
+    fn windows_is_on_a_drive_that_can_be_chosen() {
+        let letter = std::env::var("windir").unwrap().chars().next().unwrap();
+        let id = format!("drive:{}", letter.to_ascii_uppercase());
+        let chosen = get_dock_drives().into_iter().find(|drive| drive.id == id);
+        let drive = chosen.expect("the drive of Windows");
+        assert_eq!((drive.kind.as_str(), drive.removable), ("drive", false));
+        assert!(drive
+            .name
+            .ends_with(&format!("({}:)", letter.to_ascii_uppercase())));
     }
 }
