@@ -3,7 +3,7 @@
 //! Every name from before the rename lives in this module, so the rest of the
 //! code only knows Kiri's. Migrations only ever copy: the old folder, the old
 //! registry value and old agent hooks are read, never moved, and an existing
-//! Kiri file is never overwritten.
+//! Kiri file is never overwritten. (`agent_cleanup` removes old agent hooks.)
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -33,14 +33,8 @@ const SKIPPED_FILES: [&str; 1] = ["taskbar_hidden.flag"];
 
 /// OpenCode plugin file older builds installed (relative to OpenCode's config dir).
 pub const OPENCODE_PLUGIN_PATH: &str = "plugins/bloom-notifications.js";
-/// Placeholder older plugin templates used for the bridge file path.
-pub const OPENCODE_BRIDGE_PLACEHOLDER: &str = "\"__BLOOM_BRIDGE_FILE__\"";
-/// Every OpenCode plugin older builds could have written, byte for byte.
-pub const OPENCODE_PLUGINS: [&str; 3] = [
-    include_str!("../../../../integrations/legacy/opencode-plugin-v0.js"),
-    include_str!("../../../../integrations/legacy/opencode-plugin-v1.js"),
-    include_str!("../../../../integrations/legacy/opencode-plugin-v2.js"),
-];
+/// How that file starts.
+pub const OPENCODE_PLUGIN_MARK: &str = "// Bloom-owned OpenCode";
 
 /// Renames every `bloom-` key to its `kiri-` name. When both exist, the
 /// `kiri-` value wins and the old key is dropped. Returns whether anything changed.

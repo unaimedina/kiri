@@ -79,7 +79,7 @@ fn features(tab: Tab) -> &'static [(Feature, &'static str, &'static str)] {
                 "ui.featurePreview.theBrightnessHudAppearsOnTheRightEdge",
             ),
         ],
-        Tab::StartMenu | Tab::Integrations | Tab::Shortcuts | Tab::About => &[],
+        Tab::StartMenu | Tab::Shortcuts | Tab::About => &[],
     }
 }
 

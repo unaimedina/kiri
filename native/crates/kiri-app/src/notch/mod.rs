@@ -125,7 +125,7 @@ pub enum NotchRequest {
 /// Which side of the collapsed pill a bubble hangs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BubbleSide {
-    /// Left of the pill (shelf, agents), nearest first.
+    /// Left of the pill (shelf), nearest first.
     Left,
     /// Right of the pill (music).
     Right,
@@ -139,14 +139,6 @@ pub struct Bubble {
     pub side: BubbleSide,
     pub width: f32,
     pub content: El,
-}
-
-/// A view holding the whole collapsed pill at its own size (agent alerts). It hides the
-/// header row and wins over everything but an open notch.
-pub struct LiveActivity {
-    pub content: El,
-    /// `(width, height)` in CSS px.
-    pub size: (f32, f32),
 }
 
 // ---- state ----------------------------------------------------------------------------------
@@ -582,10 +574,7 @@ fn music_activity(s: &Shell, now: Instant) -> bool {
 
 /// What the collapsed notch shows (`collapsedMode`).
 fn collapsed_mode(s: &Shell, now: Instant) -> KiriMode {
-    if music_activity(s, now)
-        && !panels::has_clock_override(s)
-        && panels::live_activity_size(s).is_none()
-    {
+    if music_activity(s, now) && !panels::has_clock_override(s) {
         KiriMode::Music
     } else {
         KiriMode::Status
@@ -807,7 +796,6 @@ pub(crate) fn test_window(size: (f32, f32)) {
 
 pub(crate) fn on_pill_hover(s: &mut Shell, hovered: bool) {
     if hovered {
-        let live = panels::live_activity_size(s).is_some();
         let n = &mut s.notch;
         n.leave_held = false;
         n.release_deferred = false;
@@ -815,9 +803,7 @@ pub(crate) fn on_pill_hover(s: &mut Shell, hovered: bool) {
         // Back over the pill: a later leave is a real one again.
         n.switch_hold = None;
         n.hold_bounds = None;
-        if !live {
-            n.hovered = true;
-        }
+        n.hovered = true;
         interaction_changed(n, Instant::now());
         report_hovered(true);
     } else {
@@ -1238,7 +1224,7 @@ fn drain_requests(s: &mut Shell) -> bool {
 }
 
 /// The effects of src/App.tsx that follow state (leaving disabled panels, the end of
-/// an alert, the live-activity rule, …).
+/// an alert, …).
 fn sync(s: &mut Shell, now: Instant) {
     let open = s.notch.open;
     if s.notch.alerts.tick(now, open) && s.notch.alerts.current.is_some() {
@@ -1430,13 +1416,11 @@ fn step(s: &mut Shell, now: Instant) -> bool {
     let expanded = now >= created + STARTUP_DELAY + IMPACT_DELAY;
     let startup_animating = ready && now < created + STARTUP_DELAY + STARTUP_ANIMATION;
 
-    let live = panels::live_activity_size(s);
     let n = &s.notch;
     let interacting = interacting(n, now);
     let peeking = n.peek_until.is_some_and(|t| now < t);
     let alert_on_screen = n.alerts.on_screen(now);
     let hidden = !startup_animating
-        && live.is_none()
         && !alert_on_screen
         && match settings.notch_mode() {
             EdgeMode::Smart => n.overlapped && !interacting,
@@ -1460,7 +1444,6 @@ fn step(s: &mut Shell, now: Instant) -> bool {
     let pulse_low = n.low_pulse_until.is_some_and(|t| now < t);
     let pulse_update = n.update_pulse_until.is_some_and(|t| now < t);
     let pulse = (n.power_pulse_until.is_some_and(|t| now < t) || pulse_low || pulse_update)
-        && live.is_none()
         && n.mode != KiriMode::Update;
     let widgets = widgets(settings);
 
@@ -1497,7 +1480,6 @@ fn step(s: &mut Shell, now: Instant) -> bool {
         hovered: n.hovered,
         expanded,
         shown,
-        live,
         announcement: announcement.as_ref().map(|a| a.url.is_some()),
         update_notes,
         device_alert: n.alerts.current.is_some(),
@@ -1514,7 +1496,7 @@ fn step(s: &mut Shell, now: Instant) -> bool {
     };
     let (ty, tw, th) = target_box(ready, n.visible, hidden, &input);
     let visible = n.visible;
-    let bg_target = if n.hovered && live.is_none() { 1. } else { 0. };
+    let bg_target = if n.hovered { 1. } else { 0. };
     let corners_target = if visible && settings.corners_enabled() {
         1.
     } else {
@@ -1572,13 +1554,13 @@ fn step(s: &mut Shell, now: Instant) -> bool {
     let target = [(win_w - tw) / 2., ty, tw, th];
 
     let show_arrows = n.open && (n.mode.tab_panel().is_some() || music_mode) && tabs_len > 1;
-    let hide_row = (live.is_some() && !n.open) || n.mode == KiriMode::Device || alert_on_screen;
+    let hide_row = n.mode == KiriMode::Device || alert_on_screen;
     let tooltip_visible = n.tooltip.as_ref().is_some_and(|t| now >= t.at && n.hovered);
 
     // Bubbles beside the collapsed pill (at the target's edges, like the old app).
     let bubble_shown = !n.open && shown && ready;
-    let music_bubble = (bubble_shown && music_linger && (clock_override || live.is_some()))
-        .then(|| (win_w + tw) / 2. + BUBBLE_GAP);
+    let music_bubble =
+        (bubble_shown && music_linger && clock_override).then(|| (win_w + tw) / 2. + BUBBLE_GAP);
     let mut bubbles = Vec::new();
     if bubble_shown && !n.mode.is_card() {
         let mut left_edge = (win_w - tw) / 2. - BUBBLE_GAP;

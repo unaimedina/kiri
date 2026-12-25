@@ -221,23 +221,6 @@ pub struct WiredAudioConnection {
     pub connected: bool,
 }
 
-// ---- Agent alerts ------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentAlert {
-    pub agent: String,
-    pub session: String,
-    pub project: String,
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity: Option<String>,
-    /// When the agent launched the hook (Unix ms). Claude's hooks run in the
-    /// background and can finish out of order; this restores the event order.
-    #[serde(default, skip_serializing)]
-    pub at: Option<u64>,
-}
-
 // ---- Updates -----------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

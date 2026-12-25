@@ -291,8 +291,6 @@ pub struct SizeInput {
     pub expanded: bool,
     /// On screen (not hidden by smart/peek, not stepped aside for fullscreen).
     pub shown: bool,
-    /// A live activity holding the pill (agent alerts): its size.
-    pub live: Option<(f32, f32)>,
     /// An announcement is up: whether it has a link.
     pub announcement: Option<bool>,
     /// The update card is up: its notes' content height.
@@ -315,9 +313,6 @@ pub struct SizeInput {
 /// `getDynamicWidth`.
 pub fn target_width(i: &SizeInput) -> f32 {
     let trim = if i.time_24h { 16. } else { 0. };
-    if let Some((w, _)) = i.live {
-        return w;
-    }
     if i.mode == KiriMode::Announcement && i.announcement.is_some() {
         return 380.;
     }
@@ -359,9 +354,6 @@ pub fn target_width(i: &SizeInput) -> f32 {
 pub fn target_height(i: &SizeInput) -> f32 {
     if !i.expanded || !i.shown {
         return TAB_H;
-    }
-    if let Some((_, h)) = i.live {
-        return h;
     }
     if i.mode == KiriMode::Announcement {
         if let Some(url) = i.announcement {
@@ -469,7 +461,6 @@ mod tests {
             hovered: false,
             expanded: true,
             shown: true,
-            live: None,
             announcement: None,
             update_notes: None,
             device_alert: false,

@@ -1,5 +1,5 @@
 //! The notch window's view: the screen corners, the tab surface, the pill's content (header
-//! row, cards, alerts, the open panel, a live activity), the bubbles beside it and the status
+//! row, cards, alerts, the open panel), the bubbles beside it and the status
 //! tooltip. Pure: every value that moves or times out comes from `notch.frame`, filled by
 //! the poll; sizes are CSS px (`Cx::zoom(kiri-scale)`).
 use crate::notch::NotchPress;
@@ -137,7 +137,6 @@ fn pill(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> El {
     if !f.expanded {
         return pill;
     }
-    let live = panels::live_activity(s, cx).filter(|_| !s.notch.open);
     pill = pill.child(
         header(s, cx, f, p)
             .opacity(f.content.clamp(0., 1.))
@@ -153,15 +152,6 @@ fn pill(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> El {
                 .opacity_motion(Anim::INSTANT)
                 .frame_motion(Anim::INSTANT)
                 .child(body),
-        );
-    }
-    if let Some(live) = live {
-        pill = pill.child(
-            el().key("notch/live")
-                .absolute(0., 0.)
-                .size(w.max(0.), h.max(0.))
-                .frame_motion(Anim::INSTANT)
-                .child(live.content),
         );
     }
     pill

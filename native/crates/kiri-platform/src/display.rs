@@ -1,183 +1,227 @@
-//! Display, power and shell-restart notifications.
-//!
-//! A hidden message window watches `WM_DISPLAYCHANGE`, power resume/status
-//! changes, Explorer's `TaskbarCreated` broadcast and accent-color changes.
-//! After a layout change Kiri re-registers its AppBars, re-hides Windows'
-//! taskbar and emits [`Event::DisplayChanged`] so the app lays out its
-//! windows again; an accent change emits [`Event::SystemAccentChanged`].
+//! Puts Kiri's windows back in order when the screens, the power, Explorer or the accent change.
 
-use crate::bus::{emit, Event};
-use crate::state::{
-    DOCK_APPBAR_REGISTERED, LAST_DISPLAY_CHANGE_MS, MAIN_APPBAR_REGISTERED, NATIVE_TASKBAR_HIDDEN,
-    SHUTTING_DOWN,
-};
-use crate::windows::{re_assert_topmost, Role};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Once, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassExW,
+    RegisterWindowMessageW, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMESUSPEND, WINDOW_STYLE,
+    WM_DISPLAYCHANGE, WM_DWMCOLORIZATIONCOLORCHANGED, WM_POWERBROADCAST, WM_SETTINGCHANGE,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+};
 
-static TASKBAR_CREATED_MESSAGE: AtomicU32 = AtomicU32::new(0);
-static STARTED: OnceLock<()> = OnceLock::new();
+use crate::bus::{self, Event};
+use crate::state::{
+    DOCK_APPBAR_REGISTERED, MAIN_APPBAR_REGISTERED, NATIVE_TASKBAR_HIDDEN, SHUTTING_DOWN,
+};
+use crate::windows::Role;
+use crate::{accent, appbar, hooks, monitor, settings, taskbar};
 
-/// Re-registers AppBars and re-places the notch and dock on the active
-/// monitor, re-hides Windows' taskbar and emits [`Event::DisplayChanged`].
-pub fn reposition_all_windows() {
+const MS: fn(u64) -> Duration = Duration::from_millis;
+
+/// Places everything again for the current screens. Blocks on the shell.
+fn lay_out() {
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return;
     }
-    crate::monitor::refresh();
-    crate::appbar::reconcile_notch();
-    // Only touch the dock if it's enabled: power events must not re-show a
-    // dock the user disabled.
-    if crate::settings::dock_enabled() && crate::windows::hwnd(Role::Dock).is_some() {
-        if crate::settings::get("kiri-dock-mode").as_deref() == Some("fixed") {
-            crate::appbar::register_dock();
+    monitor::refresh();
+    appbar::reconcile_notch();
+    if settings::dock_enabled() && crate::windows::hwnd(Role::Dock).is_some() {
+        if settings::get("kiri-dock-mode").as_deref() == Some("fixed") {
+            appbar::register_dock();
         } else {
-            crate::appbar::place_dock_bottom(5, 200);
+            appbar::place_dock_bottom(5, 200);
         }
     }
     if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
-        crate::taskbar::set_taskbar_visibility(false, false);
+        taskbar::set_taskbar_visibility(false, false);
     }
-    // Recover from any z-order loss.
     for role in [Role::Notch, Role::Dock] {
-        if let Some(hwnd) = crate::windows::handle(role) {
-            re_assert_topmost(hwnd);
+        if let Some(window) = crate::windows::handle(role) {
+            crate::windows::re_assert_topmost(window);
         }
     }
-    emit(Event::DisplayChanged);
+    bus::emit(Event::DisplayChanged);
 }
 
-/// Kiri moved to another monitor (see [`crate::monitor`]): forget cached
-/// geometry and lay the windows out there.
+/// Moves everything to the screen Kiri now follows. Blocks.
 pub fn on_active_monitor_changed() {
-    crate::hooks::invalidate_monitor_cache();
-    reposition_all_windows();
-    // Without an AppBar (smart/peek) nothing above moves the notch window.
+    hooks::invalidate_monitor_cache();
+    lay_out();
+    // Without an AppBar nothing else moves the notch.
     if !MAIN_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-        crate::appbar::place_notch_window();
+        appbar::place_notch_window();
     }
 }
 
-fn reposition_after(delay_ms: u64) {
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(delay_ms));
-        reposition_all_windows();
+/// How long to wait before laying out after a message, or `None` if it doesn't matter.
+fn delay_for(message: u32, detail: u32) -> Option<Duration> {
+    match (message, detail) {
+        (WM_DISPLAYCHANGE, _) => Some(MS(200)),
+        (WM_POWERBROADCAST, PBT_APMPOWERSTATUSCHANGE) => Some(MS(300)),
+        // The screens take longer to wake up.
+        (WM_POWERBROADCAST, PBT_APMRESUMESUSPEND) => Some(MS(500)),
+        _ => None,
+    }
+}
+
+/// Runs `act` when a request's delay has passed. Requests that arrive meanwhile join it, and the
+/// one that ends last decides.
+fn after_requests(requests: &Receiver<Duration>, mut act: impl FnMut()) {
+    while let Ok(delay) = requests.recv() {
+        let mut due = Instant::now() + delay;
+        loop {
+            match requests.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(delay) => due = due.max(Instant::now() + delay),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    thread::sleep(due.saturating_duration_since(Instant::now()));
+                    break;
+                }
+            }
+        }
+        act();
+    }
+}
+
+/// Explorer started again: it forgot the AppBars and shows its taskbar.
+fn on_new_explorer() {
+    MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+    DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+    thread::spawn(|| {
+        // The second time is for a slow Explorer.
+        for wait in [300, 1200] {
+            thread::sleep(MS(wait));
+            if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                return;
+            }
+            // First: whoever restores the taskbar after a crash must know the new one.
+            taskbar::refresh_taskbar_owner();
+            lay_out();
+        }
     });
 }
 
-/// Starts the hidden notification window. Idempotent.
-pub fn start() {
-    if STARTED.set(()).is_err() {
-        return;
-    }
-    std::thread::Builder::new()
-        .name("kiri-display-monitor".into())
-        .spawn(|| unsafe {
-            use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-            use windows::Win32::UI::WindowsAndMessaging::*;
-
-            let taskbar_created = RegisterWindowMessageW(windows::core::w!("TaskbarCreated"));
-            TASKBAR_CREATED_MESSAGE.store(taskbar_created, Ordering::Relaxed);
-
-            let class_name = windows::core::w!("KiriDisplayMonitor");
-            let h_inst = GetModuleHandleW(None).unwrap_or_default().into();
-            let wnd_class = WNDCLASSEXW {
-                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(display_monitor_proc),
-                hInstance: h_inst,
-                lpszClassName: class_name,
-                ..Default::default()
-            };
-            if RegisterClassExW(&wnd_class) == 0 {
-                return;
-            }
-            // A top-level (not message-only) window: message-only windows
-            // don't receive broadcasts such as TaskbarCreated.
-            let Ok(hwnd) = CreateWindowExW(
-                WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0),
-                class_name,
-                windows::core::PCWSTR::null(),
-                WINDOW_STYLE::default(),
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                Some(h_inst),
-                None,
-            ) else {
-                return;
-            };
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, Some(hwnd), 0, 0).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        })
-        .ok();
+struct Watch {
+    requests: Sender<Duration>,
+    /// The message Explorer sends when it makes its taskbar; 0 if unknown.
+    taskbar_created: u32,
 }
 
-unsafe extern "system" fn display_monitor_proc(
-    hwnd: HWND,
-    msg: u32,
+static WATCH: OnceLock<Watch> = OnceLock::new();
+
+unsafe extern "system" fn on_message(
+    window: HWND,
+    message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::DefWindowProcW;
-    const WM_DISPLAYCHANGE: u32 = 0x007E;
-    const WM_POWERBROADCAST: u32 = 0x0218;
-    const PBT_APMPOWERSTATUSCHANGE: u32 = 0x000A;
-    const PBT_APMRESUMESUSPEND: u32 = 0x0007;
-    const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
-    const WM_SETTINGCHANGE: u32 = 0x001A;
+    if let Some(watch) = WATCH.get() {
+        if message != 0 && message == watch.taskbar_created {
+            on_new_explorer();
+            return LRESULT(0);
+        }
+        if let Some(delay) = delay_for(message, wparam.0 as u32) {
+            let _ = watch.requests.send(delay);
+        }
+    }
+    match message {
+        WM_DISPLAYCHANGE | WM_POWERBROADCAST => return LRESULT(0),
+        WM_DWMCOLORIZATIONCOLORCHANGED | WM_SETTINGCHANGE => {
+            let color = accent::system_accent_color().unwrap_or_else(|_| "#0078d4".into());
+            bus::emit(Event::SystemAccentChanged(color));
+        }
+        _ => {}
+    }
+    DefWindowProcW(window, message, wparam, lparam)
+}
 
-    if msg != 0 && msg == TASKBAR_CREATED_MESSAGE.load(Ordering::Relaxed) {
-        // Explorer rebuilt its AppBar list (or a primary-monitor DPI change
-        // sent the same broadcast): re-register in either case.
-        MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-        DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-        std::thread::spawn(|| {
-            for delay in [300, 1200] {
-                std::thread::sleep(Duration::from_millis(delay));
-                if SHUTTING_DOWN.load(Ordering::Relaxed) {
-                    break;
-                }
-                crate::taskbar::refresh_taskbar_owner();
-                reposition_all_windows();
-            }
-        });
-        return LRESULT(0);
+/// Receives the messages Windows sends to every top-level window. A message-only one would miss
+/// them.
+unsafe fn listen(requests: Sender<Duration>) -> windows::core::Result<()> {
+    WATCH.get_or_init(|| Watch {
+        requests,
+        taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+    });
+    let class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(on_message),
+        hInstance: GetModuleHandleW(None)?.into(),
+        lpszClassName: w!("KiriDisplayMonitor"),
+        ..Default::default()
+    };
+    RegisterClassExW(&class);
+    CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        class.lpszClassName,
+        None,
+        WINDOW_STYLE::default(),
+        0,
+        0,
+        0,
+        0,
+        None,
+        None,
+        Some(class.hInstance),
+        None,
+    )?;
+    let mut message = MSG::default();
+    // Negative on an error.
+    while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+        DispatchMessageW(&message);
+    }
+    Ok(())
+}
+
+/// Watches for changes until the process ends. Returns at once.
+pub fn start() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        let (sender, requests) = channel();
+        thread::spawn(move || after_requests(&requests, lay_out));
+        let _ = thread::Builder::new()
+            .name("kiri-display-monitor".into())
+            // SAFETY: the window lives and dies in this thread.
+            .spawn(move || unsafe { listen(sender) });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_change_has_its_delay() {
+        assert_eq!(delay_for(WM_DISPLAYCHANGE, 32), Some(MS(200)));
+        assert_eq!(
+            delay_for(WM_POWERBROADCAST, PBT_APMPOWERSTATUSCHANGE),
+            Some(MS(300))
+        );
+        assert_eq!(
+            delay_for(WM_POWERBROADCAST, PBT_APMRESUMESUSPEND),
+            Some(MS(500))
+        );
+        assert_eq!(delay_for(WM_POWERBROADCAST, 0x12), None);
+        assert_eq!(delay_for(WM_SETTINGCHANGE, 0), None);
     }
 
-    match msg {
-        WM_DISPLAYCHANGE => {
-            let now = crate::util::now_ms();
-            if now - LAST_DISPLAY_CHANGE_MS.load(Ordering::Relaxed) > 500 {
-                LAST_DISPLAY_CHANGE_MS.store(now, Ordering::Relaxed);
-                reposition_after(200);
-            }
-            LRESULT(0)
+    #[test]
+    fn changes_in_a_row_are_answered_once_after_the_last() {
+        let (sender, requests) = channel();
+        let start = Instant::now();
+        for delay in [10, 80, 20] {
+            sender.send(MS(delay)).unwrap();
         }
-        WM_POWERBROADCAST => {
-            let pw = wparam.0 as u32;
-            if pw == PBT_APMPOWERSTATUSCHANGE || pw == PBT_APMRESUMESUSPEND {
-                let now = crate::util::now_ms();
-                if now - LAST_DISPLAY_CHANGE_MS.load(Ordering::Relaxed) > 1000 {
-                    LAST_DISPLAY_CHANGE_MS.store(now, Ordering::Relaxed);
-                    // Longer delay on wake so the display can fully initialize.
-                    reposition_after(if pw == PBT_APMRESUMESUSPEND { 500 } else { 300 });
-                }
-            }
-            LRESULT(0)
-        }
-        WM_DWMCOLORIZATIONCOLORCHANGED | WM_SETTINGCHANGE => {
-            let color = crate::accent::system_accent_color().unwrap_or_else(|_| "#0078d4".into());
-            emit(Event::SystemAccentChanged(color));
-            DefWindowProcW(hwnd, msg, wparam, lparam)
-        }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        drop(sender);
+        let mut answers = Vec::new();
+        after_requests(&requests, || answers.push(start.elapsed()));
+        assert_eq!(answers.len(), 1);
+        assert!(answers[0] >= MS(80));
     }
 }

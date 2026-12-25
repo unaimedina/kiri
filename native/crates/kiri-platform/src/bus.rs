@@ -95,7 +95,6 @@ pub enum Event {
     },
     ShelfDragLeave,
     ShelfDrop(DragPayload),
-    AgentAlert(AgentAlert),
     UpdateAvailable(UpdateCheckResult),
     /// The startup update card changed (`updater::notice`); `None` hides it.
     UpdateNotice(Option<UpdateNotice>),

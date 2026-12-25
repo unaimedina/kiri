@@ -230,8 +230,7 @@ impl Agent {
 }
 
 /// Starts `agent` on `prompt` in `folder`. With `wait` it runs without a window and its
-/// answer is returned; else it opens in a console window of its own (its progress shows
-/// in the notch through the agent integration) and this returns at once. Blocking.
+/// answer is returned; else it opens in a console window of its own and this returns at once. Blocking.
 pub fn run_agent(agent: Agent, prompt: &str, folder: &Path, wait: bool) -> Result<String, String> {
     let mut cmd = Command::new("powershell.exe");
     if wait {

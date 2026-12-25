@@ -11,7 +11,7 @@
 //!   (`KIRI_INSTANCE`) never writes the shared file: [`set`] only updates the running instance.
 //! * Opened by `Event::OpenSettings` (tray, second launch, Start menu entry). Development:
 //!   `KIRI_OPEN_SETTINGS=1` opens it at startup (see `app::startup`).
-//! * Background work (update checks, city search, dialogs, agent status) runs through
+//! * Background work (update checks, city search, dialogs) runs through
 //!   `app::spawn`; every result is dropped when the window closed meanwhile.
 pub mod city;
 pub mod dialogs;
@@ -25,7 +25,6 @@ mod tab_about;
 mod tab_appearance;
 mod tab_dock;
 mod tab_general;
-mod tab_integrations;
 mod tab_notch;
 mod tab_overlays;
 mod tab_shortcuts;
@@ -68,32 +67,6 @@ const CONTENT: &str = "settings/content";
 const NAV: &str = "settings/nav";
 const SEARCH: &str = "settings/search";
 
-/// Agent integration panel state (AgentIntegrations.tsx).
-pub(crate) struct AgentsState {
-    pub status: Option<platform::agent_alerts::BridgeStatus>,
-    pub busy: bool,
-    /// `Some("preview")` or the agent that was disconnected.
-    pub message: Option<String>,
-    pub error: Option<String>,
-    pub preview_agent: String,
-    pub preview_event: String,
-    pub setup_agent: Option<String>,
-}
-
-impl Default for AgentsState {
-    fn default() -> Self {
-        Self {
-            status: None,
-            busy: false,
-            message: None,
-            error: None,
-            preview_agent: "claude".into(),
-            preview_event: "thinking".into(),
-            setup_agent: None,
-        }
-    }
-}
-
 /// `Shell::settings_win`.
 pub struct SettingsWindowState {
     /// The last failed write (`useSettings` `saveError`), shown as a banner.
@@ -125,10 +98,6 @@ pub struct SettingsWindowState {
     pub(crate) preview_feature: usize,
     /// The theme colour picker's grid is open.
     pub(crate) color_open: bool,
-    pub(crate) agents: AgentsState,
-    /// Bumped when the agent status poll should stop (tab change, window closed).
-    pub(crate) agents_generation: u64,
-    pub(crate) agents_polling: bool,
     /// The decoded custom Start icon (setting value → image).
     pub(crate) custom_icon: Option<(String, Option<Pixels>)>,
     /// Where a status widget drag hovers: a zone and the placed widget under it.
@@ -165,9 +134,6 @@ impl Default for SettingsWindowState {
             preview_open: true,
             preview_feature: 0,
             color_open: false,
-            agents: AgentsState::default(),
-            agents_generation: 0,
-            agents_polling: false,
             custom_icon: None,
             widget_hover: None,
             session: 0,
@@ -180,11 +146,9 @@ impl SettingsWindowState {
     fn reset(&mut self) {
         let save_error = self.save_error.take();
         let session = self.session + 1;
-        let agents_generation = self.agents_generation + 1;
         *self = Self {
             save_error,
             session,
-            agents_generation,
             ..Self::default()
         };
     }
@@ -364,9 +328,7 @@ fn on_ready(s: &mut Shell, _: &mut Tx) {
 
 fn on_close(s: &mut Shell, _: &mut Tx) {
     let w = &mut s.settings_win;
-    // Stops the agent poll and drops pending results.
-    w.agents_generation += 1;
-    w.agents_polling = false;
+    // Drops pending results.
     w.session += 1;
     crate::app::trim_when_idle();
 }
@@ -431,12 +393,6 @@ pub(crate) fn select_tab(s: &mut Shell, tab: Tab, tx: &mut Tx) {
     w.color_open = false;
     w.city_dropdown = false;
     tx.scroll_to(CONTENT, 0., 0.);
-    if tab == Tab::Integrations {
-        tab_integrations::start_poll(s);
-    } else {
-        s.settings_win.agents_generation += 1;
-        s.settings_win.agents_polling = false;
-    }
     if tab == Tab::Dock && s.settings_win.drives.is_none() {
         tab_dock::load_drives(s);
     }
@@ -524,7 +480,6 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         Tab::Dock => tab_dock::view(s),
         Tab::StartMenu => tab_start::view(s),
         Tab::Overlays => tab_overlays::view(s),
-        Tab::Integrations => tab_integrations::view(s),
         Tab::Shortcuts => tab_shortcuts::view(s),
         Tab::About => tab_about::view(s),
     };

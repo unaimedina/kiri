@@ -15,11 +15,17 @@
 use std::sync::Arc;
 
 use image::RgbaImage;
+use windows::core::HSTRING;
 use windows::Win32::Foundation::SIZE;
+use windows::Win32::Graphics::Gdi::DeleteObject;
+use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK,
-    SIIGBF_ICONONLY,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON,
+    SHGFI_LARGEICON, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
+use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+use crate::com::ComScope;
 
 /// The jumbo icon size every modern icon carries.
 pub const JUMBO_PX: u32 = 256;
@@ -32,45 +38,60 @@ const SAME_PICTURE_MAX_DIFF: f32 = 0.03;
 /// Alpha from which a pixel counts as part of the picture (the shell's page outline is fainter).
 const SOLID_ALPHA: u8 = 128;
 
-/// Initializes COM (MTA) on the calling thread for the guard's lifetime. Harmless when the
-/// thread already has COM: the matching uninitialize only runs for a successful init.
-pub(crate) struct ComGuard(bool);
-
-impl ComGuard {
-    pub(crate) fn new() -> Self {
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
-    }
-}
-
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { windows::Win32::System::Com::CoUninitialize() };
-        }
-    }
-}
-
-/// The shell's icon image of `parsing_name` (a path or a `shell:` name) at `size` px, as PNG.
-/// No thumbnail and no shortcut overlay.
-pub(crate) fn shell_image(parsing_name: &str, size: u32) -> Option<Arc<[u8]>> {
-    let _com = ComGuard::new();
+/// The shell's image of `parsing_name` at `size` px, as PNG.
+fn image(parsing_name: &str, size: u32, flags: SIIGBF) -> Option<Arc<[u8]>> {
+    let _com = ComScope::enter();
+    let size = SIZE {
+        cx: size as i32,
+        cy: size as i32,
+    };
+    // SAFETY: plain shell calls; the bitmap is owned here and deleted once.
     unsafe {
-        let wide = crate::util::wide(parsing_name);
-        let factory: IShellItemImageFactory =
-            SHCreateItemFromParsingName(windows::core::PCWSTR(wide.as_ptr()), None).ok()?;
-        let size = SIZE {
-            cx: size as i32,
-            cy: size as i32,
-        };
-        let hbitmap = factory
-            .GetImage(size, SIIGBF(SIIGBF_ICONONLY.0 | SIIGBF_BIGGERSIZEOK.0))
-            .ok()?;
-        if hbitmap.0.is_null() {
+        let item: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&HSTRING::from(parsing_name), None).ok()?;
+        let bitmap = item.GetImage(size, flags).ok()?;
+        if bitmap.is_invalid() {
             return None;
         }
-        let png = crate::util::hbitmap_to_png(hbitmap);
-        let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
+        let png = crate::util::hbitmap_to_png(bitmap);
+        let _ = DeleteObject(bitmap.into());
+        png
+    }
+}
+
+/// The icon of a path or `shell:` name, without a thumbnail or the shortcut arrow.
+fn shell_image(parsing_name: &str, size: u32) -> Option<Arc<[u8]>> {
+    image(parsing_name, size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+}
+
+/// The icon of an app by its AppUserModelID, with or without the `shell:AppsFolder\` prefix.
+pub(crate) fn app_image(id: &str) -> Option<Arc<[u8]>> {
+    let id = super::bare_id(id);
+    if id.is_empty() {
+        return None;
+    }
+    let name = format!("{}{id}", super::APPS_FOLDER);
+    shell_image(&name, JUMBO_PX).or_else(|| image(&name, JUMBO_PX, SIIGBF_BIGGERSIZEOK))
+}
+
+/// The icon of a file at the system's "large" size, 32 px unless the display is scaled.
+pub(crate) fn large_icon_png(path: &str) -> Option<Arc<[u8]>> {
+    let _com = ComScope::enter();
+    let mut info = SHFILEINFOW::default();
+    // SAFETY: the size given is the one of `info`; the icon is owned here and destroyed once.
+    unsafe {
+        SHGetFileInfoW(
+            &HSTRING::from(path),
+            FILE_FLAGS_AND_ATTRIBUTES::default(),
+            Some(&mut info),
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        if info.hIcon.is_invalid() {
+            return None;
+        }
+        let png = crate::util::icon_to_png(info.hIcon);
+        let _ = DestroyIcon(info.hIcon);
         png
     }
 }

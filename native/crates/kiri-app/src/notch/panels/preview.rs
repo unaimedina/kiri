@@ -9,14 +9,14 @@
 //!
 //! Scenes: `music-classic`, `music-compact`, `controls` (`-media`, `-basic`: no brightness or
 //! battery, `-basic-media`), `calendar`, `calendar-picker`,
-//! `timer`, `agents`, `agents-expanded`, `wifi`, `wifi-alt`, `bluetooth`, `bluetooth-pairing`,
+//! `timer`, `wifi`, `wifi-alt`, `bluetooth`, `bluetooth-pairing`,
 //! `devices`, `system`, `tray`, `shelf`, `shelf-empty`, `shelf-bubble` (and the `-light`
 //! variant of each).
 use std::collections::BTreeMap;
 
 use rune::{col, el, row, text, AppSpec, Cx, El, Tx};
 
-use super::{agents, calendar, controls, now_playing, quick, shelf, PanelId, ROW_HEIGHT};
+use super::{calendar, controls, now_playing, quick, shelf, PanelId, ROW_HEIGHT};
 use crate::state::theme::ColorExt;
 use crate::state::{Settings, Shell};
 use crate::ui::kiri;
@@ -29,7 +29,6 @@ pub fn requested() -> bool {
 fn base(light: bool) -> Shell {
     let mut map = BTreeMap::new();
     map.insert("kiri-language".to_string(), "en".to_string());
-    map.insert("kiri-agent-alerts-enabled".to_string(), "true".to_string());
     map.insert(
         "kiri-media-ambience-enabled".to_string(),
         "true".to_string(),
@@ -40,7 +39,7 @@ fn base(light: bool) -> Shell {
     crate::i18n::apply_language_setting(Some("en"));
     let mut s = Shell::new(Settings::from_map(map), None);
     s.notch.panels.levels.volume = 0.62;
-    // No background start-up (level reads, Wi-Fi polls, the agents' startup block).
+    // No background start-up (level reads, Wi-Fi polls).
     s.notch.panels.started = true;
     s
 }
@@ -90,8 +89,6 @@ const SCENES: &[(&str, fn(&mut Shell))] = scenes![
         s.notch.panels.calendar.picking = true;
     },
     "timer" => timer,
-    "agents" => |s: &mut Shell| agents::preview_setup(s, false),
-    "agents-expanded" => |s: &mut Shell| agents::preview_setup(s, true),
     "wifi" => |s: &mut Shell| quick::preview::setup(s, PanelId::Wifi, false),
     "wifi-alt" => |s: &mut Shell| quick::preview::setup(s, PanelId::Wifi, true),
     "bluetooth" => |s: &mut Shell| quick::preview::setup(s, PanelId::Bluetooth, false),
@@ -138,7 +135,7 @@ fn notch_frame(s: &Shell, cx: &mut Cx<Shell>, panel: PanelId) -> El {
         )
 }
 
-/// The collapsed pill with the agents' live activity and bubbles.
+/// The collapsed pill with its bubbles.
 fn pill(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let p = *s.palette();
     let mut r = row().items_start().gap(6.);
@@ -150,17 +147,6 @@ fn pill(s: &Shell, cx: &mut Cx<Shell>) -> El {
                 .fill(p.bg.color())
                 .border(1., p.border.color())
                 .child(b.content),
-        );
-    }
-    if let Some(live) = super::live_activity(s, cx) {
-        let (w, h) = live.size;
-        r = r.child(
-            el().w(w)
-                .h(h)
-                .clip_rounded(18.)
-                .fill(p.bg.color())
-                .border(1., p.border.color())
-                .child(live.content),
         );
     }
     r

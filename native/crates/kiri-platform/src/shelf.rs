@@ -1,321 +1,299 @@
-//! OS drag and drop for the notch shelf: an OLE drop target for files and
-//! selected text dropped onto the notch, and dragging shelf files out to
-//! other apps (replaces tauri-plugin-drag).
-//!
-//! Both must run on the thread that owns the window (an OLE/STA thread, e.g.
-//! the UI thread): OLE calls drop targets on the registering thread and
-//! `SHDoDragDrop` runs a modal loop there.
+//! Lets the notch window take files and text dragged from other apps.
 
-use std::cell::UnsafeCell;
-use std::sync::Mutex;
+use std::cell::Cell;
+use std::ffi::c_void;
 
-use crate::bus::{emit, Event};
-use crate::types::DragPayload;
-use windows::core::{implement, Ref, BOOL};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, POINTL};
+use windows::core::{implement, Ref, Result, BOOL};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, POINTL, TRUE};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+use windows::Win32::System::Com::{
+    IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL,
+};
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{
-    IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop, CF_HDROP,
-    CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
+    IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, ReleaseStgMedium,
+    RevokeDragDrop, CF_HDROP, CF_UNICODETEXT, CLIPBOARD_FORMAT, DROPEFFECT, DROPEFFECT_COPY,
+    DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
 
-/// Upper bound on accepted text drops (~128k UTF-16 units). Anything larger is
-/// treated as unsupported rather than truncated.
-const MAX_TEXT_UNITS: usize = 1 << 17;
+use crate::bus::{self, Event};
+use crate::types::DragPayload;
 
-/// Keeps every registered target alive for as long as OLE holds it. The COM
-/// pointers are only ever used by OLE, which marshals calls itself.
-struct TargetStore(#[allow(dead_code)] Vec<IDropTarget>);
-unsafe impl Send for TargetStore {}
+/// The text in a block of UTF-16 units: up to its NUL, unless it is blank, unterminated or huge.
+fn text_from(units: &[u16]) -> Option<String> {
+    const LIMIT: usize = 1 << 17;
+    let length = units.iter().take(LIMIT).position(|unit| *unit == 0)?;
+    let text = String::from_utf16_lossy(&units[..length]);
+    (!text.trim().is_empty()).then_some(text)
+}
 
-static SHELF_DROP_TARGETS: Mutex<Option<TargetStore>> = Mutex::new(None);
+/// Data handed over by the source, released when dropped.
+struct Medium(STGMEDIUM);
 
-/// What a drag carries that we accept.
-enum Carried {
-    Files(Vec<String>, HDROP),
-    Text(String),
+impl Medium {
+    fn request(source: &IDataObject, format: CLIPBOARD_FORMAT) -> Option<Self> {
+        let request = FORMATETC {
+            cfFormat: format.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        // SAFETY: the medium is owned here from now on, whatever is in it.
+        let medium = Self(unsafe { source.GetData(&request) }.ok()?);
+        (medium.0.tymed == request.tymed).then_some(medium)
+    }
+
+    fn files(&self) -> Vec<String> {
+        // SAFETY: a CF_HDROP medium in global memory is an HDROP, alive as long as the medium.
+        unsafe {
+            let drop = HDROP(self.0.u.hGlobal.0);
+            (0..DragQueryFileW(drop, u32::MAX, None))
+                .filter_map(|index| {
+                    let length = DragQueryFileW(drop, index, None) as usize;
+                    let mut name = vec![0; length + 1];
+                    let copied = DragQueryFileW(drop, index, Some(&mut name)) as usize;
+                    (copied > 0).then(|| String::from_utf16_lossy(&name[..copied]))
+                })
+                .collect()
+        }
+    }
+
+    fn text(&self) -> Option<String> {
+        // SAFETY: the block is locked while it is read, and only within its own size.
+        unsafe {
+            let block = self.0.u.hGlobal;
+            let start = GlobalLock(block).cast::<u16>();
+            if start.is_null() {
+                return None;
+            }
+            let units = std::slice::from_raw_parts(start, GlobalSize(block) / 2);
+            let text = text_from(units);
+            let _ = GlobalUnlock(block);
+            text
+        }
+    }
+}
+
+impl Drop for Medium {
+    fn drop(&mut self) {
+        // SAFETY: owned, and released only here.
+        unsafe { ReleaseStgMedium(&mut self.0) };
+    }
+}
+
+/// What the shelf can keep of a drag: its files, or else its text.
+fn payload(source: Ref<IDataObject>) -> Option<DragPayload> {
+    let source = source.as_ref()?;
+    let files = Medium::request(source, CF_HDROP)
+        .map(|medium| medium.files())
+        .filter(|files| !files.is_empty());
+    match files {
+        Some(files) => Some(DragPayload::Paths(files)),
+        None => Medium::request(source, CF_UNICODETEXT)?
+            .text()
+            .map(DragPayload::Text),
+    }
+}
+
+/// The part of a drop target that decides what to tell the shelf.
+#[derive(Default)]
+struct Drag {
+    accepted: Cell<bool>,
+}
+
+impl Drag {
+    fn enter(&self, payload: Option<DragPayload>, at: POINT) -> Option<Event> {
+        self.accepted.set(payload.is_some());
+        payload.map(|payload| Event::ShelfDragEnter {
+            payload,
+            x: at.x,
+            y: at.y,
+        })
+    }
+
+    fn leave(&self) -> Option<Event> {
+        self.accepted.take().then_some(Event::ShelfDragLeave)
+    }
+
+    /// `payload` is read again at the drop; without it the drag just ends.
+    fn finish(&self, payload: impl FnOnce() -> Option<DragPayload>) -> Option<Event> {
+        self.accepted
+            .take()
+            .then(|| payload().map_or(Event::ShelfDragLeave, Event::ShelfDrop))
+    }
 }
 
 #[implement(IDropTarget)]
-struct ShelfDropTarget {
-    hwnd: HWND,
-    enter_valid: UnsafeCell<bool>,
-    cursor_effect: UnsafeCell<DROPEFFECT>,
+struct Target {
+    window: HWND,
+    drag: Drag,
 }
 
-impl ShelfDropTarget {
-    /// Files first (CF_HDROP), then selected text (CF_UNICODETEXT). `None` when
-    /// the drag carries neither.
-    unsafe fn extract(data: &IDataObject) -> Option<Carried> {
-        if let Some((paths, hdrop)) = unsafe { Self::extract_files(data) } {
-            return Some(Carried::Files(paths, hdrop));
-        }
-        unsafe { Self::extract_text(data) }.map(Carried::Text)
-    }
-
-    /// Reads CF_HDROP from the drag data. `None` when the drag carries no files.
-    unsafe fn extract_files(data: &IDataObject) -> Option<(Vec<String>, HDROP)> {
-        let format = FORMATETC {
-            cfFormat: CF_HDROP.0,
-            ptd: std::ptr::null_mut(),
-            dwAspect: DVASPECT_CONTENT.0,
-            lindex: -1,
-            tymed: TYMED_HGLOBAL.0 as u32,
-        };
-        let medium = data.GetData(&format).ok()?;
-        let hdrop = HDROP(medium.u.hGlobal.0 as _);
-        let count = DragQueryFileW(hdrop, 0xFFFFFFFF, None);
-        if count == 0 {
-            unsafe { DragFinish(hdrop) };
-            return None;
-        }
-        let mut paths = Vec::with_capacity(count as usize);
-        for i in 0..count {
-            let len = DragQueryFileW(hdrop, i, None) as usize;
-            let mut buf = vec![0u16; len + 1];
-            DragQueryFileW(hdrop, i, Some(&mut buf));
-            paths.push(String::from_utf16_lossy(&buf[..len]));
-        }
-        Some((paths, hdrop))
-    }
-
-    /// Reads CF_UNICODETEXT (selected text dragged from another app). `None`
-    /// when absent, empty, or unreasonably large.
-    unsafe fn extract_text(data: &IDataObject) -> Option<String> {
-        let format = FORMATETC {
-            cfFormat: CF_UNICODETEXT.0,
-            ptd: std::ptr::null_mut(),
-            dwAspect: DVASPECT_CONTENT.0,
-            lindex: -1,
-            tymed: TYMED_HGLOBAL.0 as u32,
-        };
-        let mut medium = data.GetData(&format).ok()?;
-        let ptr = GlobalLock(medium.u.hGlobal) as *const u16;
-        if ptr.is_null() {
-            ReleaseStgMedium(&mut medium);
-            return None;
-        }
-
-        // Bound the scan by the allocation: a malformed data object could
-        // offer a buffer without a terminator.
-        let alloc_units = (GlobalSize(medium.u.hGlobal) / 2) as usize;
-        let max_units = alloc_units.min(MAX_TEXT_UNITS);
-        let mut len = 0usize;
-        while len < max_units && *ptr.add(len) != 0 {
-            len += 1;
-        }
-        let text = if len >= MAX_TEXT_UNITS || len >= max_units {
-            None
+impl Target {
+    fn effect(&self) -> DROPEFFECT {
+        if self.drag.accepted.get() {
+            DROPEFFECT_COPY
         } else {
-            Some(String::from_utf16_lossy(std::slice::from_raw_parts(
-                ptr, len,
-            )))
-        };
-        let _ = GlobalUnlock(medium.u.hGlobal);
-        ReleaseStgMedium(&mut medium);
-
-        match text {
-            Some(t) if !t.trim().is_empty() => Some(t),
-            _ => None,
+            DROPEFFECT_NONE
         }
-    }
-
-    unsafe fn client_point(&self, pt: &POINTL) -> POINT {
-        let mut point = POINT { x: pt.x, y: pt.y };
-        let _ = ScreenToClient(self.hwnd, &mut point);
-        point
     }
 }
 
-#[allow(non_snake_case)]
-impl IDropTarget_Impl for ShelfDropTarget_Impl {
+/// Sets the answer to the source, which may have passed no place for it.
+fn answer(place: *mut DROPEFFECT, effect: DROPEFFECT) {
+    // SAFETY: OLE passes null or a valid effect.
+    if let Some(place) = unsafe { place.as_mut() } {
+        *place = effect;
+    }
+}
+
+impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(
         &self,
-        pdata: Ref<'_, IDataObject>,
-        _keys: MODIFIERKEYS_FLAGS,
-        pt: &POINTL,
+        source: Ref<IDataObject>,
+        _: MODIFIERKEYS_FLAGS,
+        at: &POINTL,
         effect: *mut DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        let payload = pdata
-            .as_ref()
-            .and_then(|data| unsafe { ShelfDropTarget::extract(data) });
-        let Some(payload) = payload else {
-            unsafe {
-                *self.enter_valid.get() = false;
-                *self.cursor_effect.get() = DROPEFFECT_NONE;
-                *effect = DROPEFFECT_NONE;
-            }
-            return Ok(());
-        };
-
-        unsafe {
-            *self.enter_valid.get() = true;
-            *self.cursor_effect.get() = DROPEFFECT_COPY;
-            *effect = DROPEFFECT_COPY;
+    ) -> Result<()> {
+        let mut point = POINT { x: at.x, y: at.y };
+        // SAFETY: a plain call; a dead window leaves the point as it is.
+        let _ = unsafe { ScreenToClient(self.window, &mut point) };
+        if let Some(event) = self.drag.enter(payload(source), point) {
+            bus::emit(event);
         }
-
-        let point = unsafe { self.client_point(pt) };
-        let payload = match payload {
-            Carried::Files(paths, hdrop) => {
-                unsafe { DragFinish(hdrop) };
-                DragPayload::Paths(paths)
-            }
-            Carried::Text(text) => DragPayload::Text(text),
-        };
-        emit(Event::ShelfDragEnter {
-            payload,
-            x: point.x,
-            y: point.y,
-        });
+        answer(effect, self.effect());
         Ok(())
     }
 
-    fn DragOver(
-        &self,
-        _keys: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
-        effect: *mut DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        unsafe { *effect = *self.cursor_effect.get() };
+    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        answer(effect, self.effect());
         Ok(())
     }
 
-    fn DragLeave(&self) -> windows::core::Result<()> {
-        if unsafe { *self.enter_valid.get() } {
-            unsafe { *self.enter_valid.get() = false };
-            emit(Event::ShelfDragLeave);
+    fn DragLeave(&self) -> Result<()> {
+        if let Some(event) = self.drag.leave() {
+            bus::emit(event);
         }
         Ok(())
     }
 
     fn Drop(
         &self,
-        pdata: Ref<'_, IDataObject>,
-        _keys: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
-        _effect: *mut DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        if unsafe { *self.enter_valid.get() } {
-            unsafe { *self.enter_valid.get() = false };
-            let payload = pdata
-                .as_ref()
-                .and_then(|data| unsafe { ShelfDropTarget::extract(data) });
-            match payload {
-                Some(Carried::Files(paths, hdrop)) => {
-                    unsafe { DragFinish(hdrop) };
-                    emit(Event::ShelfDrop(DragPayload::Paths(paths)));
-                }
-                Some(Carried::Text(text)) => {
-                    emit(Event::ShelfDrop(DragPayload::Text(text)));
-                }
-                None => {}
-            }
+        source: Ref<IDataObject>,
+        _: MODIFIERKEYS_FLAGS,
+        _: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        let event = self.drag.finish(|| payload(source));
+        // Always a copy: any other answer could make the source delete its files.
+        answer(
+            effect,
+            match event {
+                Some(Event::ShelfDrop(_)) => DROPEFFECT_COPY,
+                _ => DROPEFFECT_NONE,
+            },
+        );
+        if let Some(event) = event {
+            bus::emit(event);
         }
         Ok(())
     }
 }
 
-/// (Re)registers the shelf drop target on `hwnd` (the notch window) and all
-/// its current descendants, replacing any target already registered there
-/// (including the UI toolkit's own). Safe to call repeatedly.
-///
-/// Must be called on the thread that created `hwnd`; it initializes OLE on
-/// that thread.
-pub fn register_drop_target(hwnd: isize) -> Result<(), String> {
-    use windows::Win32::System::Ole::OleInitialize;
-    let hwnd = HWND(hwnd as *mut _);
-
-    unsafe extern "system" fn child_proc(child: HWND, lparam: LPARAM) -> BOOL {
-        let targets = &mut *(lparam.0 as *mut Vec<IDropTarget>);
-        unsafe { inject(child, targets) };
-        BOOL(1)
+/// Replaces the window's drop target. OLE keeps the new one alive until it is revoked.
+fn attach(window: HWND) -> Result<()> {
+    let target: IDropTarget = Target {
+        window,
+        drag: Drag::default(),
     }
-
+    .into();
+    // SAFETY: plain OLE calls on the thread that owns the window.
     unsafe {
-        // OLE drag and drop needs OleInitialize (S_FALSE when already done).
+        let _ = RevokeDragDrop(window);
+        RegisterDragDrop(window, &target)
+    }
+}
+
+unsafe extern "system" fn attach_child(window: HWND, _: LPARAM) -> BOOL {
+    let _ = attach(window);
+    TRUE
+}
+
+/// Makes the window and its current descendants accept drops, instead of whatever handled them.
+/// Call it on the thread that owns the window.
+pub fn register_drop_target(hwnd: isize) -> std::result::Result<(), String> {
+    let window = HWND(hwnd as *mut c_void);
+    // SAFETY: OLE stays initialized on the interface's thread, where the targets are used.
+    unsafe {
         let _ = OleInitialize(None);
-        let mut targets = Vec::new();
-        inject(hwnd, &mut targets);
-        if targets.is_empty() {
-            return Err("RegisterDragDrop failed on the notch window".into());
-        }
-        let _ = EnumChildWindows(
-            Some(hwnd),
-            Some(child_proc),
-            LPARAM(&mut targets as *mut Vec<IDropTarget> as isize),
-        );
-        if let Ok(mut guard) = SHELF_DROP_TARGETS.lock() {
-            *guard = Some(TargetStore(targets));
-        }
+        attach(window).map_err(|_| "RegisterDragDrop failed on the notch window".to_owned())?;
+        let _ = EnumChildWindows(Some(window), Some(attach_child), LPARAM(0));
     }
     Ok(())
 }
 
-/// Revokes the shelf drop target from `hwnd` (call on the window's thread).
-pub fn revoke_drop_target(hwnd: isize) {
-    unsafe {
-        let _ = RevokeDragDrop(HWND(hwnd as *mut _));
-    }
-    if let Ok(mut guard) = SHELF_DROP_TARGETS.lock() {
-        *guard = None;
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-unsafe fn inject(hwnd: HWND, out: &mut Vec<IDropTarget>) {
-    let target: IDropTarget = ShelfDropTarget {
-        hwnd,
-        enter_valid: UnsafeCell::new(false),
-        cursor_effect: UnsafeCell::new(DROPEFFECT_NONE),
+    fn units(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
     }
-    .into();
-    let _ = unsafe { RevokeDragDrop(hwnd) };
-    if unsafe { RegisterDragDrop(hwnd, &target) }.is_ok() {
-        out.push(target);
-    }
-}
 
-/// Drags shelf files out to other apps (Explorer, mail, chat...) with the
-/// shell's own data object and drag image. Blocks in a modal OLE loop until
-/// the drop finishes; call on the UI thread while the mouse button is down.
-/// Returns whether something accepted the drop.
-pub fn start_file_drag(paths: &[String]) -> Result<bool, String> {
-    use windows::Win32::System::Ole::{OleInitialize, DROPEFFECT_LINK};
-    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-    use windows::Win32::UI::Shell::{
-        BHID_DataObject, ILCreateFromPathW, ILFree, IShellItemArray,
-        SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
-    };
-    if paths.is_empty() {
-        return Err("Nothing to drag".into());
+    #[test]
+    fn text_ends_at_its_nul_and_is_kept_as_it_is() {
+        assert_eq!(text_from(&units("hi\0")).as_deref(), Some("hi"));
+        assert_eq!(text_from(&units(" a \0rest\0")).as_deref(), Some(" a "));
+        for refused in ["", "\0", "  \r\n\0", "no end"] {
+            assert_eq!(text_from(&units(refused)), None, "{refused:?}");
+        }
     }
-    unsafe {
-        let _ = OleInitialize(None);
-        let mut pidls: Vec<*const ITEMIDLIST> = Vec::with_capacity(paths.len());
-        for path in paths {
-            let wide = crate::util::wide(path);
-            let pidl = ILCreateFromPathW(windows::core::PCWSTR(wide.as_ptr()));
-            if pidl.is_null() {
-                for p in &pidls {
-                    ILFree(Some(*p));
-                }
-                return Err(format!("Cannot drag {path}"));
-            }
-            pidls.push(pidl as *const _);
-        }
-        let result = (|| -> windows::core::Result<bool> {
-            let array: IShellItemArray = SHCreateShellItemArrayFromIDLists(&pidls)?;
-            let data: IDataObject = array.BindToHandler(None, &BHID_DataObject)?;
-            let effect = SHDoDragDrop(None, &data, None, DROPEFFECT_COPY | DROPEFFECT_LINK)?;
-            Ok(effect != DROPEFFECT_NONE)
-        })();
-        for p in &pidls {
-            ILFree(Some(*p));
-        }
-        result.map_err(|e| e.to_string())
+
+    #[test]
+    fn huge_text_is_refused() {
+        let text = |length| [vec![u16::from(b'x'); length], vec![0]].concat();
+        assert_eq!(
+            text_from(&text(131_071)).map(|text| text.len()),
+            Some(131_071)
+        );
+        assert_eq!(text_from(&text(131_072)), None);
+    }
+
+    fn content() -> Option<DragPayload> {
+        Some(DragPayload::Text("x".into()))
+    }
+
+    #[test]
+    fn a_refused_drag_says_nothing() {
+        let drag = Drag::default();
+        assert!(drag.enter(None, POINT::default()).is_none());
+        assert!(drag.leave().is_none());
+        assert!(drag.finish(content).is_none());
+    }
+
+    #[test]
+    fn an_accepted_drag_ends_once() {
+        let drag = Drag::default();
+        assert!(matches!(
+            drag.enter(content(), POINT { x: 3, y: 4 }),
+            Some(Event::ShelfDragEnter { x: 3, y: 4, .. })
+        ));
+        assert!(matches!(drag.finish(content), Some(Event::ShelfDrop(_))));
+        assert!(drag.leave().is_none());
+
+        drag.enter(content(), POINT::default());
+        assert!(matches!(drag.leave(), Some(Event::ShelfDragLeave)));
+        assert!(drag.leave().is_none());
+    }
+
+    #[test]
+    fn a_drop_that_cannot_be_read_ends_the_drag() {
+        let drag = Drag::default();
+        drag.enter(content(), POINT::default());
+        assert!(matches!(drag.finish(|| None), Some(Event::ShelfDragLeave)));
     }
 }

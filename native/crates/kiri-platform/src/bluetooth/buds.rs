@@ -1,583 +1,523 @@
-//! Battery levels for each earbud and the case, for the notch's connection
-//! popup. Windows only reports one level per device, so true wireless
-//! earbuds are read the way their own apps read them:
+//! Battery of each earbud and their case. Windows only knows one level for the whole set.
 //!
-//! - **Apple and Beats** broadcast a proximity pairing message with both
-//!   buds' and the case's levels. Its model id matches the product id in the
-//!   connected device's Windows id, and the strongest broadcast of that
-//!   model is taken, so another person's AirPods nearby aren't read.
-//! - **Google Fast Pair** earbuds (Pixel Buds and most Android earbuds from
-//!   Sony, JBL, Nothing, OnePlus, Soundcore and others) send a battery update
-//!   on their Fast Pair message stream, an RFCOMM channel, when it opens.
-//! - **Samsung Galaxy Buds** send a status update on their own RFCOMM
-//!   channel when it opens.
-//!
-//! Each is read once, just after the device connects, and closed again.
-//! Earbuds that support none of these keep the single level Windows reports.
+//! Apple and Beats broadcast it over Bluetooth LE. The others tell it by themselves when a
+//! channel to them opens: nothing is ever sent.
 
-use crate::types::{BudLevel, BudsBattery};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
-use windows::core::{GUID, HSTRING};
+
+use windows::core::{Ref, Result, GUID, HSTRING};
 use windows::Devices::Bluetooth::Advertisement::{
     BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher,
     BluetoothLEScanningMode,
 };
-use windows::Devices::Bluetooth::Rfcomm::RfcommServiceId;
+use windows::Devices::Bluetooth::Rfcomm::{RfcommDeviceService, RfcommServiceId};
 use windows::Devices::Bluetooth::{BluetoothCacheMode, BluetoothDevice};
 use windows::Foundation::TypedEventHandler;
 use windows::Networking::Sockets::{SocketProtectionLevel, StreamSocket};
 use windows::Storage::Streams::{DataReader, InputStreamOptions};
 
-// ---- Apple proximity pairing ----------------------------------------------
+use crate::types::{BudLevel, BudsBattery};
 
-pub const APPLE_COMPANY_ID: u16 = 0x004C;
-const PROXIMITY_PAIRING: u8 = 0x07;
-const PROXIMITY_PAIRING_LEN: usize = 25;
+/// Apple in the ids of Windows: its company id, from the list of the Bluetooth SIG.
+pub const APPLE_VENDOR: u32 = 0x0001_004C;
 
-/// A level sent in tens of percent: 0 to 10, anything else is unknown.
-fn tens(value: u8, charging: bool) -> Option<BudLevel> {
-    (value <= 10).then_some(BudLevel {
-        level: value * 10,
-        charging,
-    })
+/// The hexadecimal number of `digits` digits after the first `marker`.
+fn hex_after(text: &str, marker: &str, digits: usize) -> Option<u32> {
+    let start = text.find(marker)? + marker.len();
+    let number = text.get(start..start + digits)?;
+    // `from_str_radix` would also take a sign.
+    if !number.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(number, 16).ok()
 }
 
-/// The model and battery levels in Apple's manufacturer data (the bytes
-/// after the company id), which holds one or more type-length-value
-/// messages.
-///
-/// A proximity pairing message's body is: a prefix byte, the model id
-/// (little-endian), a status byte, the two buds' levels (one per nibble), the
-/// case's level and the charging flags, then the lid. The buds' levels are
-/// sent as "this bud" (low nibble) and "the other bud": status bit 5 is set
-/// when the left bud is the one broadcasting. The body is 25 bytes, ending in
-/// an encrypted block.
-///
-/// Some earbuds send a shorter message of the same type, 15 bytes holding a
-/// model id and their Bluetooth address but no levels where these are. It
-/// isn't read.
-pub fn apple_battery(data: &[u8]) -> Option<(u16, BudsBattery)> {
-    let mut i = 0;
-    while i + 2 <= data.len() {
-        let (kind, len) = (data[i], data[i + 1] as usize);
-        let body = data.get(i + 2..i + 2 + len)?;
-        if kind == PROXIMITY_PAIRING && body.len() >= PROXIMITY_PAIRING_LEN {
+/// The vendor (with who assigned its id in the high word) and product in a device instance id.
+pub fn vendor_product(instance_id: &str) -> Option<(u32, u16)> {
+    let id = instance_id.to_ascii_uppercase();
+    let vendor = hex_after(&id, "VID&", 8)?;
+    let product = hex_after(&id, "_PID&", 4)?;
+    Some((vendor, u16::try_from(product).ok()?))
+}
+
+fn percent(level: u8, charging: bool) -> Option<BudLevel> {
+    (level <= 100).then_some(BudLevel { level, charging })
+}
+
+/// Splits the first `N` bytes off.
+fn take<const N: usize>(bytes: &[u8]) -> Option<([u8; N], &[u8])> {
+    bytes.split_first_chunk().map(|(head, rest)| (*head, rest))
+}
+
+// ---- Apple and Beats ----
+
+/// The model and battery in what a set broadcasts (the data after the company id).
+fn apple_battery(mut data: &[u8]) -> Option<(u16, BudsBattery)> {
+    const PAIRING: u8 = 0x07;
+    const LENGTH: usize = 25;
+    while let Some(([kind, length], rest)) = take(data) {
+        let (body, next) = rest.split_at_checked(length.into())?;
+        // Some compatible earbuds send a shorter one, without levels.
+        if kind == PAIRING && body.len() >= LENGTH {
             let model = u16::from_le_bytes([body[1], body[2]]);
-            let left_broadcasting = body[3] & 0x20 != 0;
-            let (this, other) = (body[4] & 0x0F, body[4] >> 4);
-            let flags = body[5] >> 4;
-            let this = tens(this, flags & 0b001 != 0);
-            let other = tens(other, flags & 0b010 != 0);
-            let case = tens(body[5] & 0x0F, flags & 0b100 != 0);
-            let (left, right) = if left_broadcasting {
-                (this, other)
-            } else {
-                (other, this)
-            };
-            return Some((model, BudsBattery { left, right, case }));
+            return Some((model, apple_levels(body[3], body[4], body[5])));
         }
-        i += 2 + len;
+        data = next;
     }
     None
 }
 
-/// A device's Bluetooth vendor and product id, from one of its Windows
-/// instance ids, such as `BTHENUM\{0000110B-...}_VID&0001004C_PID&200E\...`.
-/// The vendor keeps its id source (0001 is the Bluetooth SIG list).
-pub fn vendor_product(instance_id: &str) -> Option<(u32, u16)> {
-    let upper = instance_id.to_ascii_uppercase();
-    let vid_at = upper.find("VID&")? + 4;
-    let pid_at = upper.find("_PID&")? + 5;
-    let vid = u32::from_str_radix(upper.get(vid_at..vid_at + 8)?, 16).ok()?;
-    let pid = u16::from_str_radix(upper.get(pid_at..pid_at + 4)?, 16).ok()?;
-    Some((vid, pid))
+fn apple_levels(status: u8, buds: u8, case: u8) -> BudsBattery {
+    // In tens of percent, up to 10; the rest means unknown.
+    let level = |tens: u8, charging: u8| percent(tens * 10, case & charging != 0);
+    let sender = level(buds & 0xF, 0x10);
+    let other = level(buds >> 4, 0x20);
+    let left_sends = status & 0x20 != 0;
+    let (left, right) = if left_sends {
+        (sender, other)
+    } else {
+        (other, sender)
+    };
+    BudsBattery {
+        left,
+        right,
+        case: level(case & 0xF, 0x40),
+    }
 }
 
-/// The Bluetooth SIG id source with Apple's company id.
-pub const APPLE_VENDOR: u32 = 0x0001_0000 | APPLE_COMPANY_ID as u32;
+/// The battery heard with the strongest signal, which is the set nearby.
+type Heard = Mutex<Option<(i16, BudsBattery)>>;
 
-/// The weakest broadcast taken for the connected AirPods: a device in use
-/// is near the computer.
-const APPLE_MIN_RSSI: i16 = -72;
+fn hear(
+    event: &BluetoothLEAdvertisementReceivedEventArgs,
+    model: u16,
+    heard: &Heard,
+) -> Result<()> {
+    const COMPANY: u16 = 0x004C;
+    /// Weaker signals come from someone else's earbuds.
+    const NEAR_DBM: i16 = -72;
+    let signal = event.RawSignalStrengthInDBm()?;
+    if signal < NEAR_DBM {
+        return Ok(());
+    }
+    for section in event.Advertisement()?.ManufacturerData()? {
+        if section.CompanyId()? != COMPANY {
+            continue;
+        }
+        let buffer = section.Data()?;
+        let mut data = vec![0; buffer.Length()? as usize];
+        DataReader::FromBuffer(&buffer)?.ReadBytes(&mut data)?;
+        let Some((_, battery)) =
+            apple_battery(&data).filter(|(found, battery)| *found == model && battery.is_split())
+        else {
+            continue;
+        };
+        let mut heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
+        if heard.as_ref().is_none_or(|(best, _)| signal > *best) {
+            *heard = Some((signal, battery));
+        }
+    }
+    Ok(())
+}
 
-/// Listens for the connected Apple device's broadcasts for up to `wait` and
-/// returns the levels from the strongest one of its model.
+/// Listens to the broadcasts of a model for up to `wait`. Blocks.
 pub fn read_apple(model: u16, wait: Duration) -> Option<BudsBattery> {
+    /// Each bud broadcasts on its own: the nearest may not be the first.
+    const EXTRA: Duration = Duration::from_millis(1200);
+    let heard = Arc::new(Heard::default());
     let watcher = BluetoothLEAdvertisementWatcher::new().ok()?;
-    // The proximity pairing message is in the broadcast itself; there's no
-    // need to ask the buds for more.
-    let _ = watcher.SetScanningMode(BluetoothLEScanningMode::Passive);
-    let best: Arc<Mutex<Option<(i16, BudsBattery)>>> = Arc::new(Mutex::new(None));
-    let seen = best.clone();
+    watcher
+        .SetScanningMode(BluetoothLEScanningMode::Passive)
+        .ok()?;
+    let listener = heard.clone();
     watcher
         .Received(&TypedEventHandler::new(
-            move |_, args: windows::core::Ref<BluetoothLEAdvertisementReceivedEventArgs>| {
-                let Some(args) = args.as_ref() else {
-                    return Ok(());
-                };
-                let rssi = args.RawSignalStrengthInDBm().unwrap_or(i16::MIN);
-                if rssi < APPLE_MIN_RSSI {
-                    return Ok(());
-                }
-                let Ok(entries) = args.Advertisement().and_then(|a| a.ManufacturerData()) else {
-                    return Ok(());
-                };
-                for entry in entries {
-                    if entry.CompanyId().ok() != Some(APPLE_COMPANY_ID) {
-                        continue;
-                    }
-                    let Some(bytes) = entry.Data().ok().and_then(|b| buffer_bytes(&b)) else {
-                        continue;
-                    };
-                    if let Some((found, battery)) = apple_battery(&bytes) {
-                        if found != model || !battery.is_split() {
-                            continue;
-                        }
-                        if let Ok(mut best) = seen.lock() {
-                            if best.as_ref().is_none_or(|(r, _)| rssi > *r) {
-                                *best = Some((rssi, battery));
-                            }
-                        }
-                    }
-                }
+            move |_, event: Ref<BluetoothLEAdvertisementReceivedEventArgs>| {
+                let _ = hear(event.ok()?, model, &listener);
                 Ok(())
             },
         ))
         .ok()?;
     watcher.Start().ok()?;
-    // Gather for a moment once something is heard, so the strongest of a
-    // few broadcasts (each bud sends its own) is taken.
-    let started = Instant::now();
-    let mut heard_at = None;
-    while started.elapsed() < wait {
-        std::thread::sleep(Duration::from_millis(100));
-        let heard = best.lock().ok().is_some_and(|b| b.is_some());
-        match heard_at {
-            None if heard => heard_at = Some(Instant::now()),
-            Some(at) if at.elapsed() >= Duration::from_millis(1200) => break,
-            _ => {}
+    let take = || heard.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let mut end = Instant::now() + wait;
+    let mut found = false;
+    while Instant::now() < end {
+        thread::sleep(Duration::from_millis(100));
+        if !found && take().is_some() {
+            found = true;
+            end = end.min(Instant::now() + EXTRA);
         }
     }
     let _ = watcher.Stop();
-    let found = best.lock().ok()?.take();
-    found.map(|(_, battery)| battery)
+    take().map(|(_, battery)| battery)
 }
 
-fn buffer_bytes(buffer: &windows::Storage::Streams::IBuffer) -> Option<Vec<u8>> {
-    let reader = DataReader::FromBuffer(buffer).ok()?;
-    let mut bytes = vec![0u8; buffer.Length().ok()? as usize];
-    reader.ReadBytes(&mut bytes).ok()?;
-    Some(bytes)
-}
+// ---- Google Fast Pair ----
 
-// ---- Google Fast Pair message stream --------------------------------------
+const FAST_PAIR: GUID = GUID::from_u128(0xdf21fe2c_2515_4fdb_8886_f12c4d67927c);
 
-/// The Fast Pair message stream's RFCOMM service.
-pub const FAST_PAIR_STREAM: GUID = GUID::from_u128(0xdf21fe2c_2515_4fdb_8886_f12c4d67927c);
-
-/// A Fast Pair level: the low seven bits are percent (0x7F is unknown), the
-/// top bit is set while charging.
-fn fast_pair_level(byte: u8) -> Option<BudLevel> {
-    let level = byte & 0x7F;
-    (level <= 100).then_some(BudLevel {
-        level,
-        charging: byte & 0x80 != 0,
-    })
-}
-
-/// The latest battery update in bytes read from the message stream. Each
-/// message is a group, a code, a big-endian length and its data; a battery
-/// update is group 3 (device information), code 3, with the left bud's,
-/// right bud's and case's levels.
-pub fn fast_pair_battery(stream: &[u8]) -> Option<BudsBattery> {
-    let mut found = None;
-    let mut i = 0;
-    while i + 4 <= stream.len() {
-        let (group, code) = (stream[i], stream[i + 1]);
-        let len = u16::from_be_bytes([stream[i + 2], stream[i + 3]]) as usize;
-        let Some(data) = stream.get(i + 4..i + 4 + len) else {
+/// The last battery update in what was received so far.
+fn fast_pair_battery(mut data: &[u8]) -> Option<BudsBattery> {
+    const BATTERY: [u8; 2] = [3, 3];
+    let mut battery = None;
+    while let Some(([group, code, high, low], rest)) = take(data) {
+        let length = u16::from_be_bytes([high, low]);
+        let Some((body, next)) = rest.split_at_checked(length.into()) else {
             break;
         };
-        if group == 0x03 && code == 0x03 && len >= 3 {
-            found = Some(BudsBattery {
-                left: fast_pair_level(data[0]),
-                right: fast_pair_level(data[1]),
-                case: fast_pair_level(data[2]),
-            });
+        if let (BATTERY, Some((levels, _))) = ([group, code], take::<3>(body)) {
+            let [left, right, case] = levels.map(|raw| percent(raw & 0x7F, raw & 0x80 != 0));
+            battery = Some(BudsBattery { left, right, case });
         }
-        i += 4 + len;
+        data = next;
     }
-    found
+    battery
 }
 
-// ---- Samsung Galaxy Buds --------------------------------------------------
+// ---- Samsung Galaxy Buds ----
 
-/// The Galaxy Buds' RFCOMM services: Buds2 and later, then Buds+, Live and
-/// Pro (the standard serial port id), then the first Galaxy Buds.
-pub const GALAXY_NEW: GUID = GUID::from_u128(0x2e73a4ad_332d_41fc_90e2_16bef06523f2);
-pub const GALAXY_STANDARD: GUID = GUID::from_u128(0x00001101_0000_1000_8000_00805f9b34fb);
-pub const GALAXY_LEGACY: GUID = GUID::from_u128(0x00001102_0000_1000_8000_00805f9b34fd);
+/// Buds2 and later. The id is Samsung's own, so it can be tried on any device.
+const GALAXY: GUID = GUID::from_u128(0x2e73a4ad_332d_41fc_90e2_16bef06523f2);
+/// Buds+, Live and Pro: the generic serial port, which other devices use for other things.
+const GALAXY_SERIAL: GUID = GUID::from_u128(0x00001101_0000_1000_8000_00805f9b34fb);
+/// The first Galaxy Buds. It ends in `fd`.
+const GALAXY_FIRST: GUID = GUID::from_u128(0x00001102_0000_1000_8000_00805f9b34fd);
 
-const STATUS_UPDATED: u8 = 0x60;
-const EXTENDED_STATUS_UPDATED: u8 = 0x61;
-
-/// A bud's placement, from a nibble: 0 means it isn't connected (out of
-/// range or flat), 3 and 4 that it's in the case (open or closed).
-fn placed(placement: u8) -> bool {
-    placement != 0
-}
-fn in_case(placement: u8) -> bool {
-    matches!(placement, 3 | 4)
-}
-
-fn percent(value: u8) -> Option<BudLevel> {
-    (value <= 100).then_some(BudLevel {
-        level: value,
-        charging: false,
-    })
-}
-
-/// The battery in one status message's payload.
-fn galaxy_status(id: u8, payload: &[u8], legacy: bool) -> Option<BudsBattery> {
-    // The extended status has an extra byte (the ear tip type) before the
-    // levels. Its placement and case level come after the connection state.
-    let (at, placement_at, case_at) = match id {
-        STATUS_UPDATED => (1, 5, 6),
-        EXTENDED_STATUS_UPDATED => (2, 6, 7),
-        _ => return None,
-    };
-    let left = percent(*payload.get(at)?);
-    let right = percent(*payload.get(at + 1)?);
-    if legacy {
-        // The first Galaxy Buds report no case level or placement.
+/// The levels in a status message, whose fields start at `at`.
+fn galaxy_status(payload: &[u8], at: usize, first_model: bool) -> Option<BudsBattery> {
+    let level = |offset: usize| payload.get(at + offset).copied();
+    let (left, right) = (level(0)?, level(1)?);
+    if first_model {
         return Some(BudsBattery {
-            left,
-            right,
+            left: percent(left, false),
+            right: percent(right, false),
             case: None,
         });
     }
-    let placement = *payload.get(placement_at)?;
-    let (left_at, right_at) = (placement >> 4, placement & 0x0F);
-    // The case only reports a level while a bud is in it.
-    let case = payload
-        .get(case_at)
-        .copied()
-        .filter(|_| in_case(left_at) || in_case(right_at))
-        .and_then(percent)
-        .filter(|l| l.level > 0);
+    // Where each bud is: 0 disconnected, 3 and 4 in the case.
+    let places = level(4)?;
+    let (left_place, right_place) = (places >> 4, places & 0xF);
+    let connected = |raw, place| (place != 0).then(|| percent(raw, false)).flatten();
+    let in_case = [left_place, right_place]
+        .iter()
+        .any(|place| matches!(place, 3 | 4));
     Some(BudsBattery {
-        left: left.filter(|_| placed(left_at)),
-        right: right.filter(|_| placed(right_at)),
-        case,
+        left: connected(left, left_place),
+        right: connected(right, right_place),
+        // The case speaks through the buds in it: without any, its level is old.
+        case: level(5)
+            .filter(|raw| in_case && *raw > 0)
+            .and_then(|raw| percent(raw, false)),
     })
 }
 
-/// The latest battery in bytes read from a Galaxy Buds channel. Messages
-/// are framed by a start byte (0xFD, or 0xFE on the first Galaxy Buds), a
-/// header holding the size of the id, payload and checksum, then the id,
-/// the payload, a two-byte checksum and an end byte (0xDD, or 0xEE).
-pub fn galaxy_battery(stream: &[u8]) -> Option<BudsBattery> {
-    let mut found = None;
-    let mut i = 0;
-    while i + 4 <= stream.len() {
-        let legacy = match stream[i] {
-            0xFD => false,
-            0xFE => true,
-            _ => {
-                i += 1;
-                continue;
-            }
-        };
-        let size = if legacy {
-            stream[i + 2] as usize
-        } else {
-            (u16::from_le_bytes([stream[i + 1], stream[i + 2]]) & 0x3FF) as usize
-        };
-        let end = i + 3 + size;
-        let end_byte = if legacy { 0xEE } else { 0xDD };
-        if size < 3 || stream.get(end) != Some(&end_byte) {
-            i += 1;
-            continue;
-        }
-        let id = stream[i + 3];
-        let payload = &stream[i + 4..end - 2];
-        if let Some(battery) = galaxy_status(id, payload, legacy) {
-            found = Some(battery);
-        }
-        i = end + 1;
+/// A message at the start of `data`: its length, and its battery if it has one.
+fn galaxy_message(data: &[u8]) -> Option<(usize, Option<BudsBattery>)> {
+    let ([start, first, second], rest) = take(data)?;
+    // The id, the payload and a checksum.
+    let (first_model, size, end) = match start {
+        0xFD => (false, u16::from_le_bytes([first, second]) & 0x3FF, 0xDD),
+        0xFE => (true, second.into(), 0xEE),
+        _ => return None,
+    };
+    let size = usize::from(size);
+    if size < 3 || rest.get(size) != Some(&end) {
+        return None;
     }
-    found
+    let payload = &rest[1..size - 2];
+    let battery = match rest[0] {
+        0x60 => galaxy_status(payload, 1, first_model),
+        // It also tells the type of the ear tips.
+        0x61 => galaxy_status(payload, 2, first_model),
+        _ => None,
+    };
+    Some((3 + size + 1, battery))
 }
 
-// ---- Reading over RFCOMM --------------------------------------------------
+/// The last status in what was received so far.
+fn galaxy_battery(mut data: &[u8]) -> Option<BudsBattery> {
+    let mut last = None;
+    while !data.is_empty() {
+        let (length, battery) = galaxy_message(data).unwrap_or((1, None));
+        last = battery.or(last);
+        data = &data[length..];
+    }
+    last
+}
 
-/// Opens a device's RFCOMM service, if it has one, and returns what it sends
-/// until `parse` finds a battery reading or `wait` runs out.
-fn read_rfcomm(
-    device: &BluetoothDevice,
-    service: GUID,
-    wait: Duration,
-    parse: fn(&[u8]) -> Option<BudsBattery>,
-) -> Option<BudsBattery> {
-    let id = RfcommServiceId::FromUuid(service).ok()?;
-    // The services Windows recorded when the device was paired: asking the
-    // device again can block for a long time.
-    let services = device
-        .GetRfcommServicesForIdWithCacheModeAsync(&id, BluetoothCacheMode::Cached)
-        .and_then(|op| op.join())
-        .and_then(|r| r.Services())
-        .ok()?;
-    let service = services.GetAt(0).ok()?;
-    let socket = StreamSocket::new().ok()?;
-    // Connecting and reading block until the device answers; closing the
-    // socket ends either, so it's closed once `wait` runs out.
-    let closer = socket.clone();
-    let done = Arc::new(Mutex::new(false));
-    let timer_done = done.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(wait);
-        if !timer_done.lock().map(|d| *d).unwrap_or(true) {
-            let _ = closer.Close();
-        }
-    });
+// ---- Channels ----
+
+type Parser = fn(&[u8]) -> Option<BudsBattery>;
+
+/// Reads until both buds, or one and the case, are known. Closing the socket ends it.
+fn converse(
+    socket: &StreamSocket,
+    service: &RfcommDeviceService,
+    parse: Parser,
+) -> Result<Option<BudsBattery>> {
     socket
         .ConnectWithProtectionLevelAsync(
-            &service.ConnectionHostName().ok()?,
-            &service.ConnectionServiceName().ok()?,
+            &service.ConnectionHostName()?,
+            &service.ConnectionServiceName()?,
             SocketProtectionLevel::BluetoothEncryptionAllowNullAuthentication,
-        )
-        .and_then(|op| op.join())
-        .ok()?;
-    let reader = DataReader::CreateDataReader(&socket.InputStream().ok()?).ok()?;
-    let _ = reader.SetInputStreamOptions(InputStreamOptions::Partial);
+        )?
+        .join()?;
+    let reader = DataReader::CreateDataReader(&socket.InputStream()?)?;
+    reader.SetInputStreamOptions(InputStreamOptions::Partial)?;
     let mut received = Vec::new();
-    let mut found = None;
-    while let Ok(count) = reader.LoadAsync(512).and_then(|op| op.join()) {
+    loop {
+        let count = reader.LoadAsync(512)?.join()? as usize;
         if count == 0 {
-            break;
+            return Ok(None);
         }
-        let mut chunk = vec![0u8; count as usize];
-        if reader.ReadBytes(&mut chunk).is_err() {
-            break;
-        }
-        received.extend_from_slice(&chunk);
-        found = parse(&received).filter(BudsBattery::is_split);
-        if found.is_some() {
-            break;
+        let known = received.len();
+        received.resize(known + count, 0);
+        reader.ReadBytes(&mut received[known..])?;
+        if let Some(battery) = parse(&received).filter(BudsBattery::is_split) {
+            return Ok(Some(battery));
         }
     }
-    if let Ok(mut done) = done.lock() {
-        *done = true;
-    }
-    let _ = socket.Close();
-    found
 }
 
-/// Reads a connected device's levels over Fast Pair or, for Galaxy Buds,
-/// Samsung's channel. `classic_id` is the device's classic Bluetooth id.
+fn read_service(
+    device: &BluetoothDevice,
+    service: GUID,
+    parse: Parser,
+    wait: Duration,
+) -> Result<Option<BudsBattery>> {
+    let id = RfcommServiceId::FromUuid(service)?;
+    // Asking the device itself can take very long.
+    let services = device
+        .GetRfcommServicesForIdWithCacheModeAsync(&id, BluetoothCacheMode::Cached)?
+        .join()?
+        .Services()?;
+    if services.Size()? == 0 {
+        return Ok(None);
+    }
+    let service = services.GetAt(0)?;
+    let socket = StreamSocket::new()?;
+    thread::scope(|scope| {
+        let (done, finished) = channel::<()>();
+        let watched = socket.clone();
+        scope.spawn(move || {
+            if finished.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
+                let _ = watched.Close();
+            }
+        });
+        let battery = converse(&socket, &service, parse);
+        drop(done);
+        // At once: some earbuds only talk to one app at a time.
+        let _ = socket.Close();
+        battery
+    })
+}
+
+/// Which channels to try, best first.
+fn channels(name: &str) -> Vec<(GUID, Parser)> {
+    let mut channels: Vec<(GUID, Parser)> =
+        vec![(FAST_PAIR, fast_pair_battery), (GALAXY, galaxy_battery)];
+    if name.to_lowercase().contains("galaxy buds") {
+        channels.extend([GALAXY_SERIAL, GALAXY_FIRST].map(|id| (id, galaxy_battery as Parser)));
+    }
+    channels
+}
+
+/// Asks earbuds that aren't Apple's, waiting up to `wait` on each channel. `classic_id` is the
+/// `Bluetooth#` id of the device. Blocks.
 pub fn read_rfcomm_battery(classic_id: &str, name: &str, wait: Duration) -> Option<BudsBattery> {
     let device = BluetoothDevice::FromIdAsync(&HSTRING::from(classic_id))
-        .and_then(|op| op.join())
+        .and_then(|opening| opening.join())
         .ok()?;
-    if let Some(battery) = read_rfcomm(&device, FAST_PAIR_STREAM, wait, fast_pair_battery) {
-        return Some(battery);
-    }
-    // The serial port ids are generic, so only Galaxy Buds are read on them.
-    if !name.to_ascii_lowercase().contains("galaxy buds") {
-        return read_rfcomm(&device, GALAXY_NEW, wait, galaxy_battery);
-    }
-    [GALAXY_NEW, GALAXY_STANDARD, GALAXY_LEGACY]
+    channels(name)
         .into_iter()
-        .find_map(|service| read_rfcomm(&device, service, wait, galaxy_battery))
+        .find_map(|(service, parse)| read_service(&device, service, parse, wait).ok()?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const fn lvl(level: u8, charging: bool) -> Option<BudLevel> {
-        Some(BudLevel { level, charging })
+    fn level(level: u8) -> Option<BudLevel> {
+        Some(BudLevel {
+            level,
+            charging: false,
+        })
+    }
+
+    fn charging(level: u8) -> Option<BudLevel> {
+        Some(BudLevel {
+            level,
+            charging: true,
+        })
+    }
+
+    fn battery(
+        left: Option<BudLevel>,
+        right: Option<BudLevel>,
+        case: Option<BudLevel>,
+    ) -> BudsBattery {
+        BudsBattery { left, right, case }
     }
 
     #[test]
-    fn reads_airpods_with_either_bud_broadcasting() {
-        // AirPods Pro (0x200E), lid open, both in the case: the right bud
-        // broadcasts (status bit 5 clear), so the low nibble is the right
-        // bud. Right 80%, left 100%, case 50% and charging.
-        let right_sends = [
-            0x07, 0x19, 0x01, 0x0E, 0x20, 0x55, 0xA8, 0x45, 0x31, 0x00, 0x05, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0,
-        ];
-        let (model, battery) = apple_battery(&right_sends).unwrap();
-        assert_eq!(model, 0x200E);
+    fn instance_ids_tell_vendor_and_product() {
+        let airpods =
+            "BTHENUM\\{0000110B-0000-1000-8000-00805F9B34FB}_VID&0001004C_PID&200E\\7&1E98";
+        assert_eq!(vendor_product(airpods), Some((APPLE_VENDOR, 0x200E)));
         assert_eq!(
-            battery,
-            BudsBattery {
-                left: lvl(100, false),
-                right: lvl(80, false),
-                case: lvl(50, true),
-            }
+            vendor_product("bthenum\\{x}_vid&000105d6_pid&000a\\x"),
+            Some((0x0001_05D6, 0x000A))
         );
-        // The same state from the left bud: status bit 5 set, nibbles swapped,
-        // and "this bud is charging" now means the left one.
-        let mut left_sends = right_sends;
-        left_sends[5] = 0x75;
-        left_sends[6] = 0x8A;
-        left_sends[7] = 0x15;
-        let (_, battery) = apple_battery(&left_sends).unwrap();
-        assert_eq!(battery.left, lvl(100, true));
-        assert_eq!(battery.right, lvl(80, false));
-        assert_eq!(battery.case, lvl(50, false));
+        for id in [
+            "BTHENUM\\DEV_E80F6884BD6E\\7&1E98",
+            "BTHLE\\VID&0201_PID&200E",
+            "x_VID&+001004C_PID&200E",
+            "x_VID&0001004C_PID&20",
+        ] {
+            assert_eq!(vendor_product(id), None, "{id}");
+        }
     }
 
-    /// A full proximity pairing message (type, length, 25-byte body).
-    fn proximity(model: u16, status: u8, buds: u8, case: u8) -> Vec<u8> {
-        let mut data = vec![0x07, 0x19, 0x01];
-        data.extend(model.to_le_bytes());
-        data.extend([status, buds, case, 0x31, 0x00, 0x00]);
-        data.extend([0u8; 16]);
-        data
+    /// A whole pairing message, padded with what is encrypted.
+    fn pairing(model: [u8; 2], status: u8, buds: u8, case: u8) -> Vec<u8> {
+        let mut message = vec![0x07, 25, 0x01, model[0], model[1], status, buds, case];
+        message.resize(27, 0);
+        message
     }
 
     #[test]
-    fn ignores_the_short_message_with_an_address() {
-        // Heard from AirPods-compatible earbuds: model 0x2014, then their
-        // Bluetooth address, and no levels.
+    fn apple_levels_follow_the_bud_that_broadcasts() {
+        assert_eq!(
+            apple_battery(&pairing([0x0E, 0x20], 0x55, 0xA8, 0x45)),
+            Some((0x200E, battery(level(100), level(80), charging(50))))
+        );
+        assert_eq!(
+            apple_battery(&pairing([0x0E, 0x20], 0x75, 0x8A, 0x15)),
+            Some((0x200E, battery(charging(100), level(80), level(50))))
+        );
+    }
+
+    #[test]
+    fn apple_levels_can_be_unknown() {
+        let (model, found) = apple_battery(&pairing([0x14, 0x20], 0x55, 0xF6, 0x0F)).unwrap();
+        assert_eq!(model, 0x2014);
+        assert_eq!(found, battery(None, level(60), None));
+        assert!(!found.is_split());
+    }
+
+    #[test]
+    fn other_apple_messages_are_skipped() {
+        let nearby = [0x10, 0x02, 0x0B, 0x1C];
+        let message = [&nearby[..], &pairing([0x24, 0x20], 0x75, 0x99, 0x09)].concat();
+        let all = battery(level(90), level(90), level(90));
+        assert_eq!(apple_battery(&message), Some((0x2024, all)));
         let short = [
             0x07, 0x0F, 0x00, 0x14, 0x20, 0x3E, 0x78, 0x1D, 0x85, 0x57, 0xF0, 0xF5, 0xFF, 0xE4,
             0x33, 0x0A, 0x00,
         ];
-        assert_eq!(apple_battery(&short), None);
+        for nothing in [&nearby[..], &short, &[0x07, 0x19, 0x01, 0x0E], &[]] {
+            assert_eq!(apple_battery(nothing), None);
+        }
     }
 
     #[test]
-    fn treats_apple_levels_over_ten_as_unknown() {
-        // A bud out of range (0xF) and the case closed away (0xF).
-        let data = proximity(0x2014, 0x55, 0xF6, 0x0F);
-        let (model, battery) = apple_battery(&data).unwrap();
-        assert_eq!(model, 0x2014);
-        assert_eq!(battery.right, lvl(60, false));
-        assert_eq!(battery.left, None);
-        assert_eq!(battery.case, None);
-        assert!(!battery.is_split());
+    fn the_last_fast_pair_update_counts() {
+        let model = [3, 1, 0, 3, 0xAA, 0xBB, 0xCC];
+        let first = [3, 3, 0, 3, 0x57, 0xC1, 0x7F];
+        let second = [3, 3, 0, 3, 0x57, 0x41, 0x28];
+        let mut stream = [model, first].concat();
+        let update = battery(level(87), charging(65), None);
+        assert_eq!(fast_pair_battery(&stream), Some(update));
+        stream.extend(second);
+        assert_eq!(fast_pair_battery(&stream).unwrap().case, level(40));
+        // Half an update adds nothing.
+        stream.extend(&first[..5]);
+        assert_eq!(fast_pair_battery(&stream).unwrap().case, level(40));
+        assert_eq!(fast_pair_battery(&first[..5]), None);
+        assert_eq!(fast_pair_battery(&model), None);
+        let too_much = fast_pair_battery(&[3, 3, 0, 3, 101, 100, 0]).unwrap();
+        assert_eq!(too_much, battery(None, level(100), level(0)));
+    }
+
+    fn galaxy(id: u8, payload: &[u8]) -> Vec<u8> {
+        let size = payload.len() as u16 + 3;
+        let [low, high] = size.to_le_bytes();
+        // The upper bits of the size are flags.
+        let head = [0xFD, low, high | 0x20, id];
+        [&head, payload, &[0, 0, 0xDD]].concat()
     }
 
     #[test]
-    fn finds_proximity_pairing_among_other_apple_messages() {
-        // A nearby-info message (0x10) first, then proximity pairing.
-        let mut data = vec![0x10, 0x02, 0x0B, 0x1C];
-        data.extend(proximity(0x2024, 0x75, 0x99, 0x09));
-        let (model, battery) = apple_battery(&data).unwrap();
-        assert_eq!(model, 0x2024);
-        assert_eq!(battery.left, lvl(90, false));
-        assert_eq!(battery.right, lvl(90, false));
-        assert_eq!(battery.case, lvl(90, false));
-        // Not proximity pairing, or cut short.
-        assert!(apple_battery(&[0x10, 0x02, 0x0B, 0x1C]).is_none());
-        assert!(apple_battery(&[0x07, 0x19, 0x01, 0x0E]).is_none());
-        assert!(apple_battery(&[]).is_none());
+    fn galaxy_buds_in_the_case_tell_its_level() {
+        let full = galaxy(0x61, &[13, 0, 76, 81, 1, 0, 0x13, 55, 0, 0]);
+        let first = battery(level(76), level(81), level(55));
+        assert_eq!(galaxy_battery(&full), Some(first));
+        let worn = galaxy(0x60, &[13, 70, 80, 1, 0, 0x11, 55, 0]);
+        let stream = [&[0x00, 0xDD], &full[..], &worn].concat();
+        let last = battery(level(70), level(80), None);
+        assert_eq!(galaxy_battery(&stream), Some(last));
+        let alone = galaxy(0x60, &[13, 70, 0, 1, 0, 0x30, 40, 0]);
+        assert_eq!(
+            galaxy_battery(&alone),
+            Some(battery(level(70), None, level(40)))
+        );
+        let silent_case = galaxy(0x60, &[13, 70, 80, 1, 0, 0x33, 0]);
+        assert_eq!(galaxy_battery(&silent_case).unwrap().case, None);
     }
 
     #[test]
-    fn reads_vendor_and_product_from_windows_ids() {
+    fn the_first_galaxy_buds_only_tell_two_levels() {
+        let message = [0xFE, 0, 9, 0x60, 0, 64, 72, 1, 0, 0x11, 0, 0, 0xEE];
         assert_eq!(
-            vendor_product(
-                r"BTHENUM\{0000110B-0000-1000-8000-00805F9B34FB}_VID&0001004C_PID&200E\7&1E98AE4D&0&3E781D8557F0_C00000000"
-            ),
-            Some((APPLE_VENDOR, 0x200E))
+            galaxy_battery(&message),
+            Some(battery(level(64), level(72), None))
         );
-        assert_eq!(
-            vendor_product(r"BTHENUM\{0000110b-...}_vid&000105d6_pid&000a\x"),
-            Some((0x0001_05D6, 0x000A))
-        );
-        assert_eq!(vendor_product(r"BTHENUM\DEV_E80F6884BD6E\7&1E98"), None);
     }
 
     #[test]
-    fn reads_fast_pair_battery_updates() {
-        // Model id, then a battery update (left 87%, right 65% charging,
-        // case unknown), then another (case now 40%).
-        let stream = [
-            0x03, 0x01, 0x00, 0x03, 0xAA, 0xBB, 0xCC, // model id
-            0x03, 0x03, 0x00, 0x03, 0x57, 0xC1, 0x7F, // battery
-        ];
-        assert_eq!(
-            fast_pair_battery(&stream),
-            Some(BudsBattery {
-                left: lvl(87, false),
-                right: lvl(65, true),
-                case: None,
-            })
-        );
-        let mut later = stream.to_vec();
-        later.extend([0x03, 0x03, 0x00, 0x03, 0x57, 0x41, 0x28]);
-        assert_eq!(fast_pair_battery(&later).unwrap().case, lvl(40, false));
-        // A message cut off mid-way, and nothing about the battery.
-        assert_eq!(fast_pair_battery(&[0x03, 0x03, 0x00, 0x03, 0x57]), None);
-        assert_eq!(fast_pair_battery(&stream[..7]), None);
-    }
-
-    fn galaxy_frame(id: u8, payload: &[u8]) -> Vec<u8> {
-        let size = (payload.len() + 3) as u16;
-        let mut frame = vec![0xFD];
-        frame.extend(size.to_le_bytes());
-        frame.push(id);
-        frame.extend(payload);
-        frame.extend([0x12, 0x34, 0xDD]);
-        frame
-    }
-
-    #[test]
-    fn reads_galaxy_buds_status_updates() {
-        // Extended status: revision, ear tip, left 76, right 81, coupled,
-        // main connection, placement (left wearing, right in the case),
-        // case 55.
-        let extended = galaxy_frame(0x61, &[0x0D, 0x00, 76, 81, 1, 0, 0x13, 55, 0, 0]);
-        assert_eq!(
-            galaxy_battery(&extended),
-            Some(BudsBattery {
-                left: lvl(76, false),
-                right: lvl(81, false),
-                case: lvl(55, false),
-            })
-        );
-        // A later status update: both worn, so the case level isn't current;
-        // and noise before the frame.
-        let mut stream = vec![0x00, 0xDD];
-        stream.extend(&extended);
-        stream.extend(galaxy_frame(0x60, &[0x0D, 70, 80, 1, 0, 0x11, 55, 0]));
-        assert_eq!(
-            galaxy_battery(&stream),
-            Some(BudsBattery {
-                left: lvl(70, false),
-                right: lvl(80, false),
-                case: None,
-            })
-        );
-        // A bud that isn't connected has no level.
-        let one = galaxy_frame(0x60, &[0x0D, 70, 0, 1, 0, 0x30, 40, 0]);
-        let battery = galaxy_battery(&one).unwrap();
-        assert_eq!(battery.right, None);
-        assert_eq!(battery.case, lvl(40, false));
-    }
-
-    #[test]
-    fn reads_the_first_galaxy_buds() {
-        let mut frame = vec![0xFE, 0x00, 9, 0x60, 0x00, 64, 72, 1, 0, 0x11];
-        frame.extend([0x00, 0x00, 0xEE]);
-        assert_eq!(
-            galaxy_battery(&frame),
-            Some(BudsBattery {
-                left: lvl(64, false),
-                right: lvl(72, false),
-                case: None,
-            })
-        );
-        // Other messages, and a frame without its end byte.
-        assert_eq!(galaxy_battery(&galaxy_frame(0x40, &[1, 2, 3])), None);
-        let mut cut = galaxy_frame(0x60, &[0x0D, 70, 80, 1, 0, 0x11, 55, 0]);
+    fn broken_galaxy_messages_are_ignored() {
+        let mut cut = galaxy(0x60, &[13, 70, 80, 1, 0, 0x11, 55, 0]);
         cut.pop();
-        assert_eq!(galaxy_battery(&cut), None);
+        for stream in [
+            galaxy(0x40, &[1, 2, 3]),
+            galaxy(0x60, &[13, 70]),
+            cut,
+            vec![0xFD, 0, 0, 0xDD],
+            vec![0xFD, 2, 0, 0, 0, 0xDD],
+        ] {
+            assert_eq!(galaxy_battery(&stream), None);
+        }
+    }
+
+    #[test]
+    fn no_radio_noise_breaks_the_parsers() {
+        let mut seed = 0x2545_F491_u32;
+        for length in 0..600 {
+            let noise: Vec<u8> = (0..length)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    // Often a byte that means something.
+                    [0xFD, 0xFE, 0x07, 0x03, 0x60, 0xDD, 0xEE, (seed >> 16) as u8]
+                        [(seed >> 28) as usize % 8]
+                })
+                .collect();
+            let _ = apple_battery(&noise);
+            let _ = fast_pair_battery(&noise);
+            let _ = galaxy_battery(&noise);
+        }
+    }
+
+    #[test]
+    fn generic_channels_are_only_for_galaxy_buds() {
+        let ids = |name| -> Vec<GUID> { channels(name).into_iter().map(|(id, _)| id).collect() };
+        assert_eq!(ids("Pixel Buds"), [FAST_PAIR, GALAXY]);
+        assert_eq!(
+            ids("Ana's Galaxy Buds+ (1A2B)"),
+            [FAST_PAIR, GALAXY, GALAXY_SERIAL, GALAXY_FIRST]
+        );
     }
 }

@@ -1,8 +1,7 @@
 //! Localization for the native UI, sharing the bundled catalogs in `src/i18n/locales`.
 //!
-//! Mirrors `src/i18n/catalog.ts` (validation/sanitizing), `engine.ts` (i18next lookups:
-//! nested keys, `{{name}}` interpolation, `_zero/_one/_few/_many/_other` plurals with a
-//! per-key English fallback) and `runtime.ts` (language resolution).
+//! Validates and sanitizes the catalogs, resolves the language and does i18next lookups (nested keys, `{{name}}` interpolation, `_zero/_one/_few/_many/_other` plurals with a
+//! per-key English fallback).
 //!
 //! ```ignore
 //! i18n::apply_language_setting(settings.get("kiri-language").as_deref());
@@ -111,7 +110,7 @@ pub fn valid_message(value: &Value, source: &str) -> bool {
     matches!(value, Value::String(s) if !s.trim().is_empty() && placeholders(s) == placeholders(source))
 }
 
-/// `sourceEntry` in catalog.ts: the English entry a translated key corresponds to; plural
+/// The English entry a translated key corresponds to; plural
 /// variants English lacks map onto English's `_other` text.
 fn source_entry<'a>(
     source: &'a Map<String, Value>,
@@ -179,7 +178,7 @@ pub fn validate_catalog(source: &Value, target: &Value, locale: &str) -> Vec<Str
 }
 
 /// English plus per-locale catalogs. Lookups validate translated entries against English on
-/// the fly, which is equivalent to engine.ts sanitizing each catalog up front.
+/// the fly, which is equivalent to sanitizing each catalog up front.
 pub struct Translator {
     english: Value,
     catalogs: HashMap<String, Value>,

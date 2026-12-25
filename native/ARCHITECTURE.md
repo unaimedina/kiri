@@ -8,6 +8,9 @@
 | `kiri-platform` | Windows services ported from `src-tauri` (hooks, media, audio, settings IO, AppBars, taskbar, updater). No UI toolkit. |
 | `kiri-app` | The Rune binary `kiri`: windows, views, state. This document covers it. |
 
+References here and in code comments to `src-tauri`, `src/*.tsx`, `src/*.css` or "the Tauri app" mean
+the original app these crates were ported from; it was removed and is only in the git history.
+
 Run: `cargo run -p kiri-app` (or `KIRI_INSTANCE=dev cargo run -p kiri-app` for a shell-only
 instance beside an installed Kiri; see *Development switches*). Gates, from `native/`:
 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
@@ -153,8 +156,7 @@ data only (the closures are `Send`).
 
 ## `i18n` (`src/i18n/`)
 
-Same catalogs as the web UI (`include_str!` of `src/i18n/locales/*.json`), same rules as
-`catalog.ts`/`engine.ts`/`runtime.ts`: nested keys, `{{name}}` interpolation (unknown names kept),
+The catalogs in the root `src/i18n/locales/*.json` (`include_str!`), with i18next's rules: nested keys, `{{name}}` interpolation (unknown names kept),
 plurals `_zero/_one/_few/_many/_other` chosen with each language's CLDR rules and a per-key English
 fallback, translated entries validated against English (non-blank, same placeholder set).
 
@@ -270,12 +272,12 @@ icon(IconName::X | GlyphName::Y, size, color)   // tinted rune::Icon
 mark(size, color), mark_image(MarkImage), decode_pixels(bytes)
 ```
 
-Multi-colour SVGs (device art, agent logos) are not icons: rasterize them into `rune::Pixels`
+Multi-colour SVGs (device art) are not icons: rasterize them into `rune::Pixels`
 and draw with `El::pixels`. Kiri glyphs (`ui::glyphs`) are inline SVGs on lucide's 24 px grid.
 
-Lucide icons: `native/scripts/gen-icons.mjs` scans `src/` for `lucide-react` imports and writes
+Lucide icons: `native/scripts/gen-icons.mjs` reads its `ICONS` list from `lucide-react` and writes
 `crates/kiri-app/assets/icons/*.svg` plus `src/ui/icon_names.rs` (`IconName`, `ICONS`). Re-run
-with `bun native/scripts/gen-icons.mjs <path to node_modules/lucide-react>` after adding icons.
+with `bun native/scripts/gen-icons.mjs <path to node_modules/lucide-react>` after adding a name.
 
 ### Popups and menus
 
@@ -412,9 +414,8 @@ arrows, status widgets), clipped to the pill.
   to Devices and System) stays, as a sub-view, and is not remembered as the last panel.
 - Requests: panels push a `NotchRequest` (`Open`, `Show`, `Close`, `SetPinned`, `Peek`,
   `ReleaseHover`, `Alert`) with `panels::request`; `notch::poll` drains them in order.
-- `clock_override` replaces the header clock (the running timer); `live_activity` takes the
-  whole collapsed pill at its own size (agent sessions); `bubbles` are small tabs beside the
-  collapsed pill (`Bubble { key, side, width, content }`, shelf and agents on the left, music on
+- `clock_override` replaces the header clock (the running timer); `bubbles` are small tabs beside the
+  collapsed pill (`Bubble { key, side, width, content }`, shelf on the left, music on
   the right). They join the window region automatically.
 
 Implemented panels:
@@ -442,9 +443,6 @@ Implemented panels:
   `ShelfDragEnter` opens the shelf and `ShelfDragLeave` restores the previous view; drag-out uses
   Rune's `drag_out`. Items persist in `shelf.json` (config dir; a dev instance uses
   `%TEMP%\kiri-shelf-<x>.json`) when `kiri-shelf-persist` is on.
-- `agents` — `Event::AgentAlert` → `kiri_logic::agent_alerts`; presented unless
-  `platform::agent_alerts::quiet()`. Logos are rasterized from `public/agents/*.svg`
-  (`agents::logos`) and the working logo turns with a Rune loop.
 
 ## `overlay` (`src/overlay/`)
 

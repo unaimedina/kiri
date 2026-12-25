@@ -175,7 +175,7 @@ fn shipping_catalogs() {
         t.translate("ru", "ui.dock.countOpenWindows", Some(5), &[]),
         "5 открытых окон"
     );
-    // Tray labels exist in every locale (native tray parity with src-tauri/src/i18n.rs).
+    // Tray labels exist in every locale.
     for (code, _) in LOCALES {
         for key in [
             "dock.options.openSettings",

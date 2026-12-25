@@ -11,20 +11,18 @@ pub enum Tab {
     Dock,
     StartMenu,
     Overlays,
-    Integrations,
     Shortcuts,
     About,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 9] = [
+    pub const ALL: [Tab; 8] = [
         Tab::General,
         Tab::Appearance,
         Tab::Notch,
         Tab::Dock,
         Tab::StartMenu,
         Tab::Overlays,
-        Tab::Integrations,
         Tab::Shortcuts,
         Tab::About,
     ];
@@ -37,7 +35,6 @@ impl Tab {
             Tab::Dock => "dock",
             Tab::StartMenu => "startMenu",
             Tab::Overlays => "overlays",
-            Tab::Integrations => "integrations",
             Tab::Shortcuts => "shortcuts",
             Tab::About => "about",
         }
@@ -51,7 +48,6 @@ impl Tab {
             Tab::Dock => IconName::Monitor,
             Tab::StartMenu => IconName::LayoutGrid,
             Tab::Overlays => IconName::Layers,
-            Tab::Integrations => IconName::Plug,
             Tab::Shortcuts => IconName::Zap,
             Tab::About => IconName::Info,
         }
@@ -67,7 +63,7 @@ impl Tab {
         match self {
             Tab::General | Tab::Appearance => NavGroup::App,
             Tab::Notch | Tab::Dock | Tab::StartMenu | Tab::Overlays => NavGroup::Desktop,
-            Tab::Integrations | Tab::Shortcuts | Tab::About => NavGroup::More,
+            Tab::Shortcuts | Tab::About => NavGroup::More,
         }
     }
 }

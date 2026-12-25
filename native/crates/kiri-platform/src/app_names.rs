@@ -1,296 +1,261 @@
-//! Naming and identity helpers for apps and windows: AppUserModelIDs, browser
-//! web apps, packaged-app families and friendly executable names. Shared by
-//! the window list, the tray, the audio mixer and media.
+//! What an app is, from its path or AppUserModelID (AUMID), and what to call it.
+//!
+//! AUMIDs come in three shapes: a plain name (`MSEdge`), a browser's web app
+//! (`Chrome.<id>` or `Chrome._crx_<id>`) and a packaged app (`<family>!<app>`).
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use windows::core::{HSTRING, PWSTR};
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
 
 use crate::state::{INSTALLED_APPS_CACHE, PROCESS_NAME_CACHE};
-use std::collections::HashMap;
+use crate::types::AppInfo;
 
+const APPS_FOLDER: &str = r"shell:AppsFolder\";
+const WEB_APP_MARK: &str = "_crx_";
+const UNKNOWN_APP: &str = "Unknown app";
+
+// ---- recognizing ids and paths ---------------------------------------------------------------
+
+/// Whether `path` is an AUMID (with or without `shell:AppsFolder\`) and not a file.
 pub fn is_aumid_path(path: &str) -> bool {
-    let p = path.trim().trim_matches('"');
-    if p.is_empty() || p.len() < 3 {
+    let id = path.trim_matches(|c: char| c.is_whitespace() || c == '"');
+    if id.len() < 3 {
         return false;
     }
-    if p.to_lowercase().starts_with("shell:appsfolder\\") {
-        return true;
-    }
-    if p.contains('\\') || p.contains('/') || p.contains(':') {
-        return false;
-    }
-    if p.to_lowercase().ends_with(".exe") {
-        return false;
-    }
-    if std::path::Path::new(p).exists() {
-        return false;
-    }
-    true
+    let starts_with = |prefix: &str| {
+        id.get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    // The app of a package can be called anything, such as `Family!Py.Manager.Exe`.
+    let is_program = !id.contains('!')
+        && Path::new(id)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    starts_with(APPS_FOLDER)
+        || !(id.contains(['\\', '/', ':']) || is_program || Path::new(id).exists())
 }
 
+/// Whether `path` is a browser that can host web apps in windows of their own.
 pub fn is_browser_host_process(path: &str) -> bool {
-    let p = path.to_lowercase();
-    p.contains("msedge.exe")
-        || p.contains("chrome.exe")
-        || p.contains("brave.exe")
-        || p.contains("vivaldi.exe")
-        || p.contains("firefox.exe")
+    let path = path.to_ascii_lowercase();
+    [
+        "brave.exe",
+        "chrome.exe",
+        "firefox.exe",
+        "msedge.exe",
+        "vivaldi.exe",
+    ]
+    .iter()
+    .any(|browser| path.contains(browser))
 }
 
-/// Names already read for shell application ids.
-static SHELL_APP_NAMES: std::sync::Mutex<Option<HashMap<String, String>>> =
-    std::sync::Mutex::new(None);
-
-/// The name a shell application id is registered under in Start ("Gmail"
-/// for `Chrome._crx_<id>`). A web app's window title changes with what it
-/// shows ("Inbox (12) - you@gmail.com - Gmail"), so this is its stable name.
-/// Cached, as it's read for every web app window on each window scan.
-pub fn shell_app_name(aumid: &str) -> Option<String> {
-    if let Some(name) = SHELL_APP_NAMES
-        .lock()
-        .ok()
-        .and_then(|names| names.as_ref()?.get(aumid).cloned())
-    {
-        return Some(name);
-    }
-    let name = unsafe {
-        use windows::Win32::UI::Shell::{
-            IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY,
-        };
-        let parsing_name: Vec<u16> = format!("shell:AppsFolder\\{aumid}")
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let item: IShellItem =
-            SHCreateItemFromParsingName(windows::core::PCWSTR(parsing_name.as_ptr()), None).ok()?;
-        let text = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
-        let name = text.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(text.0 as *const _));
-        name?
-    };
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return None;
-    }
-    if let Ok(mut names) = SHELL_APP_NAMES.lock() {
-        names
-            .get_or_insert_with(HashMap::new)
-            .insert(aumid.to_string(), name.clone());
-    }
-    Some(name)
-}
-
+/// The package family (`<name>_<publisher>`) of a path in `WindowsApps`, whose folders are
+/// called `<name>_<version>_<architecture>__<publisher>`.
 pub fn package_family_from_windows_apps_path(path: &str) -> Option<String> {
-    let lower = path.to_lowercase();
-    let idx = lower.find("\\windowsapps\\")?;
-    let rest = &path[idx + "\\windowsapps\\".len()..];
-    let folder = rest.split(['\\', '/']).next()?;
-    let (before_publisher, publisher) = folder.rsplit_once("__")?;
-    let name = before_publisher.split('_').next()?;
-    if name.is_empty() || publisher.is_empty() {
-        return None;
-    }
-    Some(format!("{}_{}", name, publisher))
+    let mut folders = path.split(['\\', '/']);
+    folders.find(|folder| folder.eq_ignore_ascii_case("WindowsApps"))?;
+    let (package, publisher) = folders.next()?.rsplit_once("__")?;
+    let name = package.split('_').next()?;
+    (!name.is_empty() && !publisher.is_empty()).then(|| format!("{name}_{publisher}"))
 }
 
-/// Browser web app ids are 32 characters from the range a-p.
+/// The Chromium web app id (32 letters from `a` to `p`) in an AUMID.
 pub fn browser_web_app_id_from_aumid(id: &str) -> Option<String> {
-    let is_web_app_id = |s: &str| s.len() == 32 && s.bytes().all(|b| (b'a'..=b'p').contains(&b));
-    if let Some(segment) = id.rsplit('.').next() {
-        if is_web_app_id(segment) {
-            return Some(segment.to_string());
-        }
-    }
-    if let Some(idx) = id.find("_crx_") {
-        if let Some(segment) = id[idx + 5..].split('.').next() {
-            if is_web_app_id(segment) {
-                return Some(segment.to_string());
-            }
-        }
-    }
-    None
+    let last_part = id.rsplit('.').next();
+    let marked = id
+        .split_once(WEB_APP_MARK)
+        .and_then(|(_, rest)| rest.split('.').next());
+    [last_part, marked]
+        .into_iter()
+        .flatten()
+        .find(|part| part.len() == 32 && part.bytes().all(|b| (b'a'..=b'p').contains(&b)))
+        .map(str::to_owned)
 }
 
-/// True when a window AppUserModelID belongs to a browser-hosted app (installed
-/// PWA or Store PWA) instead of the browser itself. Regular Chromium windows
-/// carry only the browser id ("Chrome", "MSEdge", "Brave", ...), while PWA
-/// windows carry a web app id or a package AUMID. Browser-generated ids are not
-/// always the canonical 32-character form (Brave uses `Brave._crx_<id>` with a
-/// shortened id), so the `_crx_` marker is checked directly.
+/// Whether a browser window's AUMID belongs to a web app and not to the browser itself. Brave
+/// shortens the ids after `_crx_`, so the mark is enough.
 pub fn is_browser_pwa_aumid(id: &str) -> bool {
-    id.contains('!') || id.contains("_crx_") || browser_web_app_id_from_aumid(id).is_some()
+    id.contains('!') || id.contains(WEB_APP_MARK) || browser_web_app_id_from_aumid(id).is_some()
 }
 
-/// Full path of a running process, or `None` when it can't be opened.
+/// The executable of a running process. Works for elevated ones too.
 pub unsafe fn process_image_path(pid: u32) -> Option<String> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-
-    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-    let mut buf = [0u16; 1024];
-    let mut size = buf.len() as u32;
-    let res = QueryFullProcessImageNameW(
-        handle,
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let mut buffer = [0u16; 1024];
+    let mut length = buffer.len() as u32;
+    let result = QueryFullProcessImageNameW(
+        process,
         PROCESS_NAME_WIN32,
-        windows::core::PWSTR(buf.as_mut_ptr()),
-        &mut size,
+        PWSTR(buffer.as_mut_ptr()),
+        &mut length,
     );
-    let _ = CloseHandle(handle);
-    res.ok()?;
-    Some(String::from_utf16_lossy(&buf[..size as usize]))
+    let _ = CloseHandle(process);
+    result.ok()?;
+    Some(String::from_utf16_lossy(buffer.get(..length as usize)?))
 }
 
-/// The name an app goes by in the Start menu, from the installed-apps scan:
-/// a packaged app by its AppUserModelID or package family, a desktop app by
-/// its executable. Programs often leave their own description unset or set it
-/// to an internal name ("WhatsApp.Root", "localsend_app"), so this is the
-/// preferred label for running and tray apps. `None` when the scan has no
-/// single answer, e.g. a browser executable shared by several web apps.
-pub fn installed_app_name(path_or_aumid: &str) -> Option<String> {
-    let apps = INSTALLED_APPS_CACHE.get()?.lock().ok()?;
-    let unique = |names: Vec<&str>| -> Option<String> {
-        let (first, rest) = names.split_first()?;
-        rest.iter()
-            .all(|n| n.eq_ignore_ascii_case(first))
-            .then(|| first.to_string())
-    };
+// ---- names -----------------------------------------------------------------------------------
 
-    if path_or_aumid.contains('!') && !path_or_aumid.contains('\\') {
-        return apps
-            .iter()
-            .find(|app| app.path.eq_ignore_ascii_case(path_or_aumid))
-            .map(|app| app.name.clone());
-    }
-    if let Some(family) = package_family_from_windows_apps_path(path_or_aumid) {
-        let prefix = format!("{}!", family.to_lowercase());
-        if let Some(name) = unique(
-            apps.iter()
-                .filter(|app| app.path.to_lowercase().starts_with(&prefix))
-                .map(|app| app.name.as_str())
-                .collect(),
-        ) {
-            return Some(name);
-        }
-    }
-    let exe = std::path::Path::new(path_or_aumid).file_name()?.to_str()?;
-    unique(
-        apps.iter()
-            .filter(|app| {
-                app.executable
-                    .as_deref()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(exe))
-            })
-            .map(|app| app.name.as_str())
-            .collect(),
-    )
-}
-
-/// Label for a running or tray app: its Start menu name when known, else the
-/// executable's own description, else its file name.
+/// The best name for a window's app: its Start menu name if it has one, because programs often
+/// describe themselves badly.
 pub fn app_display_name(exe_path: &str, aumid: Option<&str>) -> String {
     aumid
         .filter(|id| id.contains('!'))
         .and_then(installed_app_name)
         .or_else(|| installed_app_name(exe_path))
+        // SAFETY: no precondition.
         .unwrap_or_else(|| unsafe { friendly_process_name(exe_path) })
 }
 
-/// Friendly name for an executable: the shell's `FileDescription` from version
-/// info ("Google Chrome"), falling back to the prettified file stem. Results are
-/// cached by path because the mixer polls while it is open.
+/// The Start menu name of a path or AUMID, once the installed apps are known.
+pub fn installed_app_name(path_or_aumid: &str) -> Option<String> {
+    find_installed(&lock(INSTALLED_APPS_CACHE.get()?), path_or_aumid)
+}
+
+fn find_installed(apps: &[AppInfo], path_or_aumid: &str) -> Option<String> {
+    if path_or_aumid.contains('!') && !path_or_aumid.contains('\\') {
+        return apps
+            .iter()
+            .find(|app| same(&app.path, path_or_aumid))
+            .map(|app| app.name.clone());
+    }
+    let packaged = package_family_from_windows_apps_path(path_or_aumid).and_then(|family| {
+        only_name(apps.iter().filter(|app| {
+            app.path
+                .split_once('!')
+                .is_some_and(|(owner, _)| same(owner, &family))
+        }))
+    });
+    packaged.or_else(|| {
+        let file = Path::new(path_or_aumid).file_name()?.to_str()?;
+        only_name(
+            apps.iter()
+                .filter(|app| app.executable.as_deref().is_some_and(|exe| same(exe, file))),
+        )
+    })
+}
+
+/// The name `apps` agree on. Web apps share their browser's executable, and must not give it
+/// their name.
+fn only_name<'a>(mut apps: impl Iterator<Item = &'a AppInfo>) -> Option<String> {
+    let first = &apps.next()?.name;
+    apps.all(|app| same(&app.name, first))
+        .then(|| first.clone())
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The name the shell has for an AUMID, such as a web app's. Needs COM on this thread. An app
+/// can be registered after its window opens, so only answers are remembered.
+pub fn shell_app_name(aumid: &str) -> Option<String> {
+    static NAMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let names = NAMES.get_or_init(Default::default);
+    if let Some(name) = lock(names).get(aumid) {
+        return Some(name.clone());
+    }
+    let name = query_shell_name(aumid)?;
+    lock(names).insert(aumid.to_owned(), name.clone());
+    Some(name)
+}
+
+fn query_shell_name(aumid: &str) -> Option<String> {
+    let target = HSTRING::from(format!("{APPS_FOLDER}{aumid}"));
+    // SAFETY: the returned string is copied, then freed as the API asks.
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&target, None).ok()?;
+        let raw = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let name = raw.to_string();
+        CoTaskMemFree(Some(raw.0 as *const c_void));
+        not_blank(&name.ok()?)
+    }
+}
+
+/// A name for an executable: what it says it is, else its file name. Remembered, because the
+/// volume mixer asks all the time and version information is read from disk.
 pub unsafe fn friendly_process_name(path: &str) -> String {
-    let cache = PROCESS_NAME_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock() {
-        if let Some(name) = guard.get(path) {
-            return name.clone();
-        }
+    let names = PROCESS_NAME_CACHE.get_or_init(Default::default);
+    if let Some(name) = lock(names).get(path) {
+        return name.clone();
     }
-    let name = friendly_process_name_uncached(path);
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(path.to_string(), name.clone());
-    }
+    let name = file_description(path).unwrap_or_else(|| name_from_file(path));
+    lock(names).insert(path.to_owned(), name.clone());
     name
 }
 
-unsafe fn friendly_process_name_uncached(path: &str) -> String {
-    use windows::Win32::Storage::FileSystem::{
-        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
-    };
-
-    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    let filename = windows::core::PCWSTR(wide.as_ptr());
-
-    'description: {
-        let size = GetFileVersionInfoSizeW(filename, None);
-        if size == 0 {
-            break 'description;
-        }
-        let mut data = vec![0u8; size as usize];
-        if GetFileVersionInfoW(filename, None, size, data.as_mut_ptr() as *mut _).is_err() {
-            break 'description;
-        }
-
-        // FileDescription lives under a language/codepage pair taken from the
-        // translation table; the first entry is what Explorer shows.
-        let mut trans_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
-        let mut trans_len = 0u32;
-        if !VerQueryValueW(
-            data.as_ptr() as *const _,
-            windows::core::w!("\\VarFileInfo\\Translation"),
-            &mut trans_ptr,
-            &mut trans_len,
-        )
-        .as_bool()
-            || trans_len < 4
-            || trans_ptr.is_null()
-        {
-            break 'description;
-        }
-        // Translation entries are (LANGID, codepage) u16 pairs. Require a full
-        // four-byte pair, then read it byte-wise so the pointer can't be
-        // dereferenced short or with an alignment assumption.
-        let translation = std::slice::from_raw_parts(trans_ptr as *const u8, 4);
-        let lang = u16::from_le_bytes([translation[0], translation[1]]);
-        let codepage = u16::from_le_bytes([translation[2], translation[3]]);
-
-        let query = format!("\\StringFileInfo\\{lang:04x}{codepage:04x}\\FileDescription");
-        let query_wide: Vec<u16> = query.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut value_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
-        let mut value_len = 0u32;
-        if !VerQueryValueW(
-            data.as_ptr() as *const _,
-            windows::core::PCWSTR(query_wide.as_ptr()),
-            &mut value_ptr,
-            &mut value_len,
-        )
-        .as_bool()
-            || value_len == 0
-            || value_ptr.is_null()
-        {
-            break 'description;
-        }
-
-        let chars = std::slice::from_raw_parts(value_ptr as *const u16, value_len as usize);
-        let description = String::from_utf16_lossy(chars)
-            .trim_end_matches('\0')
-            .trim()
-            .to_string();
-        if !description.is_empty() {
-            return description;
-        }
-    }
-
-    std::path::Path::new(path)
+fn name_from_file(path: &str) -> String {
+    let stem = Path::new(path)
         .file_stem()
-        .and_then(|s| s.to_str())
-        .map(|stem| {
-            let mut chars = stem.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => stem.to_string(),
-            }
-        })
-        .unwrap_or_else(|| "Unknown app".to_string())
+        .map(|stem| stem.to_string_lossy())
+        .unwrap_or_default();
+    let mut letters = stem.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => UNKNOWN_APP.to_owned(),
+    }
+}
+
+/// `FileDescription` in the first language of the file's version information.
+fn file_description(path: &str) -> Option<String> {
+    let path = HSTRING::from(path);
+    // SAFETY: `info` has the size the API asked for and outlives the pointers into it, and
+    // `query` gives lengths within it.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 {
+            return None;
+        }
+        let mut info = vec![0u8; size as usize];
+        GetFileVersionInfoW(&path, None, size, info.as_mut_ptr().cast()).ok()?;
+
+        let (pair, bytes) = query(&info, r"\VarFileInfo\Translation")?;
+        if bytes < 4 {
+            return None;
+        }
+        let [language, codepage] = pair.cast::<[u16; 2]>().read_unaligned();
+        let block = format!(r"\StringFileInfo\{language:04x}{codepage:04x}\FileDescription");
+        let (text, chars) = query(&info, &block)?;
+        let text: Vec<u16> = (0..chars as usize)
+            .map(|i| text.cast::<u16>().add(i).read_unaligned())
+            .collect();
+        not_blank(String::from_utf16_lossy(&text).trim_end_matches('\0'))
+    }
+}
+
+/// A block of version information and its length, in the block's own unit.
+unsafe fn query(info: &[u8], block: &str) -> Option<(*const c_void, u32)> {
+    let mut value = std::ptr::null_mut();
+    let mut length = 0;
+    let found = VerQueryValueW(
+        info.as_ptr().cast(),
+        &HSTRING::from(block),
+        &mut value,
+        &mut length,
+    );
+    (found.as_bool() && !value.is_null() && length > 0).then_some((value.cast_const(), length))
+}
+
+fn not_blank(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The caches stay valid if a thread panicked while it held one.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(test)]
@@ -298,67 +263,150 @@ mod tests {
     use super::*;
 
     #[test]
-    fn aumid_detection() {
-        assert!(is_aumid_path("4DF9E0F8.Netflix_mcm4njqhnhss8!Netflix.App"));
-        assert!(is_aumid_path("Microsoft.VisualStudioCode"));
-        assert!(is_aumid_path(
-            "shell:AppsFolder\\4DF9E0F8.Netflix_mcm4njqhnhss8!Netflix.App"
-        ));
-        assert!(!is_aumid_path("C:\\Windows\\explorer.exe"));
-        assert!(!is_aumid_path("msedge.exe"));
-        assert!(!is_aumid_path(""));
+    fn an_app_of_a_package_may_be_named_like_a_program() {
+        assert!(is_aumid_path("Python.Manager_qbz5n2kfra8p0!Py.Manager.Exe"));
+        assert!(!is_aumid_path("notepad.exe"));
+        assert!(!is_aumid_path("C:\\Apps\\Hey!.exe"));
+    }
+
+    const NETFLIX: &str = "4DF9E0F8.Netflix_mcm4njqhnhss8!Netflix.App";
+    const WEB_APP: &str = "edhbnieanoeijlkpgkminebadpibapgm";
+
+    fn app(name: &str, path: &str, executable: Option<&str>) -> AppInfo {
+        AppInfo {
+            name: name.into(),
+            path: path.into(),
+            executable: executable.map(Into::into),
+            ..Default::default()
+        }
     }
 
     #[test]
-    fn package_family_from_paths() {
+    fn tells_ids_from_paths() {
+        for id in [
+            NETFLIX,
+            &format!("{APPS_FOLDER}{NETFLIX}"),
+            "SHELL:appsfolder\\x",
+            "Microsoft.VisualStudioCode",
+            " \"Microsoft.VisualStudioCode\" ",
+        ] {
+            assert!(is_aumid_path(id), "{id}");
+        }
+        for path in [r"C:\Windows\explorer.exe", "msedge.exe", "a/b", "ab", ""] {
+            assert!(!is_aumid_path(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn finds_browsers_in_any_case() {
+        assert!(is_browser_host_process(r"C:\Edge\MSEdge.exe"));
+        assert!(!is_browser_host_process(r"C:\Windows\explorer.exe"));
+    }
+
+    #[test]
+    fn package_family_comes_from_the_package_folder() {
         assert_eq!(
-            package_family_from_windows_apps_path("C:\\Program Files\\WindowsApps\\5319275A.WhatsAppDesktop_2.2634.101.0_x64__cv1g1gvanyjgm\\WhatsApp.Root.exe").as_deref(),
+            package_family_from_windows_apps_path(
+                r"C:\Program Files\WindowsApps\5319275A.WhatsAppDesktop_2.2634.101.0_x64__cv1g1gvanyjgm\WhatsApp.Root.exe"
+            )
+            .as_deref(),
             Some("5319275A.WhatsAppDesktop_cv1g1gvanyjgm")
         );
+        // Letters whose lowercase has another length don't matter.
         assert_eq!(
-            package_family_from_windows_apps_path("C:\\Windows\\explorer.exe"),
-            None
+            package_family_from_windows_apps_path(r"C:\İİ\windowsapps\A_1_x64__p\a.exe").as_deref(),
+            Some("A_p")
         );
-        assert_eq!(
-            package_family_from_windows_apps_path("C:\\Program Files\\App\\app.exe"),
-            None
-        );
+        for path in [
+            r"C:\Windows\explorer.exe",
+            r"C:\Program Files\App\app.exe",
+            r"C:\Program Files\WindowsApps",
+            r"C:\Program Files\WindowsApps\A_1_x64__\a.exe",
+        ] {
+            assert_eq!(package_family_from_windows_apps_path(path), None, "{path}");
+        }
     }
 
     #[test]
-    fn browser_web_app_ids_from_aumids() {
+    fn web_apps_have_a_32_letter_id() {
+        for id in [
+            format!("Chrome.{WEB_APP}"),
+            format!("Chrome._crx_{WEB_APP}"),
+        ] {
+            assert_eq!(browser_web_app_id_from_aumid(&id).as_deref(), Some(WEB_APP));
+        }
+        for id in [
+            NETFLIX.to_owned(),
+            "MSEdge".to_owned(),
+            format!("Chrome.{}", &WEB_APP[1..]),
+            format!("Chrome.z{}", &WEB_APP[1..]),
+        ] {
+            assert_eq!(browser_web_app_id_from_aumid(&id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_browser_is_not_its_web_app() {
+        for id in [
+            &format!("Chrome.{WEB_APP}"),
+            &format!("Chrome._crx_{WEB_APP}"),
+            "Brave._crx_agimnkijcamfeangaknmldooml",
+            NETFLIX,
+        ] {
+            assert!(is_browser_pwa_aumid(id), "{id}");
+        }
+        for id in ["MSEdge", "Chrome", "Brave"] {
+            assert!(!is_browser_pwa_aumid(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn installed_names_need_a_clear_match() {
+        let apps = [
+            app("Netflix", NETFLIX, None),
+            app("One", "Pair_p!One", None),
+            app("Two", "Pair_p!Two", None),
+            app("Editor", r"C:\e\edit.exe", Some("edit.exe")),
+            app("EDITOR", r"C:\e\edit.lnk", Some("Edit.exe")),
+            app("Chrome", r"C:\c\chrome.exe", Some("chrome.exe")),
+            app("Gmail", r"C:\c\gmail.lnk", Some("chrome.exe")),
+        ];
+        let find = |key: &str| find_installed(&apps, key);
+        assert_eq!(find(&NETFLIX.to_uppercase()).as_deref(), Some("Netflix"));
+        assert_eq!(find("Other_p!App"), None);
         assert_eq!(
-            browser_web_app_id_from_aumid("Chrome.edhbnieanoeijlkpgkminebadpibapgm").as_deref(),
-            Some("edhbnieanoeijlkpgkminebadpibapgm")
-        );
-        assert_eq!(
-            browser_web_app_id_from_aumid("Chrome._crx_edhbnieanoeijlkpgkminebadpibapgm")
+            find(r"C:\Program Files\WindowsApps\4DF9E0F8.Netflix_1.0_x64__mcm4njqhnhss8\n.exe")
                 .as_deref(),
-            Some("edhbnieanoeijlkpgkminebadpibapgm")
+            Some("Netflix")
         );
-        assert_eq!(
-            browser_web_app_id_from_aumid("4DF9E0F8.Netflix_mcm4njqhnhss8!Netflix.App"),
-            None
-        );
-        assert_eq!(browser_web_app_id_from_aumid("MSEdge"), None);
+        assert_eq!(find(r"C:\WindowsApps\Pair_1.0_x64__p\pair.exe"), None);
+        assert_eq!(find(r"D:\EDIT.EXE").as_deref(), Some("Editor"));
+        assert_eq!(find(r"C:\c\chrome.exe"), None);
     }
 
     #[test]
-    fn browser_pwa_aumid_detection() {
-        assert!(is_browser_pwa_aumid(
-            "Chrome.edhbnieanoeijlkpgkminebadpibapgm"
+    fn a_program_without_a_description_uses_its_file_name() {
+        // SAFETY: no precondition.
+        unsafe {
+            assert_eq!(friendly_process_name(r"C:\missing\foo_bar.exe"), "Foo_bar");
+            assert_eq!(friendly_process_name(""), UNKNOWN_APP);
+        }
+    }
+
+    #[test]
+    fn reads_a_real_description() {
+        let explorer = format!(r"{}\explorer.exe", std::env::var("WINDIR").unwrap());
+        assert!(file_description(&explorer).is_some());
+    }
+
+    #[test]
+    fn finds_the_executable_of_a_process() {
+        // SAFETY: no precondition.
+        let own = unsafe { process_image_path(std::process::id()) }.unwrap();
+        assert!(same(
+            &own,
+            &std::env::current_exe().unwrap().to_string_lossy()
         ));
-        assert!(is_browser_pwa_aumid(
-            "Brave._crx_edhbnieanoeijlkpgkminebadpibapgm"
-        ));
-        assert!(is_browser_pwa_aumid(
-            "Brave._crx_agimnkijcamfeangaknmldooml"
-        ));
-        assert!(is_browser_pwa_aumid(
-            "4DF9E0F8.Netflix_mcm4njqhnhss8!Netflix.App"
-        ));
-        assert!(!is_browser_pwa_aumid("MSEdge"));
-        assert!(!is_browser_pwa_aumid("Chrome"));
-        assert!(!is_browser_pwa_aumid("Brave"));
+        assert_eq!(unsafe { process_image_path(0) }, None);
     }
 }

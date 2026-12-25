@@ -1,569 +1,280 @@
-//! Installed apps, launching, and the dock's pinned apps.
-//!
-//! Icons live in [`icons`]; the installed-apps scan in [`scan`].
+//! Apps: starting them, their icons, the installed ones and the pins of the dock.
 
-pub mod icons;
-pub mod scan;
-pub mod shell_icon;
+use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-pub use icons::{
-    clear_icon_cache, get_app_icon, get_cache_key, get_custom_icons, remove_custom_icon,
-    set_custom_icon, Png, ICON_CACHE_FILE,
+use windows::core::HSTRING;
+use windows::Win32::System::Com::{
+    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
-pub use scan::{is_windows_tool, start_folder, trigger_app_scan};
+use windows::Win32::UI::Shell::{ILFree, SHOpenFolderAndSelectItems, SHParseDisplayName};
 
 use crate::app_names::{
-    installed_app_name, is_aumid_path, is_browser_host_process,
-    package_family_from_windows_apps_path,
+    is_aumid_path, is_browser_host_process, package_family_from_windows_apps_path,
 };
-use crate::bus::{emit, Event};
-use crate::state::{INSTALLED_APPS_CACHE, IS_SCANNING, PINNED_FILE_LOCK};
+use crate::bus::{self, Event};
+use crate::settings::IDENTIFIER;
 use crate::types::AppInfo;
-use icons::find_aumid_by_family;
-use std::sync::atomic::Ordering;
+use crate::util::{moved_squirrel_exe, shell_execute};
 
-pub fn get_uwp_launch_cmd(exe_path: &str) -> Option<String> {
-    // A packaged app can only be started through its AppUserModelID, and the
-    // application part after `!` is whatever the package declares ("Claude",
-    // not always "App"). Look the real one up; guess `!App` only if that fails.
-    if let Some(family) = package_family_from_windows_apps_path(exe_path) {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(
-                None,
-                windows::Win32::System::Com::COINIT_MULTITHREADED,
-            );
-        }
-        if let Some(aumid) = find_aumid_by_family(&family) {
-            return Some(format!("shell:AppsFolder\\{aumid}"));
-        }
-    }
+mod apps_folder;
+mod custom_icons;
+mod icon_cache;
+mod icons;
+mod pins;
+mod scan;
+pub mod shell_icon;
+mod web_apps;
 
-    let path = std::path::Path::new(exe_path);
-    let mut is_windows_apps = false;
-    let mut package_folder = String::new();
+pub use custom_icons::{get_custom_icons, remove_custom_icon, set_custom_icon};
+pub use icon_cache::{clear_icon_cache, get_cache_key, ICON_CACHE_FILE};
+pub use icons::get_app_icon;
+pub use pins::{load_pinned_apps, save_pinned_apps};
+pub use scan::{get_installed_apps, is_windows_tool, start_folder, trigger_app_scan};
 
-    for component in path.components() {
-        if let std::path::Component::Normal(s) = component {
-            let s_str = s.to_string_lossy();
-            if is_windows_apps {
-                package_folder = s_str.to_string();
-                break;
-            }
-            if s_str.eq_ignore_ascii_case("WindowsApps") {
-                is_windows_apps = true;
-            }
-        }
-    }
+type Png = std::sync::Arc<[u8]>;
 
-    if !package_folder.is_empty() {
-        // package_folder format: PackageName_Version_Architecture__PublisherId
-        // We want: PackageName_PublisherId!App
-        if let Some(publisher_idx) = package_folder.rfind("__") {
-            let publisher_id = &package_folder[publisher_idx + 2..];
-            if let Some(first_underscore) = package_folder.find('_') {
-                let package_name = &package_folder[..first_underscore];
-                return Some(format!(
-                    "shell:AppsFolder\\{}_{}!App",
-                    package_name, publisher_id
-                ));
-            }
-        }
-    }
-    None
+/// The path of the item of the dock that opens Kiri's settings.
+pub const SETTINGS_ITEM: &str = "kiri-settings";
+
+/// Where Windows lists every app by its AppUserModelID.
+const APPS_FOLDER: &str = "shell:AppsFolder\\";
+
+fn has_ending(text: &str, ending: &str) -> bool {
+    text.len()
+        .checked_sub(ending.len())
+        .and_then(|start| text.get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(ending))
 }
 
-/// Opens a dock item. `"start"` opens Kiri's Start menu (through
-/// [`Event::StartMenuToggle`]) or Windows' own, per the setting,
-/// and Kiri's own Settings entries emit [`Event::OpenSettings`]; anything
-/// else is launched through the shell. Blocking.
+/// The part after the last separator.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+/// An AppUserModelID without the folder that may be in front.
+fn bare_id(id: &str) -> &str {
+    let id = id.trim();
+    match id.get(..APPS_FOLDER.len()) {
+        Some(start) if start.eq_ignore_ascii_case(APPS_FOLDER) => &id[APPS_FOLDER.len()..],
+        _ => id,
+    }
+}
+
+fn installed() -> Vec<AppInfo> {
+    crate::state::INSTALLED_APPS_CACHE
+        .get()
+        .map(|apps| apps.lock().unwrap_or_else(PoisonError::into_inner).clone())
+        .unwrap_or_default()
+}
+
+/// The id of the installed web app with that name.
+fn web_app_id<'a>(installed: &'a [AppInfo], name: &str) -> Option<&'a str> {
+    installed
+        .iter()
+        .filter(|app| app.name.eq_ignore_ascii_case(name))
+        .map(|app| app.path.as_str())
+        .find(|path| path.to_ascii_lowercase().contains("_crx_") && !path.contains('\\'))
+}
+
+/// What the shell has to open to start the app at `path`. `app_id` finds the id of the app in a
+/// package.
+fn shell_target(path: &str, app_id: impl FnOnce(&str) -> Option<String>) -> String {
+    // The shortcut itself, which has the arguments.
+    if has_ending(path, ".lnk") {
+        return path.to_owned();
+    }
+    if is_aumid_path(path) {
+        return format!("{APPS_FOLDER}{}", bare_id(path));
+    }
+    // The programs of packages can't be started by their path.
+    if let Some(family) = package_family_from_windows_apps_path(path) {
+        let id = app_id(&family).unwrap_or_else(|| format!("{family}!App"));
+        return format!("{APPS_FOLDER}{id}");
+    }
+    let mut path = path.to_owned();
+    if path.starts_with('{') {
+        // SAFETY: it only reads the text.
+        let known = unsafe { crate::tray::resolve_path(&path) };
+        if let Some(known) = known.filter(|known| Path::new(known).exists()) {
+            path = known;
+        }
+    }
+    moved_squirrel_exe(&path).unwrap_or(path)
+}
+
+fn launch(path: &str) {
+    let target = shell_target(path, apps_folder::id_in_family);
+    if let Err(code) = shell_execute("open", &target, None) {
+        eprintln!("Could not start {path} (code {code})");
+    }
+}
+
+/// Kiri itself, which is already running.
+fn is_kiri(target: &str) -> bool {
+    target == SETTINGS_ITEM
+        || target.eq_ignore_ascii_case(IDENTIFIER)
+        || file_name(target).eq_ignore_ascii_case("kiri.exe")
+}
+
+/// Opens an item of the dock or the Start menu.
 pub fn open_app(target: &str) {
     if target == "start" {
         crate::start_menu::open_start();
-        return;
+    } else if is_kiri(target) {
+        bus::emit(Event::OpenSettings);
+    } else {
+        launch(target);
     }
-    if is_kiri_launch_target(target, crate::settings::IDENTIFIER) {
-        emit(Event::OpenSettings);
-        return;
-    }
-    launch_path(target);
 }
 
-/// The dock item of Kiri's own Settings window.
-pub const SETTINGS_ITEM: &str = "kiri-settings";
-
-pub fn is_kiri_launch_target(target: &str, identifier: &str) -> bool {
-    target == SETTINGS_ITEM
-        || target.eq_ignore_ascii_case(identifier)
-        || std::path::Path::new(target)
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("kiri.exe"))
-}
-
-/// Launches another instance of an app instead of focusing an existing window.
-/// Running browser PWAs are relaunched through their Start Menu shortcut so the
-/// new window belongs to the web app rather than the bare browser. Blocking.
-pub fn launch_new_instance(app_path: &str, app_name: Option<&str>) {
-    if app_path == "start" {
-        return;
-    }
-    let target = pwa_launch_target(app_path, app_name).unwrap_or_else(|| app_path.to_string());
-    launch_path(&target);
-}
-
-/// Finds the Start Menu shortcut of an installed PWA that matches a running
-/// browser-host window: same web app title, hosted by the same browser.
-fn pwa_launch_target(path: &str, name: Option<&str>) -> Option<String> {
-    let name = name?.trim();
-    if name.is_empty() || !is_browser_host_process(path) {
+/// The web app that a window of a browser belongs to, if it is an installed one.
+fn web_app_of<'a>(installed: &'a [AppInfo], browser: &str, name: &str) -> Option<&'a str> {
+    let name = name.trim();
+    if name.is_empty() || !is_browser_host_process(browser) {
         return None;
     }
-    let host_exe = std::path::Path::new(path)
-        .file_name()?
-        .to_str()?
-        .to_lowercase();
-    let apps = INSTALLED_APPS_CACHE.get()?.lock().ok()?;
-    apps.iter()
-        .find(|app| is_pwa_shortcut_for(app, name, &host_exe))
-        .map(|app| app.path.clone())
-}
-
-fn is_pwa_shortcut_for(app: &AppInfo, name: &str, host_exe: &str) -> bool {
-    app.name.eq_ignore_ascii_case(name)
-        && app
-            .executable
-            .as_deref()
-            .is_some_and(|exe| exe.eq_ignore_ascii_case(host_exe))
-}
-
-/// Opens File Explorer at the folder holding `path` with the file selected ("Open file
-/// location"). Blocking.
-pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
-    use windows::core::HSTRING;
-    use windows::Win32::System::Com::{
-        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-    };
-    use windows::Win32::UI::Shell::{ILFree, SHOpenFolderAndSelectItems, SHParseDisplayName};
-    if !std::path::Path::new(path).exists() {
-        return Err(format!("{path} does not exist"));
-    }
-    unsafe {
-        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let mut pidl = std::ptr::null_mut();
-        let result = SHParseDisplayName(&HSTRING::from(path), None, &mut pidl, 0, None)
-            .and_then(|_| SHOpenFolderAndSelectItems(pidl, None, 0));
-        if !pidl.is_null() {
-            ILFree(Some(pidl));
-        }
-        if init.is_ok() {
-            CoUninitialize();
-        }
-        result.map_err(|e| e.message())
-    }
-}
-
-/// Opens Windows' installed-apps settings, where apps are uninstalled. Blocking.
-pub fn open_uninstall_settings() {
-    launch_path("ms-settings:appsfeatures");
-}
-
-/// Opens a file path, shortcut, or shell application id through the shell.
-pub fn launch_path(path: &str) {
-    unsafe {
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let wide_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-
-        // Shortcuts and shell app ids must be launched through the shell itself so
-        // that arguments (Chrome/Edge PWAs) and package identities (Store apps) survive.
-        let shell_target = if path.to_lowercase().ends_with(".lnk") {
-            Some(path.to_string())
-        } else if is_aumid_path(path) {
-            let id = path.trim().trim_start_matches("shell:AppsFolder\\");
-            Some(format!("shell:AppsFolder\\{}", id))
-        } else {
-            None
-        };
-
-        if let Some(target) = shell_target {
-            let wide_target: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
-            let res = ShellExecuteW(
-                None,
-                windows::core::PCWSTR(wide_open.as_ptr()),
-                windows::core::PCWSTR(wide_target.as_ptr()),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            );
-            if res.0 as usize <= 32 {
-                eprintln!("Failed to open {}: error code {}", target, res.0 as usize);
-            }
-            return;
-        }
-
-        if let Some(uwp_cmd) = get_uwp_launch_cmd(path) {
-            let wide_cmd: Vec<u16> = uwp_cmd.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let res = ShellExecuteW(
-                None,
-                windows::core::PCWSTR(wide_open.as_ptr()),
-                windows::core::PCWSTR(wide_cmd.as_ptr()),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            );
-
-            if res.0 as usize <= 32 {
-                eprintln!(
-                    "Failed to open UWP app {}: error code {}",
-                    uwp_cmd, res.0 as usize
-                );
-            }
-            return;
-        }
-
-        use std::path::Path;
-        // AppsFolder entries of classic programs can be saved as a path under a
-        // known-folder GUID (`{7C5A40EF-…}\\Steam\\Steam.exe`), which
-        // ShellExecute cannot open. Resolve it to the real file first.
-        let mut final_path = if path.starts_with('{') {
-            crate::tray::resolve_path(path)
-                .filter(|resolved| Path::new(resolved).exists())
-                .unwrap_or_else(|| path.to_string())
-        } else {
-            path.to_string()
-        };
-
-        // An app installed by Squirrel moves to a new version folder when it
-        // updates (Discord, Slack, GitHub Desktop).
-        if let Some(moved) = crate::util::moved_squirrel_exe(&final_path) {
-            final_path = moved;
-        }
-
-        let wide_path: Vec<u16> = final_path
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let wide_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-
-        let res = ShellExecuteW(
-            None,
-            windows::core::PCWSTR(wide_open.as_ptr()),
-            windows::core::PCWSTR(wide_path.as_ptr()),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        );
-
-        if res.0 as usize <= 32 {
-            eprintln!(
-                "Failed to open app {}: error code {}",
-                final_path, res.0 as usize
-            );
-        }
-    }
-}
-
-fn pinned_apps_path() -> std::path::PathBuf {
-    crate::settings::config_dir().join("pinned_apps.json")
-}
-
-/// Saves the dock's pins to `pinned_apps.json`, refusing to overwrite a file
-/// that doesn't parse.
-pub fn save_pinned_apps(apps: &[AppInfo]) -> Result<(), String> {
-    let path = pinned_apps_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let _guard = PINNED_FILE_LOCK.lock().map_err(|e| e.to_string())?;
-    if path.exists() {
-        let old = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        serde_json::from_str::<Vec<AppInfo>>(&old)
-            .map_err(|e| format!("Pinned apps file is invalid; refusing to overwrite it: {e}"))?;
-    }
-    let content = serde_json::to_string(apps).map_err(|e| e.to_string())?;
-    crate::util::atomic_write_file(&path, content.as_bytes())
-}
-
-/// The installed web app a pin saved as its browser stands for: one whose
-/// shell id is a browser web app (`Chrome._crx_<id>`) and whose name is the
-/// pin's. A pin of the browser itself keeps its path.
-fn web_app_id_for_pin(path: &str, name: &str, installed: &[AppInfo]) -> Option<String> {
-    let exe = std::path::Path::new(path)
-        .file_name()?
-        .to_str()?
-        .to_ascii_lowercase();
-    if !matches!(
-        exe.as_str(),
-        "chrome.exe" | "msedge.exe" | "brave.exe" | "vivaldi.exe"
-    ) {
-        return None;
-    }
+    let browser = file_name(browser);
     installed
         .iter()
         .find(|app| {
             app.name.eq_ignore_ascii_case(name)
-                && app.path.to_ascii_lowercase().contains("_crx_")
-                && !app.path.contains('\\')
+                && app
+                    .executable
+                    .as_ref()
+                    .is_some_and(|file| file.eq_ignore_ascii_case(browser))
         })
-        .map(|app| app.path.clone())
+        .map(|app| app.path.as_str())
+        .or_else(|| web_app_id(installed, name))
 }
 
-/// Apps pinned while running were saved under their executable's name
-/// ("WhatsApp.Root", "localsend_app"). Gives those their Start menu name, once
-/// the installed-apps scan has results: the dock loads its pins again when the
-/// scan emits `installed-apps-updated`, then saves the corrected list. Names
-/// that differ from the file name are kept as they are.
-fn refresh_pinned_names(mut apps: Vec<AppInfo>) -> Vec<AppInfo> {
-    // A web app pinned from its running window was saved as its browser
-    // (chrome.exe), so it launched the browser and showed its icon; it gets
-    // the installed web app's id instead.
-    if let Some(installed) = INSTALLED_APPS_CACHE.get().and_then(|c| c.lock().ok()) {
-        for app in &mut apps {
-            if let Some(id) = web_app_id_for_pin(&app.path, &app.name, &installed) {
-                app.path = id;
-            }
-        }
+/// Opens another window of a running app.
+pub fn launch_new_instance(app_path: &str, app_name: Option<&str>) {
+    if app_path == "start" {
+        return;
     }
-    for app in &mut apps {
-        let stem = std::path::Path::new(&app.path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if stem.is_empty() || !app.name.eq_ignore_ascii_case(stem) {
-            continue;
-        }
-        if let Some(name) = installed_app_name(&app.path) {
-            app.name = name;
-        }
+    if is_kiri(app_path) {
+        bus::emit(Event::OpenSettings);
+        return;
     }
-    apps
-}
-/// The dock's pins (defaults on first run), with names and web-app pins
-/// repaired against the installed-apps scan. Blocking.
-pub fn load_pinned_apps() -> Vec<AppInfo> {
-    let path = pinned_apps_path();
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        if let Ok(apps) = serde_json::from_str::<Vec<AppInfo>>(&content) {
-            let before: Vec<String> = apps.iter().map(|a| a.path.clone()).collect();
-            let apps = refresh_pinned_names(apps);
-            // A repaired pin (a web app saved as its browser) is saved
-            // right away; the dock only saves its pins when they change.
-            if apps.iter().map(|a| &a.path).ne(before.iter()) {
-                if let (Ok(_guard), Ok(json)) =
-                    (PINNED_FILE_LOCK.lock(), serde_json::to_string(&apps))
-                {
-                    let _ = crate::util::atomic_write_file(&path, json.as_bytes());
-                }
-            }
-            return apps;
-        }
-    }
-    vec![
-        AppInfo {
-            name: "File Explorer".into(),
-            path: "C:\\Windows\\explorer.exe".into(),
-            icon: None,
-            is_running: false,
-            hwnd: None,
-            executable: Some("explorer.exe".into()),
-            all_hwnds: None,
-        },
-        AppInfo {
-            name: "Microsoft Edge".into(),
-            path: "msedge".into(),
-            icon: None,
-            is_running: false,
-            hwnd: None,
-            executable: Some("msedge.exe".into()),
-            all_hwnds: None,
-        },
-        AppInfo {
-            name: "Notepad".into(),
-            path: "notepad.exe".into(),
-            icon: None,
-            is_running: false,
-            hwnd: None,
-            executable: Some("notepad.exe".into()),
-            all_hwnds: None,
-        },
-        AppInfo {
-            name: "Settings".into(),
-            path: "kiri-settings".into(),
-            icon: None,
-            is_running: false,
-            hwnd: None,
-            executable: None,
-            all_hwnds: None,
-        },
-    ]
+    let installed = installed();
+    let web_app = app_name.and_then(|name| web_app_of(&installed, app_path, name));
+    launch(web_app.unwrap_or(app_path));
 }
 
-/// Scans the installed apps again, so ones installed since startup show up;
-/// [`Event::InstalledAppsUpdated`] follows. At most once every 10 seconds.
+/// Shows a file in its folder.
+pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
+    if !Path::new(path).exists() {
+        return Err(format!("{path} does not exist"));
+    }
+    // SAFETY: COM is balanced when it was initialized here; the id is owned and freed once.
+    unsafe {
+        // This call wants an apartment, but also works without one.
+        let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let mut item = std::ptr::null_mut();
+        let result = SHParseDisplayName(&HSTRING::from(path), None, &mut item, 0, None)
+            .and_then(|()| SHOpenFolderAndSelectItems(item, None, 0));
+        ILFree(Some(item));
+        if started.is_ok() {
+            CoUninitialize();
+        }
+        result.map_err(|error| error.message())
+    }
+}
+
+pub fn open_uninstall_settings() {
+    launch("ms-settings:appsfeatures");
+}
+
+/// Looks for new apps, unless it was done a moment ago. Returns at once.
 pub fn refresh_installed_apps() {
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    if let Ok(mut last) = LAST.lock() {
-        if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(10)) {
-            return;
-        }
-        *last = Some(std::time::Instant::now());
-    }
-    trigger_app_scan();
-}
-
-/// The installed apps from the latest scan, starting one (and waiting up to
-/// five seconds for it) when there is none yet. Blocking.
-pub fn get_installed_apps() -> Vec<AppInfo> {
-    let cache = INSTALLED_APPS_CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
-    let is_empty = cache.lock().map(|lock| lock.is_empty()).unwrap_or(true);
-    if is_empty && !IS_SCANNING.load(Ordering::Relaxed) {
+    const PAUSE: Duration = Duration::from_secs(10);
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if last.is_none_or(|at| at.elapsed() >= PAUSE) {
+        *last = Some(Instant::now());
         trigger_app_scan();
     }
-    let start = std::time::Instant::now();
-    while IS_SCANNING.load(Ordering::Relaxed) && start.elapsed() < std::time::Duration::from_secs(5)
-    {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    cache.lock().map(|lock| lock.clone()).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn app(name: &str, path: &str) -> AppInfo {
+    pub(super) fn app(name: &str, path: &str, executable: Option<&str>) -> AppInfo {
         AppInfo {
             name: name.into(),
             path: path.into(),
-            icon: None,
-            is_running: false,
-            hwnd: None,
-            executable: None,
-            all_hwnds: None,
+            executable: executable.map(str::to_owned),
+            ..AppInfo::default()
         }
     }
 
     #[test]
-    fn repairs_web_apps_pinned_as_their_browser() {
+    fn each_path_is_opened_its_own_way() {
+        let open = |path| shell_target(path, |_| None);
+        let shortcut = "C:\\Program Files\\WindowsApps\\X.LNK";
+        assert_eq!(open(shortcut), shortcut);
+        assert_eq!(open("msedge"), "shell:AppsFolder\\msedge");
+        assert_eq!(open("SHELL:appsfolder\\X!App"), "shell:AppsFolder\\X!App");
+        for same in [
+            "ms-settings:appsfeatures",
+            "C:\\Windows\\explorer.exe",
+            "notepad.exe",
+            "{00000000-0000-0000-0000-000000000000}\\x.exe",
+            "C:\\Users\\x\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe",
+        ] {
+            assert_eq!(open(same), same);
+        }
+        let packaged =
+            "C:\\Program Files\\WindowsApps\\Claude_1.0.0.0_x64__pzs8sxrjxfjjc\\app\\claude.exe";
+        assert_eq!(open(packaged), "shell:AppsFolder\\Claude_pzs8sxrjxfjjc!App");
+        assert_eq!(
+            shell_target(packaged, |family| Some(format!("{family}!Claude"))),
+            "shell:AppsFolder\\Claude_pzs8sxrjxfjjc!Claude"
+        );
+    }
+
+    #[test]
+    fn kiri_opens_its_settings_instead_of_starting_again() {
+        for own in [
+            SETTINGS_ITEM,
+            IDENTIFIER,
+            "C:\\Users\\x\\AppData\\Local\\Programs\\kiri\\Kiri.exe",
+        ] {
+            assert!(is_kiri(own), "{own}");
+        }
+        assert!(!is_kiri("C:\\Apps\\Discord.exe") && !is_kiri("com.other.app"));
+    }
+
+    #[test]
+    fn a_new_window_of_a_web_app_is_of_the_web_app() {
         let installed = [
-            app("Google Chrome", "Chrome"),
-            app("Netflix", "Chrome._crx_eppojlglocmnohnlnionkobfln"),
-            app(
-                "Netflix",
-                r"C:\Users\x\Start Menu\Programs\Chrome Apps\Netflix.lnk",
-            ),
+            app("YouTube", "C:\\Start\\YouTube.lnk", Some("brave.exe")),
+            app("Netflix", "C:\\Start\\Netflix.lnk", Some("msedge.exe")),
+            app("Notepad", "C:\\Start\\Notepad.lnk", Some("notepad.exe")),
+            app("Maps", "Chrome._crx_abc", None),
         ];
-        let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        let find = |browser: &str, name| web_app_of(&installed, browser, name);
+        let brave = "C:\\Brave\\BRAVE.EXE";
+        assert_eq!(find(brave, " youtube "), Some("C:\\Start\\YouTube.lnk"));
+        assert_eq!(find("C:\\msedge.exe", "YouTube"), None);
         assert_eq!(
-            web_app_id_for_pin(chrome, "Netflix", &installed).as_deref(),
-            Some("Chrome._crx_eppojlglocmnohnlnionkobfln")
+            find("C:\\msedge.exe", "Netflix"),
+            Some("C:\\Start\\Netflix.lnk")
         );
-        // Chrome itself, a name with no web app, and apps that aren't browsers stay.
-        assert_eq!(
-            web_app_id_for_pin(chrome, "Google Chrome", &installed),
-            None
-        );
-        assert_eq!(web_app_id_for_pin(chrome, "YouTube", &installed), None);
-        assert_eq!(
-            web_app_id_for_pin(r"C:\Apps\Netflix.exe", "Netflix", &installed),
-            None
-        );
+        assert_eq!(find("C:\\chrome.exe", "Maps"), Some("Chrome._crx_abc"));
+        assert_eq!(find(brave, "YouTube Music"), None);
+        assert_eq!(find(brave, "  "), None);
+        assert_eq!(find("C:\\notepad.exe", "Notepad"), None);
     }
 
     #[test]
-    fn kiri_launch_targets_reuse_the_running_settings_window() {
-        let identifier = "com.unaimedina.kiri";
-        assert!(is_kiri_launch_target(identifier, identifier));
-        assert!(is_kiri_launch_target("kiri-settings", identifier));
-        assert!(is_kiri_launch_target(
-            "C:\\Users\\test\\AppData\\Local\\kiri\\kiri.exe",
-            identifier
-        ));
-        assert!(!is_kiri_launch_target("C:\\Apps\\Discord.exe", identifier));
-        assert!(!is_kiri_launch_target("com.other.app", identifier));
-    }
-
-    #[test]
-    fn pwa_shortcut_matching() {
-        let app = AppInfo {
-            name: "YouTube".into(),
-            path: "C:\\Users\\x\\Start Menu\\Programs\\YouTube.lnk".into(),
-            icon: None,
-            is_running: false,
-            hwnd: None,
-            executable: Some("brave.exe".into()),
-            all_hwnds: None,
-        };
-        assert!(is_pwa_shortcut_for(&app, "youtube", "brave.exe"));
-        assert!(is_pwa_shortcut_for(&app, "YouTube", "BRAVE.EXE"));
-        assert!(!is_pwa_shortcut_for(&app, "YouTube", "msedge.exe"));
-        assert!(!is_pwa_shortcut_for(&app, "YouTube Music", "brave.exe"));
-    }
-
-    #[test]
-    fn pwa_launch_target_resolution() {
-        // Non-browser paths and missing titles never resolve through the cache.
+    fn only_what_exists_is_shown_in_explorer() {
         assert_eq!(
-            pwa_launch_target("C:\\Windows\\notepad.exe", Some("Notepad")),
-            None
-        );
-        assert_eq!(
-            pwa_launch_target(
-                "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-                None
-            ),
-            None
-        );
-        assert_eq!(
-            pwa_launch_target(
-                "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-                Some("   ")
-            ),
-            None
-        );
-
-        // With the installed-apps cache populated, a running PWA resolves to its
-        // Start Menu shortcut and a same-titled app under another browser does not.
-        let _ = INSTALLED_APPS_CACHE.set(std::sync::Mutex::new(vec![
-            AppInfo {
-                name: "YouTube".into(),
-                path: "C:\\Start Menu\\YouTube.lnk".into(),
-                icon: None,
-                is_running: false,
-                hwnd: None,
-                executable: Some("brave.exe".into()),
-                all_hwnds: None,
-            },
-            AppInfo {
-                name: "Netflix".into(),
-                path: "C:\\Start Menu\\Netflix.lnk".into(),
-                icon: None,
-                is_running: false,
-                hwnd: None,
-                executable: Some("msedge.exe".into()),
-                all_hwnds: None,
-            },
-        ]));
-        assert_eq!(
-            pwa_launch_target(
-                "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-                Some("YouTube")
-            ),
-            Some("C:\\Start Menu\\YouTube.lnk".into())
-        );
-        assert_eq!(
-            pwa_launch_target(
-                "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-                Some("YouTube")
-            ),
-            None
-        );
-        assert_eq!(
-            pwa_launch_target(
-                "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-                Some("Netflix")
-            ),
-            Some("C:\\Start Menu\\Netflix.lnk".into())
+            reveal_in_explorer("C:\\does\\not\\exist").unwrap_err(),
+            "C:\\does\\not\\exist does not exist"
         );
     }
 }

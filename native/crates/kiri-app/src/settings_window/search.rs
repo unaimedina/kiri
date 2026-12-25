@@ -172,16 +172,6 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.overlays.brightnessEdge",
             "settings.overlays.brightnessEdgeDesc",
         ],
-        Tab::Integrations => &[
-            "integrations.agents",
-            "integrations.agentsDescription",
-            "integrations.calendars",
-            "integrations.calendarsDescription",
-            "agentIntegrations.group",
-            "agentIntegrations.title",
-            "agentIntegrations.description",
-            "agentIntegrations.connectGroup",
-        ],
         Tab::Shortcuts => &[
             "settings.shortcuts.title",
             "settings.shortcuts.description",
@@ -212,7 +202,6 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
 /// Names a tab shows that are not translated (products, the app itself).
 pub fn index_terms(tab: Tab) -> &'static [&'static str] {
     match tab {
-        Tab::Integrations => &["Claude Code", "Codex", "OpenCode"],
         Tab::About => &["Kiri"],
         _ => &[],
     }
@@ -313,7 +302,6 @@ mod tests {
             "settings.tabs.dock" => "Dock",
             "settings.tabs.startMenu" => "Start menu",
             "settings.tabs.overlays" => "Overlays",
-            "settings.tabs.integrations" => "Integrations",
             "settings.tabs.shortcuts" => "Shortcuts",
             "settings.tabs.about" => "About",
             "settings.general.launchAtLogin" => "Launch at login",
@@ -358,7 +346,6 @@ mod tests {
         assert_eq!(matching_tabs("OPACITY", english), vec![Tab::Appearance]);
         assert_eq!(matching_tabs("recycle", english), vec![Tab::Dock]);
         assert_eq!(matching_tabs("login", english), vec![Tab::General]);
-        assert_eq!(matching_tabs("codex", english), vec![Tab::Integrations]);
     }
 
     #[test]

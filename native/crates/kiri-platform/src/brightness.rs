@@ -1,368 +1,366 @@
-//! Display brightness: the laptop panel through WMI and external monitors
-//! through DDC/CI (DXVA2).
+//! Display brightness: a laptop's panel through WMI, external monitors through DDC/CI.
 //!
-//! Call [`start`] once at startup: it runs the writer worker and the watcher
-//! that emits [`Event::BrightnessChange`] when brightness changes by any means
-//! (and records whether the hardware supports it, for `crate::modules`).
+//! Writes are slow and a slider asks for many, so one thread applies only the newest. A second
+//! thread follows changes made elsewhere; only a WMI panel reports them.
 
-use crate::bus::{emit, Event};
-use crate::state::{CURRENT_BRIGHTNESS, LAST_BRIGHTNESS_CHANGE};
-use crate::util::now_ms;
-use serde::Deserialize;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{channel, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use serde::Deserialize;
+use windows::core::{w, BOOL, BSTR};
+use windows::Win32::Foundation::{HANDLE, LPARAM, RECT, TRUE};
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
+    RPC_C_IMP_LEVEL_IMPERSONATE,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::Wmi::{
+    IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
+    WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_INFINITE,
+};
 use wmi::{COMLibrary, WMIConnection};
 
-#[derive(Deserialize, Debug)]
-#[serde(rename = "WmiMonitorBrightness")]
-#[serde(rename_all = "PascalCase")]
-struct WmiMonitorBrightness {
-    current_brightness: u8,
-}
+use crate::bus::{self, Event};
+use crate::com::ComScope;
+use crate::modules::{brightness_enabled, set_brightness_detected};
+use crate::state::{CURRENT_BRIGHTNESS, LAST_BRIGHTNESS_CHANGE, SHUTTING_DOWN};
+use crate::util::now_ms;
 
-/// Raised by Windows whenever a display's brightness changes, by any means.
-#[derive(Deserialize, Debug)]
-#[serde(rename = "WmiMonitorBrightnessEvent")]
-#[serde(rename_all = "PascalCase")]
-struct WmiMonitorBrightnessEvent {
-    brightness: u8,
-}
+const NAMESPACE: &str = r"root\WMI";
+/// After a change of Kiri's own, what the panel reports is an echo of it.
+const ECHO_MS: i64 = 2000;
 
-static BRIGHTNESS_SENDER: OnceLock<Mutex<Sender<u32>>> = OnceLock::new();
-static WATCHER_STARTED: OnceLock<()> = OnceLock::new();
-
-/// Starts the writer worker and the change watcher. Idempotent.
+/// Starts both threads. Later calls do nothing.
 pub fn start() {
-    start_writer();
-    if WATCHER_STARTED.set(()).is_ok() {
-        std::thread::Builder::new()
-            .name("kiri-brightness-watch".into())
-            .spawn(watch)
-            .ok();
-    }
+    writer();
+    static WATCHER: OnceLock<()> = OnceLock::new();
+    WATCHER.get_or_init(|| spawn("kiri-brightness-watch", watch));
 }
 
-/// Cached brightness percent (0–100).
+/// The last known brightness in percent.
 pub fn get() -> u32 {
     CURRENT_BRIGHTNESS.load(Ordering::Relaxed)
 }
 
-/// Sets brightness (percent) on every display; ignored with the brightness
-/// module off. Emits `BrightnessChange` right away; the write is queued.
+/// Sets every display's brightness (percent) without waiting for them.
 pub fn set(brightness: u32) {
-    if !crate::modules::brightness_enabled() {
+    if !brightness_enabled() {
         return;
     }
-    let val = brightness.min(100);
-    CURRENT_BRIGHTNESS.store(val, Ordering::Relaxed);
+    let percent = brightness.min(100);
+    CURRENT_BRIGHTNESS.store(percent, Ordering::Relaxed);
     LAST_BRIGHTNESS_CHANGE.store(now_ms(), Ordering::Relaxed);
-    emit(Event::BrightnessChange(val as f32));
-    start_writer();
-    if let Some(tx) = BRIGHTNESS_SENDER.get().and_then(|s| s.lock().ok()) {
-        let _ = tx.send(val);
+    bus::emit(Event::BrightnessChange(percent as f32));
+    let _ = writer().send(percent as u8);
+}
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
+    if let Err(error) = std::thread::Builder::new().name(name.into()).spawn(work) {
+        crate::diagnostics::record("brightness_thread", &error.to_string());
     }
 }
 
-fn watch() {
-    let com_lib = match COMLibrary::new() {
-        Ok(lib) => lib,
-        Err(_) => {
-            crate::modules::set_brightness_detected(false);
-            return;
+// ---- writing ---------------------------------------------------------------------------------
+
+fn writer() -> &'static Sender<u8> {
+    static QUEUE: OnceLock<Sender<u8>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (queue, values) = mpsc::channel();
+        spawn("kiri-brightness-write", move || write_all(&values));
+        queue
+    })
+}
+
+fn write_all(values: &Receiver<u8>) {
+    let _com = ComScope::enter();
+    // Without a dimmable panel or WMI, external monitors still follow.
+    let panels = Panels::connect().ok();
+    while let Some(percent) = newest(values) {
+        if let Some(panels) = &panels {
+            let _ = panels.set(percent);
         }
-    };
-    let wmi_con = match WMIConnection::with_namespace_path("root\\WMI", com_lib) {
-        Ok(con) => con,
-        Err(_) => {
-            crate::modules::set_brightness_detected(false);
-            return;
-        }
-    };
-    let initial = wmi_con
-        .query::<WmiMonitorBrightness>()
-        .ok()
-        .and_then(|res| res.first().map(|b| b.current_brightness as u32));
-    crate::modules::set_brightness_detected(initial.is_some());
-    // Desktops have no WMI-dimmable panel, so there is nothing to watch
-    // (DDC/CI monitors, if the module is forced on, only take writes).
-    let Some(mut last_brightness) = initial else {
-        return;
-    };
-    CURRENT_BRIGHTNESS.store(last_brightness, Ordering::Relaxed);
-    // Brightness keys are handled by Windows or the firmware, so follow the
-    // resulting changes as they happen. Changes Kiri made itself are skipped.
-    if let Ok(events) = wmi_con
-        .raw_notification::<WmiMonitorBrightnessEvent>("SELECT * FROM WmiMonitorBrightnessEvent")
-    {
-        for event in events {
-            let Ok(event) = event else { break };
-            let brightness = event.brightness as u32;
-            if now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000
-                || brightness == last_brightness
-                || !crate::modules::brightness_enabled()
-            {
-                continue;
-            }
-            last_brightness = brightness;
-            CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed);
-            emit(Event::BrightnessChange(brightness as f32));
-        }
-    }
-    // Fall back to polling when the subscription is unavailable or ends.
-    loop {
-        if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-            return;
-        }
-        if now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000 {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            continue;
-        }
-        if !crate::modules::brightness_enabled() {
-            std::thread::sleep(std::time::Duration::from_millis(3000));
-            continue;
-        }
-        if let Ok(results) = wmi_con.query::<WmiMonitorBrightness>() {
-            if let Some(b) = results.first() {
-                let brightness = b.current_brightness as u32;
-                if brightness != last_brightness {
-                    last_brightness = brightness;
-                    CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed);
-                    emit(Event::BrightnessChange(brightness as f32));
-                }
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        ddc::set_all(percent);
     }
 }
 
-fn set_physical_monitors_brightness(brightness: u32) {
-    unsafe {
-        use windows::core::BOOL;
-        use windows::Win32::Foundation::{LPARAM, RECT};
-        use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
-
-        unsafe extern "system" fn monitor_enum_proc(
-            hmonitor: HMONITOR,
-            _: HDC,
-            _: *mut RECT,
-            lparam: LPARAM,
-        ) -> BOOL {
-            let brightness = lparam.0 as u32;
-            #[repr(C)]
-            #[derive(Clone, Copy)]
-            struct PHYSICAL_MONITOR {
-                h_physical_monitor: usize,
-                sz_physical_monitor_description: [u16; 128],
-            }
-            #[link(name = "dxva2")]
-            extern "system" {
-                fn GetNumberOfPhysicalMonitorsFromHMONITOR(
-                    hMonitor: HMONITOR,
-                    pdwNumberOfPhysicalMonitors: *mut u32,
-                ) -> BOOL;
-                fn GetPhysicalMonitorsFromHMONITOR(
-                    hMonitor: HMONITOR,
-                    dwPhysicalMonitorArraySize: u32,
-                    pPhysicalMonitorArray: *mut PHYSICAL_MONITOR,
-                ) -> BOOL;
-                fn DestroyPhysicalMonitors(
-                    dwPhysicalMonitorArraySize: u32,
-                    pPhysicalMonitorArray: *mut PHYSICAL_MONITOR,
-                ) -> BOOL;
-                fn SetMonitorBrightness(hMonitor: usize, dwNewBrightness: u32) -> BOOL;
-            }
-
-            let mut count = 0u32;
-            if GetNumberOfPhysicalMonitorsFromHMONITOR(hmonitor, &mut count).as_bool() && count > 0
-            {
-                let mut monitors = vec![std::mem::zeroed::<PHYSICAL_MONITOR>(); count as usize];
-                if GetPhysicalMonitorsFromHMONITOR(hmonitor, count, monitors.as_mut_ptr()).as_bool()
-                {
-                    for mon in &monitors {
-                        if mon.h_physical_monitor != 0 {
-                            let _ = SetMonitorBrightness(mon.h_physical_monitor, brightness);
-                        }
-                    }
-                    let _ = DestroyPhysicalMonitors(count, monitors.as_mut_ptr());
-                }
-            }
-            true.into()
-        }
-
-        let _ = EnumDisplayMonitors(
-            None,
-            None,
-            Some(monitor_enum_proc),
-            LPARAM(brightness as isize),
-        );
-    }
+/// Waits for a value and skips to the last one queued.
+fn newest(values: &Receiver<u8>) -> Option<u8> {
+    let first = values.recv().ok()?;
+    Some(values.try_iter().last().unwrap_or(first))
 }
 
-fn start_writer() {
-    if BRIGHTNESS_SENDER.get().is_some() {
-        return;
-    }
-    let (tx, rx) = channel::<u32>();
-    if BRIGHTNESS_SENDER.set(Mutex::new(tx)).is_err() {
-        return;
-    }
-    std::thread::Builder::new()
-        .name("kiri-brightness-write".into())
-        .spawn(move || unsafe {
-            // Direct WMI COM + DXVA2 implementation (zero child processes spawned).
-            use windows::Win32::System::Com::{
-                CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_ALL,
-                COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
-                RPC_C_IMP_LEVEL_IMPERSONATE,
-            };
-            use windows::Win32::System::Variant::{VariantClear, VARENUM, VARIANT};
-            use windows::Win32::System::Wmi::{
-                IWbemClassObject, IWbemLocator, WbemLocator, WBEM_GENERIC_FLAG_TYPE,
-            };
+/// The WMI side of writing: the service and the brightness method's input signature.
+struct Panels {
+    service: IWbemServices,
+    input: IWbemClassObject,
+}
 
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-
-            let locator: IWbemLocator = match CoCreateInstance(&WbemLocator, None, CLSCTX_ALL) {
-                Ok(l) => l,
-                Err(_) => {
-                    CoUninitialize();
-                    return;
-                }
-            };
-            let ns = windows::core::BSTR::from("root\\WMI");
-            let empty_bstr = windows::core::BSTR::new();
-            let services = match locator.ConnectServer(
-                &ns,
-                &empty_bstr,
-                &empty_bstr,
-                &empty_bstr,
-                0,
-                &empty_bstr,
+impl Panels {
+    fn connect() -> windows::core::Result<Self> {
+        const AUTHN_WINNT: u32 = 10;
+        const AUTHZ_NONE: u32 = 0;
+        let none = BSTR::new();
+        // SAFETY: COM is initialized on this thread, and out parameters outlive their calls.
+        unsafe {
+            let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
+            let namespace = BSTR::from(NAMESPACE);
+            let service = locator.ConnectServer(&namespace, &none, &none, &none, 0, &none, None)?;
+            // Without impersonation WMI denies the writes.
+            CoSetProxyBlanket(
+                &service,
+                AUTHN_WINNT,
+                AUTHZ_NONE,
                 None,
-            ) {
-                Ok(s) => s,
-                Err(_) => {
-                    CoUninitialize();
-                    return;
-                }
-            };
-
-            // Without impersonation on the proxy, WMI rejects the query with
-            // WBEM_E_ACCESS_DENIED whenever process-wide COM security was not
-            // initialized for it, so every write was silently dropped.
-            // 10 = RPC_C_AUTHN_WINNT, 0 = RPC_C_AUTHZ_NONE (Win32_System_Rpc is not enabled).
-            let _ = CoSetProxyBlanket(
-                &services,
-                10,
-                0,
-                windows::core::PCWSTR::null(),
                 RPC_C_AUTHN_LEVEL_CALL,
                 RPC_C_IMP_LEVEL_IMPERSONATE,
                 None,
                 EOAC_NONE,
-            );
+            )?;
+            // Only the class has the method's signature; its instances don't.
+            let mut class = None;
+            service.GetObject(
+                &BSTR::from("WmiMonitorBrightnessMethods"),
+                WBEM_GENERIC_FLAG_TYPE(0),
+                None,
+                Some(&mut class),
+                None,
+            )?;
+            let (mut input, mut output) = (None, None);
+            class.ok_or_else(missing)?.GetMethod(
+                w!("WmiSetBrightness"),
+                0,
+                &mut input,
+                &mut output,
+            )?;
+            Ok(Self {
+                service,
+                input: input.ok_or_else(missing)?,
+            })
+        }
+    }
 
-            // GetMethod only works on the class definition; on an instance it
-            // fails with WBEM_E_ILLEGAL_OPERATION. Resolve the input signature once.
-            let set_brightness_params = {
-                let mut class_def: Option<IWbemClassObject> = None;
-                let mut in_cls: Option<IWbemClassObject> = None;
-                if services
-                    .GetObject(
-                        &windows::core::BSTR::from("WmiMonitorBrightnessMethods"),
-                        WBEM_GENERIC_FLAG_TYPE(0),
-                        None,
-                        Some(&mut class_def),
-                        None,
-                    )
-                    .is_ok()
+    fn set(&self, percent: u8) -> windows::core::Result<()> {
+        // SAFETY: as in `connect`.
+        unsafe {
+            let arguments = self.input.SpawnInstance(0)?;
+            arguments.Put(w!("Timeout"), 0, &VARIANT::from(0i32), 0)?;
+            arguments.Put(w!("Brightness"), 0, &VARIANT::from(percent), 0)?;
+            let panels = self.service.ExecQuery(
+                &BSTR::from("WQL"),
+                &BSTR::from("SELECT * FROM WmiMonitorBrightnessMethods"),
+                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                None,
+            )?;
+            loop {
+                let mut panel = [None];
+                let mut count = 0;
+                panels.Next(WBEM_INFINITE, &mut panel, &mut count).ok()?;
+                let [Some(panel)] = panel else {
+                    return Ok(());
+                };
+                let mut path = VARIANT::default();
+                if panel
+                    .Get(w!("__RELPATH"), 0, &mut path, None, None)
+                    .is_err()
                 {
-                    if let Some(ref class_def) = class_def {
-                        let _ = class_def.GetMethod(
-                            windows::core::w!("WmiSetBrightness"),
-                            0i32,
-                            &mut in_cls,
-                            std::ptr::null_mut(),
-                        );
-                    }
+                    continue;
                 }
-                in_cls
-            };
-
-            while let Ok(mut brightness) = rx.recv() {
-                // A slider drag queues a value per input event, and each write is
-                // slow (WMI plus DDC/CI per monitor). Only the latest value matters.
-                while let Ok(newer) = rx.try_recv() {
-                    brightness = newer;
-                }
-                let brightness = brightness.min(100);
-                // 1. Laptop internal panel via WMI WmiMonitorBrightnessMethods
-                let wql = windows::core::BSTR::from("WQL");
-                let q = windows::core::BSTR::from("SELECT * FROM WmiMonitorBrightnessMethods");
-                if let Ok(enum_obj) = services.ExecQuery(&wql, &q, WBEM_GENERIC_FLAG_TYPE(0), None)
-                {
-                    let mut row = [None::<IWbemClassObject>; 1];
-                    let mut returned = 0u32;
-                    while enum_obj.Next(-1i32, &mut row, &mut returned).is_ok() && returned > 0 {
-                        if let Some(obj) = row[0].take() {
-                            let mut var = VARIANT::default();
-                            if obj
-                                .Get(windows::core::w!("__RELPATH"), 0i32, &mut var, None, None)
-                                .is_ok()
-                            {
-                                let relpath_str =
-                                    var.Anonymous.Anonymous.Anonymous.bstrVal.to_string();
-                                let _ = VariantClear(&mut var);
-                                if !relpath_str.is_empty() {
-                                    let obj_path = windows::core::BSTR::from(relpath_str.as_str());
-                                    let method_name = windows::core::BSTR::from("WmiSetBrightness");
-
-                                    if let Some(ref in_cls) = set_brightness_params {
-                                        if let Ok(in_params) = in_cls.SpawnInstance(0i32) {
-                                            let mut b_var = VARIANT::default();
-                                            let b_anon = &mut b_var.Anonymous.Anonymous;
-                                            b_anon.vt = VARENUM(17); // VT_UI1
-                                            b_anon.Anonymous.bVal = brightness as u8;
-                                            let _ = in_params.Put(
-                                                windows::core::w!("Brightness"),
-                                                0i32,
-                                                &b_var,
-                                                0,
-                                            );
-
-                                            let mut t_var = VARIANT::default();
-                                            let t_anon = &mut t_var.Anonymous.Anonymous;
-                                            t_anon.vt = VARENUM(3); // VT_I4
-                                            t_anon.Anonymous.lVal = 0i32;
-                                            let _ = in_params.Put(
-                                                windows::core::w!("Timeout"),
-                                                0i32,
-                                                &t_var,
-                                                0,
-                                            );
-
-                                            let _ = services.ExecMethod(
-                                                &obj_path,
-                                                &method_name,
-                                                WBEM_GENERIC_FLAG_TYPE(0),
-                                                None,
-                                                Some(&in_params),
-                                                None,
-                                                None,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 2. Desktop external monitor via Physical Monitor API (DXVA2 DDC/CI)
-                set_physical_monitors_brightness(brightness);
+                let Ok(path) = BSTR::try_from(&path) else {
+                    continue;
+                };
+                // One panel failing doesn't stop the others.
+                let _ = self.service.ExecMethod(
+                    &path,
+                    &BSTR::from("WmiSetBrightness"),
+                    WBEM_GENERIC_FLAG_TYPE(0),
+                    None,
+                    &arguments,
+                    None,
+                    None,
+                );
             }
-            CoUninitialize();
-        })
+        }
+    }
+}
+
+fn missing() -> windows::core::Error {
+    windows::Win32::Foundation::E_POINTER.into()
+}
+
+/// External monitors, over the display cable.
+mod ddc {
+    use super::*;
+
+    #[repr(C, packed)]
+    #[derive(Clone, Copy)]
+    pub(super) struct PhysicalMonitor {
+        handle: HANDLE,
+        description: [u16; 128],
+    }
+
+    windows::core::link!("dxva2.dll" "system" fn GetNumberOfPhysicalMonitorsFromHMONITOR(monitor: HMONITOR, count: *mut u32) -> BOOL);
+    windows::core::link!("dxva2.dll" "system" fn GetPhysicalMonitorsFromHMONITOR(monitor: HMONITOR, count: u32, monitors: *mut PhysicalMonitor) -> BOOL);
+    windows::core::link!("dxva2.dll" "system" fn SetMonitorBrightness(monitor: HANDLE, brightness: u32) -> BOOL);
+    windows::core::link!("dxva2.dll" "system" fn DestroyPhysicalMonitors(count: u32, monitors: *mut PhysicalMonitor) -> BOOL);
+
+    pub(super) fn set_all(percent: u8) {
+        // SAFETY: the callback only runs during this call and gets the value back in `LPARAM`.
+        unsafe {
+            let _ = EnumDisplayMonitors(None, None, Some(visit), LPARAM(percent.into()));
+        }
+    }
+
+    unsafe extern "system" fn visit(
+        monitor: HMONITOR,
+        _: HDC,
+        _: *mut RECT,
+        percent: LPARAM,
+    ) -> BOOL {
+        set(monitor, percent.0 as u32);
+        TRUE
+    }
+
+    /// One display can be several physical monitors (mirrored).
+    unsafe fn set(display: HMONITOR, percent: u32) {
+        let mut count = 0;
+        if !GetNumberOfPhysicalMonitorsFromHMONITOR(display, &mut count).as_bool() || count == 0 {
+            return;
+        }
+        let empty = PhysicalMonitor {
+            handle: HANDLE::default(),
+            description: [0; 128],
+        };
+        let mut monitors = vec![empty; count as usize];
+        if !GetPhysicalMonitorsFromHMONITOR(display, count, monitors.as_mut_ptr()).as_bool() {
+            return;
+        }
+        for monitor in &monitors {
+            let handle = monitor.handle;
+            if !handle.0.is_null() {
+                let _ = SetMonitorBrightness(handle, percent);
+            }
+        }
+        let _ = DestroyPhysicalMonitors(count, monitors.as_mut_ptr());
+    }
+}
+
+// ---- watching --------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename = "WmiMonitorBrightness", rename_all = "PascalCase")]
+struct PanelBrightness {
+    current_brightness: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(rename = "WmiMonitorBrightnessEvent", rename_all = "PascalCase")]
+struct PanelChanged {
+    brightness: u8,
+}
+
+fn read(panel: &WMIConnection) -> Option<u32> {
+    let rows: Vec<PanelBrightness> = panel.query().ok()?;
+    rows.first().map(|row| row.current_brightness.into())
+}
+
+fn watch() {
+    let panel = COMLibrary::new()
+        .and_then(|com| WMIConnection::with_namespace_path(NAMESPACE, com))
         .ok();
+    let found = panel.and_then(|panel| read(&panel).map(|percent| (panel, percent)));
+    set_brightness_detected(found.is_some());
+    let Some((panel, percent)) = found else {
+        return;
+    };
+    CURRENT_BRIGHTNESS.store(percent, Ordering::Relaxed);
+
+    let changes = panel.raw_notification::<PanelChanged>("SELECT * FROM WmiMonitorBrightnessEvent");
+    if let Ok(changes) = changes {
+        for change in changes.map_while(Result::ok) {
+            observe(change.brightness.into());
+        }
+    }
+    // No (more) notifications: ask now and then.
+    while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+        let (wait, look) = next_look(since_own_change(), brightness_enabled());
+        if look {
+            if let Some(percent) = read(&panel) {
+                observe(percent);
+            }
+        }
+        std::thread::sleep(wait);
+    }
+}
+
+fn since_own_change() -> i64 {
+    now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed)
+}
+
+/// Passes on a brightness the panel reported, if it is news.
+fn observe(percent: u32) {
+    if is_news(percent, get(), since_own_change(), brightness_enabled()) {
+        CURRENT_BRIGHTNESS.store(percent, Ordering::Relaxed);
+        bus::emit(Event::BrightnessChange(percent as f32));
+    }
+}
+
+fn is_news(percent: u32, known: u32, since_own_ms: i64, module_on: bool) -> bool {
+    module_on && percent != known && since_own_ms >= ECHO_MS
+}
+
+/// How long to wait when polling, and whether to read the panel first.
+fn next_look(since_own_ms: i64, module_on: bool) -> (Duration, bool) {
+    let (ms, look) = if since_own_ms < ECHO_MS {
+        (500, false)
+    } else if !module_on {
+        (3000, false)
+    } else {
+        (1500, true)
+    };
+    (Duration::from_millis(ms), look)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_newest_value_is_written() {
+        let (queue, values) = mpsc::channel();
+        for percent in [10, 20, 30] {
+            queue.send(percent).unwrap();
+        }
+        assert_eq!(newest(&values), Some(30));
+        drop(queue);
+        assert_eq!(newest(&values), None);
+    }
+
+    #[test]
+    fn echoes_and_repeats_are_not_news() {
+        assert!(!is_news(40, 40, 10_000, true));
+        assert!(!is_news(50, 40, 1_999, true));
+        assert!(is_news(50, 40, 2_000, true));
+        assert!(!is_news(50, 40, 2_000, false));
+    }
+
+    #[test]
+    fn polling_pauses_after_an_own_change_and_with_the_module_off() {
+        let ms = |since, on| {
+            let (wait, look) = next_look(since, on);
+            (wait.as_millis(), look)
+        };
+        assert_eq!(ms(0, true), (500, false));
+        assert_eq!(ms(0, false), (500, false));
+        assert_eq!(ms(5_000, false), (3_000, false));
+        assert_eq!(ms(5_000, true), (1_500, true));
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn physical_monitors_have_the_size_windows_writes() {
+        assert_eq!(size_of::<ddc::PhysicalMonitor>(), 264);
+    }
 }

@@ -43,7 +43,7 @@ pub fn init() -> bool {
     if let Err(error) = crate::onboarding::initialize() {
         crate::diagnostics::record("onboarding_state", &error);
     }
-    crate::agent_alerts::setup();
+    crate::agent_cleanup::start();
     // A previous session force-killed with the taskbar hidden: restore it
     // before anything hides it again.
     if crate::taskbar::taskbar_marker_exists() {

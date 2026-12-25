@@ -2,7 +2,6 @@
 //!
 //! Ported from the TypeScript frontend with its `scripts/*.test.ts` cases.
 
-pub mod agent_alerts;
 pub mod battery_tooltip;
 pub mod devices;
 pub mod dock_apps;

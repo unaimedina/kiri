@@ -7,7 +7,8 @@ license.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: agent_cleanup rewrites other apps' JSON files.
+serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.22"
 image = "0.25"
 # G4: media & audio
