@@ -5,6 +5,11 @@ updates:
     directory: /native
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    # Kiri stays on windows 0.62 (AGENTS.md); these crates move together, by hand.
+    ignore:
+      - { dependency-name: windows, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      - { dependency-name: windows-core, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      - { dependency-name: windows-collections, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
     groups:
       rust-compatible: { patterns: ["*"], update-types: [minor, patch] }
       rust-major: { patterns: ["*"], update-types: [major] }

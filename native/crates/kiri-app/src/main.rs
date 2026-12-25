@@ -4,6 +4,7 @@
 pub mod anim;
 pub mod app;
 pub mod dock;
+pub mod http;
 pub mod i18n;
 pub mod notch;
 pub mod onboarding;
