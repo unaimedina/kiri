@@ -34,11 +34,13 @@ What lands on `main` ships, so the checks happen before merging.
       `installer/test.ps1`: quiet install, upgrade, refused downgrade and
       uninstall while `kiri.exe` runs). Changes to `installer/kiri.wxs` keep
       the `UpgradeCode` and the component GUIDs (see the comments there).
-- [ ] Run the native app (`cargo run -p kiri-app`) and exercise what the change touches. Always cover:
-  - [ ] notch modes (fixed / smart / peek) and hover expansion
-  - [ ] dock modes, pinned apps, Start menu
-  - [ ] volume/brightness overlays and per-app mixer
-  - [ ] tray → Quit restores the native taskbar (and no crash flag is left behind)
+- [ ] `bun run third-party --check` passes, if `native/Cargo.lock` changed.
+- [ ] Use the change in the running app (`cargo run -p kiri-app`), and then, whatever it was:
+  - [ ] put the dock and the notch in each of their modes, and open the notch
+  - [ ] open an app from a pin and another from the Start menu
+  - [ ] change the volume of the PC and of one app, and the brightness
+  - [ ] quit from the tray: the Windows taskbar is back, and
+        `%APPDATA%\com.unaimedina.kiri` has no `taskbar_hidden.flag`
   - [ ] taskbar crash recovery, when the change touches the lifecycle, the
         taskbar, AppBars or the updater (run a release or installed `kiri.exe`,
         not a `KIRI_INSTANCE` dev instance, which never hides the taskbar).
@@ -61,20 +63,20 @@ What lands on `main` ships, so the checks happen before merging.
 
 ## 2. Watch the release
 
-- [ ] Watch the Release workflow to completion; do not walk away from a red
-      run. Its summary shows the release plan. A run that finds `main` moved
+- [ ] Stay until the Release workflow ends, and deal with a failure at once.
+      Its summary shows the release plan. A run that finds `main` moved
       stops without publishing; the newer push's run releases instead.
 - [ ] The release has `kiri-X.Y.Z-windows-x64.zip`, `kiri-X.Y.Z-x64.msi`
       and a `.sha256` for each, and its notes match the new `CHANGELOG.md`
       section.
-- [ ] Download the zip, check it against the `.sha256`, run `kiri.exe` and
-      confirm Settings → About shows the new version.
-- [ ] **N‑1 update smoke test**: run the previous release's `kiri.exe`, click
-      Settings → About → Check for updates. It must find the new version;
-      installing it must restart Kiri into it (About shows the new version,
-      the taskbar comes back during the restart and no `kiri.exe.old` is left
-      next to the exe afterwards). Auto-install waits ~24 h by design
-      (`MIN_AUTO_INSTALL_AGE_SECS`), but the badge must appear immediately.
+- [ ] The zip matches its `.sha256`, and the `kiri.exe` in it says the new
+      version in Settings → About.
+- [ ] **Update from the version before**: start the previous `kiri.exe` and use
+      Settings → About → Check for updates. It offers the new version. Install
+      it: Kiri restarts as that version, the Windows taskbar shows in between,
+      and no `kiri.exe.old` stays in the folder. By itself Kiri waits about a
+      day before installing (`MIN_AUTO_INSTALL_AGE_SECS`), but it must tell the
+      user straight away.
 - [ ] **MSI install**: on a test account or VM, run `kiri-X.Y.Z-x64.msi`.
       Windows SmartScreen warns because the MSI is not code-signed (More info →
       Run anyway). No admin prompt; Kiri lands in
@@ -103,14 +105,12 @@ Release workflow build and publish that tag.
 
 ## 3. If something is broken
 
-- [ ] Fix forward: merge a `fix:` commit and the Release workflow publishes a
-      patch release.
-- [ ] Rollback lever: below 1.0 the app also follows prereleases, so delete
-      the bad release (or turn it back into a draft) and update checks fall
-      back to the previous one. From 1.0 on,
-      marking it **pre-release** is enough: stable installs ignore
-      prereleases. Installs that already took it get the fix-forward release.
-- [ ] The 24 h age gate before auto-install gives a window to pull a bad
-      release before it rolls out widely.
-- [ ] Reach users through a pinned issue, because a broken updater is exactly
-      what they cannot use.
+- [ ] The usual way out is another release: merge a `fix:` commit and the
+      Release workflow publishes a patch.
+- [ ] Meanwhile, stop the bad one. Automatic updates wait a day, so most people
+      don't have it yet. Below 1.0, delete the release or make it a draft: Kiri
+      also follows prereleases there. From 1.0 on, marking it as a
+      **pre-release** is enough. Checks then find the previous version; whoever
+      has the bad one gets the patch.
+- [ ] If the updater itself is broken, no release reaches the people who have
+      it: pin an issue that says how to update by hand.

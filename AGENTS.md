@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Windows-only desktop shell: replaces the native Windows taskbar (dock) and adds a notch/island UI and a Start menu. It is a Rust workspace in `native/`, with its UI on Rune (crates `kiri-app`, `kiri-platform`, `kiri-logic`; see `native/ARCHITECTURE.md`). It embeds files from outside `native/`: `src/i18n/locales/` and `public/`. Bun runs the scripts in `scripts/`. CI runs on `windows-latest`.
+Kiri is a desktop shell for Windows: a dock in place of the taskbar, a notch at the top of the screen and a Start menu. `native/` is a Rust workspace of three crates (`kiri-app`, `kiri-platform`, `kiri-logic`) with its UI on Rune; `native/ARCHITECTURE.md` explains it. The program also embeds the texts in `src/i18n/locales/` and the images in `public/`. The tools in `scripts/` run on Bun, and CI on `windows-latest`.
 
 ## Commands
 
@@ -9,10 +9,11 @@ Run from the repo root unless noted. Bun 1.4.0; Rust 1.100.0 (`native/rust-toolc
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked` in `native/` — the native app's gates (run by `build.yml`). `cargo run -p kiri-app` runs it; `KIRI_INSTANCE=dev` gives a shell-only instance beside an installed Kiri
 
 - `bun run installer` — builds the MSI installer (`installer/build.ps1`: `native/target/release/kiri.exe` → `native/target/installer/kiri-<VERSION>-x64.msi` + `.sha256`, ICE-validated). Needs the pinned WiX v5 CLI: `dotnet tool install --global wix --version 5.0.2` and `wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2`; build the exe first (`cargo build --release` in `native/`). `installer/test.ps1` installs, upgrades and uninstalls it for the current user (CI only; it refuses to run elsewhere without `-Force`). Never change the `UpgradeCode` or the component GUIDs in `installer/kiri.wxs`. The MSI is not code-signed
-- `bun install` — deps (CI uses `bun install --frozen-lockfile`; never create a root `package-lock.json`)
-- `bun run i18n:check` — validates `src/i18n/locales/*.json` and that both crates register each one (a `kiri-app` test checks the literal `t!` keys). Missing translations are warnings with a coverage report (English fallback); invalid keys/placeholders/empty values fail
-- `bun run i18n:reference` — regenerate `docs/TRANSLATION_REFERENCE.md` after changing English messages; commit the generated file. CI checks it with `bun run i18n:reference --check`
-- `bun run i18n:test` — catalog validation tests; runs in CI (fallback, interpolation and plurals are tested in `kiri-app`)
+- `bun install` — installs what the scripts need. `bun.lock` is the only lockfile: never add a `package-lock.json`. CI installs with `--frozen-lockfile`
+- `bun run i18n:check` — reads every catalog. Broken JSON, unknown keys, empty texts, wrong placeholders or a language that a crate forgot to register are errors; texts without a translation are only counted, as the app shows them in English. The keys written in `t!` calls are checked by a `kiri-app` test
+- `bun run i18n:reference` — writes `docs/TRANSLATION_REFERENCE.md` from the English texts. Run it after changing one and commit the result; CI runs it with `--check`
+- `bun run i18n:test` — tests of those two scripts. How the app falls back, fills in values and picks plurals is tested in `kiri-app`
+- `bun run third-party` — writes `LICENSES/THIRD-PARTY.txt`, the licences of the crates, icons and fonts in the program. Run it after changing `native/Cargo.lock`; the build runs it with `--check`
 - Versioning: Kiri uses SemVer from `0.1.0` (older `v3.x` tags are history, not Kiri releases). The root `VERSION` file is the single source of truth; `package.json`, `native/Cargo.toml` (workspace) and `native/Cargo.lock` are synced from it. Never edit those version fields by hand
 - `bun run version [major|minor|patch|x.y.z]` — prints, bumps or sets the version and syncs every file (`bump` is an alias). `bun run version --check` fails if any file disagrees with `VERSION` (runs in CI); `--sync` rewrites them from `VERSION`
 - `bun run changelog` — prints unreleased changes since the last `kiri-v*` tag from conventional commits; `--release <x.y.z>` adds that section to `CHANGELOG.md` (an existing section is kept), `--print <x.y.z>` prints it (used for the GitHub release notes)
@@ -31,13 +32,22 @@ Run from the repo root unless noted. Bun 1.4.0; Rust 1.100.0 (`native/rust-toolc
 
 ## Localization
 
-- Every feature or fix that adds or changes app-facing text must include the English entries in `src/i18n/locales/en.json` and use the `t!` helpers in `native/crates/kiri-app/src/i18n/`. This includes settings labels/descriptions, menus, onboarding, dialogs, notices, tooltips, placeholders, and accessibility labels. Do not hardcode new English UI text. Logs, internal identifiers, and names/content supplied by Windows or the user are not translations. The website is separate from the app catalogs.
-- Keep standard i18next JSON v4: nested message keys, `{{name}}` placeholders, and plural keys such as `message_one` / `message_other`. Use `t!("semantic.key", name = value)` or `i18n::t_count("semantic.message", count, &[])`. Translate complete messages rather than concatenated sentence fragments. Do not introduce a custom catalog format or plural/interpolation engine.
-- English is the complete source of truth. Other language files may be partial; missing or invalid messages must safely fall back to English, including plurals. Do not require every language to be updated for a new feature, copy untranslated English into target catalogs, or generate unreviewed translations to fill coverage. When English meaning changes, use a new semantic key or explicitly request review of existing translations.
-- Do not keep localized text across a language change. Use stable identifiers for program behavior, never displayed/translated labels. Keep language persistence and cross-window updates on the existing settings sync path.
-- Native tray messages use the same bundled catalogs through `native/crates/kiri-platform/src/i18n.rs`. When adding a language, register it there and in `native/crates/kiri-app/src/i18n/mod.rs`; see `TRANSLATING.md` for the workflow and layout limitations.
-- After changing English, run `bun run i18n:reference` and include its output. Before finishing localization-related work, run `bun run i18n:check`, `bun run i18n:reference --check` and `bun run i18n:test`, plus the Rust gates. Review dynamic translation keys manually; literal-key checks do not establish complete UI coverage.
-- Contributor instructions live in `TRANSLATING.md`. Issue contributors use the generated English phrase reference; browser contributors use GitHub's normal fork-and-PR flow. Keep these instructions and the translation issue form aligned with the implementation.
+Whatever the user can read or a screen reader can say goes through the catalogs in `src/i18n/locales/`. Logs, identifiers, names that come from Windows or the user, and the website don't.
+
+Writing a text:
+
+- Add it to `en.json` in the same change as the code that shows it, under a key that says what it is for. Show it with `t!("area.key", name = value)`, or `i18n::t_count("area.key", count, &[])` when it depends on a number.
+- The format is i18next JSON v4: nested keys, `{{name}}` for values, `_one` and `_other` for plurals. Keep to it; the app needs no other engine.
+- One message is one whole sentence. Languages order words differently, so never build it from pieces.
+- A text that comes to mean something else gets a new key, so that no old translation stays under it.
+
+Translations:
+
+- Only English has to be complete. The app shows English for whatever a language lacks, so leave the text out of the other catalogs instead of copying the English there, and don't invent translations that nobody will review.
+- The user can change the language at any time: look the text up when drawing, never store it, and never decide anything by comparing a translated label. The language travels like any other setting.
+- `kiri-app` (`src/i18n/mod.rs`) and `kiri-platform` (`src/i18n.rs`, for the tray menu) each list the languages. A new one goes in both.
+
+Before finishing: `bun run i18n:reference`, `bun run i18n:check`, `bun run i18n:test` and the Rust gates. No check sees keys that are put together while running, so read those yourself. [`TRANSLATING.md`](TRANSLATING.md) is the guide for translators; keep it and the translation issue form in step with how this works.
 
 ## Git identity
 
@@ -62,6 +72,6 @@ Pick the cheapest model that can do the task well. Opus orchestrates: it splits 
 ## Gotchas
 
 - Names from before the rename (old config folders, the old settings key prefix, autostart value and agent hook paths) appear only in `native/crates/kiri-platform/src/legacy.rs`, which migrates them. Don't add new uses elsewhere
-- The app hides the native Windows taskbar and registers AppBars while running. Any new exit/restart path must restore the taskbar and unregister AppBars, like the tray menu does. A marker file restores it after a crash
-- The `windows` crate is pinned to 0.62 with an explicit feature list in `Cargo.toml`; add features there when using new Win32 APIs
+- While Kiri runs, the Windows taskbar is hidden and the screen edges are reserved with AppBars. Every way out of the program has to undo both; follow what Quit in the tray menu does. After a crash the watchdog does it, or the next start, which finds a marker file
+- `windows` stays at 0.62. A Win32 function that the compiler can't find usually needs its feature in the list in `Cargo.toml`
 - Commits follow conventional commits (`feat:`, `fix:`); `CHANGELOG.md` and release notes are generated from them; `chore`/`ci`/`docs`/`build`/`style`/`test` commits and commits touching only `docs/*`, `website/*`, `.github/*` or `*.md` are filtered out

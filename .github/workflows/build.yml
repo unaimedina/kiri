@@ -138,13 +138,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # A release build bakes its version into every crate before compiling,
-      # so kiri.exe reports it. The change is not committed here.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: inputs.version != ''
         with:
           bun-version: 1.4.0
 
+      # A release build bakes its version into every crate before compiling,
+      # so kiri.exe reports it. The change is not committed here.
       - name: Set release version
         if: inputs.version != ''
         working-directory: .
@@ -182,6 +181,9 @@ jobs:
       - name: Build release
         run: cargo build --release --workspace --locked
 
+      - name: Check third-party licences
+        run: bun ../scripts/third-party.ts --check
+
       # Only the workspace binaries sit at the top of target/release; build
       # scripts and dependency exes live in build/ and deps/.
       - name: Stage artifact
@@ -194,7 +196,7 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/dist"
           cp "${exes[@]}" "$RUNNER_TEMP/dist/"
-          cat ../LICENSE ../NOTICE.md ../LICENSES/GPL-3.0.txt > "$RUNNER_TEMP/dist/LICENSE"
+          cat ../LICENSE ../NOTICE.md ../LICENSES/GPL-3.0.txt ../LICENSES/THIRD-PARTY.txt > "$RUNNER_TEMP/dist/LICENSE"
           {
             echo "## Native build"
             echo

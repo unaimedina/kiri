@@ -64,12 +64,14 @@ $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 $obj = Join-Path $OutDir 'obj'
 New-Item -ItemType Directory -Force -Path $obj | Out-Null
 
-# The installed LICENSE joins the licence, the notice of what it doesn't cover and the GPL text.
+# The installed LICENSE joins the licence, the notice of what it doesn't cover, the GPL text and the
+# licences of the crates, icons and fonts. The license page leaves out those last ones: they are long.
 $license = Join-Path $obj 'LICENSE'
 $text = ('LICENSE', 'NOTICE.md', 'LICENSES\GPL-3.0.txt' |
     ForEach-Object { [IO.File]::ReadAllText((Join-Path $root $_)).Trim() }) -join "`n`n----`n`n"
-[IO.File]::WriteAllText($license, $text)
-# The license page shows the same text as RTF; generated so it never drifts.
+$thirdParty = [IO.File]::ReadAllText((Join-Path $root 'LICENSES\THIRD-PARTY.txt'))
+[IO.File]::WriteAllText($license, "$text`n`n----`n`n$thirdParty")
+# The license page is RTF; generated so it never drifts.
 $rtf = New-Object System.Text.StringBuilder
 [void]$rtf.Append('{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fmodern Consolas;}}\f0\fs16 ')
 foreach ($ch in $text.ToCharArray()) {

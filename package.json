@@ -14,7 +14,8 @@
     "format": "oxfmt && cd native && cargo fmt --all",
     "i18n:check": "bun scripts/i18n-check.ts",
     "i18n:test": "bun test scripts/i18n.test.ts",
-    "i18n:reference": "bun scripts/i18n-reference.ts"
+    "i18n:reference": "bun scripts/i18n-reference.ts",
+    "third-party": "bun scripts/third-party.ts"
   },
   "devDependencies": {
     "lucide-react": "^1.92.0",

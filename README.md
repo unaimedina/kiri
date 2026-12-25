@@ -124,7 +124,7 @@ Prefer no installer? Each release also has `kiri-<version>-windows-x64.zip` with
 
 You need [rustup](https://rustup.rs/) and the Visual Studio C++ build tools. Rust 1.100.0 is pinned in `native/rust-toolchain.toml`, so rustup installs it on first build.
 
-On Windows on ARM, also install the Visual Studio C++ ARM64 build tools and the Clang component, and put Clang on `PATH` (the `ring` crate needs it).
+Building on an ARM PC takes two more parts of Visual Studio: the C++ build tools for ARM64, and Clang, which has to be on `PATH` to compile the `ring` crate.
 
 Run the app:
 
