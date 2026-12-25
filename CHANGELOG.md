@@ -6,6 +6,41 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 1.2.0 - 2026-12-25
+
+### Features
+
+- **dock:** show one item for each browser profile
+- **onboarding:** give the setup tour a new outline
+- **i18n:** complete the translations and preview them in any language
+- **i18n:** rewrite the app's texts and their translations
+- draw the devices anew
+- remove the agent integrations
+
+### Fixes
+
+- **dock:** close a stuck preview from what is true now
+- **dock:** bring windows to the front more reliably
+- **dock:** ask again for an icon that Windows doesn't have ready
+- **start:** open Kiri's Start menu when Windows opens its own
+- **updater:** keep local builds from replacing themselves with a release
+- always give the taskbar back
+- never leave the Windows key stuck
+- **dock:** activate windows with the attach-input fallback and owned dialogs
+
+### Other
+
+- simplify the last short helpers and refresh their tests
+- join the taskbar, tray and monitor modules
+- rewrite the shelf, calendar, timer and player panels
+- split the notch into small decisions with tests
+- match dock pins and windows more precisely
+- steadier overlays, welcome tour and settings
+- follow windows and monitors with less work
+- make settings, media and updates sturdier
+- reach the tray icons more safely
+- remove the old Tauri app
+
 ## 1.1.2 - 2026-12-21
 
 ### Fixes
