@@ -17,7 +17,7 @@ wmi = "0.14"
 # Reads the thumbnail or text inside Office files for shelf previews.
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 # Updater: GitHub release feed and download (SChannel), checksum.
-ureq = { version = "=3.5.0", default-features = false, features = ["native-tls"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["native-tls"] }
 sha2 = "0.11"
 windows-core = "0.62"
 windows-collections = "0.3"
