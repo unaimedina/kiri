@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Search existing issues
+  - name: Known problems and ideas
     url: https://github.com/unaimedina/kiri/issues?q=is%3Aissue
-    about: Check open and closed reports before opening a new one.
-  - name: Security vulnerability
+    about: Somebody may have reported it already. Open and closed issues are both worth a look.
+  - name: Security problem
     url: https://github.com/unaimedina/kiri/security/advisories/new
-    about: Please report security issues privately, not as a public issue.
-  - name: Installation and documentation
+    about: Only the maintainer sees what you send here. Please don't open a public issue.
+  - name: What Kiri is and how to install it
     url: https://github.com/unaimedina/kiri#readme
-    about: Installation instructions and general information.
+    about: Requirements, installation and settings.
