@@ -1,11 +1,8 @@
-//! Remote announcement card, ported from `src/hooks/useAnnouncement.ts`.
-//!
-//! UI-free: [`fetch`] blocks (call it from a background task). The hook kept the payload and
-//! the last check time in `localStorage`; natively they live in `announcement-cache.json` next to
-//! `settings.json`, so the card survives restarts until dismissed and the hourly throttle holds
-//! across launches. Dismissal is the shared `kiri-announcement-dismissed` setting, as before.
+//! A short message from Kiri's authors, shown as a card until it is dismissed. The last one is
+//! kept beside the settings, so a new launch shows it without asking again. No UI here;
+//! [`fetch`] blocks and belongs on a worker.
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -14,21 +11,38 @@ use crate::platform;
 use crate::state::Settings;
 
 /// Announcement feed. Kiri has none yet, so no request is made until one is set.
-pub const ENDPOINT: Option<&str> = None;
-/// Setting holding the id of the dismissed announcement.
-pub const DISMISSED_KEY: &str = "kiri-announcement-dismissed";
-/// Minimum time between network checks; also the hook's re-check interval.
+const ENDPOINT: Option<&str> = None;
+/// The id dismissed last.
+const DISMISSED_KEY: &str = "kiri-announcement-dismissed";
+/// The feed is asked at most this often, across launches too.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
-pub const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const CACHE_FILE: &str = "announcement-cache.json";
 
-/// Serialises fetches so concurrent callers don't double-fetch (the hook's shared `inflight`):
-/// the second caller finds a fresh cache and returns it.
-static FETCH_LOCK: Mutex<()> = Mutex::new(());
-/// In-memory copy of the cache's announcement (`None` = not read yet).
-static MEMO: Mutex<Option<Option<Announcement>>> = Mutex::new(None);
+/// Held through a check, so that one started meanwhile finds its result instead of asking again.
+static CHECKING: Mutex<()> = Mutex::new(());
+/// The cache file, once read. The notch asks on every poll.
+static MEMORY: Mutex<Option<Cache>> = Mutex::new(None);
 /// Dismissed id of a development instance, which never persists it.
 static DEV_DISMISSED: Mutex<Option<String>> = Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    /// What this test's feed announced. Tests never see the user's own cache.
+    static TEST_FEED: std::cell::RefCell<Option<Announcement>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: makes the feed announce `announcement` on this thread.
+#[cfg(test)]
+pub fn announce_for_test(announcement: Option<Announcement>) {
+    TEST_FEED.set(announcement);
+}
+
+/// A panic while one of these was held left no half-written value behind.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -41,6 +55,14 @@ impl Severity {
         match self {
             Self::Info => "info",
             Self::Warning => "warning",
+        }
+    }
+
+    /// Anything unknown is no reason for alarm.
+    fn parse(name: Option<&str>) -> Self {
+        match name {
+            Some("warning") => Self::Warning,
+            _ => Self::Info,
         }
     }
 }
@@ -57,35 +79,19 @@ pub struct Announcement {
 }
 
 impl Announcement {
-    /// Validates a payload like the hook's `normalize`: `id` and `title` are required
-    /// (trimmed, non-empty); anything but `"warning"` is `Info`.
+    /// Reads the feed's object. `None` without an id and a title.
     pub fn from_json(value: &Value) -> Option<Self> {
-        let text = |key| {
-            value
-                .get(key)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or_default()
-                .to_string()
+        let text = |key: &str| {
+            let text = value.get(key)?.as_str()?.trim();
+            (!text.is_empty()).then(|| text.to_owned())
         };
-        let (id, title) = (text("id"), text("title"));
-        if id.is_empty() || title.is_empty() {
-            return None;
-        }
         Some(Self {
-            id,
-            title,
-            severity: if value.get("severity").and_then(Value::as_str) == Some("warning") {
-                Severity::Warning
-            } else {
-                Severity::Info
-            },
-            body: text("body"),
-            url: value
-                .get("url")
-                .and_then(Value::as_str)
-                .filter(|url| url.starts_with("https://"))
-                .map(str::to_string),
+            id: text("id")?,
+            title: text("title")?,
+            severity: Severity::parse(text("severity").as_deref()),
+            body: text("body").unwrap_or_default(),
+            // The shell opens it: a file or a custom scheme must never get that far.
+            url: text("url").filter(|url| url.starts_with("https://")),
         })
     }
 
@@ -102,71 +108,73 @@ impl Announcement {
         value
     }
 
-    /// Whether `dismissed` (the `kiri-announcement-dismissed` value) hides this announcement.
-    /// A new id replaces an older, already-dismissed one.
-    pub fn is_dismissed(&self, dismissed: Option<&str>) -> bool {
-        dismissed == Some(self.id.as_str())
+    /// Whether `stored`, the id dismissed last, is this one's.
+    pub fn is_dismissed(&self, stored: Option<&str>) -> bool {
+        stored == Some(self.id.as_str())
     }
 }
 
 /// The announcement to show for `settings`, if any: cached and not dismissed.
 pub fn visible(settings: &Settings) -> Option<Announcement> {
-    let dev_dismissed = DEV_DISMISSED.lock().ok().and_then(|d| d.clone());
     cached().filter(|a| {
-        !a.is_dismissed(settings.raw(DISMISSED_KEY)) && !a.is_dismissed(dev_dismissed.as_deref())
+        !a.is_dismissed(settings.raw(DISMISSED_KEY))
+            && !a.is_dismissed(lock(&DEV_DISMISSED).as_deref())
     })
 }
 
-/// The last payload fetched (possibly in an earlier session). Read from disk once, then
-/// kept in memory (the notch asks on every frame).
-pub fn cached() -> Option<Announcement> {
-    let Ok(mut memo) = MEMO.lock() else {
-        return None;
-    };
-    memo.get_or_insert_with(|| read_cache(&cache_path()).announcement)
-        .clone()
-}
-
-fn remember(announcement: Option<Announcement>) {
-    if let Ok(mut memo) = MEMO.lock() {
-        *memo = Some(announcement);
+/// The last announcement fetched, possibly in an earlier session, dismissed or not.
+fn cached() -> Option<Announcement> {
+    #[cfg(test)]
+    {
+        TEST_FEED.with_borrow(Clone::clone)
+    }
+    #[cfg(not(test))]
+    {
+        with_cache(|cache| cache.announcement.clone())
     }
 }
 
-/// The hook's `refresh`: if the last check is under [`CHECK_INTERVAL`] old, returns the cached
-/// payload without touching the network; otherwise fetches, records the check time and replaces
-/// (or clears) the cache. Errors (offline, not deployed) leave the cache alone so the next tick
-/// retries. Does not filter dismissed announcements; see [`Announcement::is_dismissed`].
+/// Reads the cache, from disk the first time.
+fn with_cache<T>(read: impl FnOnce(&Cache) -> T) -> T {
+    read(lock(&MEMORY).get_or_insert_with(|| read_cache(&cache_path())))
+}
+
+/// Asks the feed what there is to announce, unless it was asked within the hour. Blocks. An
+/// error keeps the last answer and doesn't count as a check.
 pub fn fetch() -> Result<Option<Announcement>, String> {
-    let _guard = FETCH_LOCK.lock().map_err(|e| e.to_string())?;
-    let path = cache_path();
-    let cache = read_cache(&path);
+    let Some(endpoint) = ENDPOINT else {
+        return Ok(None);
+    };
+    let _checking = lock(&CHECKING);
     let now = now_ms();
-    if !is_due(cache.checked_at_ms, now) {
-        return Ok(cache.announcement);
+    if with_cache(|cache| !is_due(cache.checked_at_ms, now)) {
+        return Ok(cached());
     }
-    let next = fetch_remote()?;
-    remember(next.clone());
-    // A development instance (`KIRI_INSTANCE`) never writes the real config directory.
-    if super::may_write_settings() {
-        write_cache(
-            &path,
-            &Cache {
-                checked_at_ms: now,
-                announcement: next.clone(),
-            },
-        )?;
-    }
-    Ok(next)
+    let announcement = fetch_remote(endpoint)?;
+    let cache = Cache {
+        checked_at_ms: now,
+        announcement: announcement.clone(),
+    };
+    let written = if super::may_write_settings() {
+        write_cache(&cache_path(), &cache)
+    } else {
+        Ok(())
+    };
+    *lock(&MEMORY) = Some(cache);
+    written.map(|()| announcement)
+}
+
+/// Whether a check is due after one at `checked` (0: never). A clock set back leaves `checked`
+/// in the future; that blocks the next check for an hour at most.
+fn is_due(checked: u64, now: u64) -> bool {
+    checked == 0 || now.abs_diff(checked) >= CHECK_INTERVAL.as_millis() as u64
 }
 
 /// Hides `announcement` in every window by persisting its id.
 /// A development instance only hides it for this process.
 pub fn dismiss(announcement: &Announcement) -> Result<(), String> {
     if !super::may_write_settings() {
-        if let Ok(mut d) = DEV_DISMISSED.lock() {
-            *d = Some(announcement.id.clone());
-        }
+        *lock(&DEV_DISMISSED) = Some(announcement.id.clone());
         return Ok(());
     }
     Settings::set(DISMISSED_KEY, Some(&announcement.id))
@@ -180,10 +188,7 @@ struct Cache {
     announcement: Option<Announcement>,
 }
 
-fn fetch_remote() -> Result<Option<Announcement>, String> {
-    let Some(endpoint) = ENDPOINT else {
-        return Ok(None);
-    };
+fn fetch_remote(endpoint: &str) -> Result<Option<Announcement>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(FETCH_TIMEOUT))
         .build()
@@ -199,12 +204,6 @@ fn fetch_remote() -> Result<Option<Announcement>, String> {
         .map_err(|e| e.to_string())?;
     let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     Ok(Announcement::from_json(&value))
-}
-
-/// `last > 0 && |now - last| < interval` means "checked recently".
-fn is_due(last_ms: u64, now_ms: u64) -> bool {
-    let interval = CHECK_INTERVAL.as_millis() as u64;
-    last_ms == 0 || last_ms.abs_diff(now_ms) >= interval
 }
 
 fn now_ms() -> u64 {
@@ -255,39 +254,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_payloads() {
+    fn texts_are_trimmed_and_the_link_kept() {
         let a = Announcement::from_json(&json!({
-            "id": " v2 ",
+            "id": " winter-1 ",
             "title": " Hello ",
+            "body": "  Snow ahead. ",
             "severity": "warning",
-            "body": " Body ",
-            "url": "https://example.com"
+            "url": "https://example.com/winter",
         }))
         .unwrap();
-        assert_eq!(
-            a,
-            Announcement {
-                id: "v2".into(),
-                severity: Severity::Warning,
-                title: "Hello".into(),
-                body: "Body".into(),
-                url: Some("https://example.com".into()),
-            }
-        );
+        assert_eq!((a.id.as_str(), a.title.as_str()), ("winter-1", "Hello"));
+        assert_eq!(a.body, "Snow ahead.");
+        assert_eq!(a.severity, Severity::Warning);
+        assert_eq!(a.url.as_deref(), Some("https://example.com/winter"));
+    }
 
-        let b = Announcement::from_json(&json!({
-            "id": "x", "title": "T", "severity": "critical", "body": 3, "url": "http://insecure"
-        }))
-        .unwrap();
-        assert_eq!(b.severity, Severity::Info);
-        assert_eq!(b.body, "");
-        assert_eq!(b.url, None);
+    #[test]
+    fn odd_details_fall_back() {
+        for url in ["http://example.com", "file:///C:/x.exe", "custom:run"] {
+            let a = Announcement::from_json(&json!({
+                "id": "i", "title": "t", "body": 7, "severity": "Warning", "url": url,
+            }))
+            .unwrap();
+            assert_eq!((a.body.as_str(), a.severity), ("", Severity::Info));
+            assert_eq!(a.url, None, "{url}");
+        }
+    }
 
-        assert!(Announcement::from_json(&json!({"id": "x", "title": "  "})).is_none());
-        assert!(Announcement::from_json(&json!({"title": "T"})).is_none());
-        assert!(Announcement::from_json(&json!({"id": 1, "title": "T"})).is_none());
-        assert!(Announcement::from_json(&json!(null)).is_none());
-        assert!(Announcement::from_json(&json!([1, 2])).is_none());
+    #[test]
+    fn an_id_and_a_title_are_required() {
+        for value in [
+            json!({"title": "t"}),
+            json!({"id": "i"}),
+            json!({"id": " ", "title": "t"}),
+            json!({"id": "i", "title": ""}),
+            json!({"id": 4, "title": "t"}),
+            json!({"id": "i", "title": 4}),
+            json!(null),
+            json!([{"id": "i", "title": "t"}]),
+        ] {
+            assert_eq!(Announcement::from_json(&value), None, "{value}");
+        }
     }
 
     #[test]
@@ -316,25 +323,23 @@ mod tests {
     }
 
     #[test]
-    fn dismissal_matches_id() {
-        let a = Announcement::from_json(&json!({"id": "v2", "title": "T"})).unwrap();
-        assert!(a.is_dismissed(Some("v2")));
-        assert!(!a.is_dismissed(Some("v1")));
-        assert!(!a.is_dismissed(Some("")));
-        assert!(!a.is_dismissed(None));
+    fn only_its_own_id_dismisses_it() {
+        let a = Announcement::from_json(&json!({"id": "i", "title": "t"})).unwrap();
+        assert!(a.is_dismissed(Some("i")));
+        for stored in [None, Some(""), Some("j")] {
+            assert!(!a.is_dismissed(stored));
+        }
     }
 
     #[test]
-    fn throttles_checks() {
-        let hour = CHECK_INTERVAL.as_millis() as u64;
-        let now = 10 * hour;
-        assert!(is_due(0, now));
-        assert!(!is_due(now - 1, now));
-        assert!(!is_due(now - hour + 1, now));
-        assert!(is_due(now - hour, now));
-        // A clock that moved backwards far enough also re-checks.
-        assert!(is_due(now + hour, now));
-        assert!(!is_due(now + 1, now));
+    fn a_check_is_due_once_an_hour() {
+        const HOUR: u64 = 60 * 60 * 1000;
+        let checked = 100 * HOUR;
+        assert!(is_due(0, 5));
+        assert!(!is_due(checked, checked + HOUR - 1));
+        assert!(!is_due(checked, checked - HOUR + 1));
+        assert!(is_due(checked, checked + HOUR));
+        assert!(is_due(checked, checked - HOUR));
     }
 
     #[test]

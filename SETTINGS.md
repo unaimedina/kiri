@@ -70,8 +70,10 @@ Edit `settings.json` with any text editor while Kiri is running. Changes are app
 | `kiri-weather-lat`              | number string                | (auto)      | Latitude coordinate for weather. Set automatically when a city is selected.        |
 | `kiri-weather-lon`              | number string                | (auto)      | Longitude coordinate for weather. Set automatically when a city is selected.       |
 | `kiri-weather-cached-temp`      | number string                | (none)      | Cached temperature value shown before next API fetch.                              |
-| `kiri-weather-cached-condition` | string                       | (none)      | Cached weather condition text (e.g. "Partly Cloudy").                              |
+| `kiri-weather-cached-condition` | string                       | (none)      | Last weather condition, as its message key (e.g. `weather.conditions.partlyCloudy`). |
 | `kiri-temp-unit`                | `"celsius"` / `"fahrenheit"` | `"celsius"` | Temperature display unit.                                                          |
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).
 
 ### Modules
 

@@ -158,8 +158,7 @@ pub fn on_event(s: &mut Shell, ev: &Event, tx: &mut Tx) {
 /// Timers and animations of every panel; true when state the views read changed.
 pub fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     init(s, tx);
-    let mut changed = controls::levels::poll(s, tx);
-    changed |= now_playing::poll(s, now, tx);
+    let mut changed = now_playing::poll(s, now, tx);
     changed |= controls::poll(s, tx);
     changed |= calendar::poll(s, tx);
     changed |= quick::poll(s, now, tx);

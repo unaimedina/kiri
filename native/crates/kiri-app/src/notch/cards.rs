@@ -1,4 +1,4 @@
-//! The cards that hold the pill until dismissed: the announcement (`.announcement-content`)
+//! The cards that hold the pill until dismissed: the announcement
 //! and the startup update card ("Kiri x.y.z is available" / "What's new").
 use crate::notch::NotchPress;
 use std::time::Duration;
@@ -63,7 +63,7 @@ fn secondary(key: &str, label: String, p: &Palette) -> El {
         )
 }
 
-/// `.announcement-content`: header (megaphone, title, close), body (3 lines), link.
+/// The announcement: a header (megaphone, title, close), body (3 lines), link.
 pub fn announcement(a: &Announcement, p: &Palette) -> El {
     let warning = a.severity == announcement::Severity::Warning;
     let icon_color = if warning {

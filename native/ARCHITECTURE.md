@@ -372,8 +372,11 @@ Port of the `main` window (src/App.tsx). The window (`Surface::overlay`, `Role::
 the active monitor's top edge (`appbar::NOTCH_WINDOW_HEIGHT` × `kiri-scale`, `notch::placement`);
 `kiri-notch-mode` goes through `shell::change_notch_mode` (a dev instance only places the
 window). Everything the notch knows lives in `NotchState`; `poll` runs its state machine
-(`notch::mode`, `KiriMode`), steps the pill's springs by hand, clips the window to what is drawn
-with `win::set_region` (pill, bubbles, tooltip, screen corners) and reports the pill to
+(decisions in the pure, tested `mode`, `rules`, `visibility`, `pulses` and `geometry`; carried out
+by `navigation`, `hover`, `live`, `update_card`), steps the pill's springs by hand (`frame`), clips
+the window to what is drawn
+with `win::set_region` (pill, bubbles, tooltip, screen corners) and reports the pill and its
+bubbles to
 `shell::update_notch_rect` / `set_notch_visible`, hover to `set_notch_hovered`; `view` (in
 `view.rs`) only draws, in CSS px under `Cx::zoom(kiri-scale)`. Every "pointer left" (Rune's
 leave, the mouse hook's `NotchPointerLeft`, a pin ending) is checked against the real cursor
@@ -394,7 +397,7 @@ by position, so a list that reorders under a held press cannot hand it to anothe
 clicks every Command Center control at its centre and near each edge.
 
 Cross-feature API: `notch::alert(s, tx, DeviceAlert)` (device alerts, shortcut notes),
-`rect`, `replace`, `is_open`, `is_shown`, `mode`, `opening_panel`, `may_write_settings`. Shared
+`replace`, `is_open`, `is_shown`, `mode`, `opening_panel`, `may_write_settings`. Shared
 pieces: `notch::media::MediaState`, `notch::alerts`, `notch::roll::RollText` (rolling digits),
 `notch::weather` (fetch/cache). A development instance (and a test) never writes settings or
 caches (`notch::may_write_settings`). A panel shown on request as a sub-view is not remembered

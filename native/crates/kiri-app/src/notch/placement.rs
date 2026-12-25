@@ -20,7 +20,7 @@ fn dev() -> bool {
 
 /// Applies `kiri-notch-mode` (fixed / smart / peek) and places the window. Runs the
 /// blocking AppBar calls off the UI thread; then reconciles once more after layout
-/// settles, like the TSX's `sync_appbar` a second later.
+/// settles, a second later.
 pub fn apply_mode(mode: &'static str) {
     crate::app::system_thread(move || {
         if dev() {

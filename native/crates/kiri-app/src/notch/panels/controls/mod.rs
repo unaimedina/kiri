@@ -1,8 +1,5 @@
-//! The Command Center (`command-center` panel of src/App.tsx), laid out as a grid of rounded
-//! modules in the manner of iOS's Control Center ([`view`]): a connectivity module (Wi-Fi,
-//! Bluetooth, dock mode, notch mode), tall volume and brightness sliders, the media module
-//! while a player has a session, entries to the quick panels (background apps, devices,
-//! system, shelf) and the round action buttons. This file holds the state and the actions.
+//! The Command Center's state and actions: the radios, the dock and notch modes, the energy saver.
+//! `view.rs` draws it; [`levels`] holds its volume and brightness.
 pub mod levels;
 mod view;
 
@@ -13,7 +10,7 @@ use std::time::{Duration, Instant};
 use rune::Tx;
 
 use super::PanelId;
-use crate::notch::{may_write_settings, NotchRequest};
+use crate::notch::{may_write_settings, mode_str, NotchRequest};
 use crate::platform::{self, bus::Event, types::WifiStatus};
 use crate::state::settings::EdgeMode;
 use crate::state::{Settings, Shell};
@@ -22,6 +19,10 @@ use crate::ui::IconName;
 
 /// Wi-Fi changes made outside Kiri are polled this often while the panel is shown.
 const WIFI_POLL: Duration = Duration::from_secs(5);
+/// How often the first Wi-Fi read is repeated if it fails, each time a second later.
+const WIFI_TRIES: u32 = 3;
+/// A radio and its network need a moment after the switch.
+const WIFI_SETTLE: Duration = Duration::from_millis(800);
 
 /// The Command Center's state (`s.notch.panels.controls`).
 pub struct State {
@@ -39,7 +40,12 @@ pub struct State {
     /// Debounced re-reads (`WifiChanged`, `BluetoothChanged`, after a toggle).
     wifi_due: Option<Instant>,
     bt_due: Option<Instant>,
-    /// A failed status read retries while the WLAN service is still starting.
+    /// Counts what the user did to each radio. A read or a failure that started before the last
+    /// change says nothing about the tile any more.
+    wifi_changes: u32,
+    bt_changes: u32,
+    /// A failed status read retries while the WLAN service is still starting: when, and how many
+    /// more times.
     wifi_retry: Option<(Instant, u32)>,
     /// Whether the media module showed when a press began (the layout holds while pressed).
     media_held: bool,
@@ -58,26 +64,20 @@ impl Default for State {
             last_poll: None,
             wifi_due: None,
             bt_due: None,
+            wifi_changes: 0,
+            bt_changes: 0,
             wifi_retry: None,
             media_held: false,
         }
     }
 }
 
-/// The next mode of a tile cycling fixed → smart → peek.
-pub fn next_mode(m: EdgeMode) -> EdgeMode {
-    match m {
+/// The mode a press on the dock or notch tile goes to.
+pub(crate) fn next_mode(mode: EdgeMode) -> EdgeMode {
+    match mode {
         EdgeMode::Fixed => EdgeMode::Smart,
         EdgeMode::Smart => EdgeMode::Peek,
         EdgeMode::Peek => EdgeMode::Fixed,
-    }
-}
-
-fn mode_value(m: EdgeMode) -> &'static str {
-    match m {
-        EdgeMode::Fixed => "fixed",
-        EdgeMode::Smart => "smart",
-        EdgeMode::Peek => "peek",
     }
 }
 
@@ -105,52 +105,45 @@ pub fn hold_layout(s: &mut Shell) {
     s.notch.panels.controls.media_held = s.notch.media.info.has_media;
 }
 
-/// `CommandVolumeIcon`.
-pub fn volume_icon(level: f32) -> IconName {
-    if level <= 0. {
-        IconName::VolumeX
-    } else if level < 0.33 {
-        IconName::Volume
-    } else if level < 0.67 {
-        IconName::Volume1
-    } else {
-        IconName::Volume2
+/// The speaker for a volume as it is shown (0 while muted).
+fn volume_icon(level: f32) -> IconName {
+    match level {
+        l if l <= 0. => IconName::VolumeX,
+        l if l < 0.33 => IconName::Volume,
+        l if l < 0.67 => IconName::Volume1,
+        _ => IconName::Volume2,
     }
 }
 
-/// `CommandBrightnessIcon`.
-pub fn brightness_icon(level: u32) -> IconName {
-    if level < 34 {
-        IconName::SunDim
-    } else if level < 67 {
-        IconName::SunMedium
-    } else {
-        IconName::Sun
+fn brightness_icon(percent: u32) -> IconName {
+    match percent {
+        0..34 => IconName::SunDim,
+        34..67 => IconName::SunMedium,
+        _ => IconName::Sun,
     }
 }
 
-/// The status line of the Wi-Fi tile.
-pub fn wifi_status_text(status: Option<&WifiStatus>) -> String {
-    match status {
-        None => "…".into(),
-        Some(s) if !s.enabled => t!("notch.commandCenter.off"),
-        Some(s) if s.connected => s
-            .ssid
-            .clone()
-            .unwrap_or_else(|| t!("notch.commandCenter.connected")),
-        Some(_) => t!("notch.commandCenter.notConnected"),
-    }
-}
-
-/// The status line of the Bluetooth tile.
-pub fn bluetooth_status_text(enabled: bool, names: &[String]) -> String {
-    if !enabled {
+fn wifi_status_text(status: Option<&WifiStatus>) -> String {
+    let Some(status) = status else {
+        return "…".to_owned();
+    };
+    if !status.enabled {
         return t!("notch.commandCenter.off");
     }
+    match &status.ssid {
+        _ if !status.connected => t!("notch.commandCenter.notConnected"),
+        Some(name) if !name.is_empty() => name.clone(),
+        _ => t!("notch.commandCenter.connected"),
+    }
+}
+
+/// `names`: the connected devices.
+fn bluetooth_status_text(on: bool, names: &[String]) -> String {
     match names {
+        _ if !on => t!("notch.commandCenter.off"),
         [] => t!("notch.commandCenter.on"),
-        [one] => one.clone(),
-        many => crate::i18n::t_count("ui.app.connectedCount", many.len() as i64, &[]),
+        [name] => name.clone(),
+        names => crate::i18n::t_count("ui.app.connectedCount", names.len() as i64, &[]),
     }
 }
 
@@ -179,27 +172,16 @@ fn live() -> bool {
 
 // ---- lifecycle -------------------------------------------------------------------------------
 
-/// Seeds the Bluetooth radio and the Wi-Fi status (`get_bluetooth_state` on mount).
-pub fn init(_: &mut Shell, _: &mut Tx) {
-    if !live() {
-        return;
-    }
-    crate::app::spawn(
-        "cc-bluetooth",
-        || platform::bluetooth::radio_enabled().ok(),
-        |s, bt, _| {
-            if let Some(bt) = bt {
-                s.notch.panels.controls.bluetooth = bt;
-            }
-            refresh_bt_names(s);
-        },
-    );
-    refresh_wifi(3);
+/// Reads the radios once, at startup. The WLAN service may still be starting at sign-in, so
+/// Wi-Fi gets more than one try.
+pub fn init(s: &mut Shell, _: &mut Tx) {
+    refresh_bluetooth(s);
+    refresh_wifi(s, WIFI_TRIES);
 }
 
 pub fn on_open(s: &mut Shell, tx: &mut Tx) {
     s.notch.panels.controls.last_poll = Some(Instant::now());
-    refresh_wifi(0);
+    refresh_wifi(s, 0);
     refresh_saver(s);
     tx.wake_after(WIFI_POLL);
 }
@@ -227,9 +209,13 @@ pub fn poll(s: &mut Shell, tx: &mut Tx) -> bool {
     let shown = super::is_shown(s, PanelId::CommandCenter);
     let c = &mut s.notch.panels.controls;
     let mut wifi = None;
-    if c.wifi_due.is_some_and(|t| now >= t) {
-        c.wifi_due = None;
-        wifi = Some(0);
+    if let Some(t) = c.wifi_due {
+        if now >= t {
+            c.wifi_due = None;
+            wifi = Some(0);
+        } else {
+            tx.wake_after(t - now);
+        }
     }
     if let Some((t, retries)) = c.wifi_retry {
         if now >= t {
@@ -256,43 +242,65 @@ pub fn poll(s: &mut Shell, tx: &mut Tx) -> bool {
         tx.wake_after(WIFI_POLL);
     }
     if let Some(retries) = wifi {
-        refresh_wifi(retries);
+        refresh_wifi(s, retries);
     }
     if saver {
         refresh_saver(s);
     }
-    if bt && live() {
-        crate::app::spawn(
-            "cc-bluetooth",
-            || platform::bluetooth::radio_enabled().ok(),
-            |s, enabled, _| {
-                if let Some(on) = enabled {
-                    s.notch.panels.controls.bluetooth = on;
-                }
-                refresh_bt_names(s);
-            },
-        );
+    if bt {
+        refresh_bluetooth(s);
     }
     false
 }
 
-/// `refreshWifiStatus`, retried `retries` times (1 s, 2 s, …) while the WLAN service is
-/// still starting.
-fn refresh_wifi(retries: u32) {
+/// Reads the Wi-Fi state into the tile. A failed read keeps what it shows and, with `retries`
+/// left, is repeated.
+fn refresh_wifi(s: &Shell, retries: u32) {
     if !live() {
         return;
     }
-    crate::app::spawn(
-        "cc-wifi",
-        platform::wifi::status,
-        move |s, result, tx| match result {
-            Ok(status) => s.notch.panels.controls.wifi = Some(status),
-            Err(_) if retries > 0 => {
-                let wait = Duration::from_secs(u64::from(4 - retries.min(3)));
-                s.notch.panels.controls.wifi_retry = Some((Instant::now() + wait, retries - 1));
+    let changes = s.notch.panels.controls.wifi_changes;
+    crate::app::spawn("cc-wifi", platform::wifi::status, move |s, status, tx| {
+        let c = &mut s.notch.panels.controls;
+        if c.wifi_changes != changes {
+            return;
+        }
+        match status {
+            Ok(status) => c.wifi = Some(status),
+            Err(e) if retries == 0 => eprintln!("kiri: reading the Wi-Fi state failed: {e}"),
+            Err(_) => {
+                let wait = retry_wait(retries);
+                c.wifi_retry = Some((Instant::now() + wait, retries - 1));
                 tx.wake_after(wait);
             }
-            Err(_) => {}
+        }
+    });
+}
+
+/// The pause before the next try, a second longer each time.
+fn retry_wait(retries: u32) -> Duration {
+    Duration::from_secs(u64::from(1 + WIFI_TRIES.saturating_sub(retries)))
+}
+
+/// Reads whether Bluetooth is on, then what is connected.
+fn refresh_bluetooth(s: &Shell) {
+    if !live() {
+        return;
+    }
+    let changes = s.notch.panels.controls.bt_changes;
+    crate::app::spawn(
+        "cc-bluetooth",
+        platform::bluetooth::radio_enabled,
+        move |s, on, _| {
+            let c = &mut s.notch.panels.controls;
+            if c.bt_changes != changes {
+                return;
+            }
+            match on {
+                Ok(on) => c.bluetooth = on,
+                Err(e) => eprintln!("kiri: reading the Bluetooth state failed: {e}"),
+            }
+            refresh_bt_names(s);
         },
     );
 }
@@ -320,6 +328,7 @@ fn refresh_bt_names(s: &mut Shell) {
     if !live() {
         return;
     }
+    let changes = s.notch.panels.controls.bt_changes;
     crate::app::spawn(
         "cc-bt-names",
         || {
@@ -330,9 +339,12 @@ fn refresh_bt_names(s: &mut Shell) {
                     .collect::<Vec<_>>()
             })
         },
-        |s, names, _| {
+        move |s, names, _| {
+            let c = &mut s.notch.panels.controls;
             if let Ok(names) = names {
-                s.notch.panels.controls.bt_names = names;
+                if c.bt_changes == changes {
+                    c.bt_names = names;
+                }
             }
         },
     );
@@ -340,40 +352,59 @@ fn refresh_bt_names(s: &mut Shell) {
 
 // ---- actions -------------------------------------------------------------------------------
 
-/// `toggleWifi`: optimistic, rolled back on failure, re-read after 800 ms.
+/// The Wi-Fi state as the tile shows it right after its switch is pressed. Until the first read
+/// the radio counts as off.
+fn switched(status: Option<&WifiStatus>) -> WifiStatus {
+    let Some(status) = status else {
+        return WifiStatus {
+            enabled: true,
+            available: true,
+            ..WifiStatus::default()
+        };
+    };
+    let mut next = status.clone();
+    next.enabled = !status.enabled;
+    if !next.enabled {
+        next.connected = false;
+        next.ssid = None;
+    }
+    next
+}
+
+/// Switches the Wi-Fi radio. The tile changes at once and goes back if Windows refuses.
 fn toggle_wifi(s: &mut Shell) {
     let c = &mut s.notch.panels.controls;
-    let previous = c.wifi.clone();
-    let on = !previous.as_ref().is_some_and(|s| s.enabled);
-    c.wifi = Some(WifiStatus {
-        enabled: on,
-        connected: on && previous.as_ref().is_some_and(|s| s.connected),
-        ssid: if on {
-            previous.as_ref().and_then(|s| s.ssid.clone())
-        } else {
-            None
-        },
-        available: previous.as_ref().is_none_or(|s| s.available),
-        ethernet: previous.as_ref().is_some_and(|s| s.ethernet),
-    });
+    let next = switched(c.wifi.as_ref());
+    let on = next.enabled;
+    let before = c.wifi.replace(next);
+    c.wifi_changes = c.wifi_changes.wrapping_add(1);
     if !live() {
         return;
     }
+    let changes = c.wifi_changes;
     crate::app::spawn(
-        "cc-wifi-toggle",
+        "cc-wifi-switch",
         move || platform::wifi::set_enabled(on),
         move |s, result, tx| {
             let c = &mut s.notch.panels.controls;
-            if result.is_err() {
-                c.wifi = previous;
-            } else {
-                c.wifi_due = Some(Instant::now() + Duration::from_millis(800));
-                tx.wake_after(Duration::from_millis(800));
+            if let Err(e) = &result {
+                eprintln!("kiri: switching Wi-Fi failed: {e}");
             }
+            if c.wifi_changes != changes {
+                return;
+            }
+            // A read that ran while the radio was switching saw neither state for sure.
+            c.wifi_changes = c.wifi_changes.wrapping_add(1);
+            if result.is_err() {
+                c.wifi = before;
+            }
+            c.wifi_due = Some(Instant::now() + WIFI_SETTLE);
+            tx.wake_after(WIFI_SETTLE);
         },
     );
 }
 
+/// Switches the Bluetooth radio, like [`toggle_wifi`].
 fn toggle_bluetooth(s: &mut Shell) {
     let c = &mut s.notch.panels.controls;
     let on = !c.bluetooth;
@@ -381,18 +412,28 @@ fn toggle_bluetooth(s: &mut Shell) {
     if !on {
         c.bt_names.clear();
     }
+    c.bt_changes = c.bt_changes.wrapping_add(1);
     if !live() {
         return;
     }
+    let changes = c.bt_changes;
     crate::app::spawn(
-        "cc-bt-toggle",
-        move || platform::bluetooth::set_radio_enabled(on).is_ok(),
-        move |s, ok, _| {
-            if ok {
-                refresh_bt_names(s);
-            } else {
-                s.notch.panels.controls.bluetooth = !on;
+        "cc-bluetooth-switch",
+        move || platform::bluetooth::set_radio_enabled(on),
+        move |s, result, _| {
+            let c = &mut s.notch.panels.controls;
+            if let Err(e) = &result {
+                eprintln!("kiri: switching Bluetooth failed: {e}");
             }
+            if c.bt_changes != changes {
+                return;
+            }
+            c.bt_changes = c.bt_changes.wrapping_add(1);
+            if result.is_err() {
+                c.bluetooth = !on;
+            }
+            // Also after a failure: the names were cleared with the switch.
+            refresh_bt_names(s);
         },
     );
 }
@@ -413,8 +454,7 @@ fn notch_mode(s: &Shell) -> EdgeMode {
         .unwrap_or_else(|| s.settings.notch_mode())
 }
 
-/// `toggleDockModeSetting` / `toggleNotchModeSetting`: the dock and notch apply the saved
-/// value themselves (`SettingChanged`).
+/// Saves the next mode of the notch or the dock; both follow their setting.
 fn cycle(s: &mut Shell, notch: bool) {
     let next = next_mode(if notch { notch_mode(s) } else { dock_mode(s) });
     let key = if notch {
@@ -423,7 +463,7 @@ fn cycle(s: &mut Shell, notch: bool) {
         "kiri-dock-mode"
     };
     if may_write_settings() && live() {
-        if let Err(e) = Settings::set(key, Some(mode_value(next))) {
+        if let Err(e) = Settings::set(key, Some(mode_str(next))) {
             eprintln!("kiri: saving {key} failed: {e}");
         }
     } else if notch {
@@ -523,46 +563,65 @@ mod tests {
     use rune::{Cx, El, Env, Runtime};
 
     #[test]
-    fn modes_cycle_fixed_smart_peek() {
-        assert_eq!(next_mode(EdgeMode::Fixed), EdgeMode::Smart);
-        assert_eq!(next_mode(EdgeMode::Smart), EdgeMode::Peek);
-        assert_eq!(next_mode(EdgeMode::Peek), EdgeMode::Fixed);
+    fn a_mode_tile_cycles() {
+        let modes = [EdgeMode::Fixed, EdgeMode::Smart, EdgeMode::Peek];
+        for (i, mode) in modes.into_iter().enumerate() {
+            assert_eq!(next_mode(mode), modes[(i + 1) % 3]);
+        }
     }
 
     #[test]
-    fn level_icons_follow_the_tsx_thresholds() {
-        assert_eq!(volume_icon(0.), IconName::VolumeX);
-        assert_eq!(volume_icon(0.2), IconName::Volume);
-        assert_eq!(volume_icon(0.5), IconName::Volume1);
-        assert_eq!(volume_icon(0.9), IconName::Volume2);
-        assert_eq!(brightness_icon(10), IconName::SunDim);
-        assert_eq!(brightness_icon(50), IconName::SunMedium);
-        assert_eq!(brightness_icon(90), IconName::Sun);
+    fn level_icons_have_bands() {
+        let volume = [0., 0.2, 0.5, 0.9].map(volume_icon);
+        use IconName::*;
+        assert_eq!(volume, [VolumeX, Volume, Volume1, Volume2]);
+        assert_eq!([10, 50, 90].map(brightness_icon), [SunDim, SunMedium, Sun]);
     }
 
-    #[test]
-    fn tile_status_lines() {
-        crate::i18n::apply_language_setting(Some("en"));
-        assert_eq!(wifi_status_text(None), "…");
-        let mut s = WifiStatus {
+    fn connected(ssid: Option<&str>) -> WifiStatus {
+        WifiStatus {
             enabled: true,
             connected: true,
-            ssid: Some("Home".into()),
+            ssid: ssid.map(str::to_owned),
             available: true,
-            ethernet: false,
+            ethernet: true,
+        }
+    }
+
+    #[test]
+    fn captions_tell_the_radio_state() {
+        let _ = shell(); // English
+        assert_eq!(wifi_status_text(None), "…");
+        assert_eq!(wifi_status_text(Some(&connected(Some("Attic")))), "Attic");
+        assert_eq!(wifi_status_text(Some(&connected(None))), "Connected");
+        let idle = WifiStatus {
+            connected: false,
+            ..connected(None)
         };
-        assert_eq!(wifi_status_text(Some(&s)), "Home");
-        s.connected = false;
-        assert_eq!(wifi_status_text(Some(&s)), "Not connected");
-        s.enabled = false;
-        assert_eq!(wifi_status_text(Some(&s)), "Off");
-        assert_eq!(bluetooth_status_text(false, &[]), "Off");
+        assert_eq!(wifi_status_text(Some(&idle)), "Not connected");
+        assert_eq!(wifi_status_text(Some(&WifiStatus::default())), "Off");
+
+        let names = ["Mouse".to_owned(), "Speaker".to_owned()];
+        assert_eq!(bluetooth_status_text(false, &names), "Off");
         assert_eq!(bluetooth_status_text(true, &[]), "On");
-        assert_eq!(bluetooth_status_text(true, &["Buds".into()]), "Buds");
-        assert_eq!(
-            bluetooth_status_text(true, &["A".into(), "B".into()]),
-            "2 connected"
-        );
+        assert_eq!(bluetooth_status_text(true, &names[..1]), "Mouse");
+        assert_eq!(bluetooth_status_text(true, &names), "2 connected");
+    }
+
+    #[test]
+    fn switching_wifi_off_forgets_the_network() {
+        let off = switched(Some(&connected(Some("Attic"))));
+        assert!(!off.enabled && !off.connected && off.ssid.is_none());
+        assert!(off.available && off.ethernet, "the rest stays");
+        assert!(switched(Some(&off)).enabled);
+        // Not read yet: the first press switches on.
+        let first = switched(None);
+        assert!(first.enabled && first.available && !first.ethernet);
+    }
+
+    #[test]
+    fn retries_wait_longer_each_time() {
+        assert_eq!([3, 2, 1].map(|left| retry_wait(left).as_secs()), [1, 2, 3]);
     }
 
     fn test_view(s: &Shell, cx: &mut Cx<Shell>) -> El {

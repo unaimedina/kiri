@@ -77,7 +77,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .inert(),
     );
     if n.drag_outline {
-        // `.kiri.drag-hover`: 2px dashed, a few px outside the pill.
+        // A few px outside the pill.
         let gap = super::DRAG_OUTLINE_GAP;
         root = root.child(
             el().key("notch/drag-outline")
@@ -419,15 +419,13 @@ fn body(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> Option<El> {
                     wake(tx);
                 })
         }),
-        KiriMode::Announcement => {
-            super::announcement::visible(&s.settings).map(|a| cards::announcement(&a, p))
-        }
+        KiriMode::Announcement => n.announcement.as_ref().map(|a| cards::announcement(a, p)),
         KiriMode::Update => {
             let notes = f.update_notes?;
             let notice = n.update_notice.as_ref()?;
             Some(cards::update(s, notice, p, notes))
         }
-        mode if n.open || !matches!(mode, KiriMode::Music | KiriMode::CommandCenter) => {
+        _ => {
             let (id, (pw, ph)) = f.panel?;
             let size = (pw, (ph - ROW_HEIGHT).max(0.));
             Some(
@@ -444,7 +442,6 @@ fn body(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> Option<El> {
                     .child(panels::view(s, cx, id, size)),
             )
         }
-        _ => None,
     }
 }
 
@@ -498,7 +495,7 @@ fn bubbles(s: &Shell, cx: &mut Cx<Shell>, f: &Frame, p: &Palette) -> Vec<El> {
 
 // ---- tooltip --------------------------------------------------------------------------------
 
-/// `.status-tooltip`: below the collapsed pill, or beside the open one on the widget's side,
+/// A widget's tooltip: below the collapsed pill, or beside the open one on the widget's side,
 /// level with the widget.
 fn tooltip(s: &Shell, f: &Frame, p: &Palette) -> Option<El> {
     let n = &s.notch;

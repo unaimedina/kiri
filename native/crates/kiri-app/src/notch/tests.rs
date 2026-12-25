@@ -3,8 +3,21 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use kiri_logic::notch_hover::ScreenRect;
+
+use super::announcement::Announcement;
+use super::frame::{step, test_window};
+use super::hover::{release_hover, test_cursor};
+use super::live::on_battery;
+use super::navigation::{drain_requests, offer_alert, remembered_tab, sync};
+use super::update_card::apply_update_notice;
 use super::*;
+use crate::anim::FrameClock;
 use crate::notch::alerts::AlertNote;
+use crate::platform::bus::{Edge, Event};
+use crate::platform::types::{UpdateNotice, UpdateNoticeKind};
+use crate::state::settings::EdgeMode;
+use crate::state::Settings;
 
 fn shell(extra: &[(&str, &str)]) -> Shell {
     let mut map = BTreeMap::new();
@@ -141,7 +154,7 @@ fn a_switched_off_tab_shows_as_a_sub_view_only_when_requested() {
         .requests
         .push(NotchRequest::Show(PanelId::CommandCenter));
     drain_requests(&mut s);
-    set_mode(&mut s, KiriMode::System);
+    s.notch.mode = KiriMode::System;
     sync(&mut s, Instant::now());
     assert_eq!(s.notch.mode, KiriMode::Calendar);
 }
@@ -196,6 +209,155 @@ fn peek_mode_hides_until_an_event_or_hover() {
     drain_requests(&mut s);
     step(&mut s, now);
     assert!(s.notch.frame.shown);
+}
+
+fn update_notice() -> UpdateNotice {
+    UpdateNotice {
+        kind: UpdateNoticeKind::Available,
+        version: "9.1.0".into(),
+        notes: String::new(),
+        url: "https://example.com".into(),
+    }
+}
+
+/// An announcement on this test's feed, with an id no other test uses (dismissing is global).
+fn announce(id: &str) -> Announcement {
+    let a = Announcement {
+        id: id.into(),
+        severity: announcement::Severity::Info,
+        title: "Hello".into(),
+        body: String::new(),
+        url: None,
+    };
+    announcement::announce_for_test(Some(a.clone()));
+    a
+}
+
+fn poll_state(s: &mut Shell) -> KiriMode {
+    sync(s, Instant::now());
+    s.notch.mode
+}
+
+#[test]
+fn a_card_waits_until_the_notch_is_closed() {
+    let mut s = shell(&[]);
+    on_pill_hover(&mut s, true);
+    on_pill_press(&mut s);
+    apply_update_notice(&mut s, Some(update_notice()));
+    assert_eq!(poll_state(&mut s), KiriMode::Calendar);
+    on_pill_hover(&mut s, false);
+    assert_eq!(poll_state(&mut s), KiriMode::Update);
+    // Nothing opens over it, and nothing but its buttons ends it.
+    on_pill_press(&mut s);
+    assert!(!on_wheel(&mut s, 40.));
+    s.notch.requests = vec![
+        NotchRequest::Close,
+        NotchRequest::Show(PanelId::Wifi),
+        NotchRequest::Open(PanelId::Shelf),
+        NotchRequest::ReleaseHover,
+    ];
+    drain_requests(&mut s);
+    offer_alert(&mut s, note("a"));
+    assert!(!s.notch.open);
+    assert_eq!(poll_state(&mut s), KiriMode::Update);
+    apply_update_notice(&mut s, None);
+    assert_eq!(poll_state(&mut s), KiriMode::Status);
+}
+
+#[test]
+fn an_announcement_comes_back_after_the_update_card() {
+    let mut s = shell(&[("kiri-notch-mode", "peek")]);
+    let a = announce("behind-the-update");
+    assert_eq!(poll_state(&mut s), KiriMode::Announcement);
+    step(&mut s, Instant::now());
+    assert!(s.notch.frame.shown, "it peeks");
+    assert_eq!(s.notch.h.target(), 148.);
+    apply_update_notice(&mut s, Some(update_notice()));
+    assert_eq!(poll_state(&mut s), KiriMode::Update);
+    apply_update_notice(&mut s, None);
+    s.notch.visibility = Default::default();
+    assert_eq!(poll_state(&mut s), KiriMode::Announcement);
+    step(&mut s, Instant::now());
+    assert!(!s.notch.frame.shown, "it peeks only once");
+    announcement::dismiss(&a).unwrap();
+    assert_eq!(poll_state(&mut s), KiriMode::Status);
+}
+
+#[test]
+fn a_late_answer_does_not_show_a_panel_in_a_closed_notch() {
+    let mut s = shell(&[]);
+    s.notch.requests.push(NotchRequest::Show(PanelId::Wifi));
+    drain_requests(&mut s);
+    assert_eq!(s.notch.mode, KiriMode::Status);
+}
+
+#[test]
+fn leaving_a_widget_keeps_the_next_ones_tooltip() {
+    let mut s = shell(&[]);
+    on_widget_hover(&mut s, "cpu", true);
+    on_widget_hover(&mut s, "ram", true);
+    on_widget_hover(&mut s, "cpu", false);
+    assert_eq!(s.notch.tooltip.as_ref().map(|t| t.id.as_str()), Some("ram"));
+    on_widget_hover(&mut s, "ram", false);
+    assert!(s.notch.tooltip.is_none());
+}
+
+#[test]
+fn the_clock_leads_to_the_calendar_if_there_is_one() {
+    let mut s = shell(&[("kiri-notch-default-panel", "command-center")]);
+    on_clock_click(&mut s);
+    assert!(is_shown(&s, PanelId::CommandCenter));
+    on_clock_click(&mut s);
+    assert!(is_shown(&s, PanelId::Calendar));
+    let mut s = shell(&[("kiri-calendar-enabled", "false")]);
+    on_clock_click(&mut s);
+    on_clock_click(&mut s);
+    assert!(is_shown(&s, PanelId::CommandCenter));
+}
+
+#[test]
+fn music_takes_the_resting_view_and_leaves_an_open_panel_alone() {
+    let mut s = shell(&[("kiri-notch-mode", "peek")]);
+    let mut info = crate::notch::panels::now_playing::demo::track();
+    let mut tx = Tx::default();
+    on_event(&mut s, &Event::MediaUpdate(info.clone()), &mut tx);
+    assert_eq!(poll_state(&mut s), KiriMode::Music);
+    step(&mut s, Instant::now());
+    assert!(s.notch.frame.shown, "a new track peeks");
+    assert!(s.notch.frame.compact_icons && s.notch.frame.panel.is_none());
+    open_view(&mut s, KiriMode::Calendar);
+    info.has_media = false;
+    on_event(&mut s, &Event::MediaUpdate(info), &mut tx);
+    assert_eq!(poll_state(&mut s), KiriMode::Calendar);
+    release_hover(&mut s);
+    assert_eq!(poll_state(&mut s), KiriMode::Status);
+}
+
+#[test]
+fn battery_readings_show_and_survive_a_failed_one() {
+    let details = |percent: Option<f64>, plugged_in| kiri_logic::battery_tooltip::BatteryDetails {
+        present: percent.is_some(),
+        percent,
+        plugged_in,
+        charging: plugged_in,
+        ..Default::default()
+    };
+    let mut s = shell(&[]);
+    on_battery(&mut s, true, Some(details(Some(80.), false)), false);
+    on_battery(&mut s, true, None, true);
+    assert!(s.notch.battery.is_some() && s.notch.saver);
+    on_battery(&mut s, true, Some(details(Some(80.), true)), false);
+    step(&mut s, Instant::now());
+    assert!(s.notch.frame.pulse, "plugged in");
+    assert_eq!(s.notch.w.target(), 200.);
+    // A desktop, or the module switched off.
+    on_battery(&mut s, true, Some(details(None, true)), false);
+    assert_eq!(s.notch.battery, None);
+    // Nothing pulses before the notch has started.
+    let mut s = shell(&[]);
+    s.notch.created = Some(Instant::now());
+    on_battery(&mut s, true, Some(details(Some(5.), false)), false);
+    assert!(!s.notch.pulses.showing(Instant::now()).any());
 }
 
 // ---- the whole notch in a headless runtime ----------------------------------------------------
