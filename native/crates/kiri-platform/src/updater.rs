@@ -21,6 +21,7 @@
 //! being auto-installed; and, on the first start after an install, a one-time "What's new" card
 //! with the notes of what was installed.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError, TryLockError};
 
@@ -161,12 +162,26 @@ fn may_install_itself(state: &SavedState, version: &str, date: Option<&str>) -> 
     )
 }
 
+/// Whether this Kiri runs from where Cargo built it.
+fn is_local_build() -> bool {
+    cfg!(debug_assertions)
+        || std::env::current_exe().is_ok_and(|exe| exe.parent().is_some_and(is_cargo_output))
+}
+
+/// Cargo keeps its lock file in each folder it builds into.
+fn is_cargo_output(folder: &Path) -> bool {
+    folder.join(".cargo-lock").is_file()
+}
+
 /// What a start does about updates: the "What's new" card, the daily check, and then either the
-/// automatic install or the update card. Blocks.
+/// automatic install or the update card. Nothing in a local build. Blocks.
 pub fn run_startup_check() {
-    if !cfg!(debug_assertions) {
-        notice::offer_whats_new();
+    if is_local_build() {
+        // An update would replace what was just built with the published version.
+        emit(Event::AutoUpdateStatus(AutoUpdateStatus::Done));
+        return;
     }
+    notice::offer_whats_new();
     // The splash stays up from `Checking` to `Done`.
     let on_splash = crate::settings::get("kiri-auto-update").as_deref() == Some("true");
     let splash_done = || {
@@ -202,7 +217,7 @@ pub fn run_startup_check() {
 
 #[cfg(test)]
 mod tests {
-    use super::auto_install_due;
+    use super::{auto_install_due, is_cargo_output};
 
     #[test]
     fn an_update_installs_itself_only_when_everything_allows_it() {
@@ -211,5 +226,17 @@ mod tests {
         assert!(!auto_install_due(true, true, true, false));
         assert!(!auto_install_due(true, false, false, false));
         assert!(!auto_install_due(true, false, true, true));
+    }
+
+    #[test]
+    fn only_a_folder_that_cargo_builds_into_is_a_local_build() {
+        let folder = std::env::temp_dir().join(format!("kiri-local-build-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let before = is_cargo_output(&folder);
+        std::fs::write(folder.join(".cargo-lock"), "").unwrap();
+        let after = is_cargo_output(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(!before);
+        assert!(after);
     }
 }
