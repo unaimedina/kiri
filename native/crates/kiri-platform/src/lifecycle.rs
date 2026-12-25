@@ -30,10 +30,11 @@ pub fn run_special_process() -> bool {
 /// Single instance, diagnostics, settings, crash recovery and the work that
 /// needs no windows. Returns false when another instance owns Kiri.
 pub fn init() -> bool {
-    install_ctrl_handler();
     if !crate::instance::acquire() {
         return false;
     }
+    // Only now: a second instance that is closed must not undo what the running one did.
+    install_ctrl_handler();
     crate::diagnostics::initialize();
     crate::settings::migrate_legacy();
     crate::taskbar::init_marker();
@@ -111,10 +112,7 @@ fn install_ctrl_handler() {
             || ctrl_type == CTRL_BREAK_EVENT
             || ctrl_type == CTRL_CLOSE_EVENT
         {
-            crate::taskbar::set_taskbar_visibility(true, true);
-            NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
-            crate::osd::set_native_osd_suppressed(false);
-            crate::watchdog::signal_clean_exit();
+            crate::shell::prepare_exit();
         }
         BOOL(0)
     }

@@ -1,377 +1,369 @@
-//! AppBar registration for the notch (top strip, fixed mode only) and the
-//! dock (bottom strip, fixed mode), plus the placement of those two windows
-//! at the edges of the active monitor.
+//! Places the notch, and reserves screen space for the notch and the dock.
 //!
-//! Registering an AppBar reserves screen space, so maximized windows stop
-//! short of Kiri. All geometry is physical pixels.
+//! The dock window itself is placed by the app; this only shows it, because the Windows taskbar
+//! may go only once the dock is there to be seen. Everything here waits for Explorer or for the
+//! UI thread, so it doesn't belong on the UI thread. [`release_all`] is the exception.
 
-use crate::state::{
-    DOCK_APPBAR_REGISTERED, MAIN_APPBAR_REGISTERED, NATIVE_TASKBAR_HIDDEN, SHUTTING_DOWN,
-};
-use crate::windows::{re_assert_topmost, update_window_ex_style, Role};
-use std::sync::atomic::Ordering;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::Duration;
+
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsWindowVisible, SetWindowPos, ShowWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
 };
 
-/// What the dock adds around an icon vertically at scale 1: 5px tile padding above and
-/// below the icon and the bar's 9px padding above and below the tile (`src/Dock.css`).
-pub const DOCK_CHROME_HEIGHT: f64 = 28.0;
+use crate::monitor::{active_monitor, Monitor};
+use crate::state::{
+    CURRENT_FOREGROUND_FULLSCREEN, DOCK_APPBAR_REGISTERED, NATIVE_TASKBAR_HIDDEN, SHUTTING_DOWN,
+};
+use crate::types::IntRect;
+use crate::windows::{handle, re_assert_topmost, Role};
+use crate::{settings, taskbar};
 
-/// Height of the dock bar (and of its window) at scale 1 for icons of `icon_size` (62 for
-/// the default 34px icons); fixed mode reserves exactly this as an AppBar.
+mod strip;
+
+use strip::{DOCK, NOTCH};
+
+/// The height of the notch's window: room for the open notch. At 96 DPI and scale 1, like all
+/// sizes here.
+pub const NOTCH_WINDOW_HEIGHT: f64 = 480.0;
+const NOTCH_RESERVED_HEIGHT: f64 = 40.0;
+/// What the dock adds to its icons.
+const DOCK_CHROME_HEIGHT: f64 = 28.0;
+
+/// At the start of a session there may be no monitor or window yet.
+const RETRIES: u32 = 10;
+const RETRY_PAUSE: Duration = Duration::from_millis(500);
+
+// ---- sizes and rules ---------------------------------------------------------------------------
+
+/// The height of the dock, and of its strip, for icons of this size.
 pub fn dock_reserved_height(icon_size: f64) -> f64 {
     icon_size + DOCK_CHROME_HEIGHT
 }
 
-/// The dock bar's height in physical pixels on a monitor of `dpi_scale`.
-pub fn dock_bar_height_px(dpi_scale: f64) -> i32 {
-    (dock_reserved_height(crate::settings::dock_icon_size())
-        * crate::settings::kiri_scale()
-        * dpi_scale)
-        .round() as i32
-}
-/// Height of the notch window at scale 1 (it spans the monitor's width).
-pub const NOTCH_WINDOW_HEIGHT: f64 = 480.0;
-/// Height of the notch's reserved top strip at scale 1.
-pub const NOTCH_RESERVED_HEIGHT: f64 = 40.0;
-
-/// Serializes notch AppBar register/unregister decisions so mode switches
-/// and display/power events cannot interleave.
-static MAIN_APPBAR_LOCK: Mutex<()> = Mutex::new(());
-static DOCK_APPBAR_LOCK: Mutex<()> = Mutex::new(());
-
-fn lock(mutex: &'static Mutex<()>) -> std::sync::MutexGuard<'static, ()> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
+fn dock_strip_px(icon_size: f64, scale: f64) -> i32 {
+    (dock_reserved_height(icon_size) * scale).round() as i32
 }
 
-fn window_rect(hwnd: HWND) -> Option<RECT> {
-    let mut rect = RECT::default();
-    unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
-    Some(rect)
+fn notch_strip_px(scale: f64) -> i32 {
+    (NOTCH_RESERVED_HEIGHT * scale) as i32
 }
 
-/// Shows a Kiri window without activating it.
-pub(crate) fn show_window(hwnd: HWND) -> bool {
-    unsafe {
-        if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        }
-        IsWindowVisible(hwnd).as_bool()
-    }
+/// The app computes the same rectangle, and the window would jump if they differed by a pixel.
+fn notch_window_px(scale: f64) -> i32 {
+    (NOTCH_WINDOW_HEIGHT * scale) as i32
 }
 
-/// Moves and sizes a window, returning whether it ended exactly there.
-pub(crate) fn place_window(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) -> bool {
-    if let Some(r) = window_rect(hwnd) {
-        if r.left == x && r.top == y && r.right - r.left == width && r.bottom - r.top == height {
-            return true;
-        }
-    }
-    let moved = unsafe {
-        SetWindowPos(
-            hwnd,
-            None,
-            x,
-            y,
-            width,
-            height,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        )
-    }
-    .is_ok();
-    moved
-        && window_rect(hwnd).is_some_and(|r| {
-            r.left == x && r.top == y && r.right - r.left == width && r.bottom - r.top == height
-        })
+fn scale_on(monitor: &Monitor) -> f64 {
+    settings::kiri_scale() * monitor.scale_factor
 }
 
-/// Removes any AppBar registration of `hwnd`.
-pub fn unregister_native(hwnd: HWND) {
-    unsafe {
-        let mut abd = APPBARDATA {
-            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-            hWnd: hwnd,
-            ..Default::default()
-        };
-        SHAppBarMessage(ABM_REMOVE, &mut abd);
-    }
-}
-
-/// Unregisters the notch and dock AppBars so Windows gives their work area back.
-pub fn release_all() {
-    for role in [Role::Notch, Role::Dock] {
-        if let Some(hwnd) = crate::windows::handle(role) {
-            unregister_native(hwnd);
-        }
-    }
-    MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-    DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-}
-
-// ---- Notch -----------------------------------------------------------------
-
-/// Whether the notch's top strip should be reserved as an AppBar. Only fixed
-/// mode reserves screen space; an unset mode defaults to fixed.
+/// Whether the notch keeps its strip free of other windows: in the fixed mode, the default.
 pub fn notch_mode_reserves_work_area(mode: Option<&str>) -> bool {
-    mode.map(|m| m == "fixed").unwrap_or(true)
+    mode.is_none_or(|mode| mode == "fixed")
 }
 
-/// Spans the notch window across the active monitor's top edge
-/// (`NOTCH_WINDOW_HEIGHT` tall), as smart/peek mode needs without an AppBar.
-pub fn place_notch_window() {
-    let (Some(hwnd), Some(monitor)) = (
-        crate::windows::handle(Role::Notch),
-        crate::monitor::active_monitor(),
-    ) else {
+/// Whether the dock keeps its strip free of other windows: only in the fixed mode, not the default.
+pub(crate) fn dock_mode_reserves_work_area(mode: Option<&str>) -> bool {
+    mode == Some("fixed")
+}
+
+pub(crate) fn setting_reserves_dock() -> bool {
+    dock_mode_reserves_work_area(settings::get("kiri-dock-mode").as_deref())
+}
+
+/// Shows the dock's window, except over a full-screen game: the app hid it for that, and a game
+/// that changes the resolution brings us here.
+fn may_show_dock(full_screen: bool) -> bool {
+    !full_screen
+}
+
+fn dock_wanted() -> bool {
+    settings::dock_enabled() && !SHUTTING_DOWN.load(Ordering::SeqCst)
+}
+
+// ---- windows -----------------------------------------------------------------------------------
+
+fn is_visible(window: HWND) -> bool {
+    // SAFETY: a plain query; false for a window that is gone.
+    unsafe { IsWindowVisible(window) }.as_bool()
+}
+
+/// Shows a window without activating it. Returns whether it is visible now.
+pub(crate) fn show_window(hwnd: HWND) -> bool {
+    if !is_visible(hwnd) {
+        // SAFETY: a plain call, which does nothing to a window that is gone.
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    }
+    is_visible(hwnd)
+}
+
+fn place_window(window: HWND, to: IntRect) {
+    let mut now = RECT::default();
+    // SAFETY: `now` outlives the call; both calls fail for a window that is gone.
+    unsafe {
+        if GetWindowRect(window, &mut now).is_ok()
+            && (now.left, now.top) == (to.x, to.y)
+            && (now.right, now.bottom) == (to.right(), to.bottom())
+        {
+            return;
+        }
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(window, None, to.x, to.y, to.width, to.height, flags);
+    }
+}
+
+/// Repeats `attempt` in the background until it says that it is done. One at a time for each
+/// `running`.
+fn retry(running: &'static AtomicBool, attempt: fn() -> bool) {
+    if running.swap(true, Ordering::SeqCst) {
         return;
-    };
-    let height =
-        (NOTCH_WINDOW_HEIGHT * crate::settings::kiri_scale() * monitor.scale_factor) as i32;
-    place_window(
-        hwnd,
-        monitor.rect.x,
-        monitor.rect.y,
-        monitor.rect.width,
-        height,
-    );
-    re_assert_topmost(hwnd);
-}
-
-fn register_notch(hwnd: HWND) {
-    let Some(monitor) = crate::monitor::active_monitor() else {
-        // Too early (autostart before the shell): retry, re-deciding from the mode.
-        std::thread::spawn(|| {
-            for _ in 0..10 {
-                std::thread::sleep(Duration::from_millis(500));
-                if crate::monitor::active_monitor().is_some() {
-                    reconcile_notch();
+    }
+    let spawned = thread::Builder::new()
+        .name("kiri-appbar-retry".into())
+        .spawn(move || {
+            for _ in 0..RETRIES {
+                thread::sleep(RETRY_PAUSE);
+                if attempt() {
                     break;
                 }
             }
+            running.store(false, Ordering::SeqCst);
         });
+    if spawned.is_err() {
+        running.store(false, Ordering::SeqCst);
+    }
+}
+
+// ---- notch -------------------------------------------------------------------------------------
+
+/// Puts the notch's window at the top of the active monitor, without an AppBar.
+pub fn place_notch_window() {
+    let (Some(window), Some(monitor)) = (handle(Role::Notch), active_monitor()) else {
         return;
     };
-    let scale = monitor.scale_factor;
-    let kiri_scale = crate::settings::kiri_scale();
-    let ph = (NOTCH_WINDOW_HEIGHT * kiri_scale * scale) as i32;
-    let pr = (NOTCH_RESERVED_HEIGHT * kiri_scale * scale) as i32;
-    update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
-    unsafe {
-        let mut abd = APPBARDATA {
-            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-            hWnd: hwnd,
-            uCallbackMessage: 0x8041, // WM_APP + 0x41, reserved for the notch AppBar
-            ..Default::default()
-        };
-        if !MAIN_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-            let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
-            let registered = SHAppBarMessage(ABM_NEW, &mut abd);
-            crate::diagnostics::record("main_appbar", &format!("registration_result={registered}"));
-            if registered == 0 {
-                return;
-            }
-            MAIN_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
-        }
-        abd.uEdge = ABE_TOP;
-        abd.rc = RECT {
-            left: monitor.rect.x,
-            top: monitor.rect.y,
-            right: monitor.rect.right(),
-            bottom: monitor.rect.y + pr,
-        };
-        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-        SHAppBarMessage(ABM_SETPOS, &mut abd);
-        // The shell-approved rect for the position, the full height for the window.
-        place_window(
-            hwnd,
-            abd.rc.left,
-            abd.rc.top,
-            abd.rc.right - abd.rc.left,
-            ph,
-        );
-    }
-    re_assert_topmost(hwnd);
-    show_window(hwnd);
+    let height = notch_window_px(scale_on(&monitor));
+    let at = monitor.rect;
+    place_window(window, IntRect::new(at.x, at.y, at.width, height));
+    re_assert_topmost(window);
 }
 
-/// Applies a reservation decision. Callers hold `MAIN_APPBAR_LOCK`.
-fn set_notch_reservation(hwnd: HWND, reserve: bool) {
-    if reserve {
-        register_notch(hwnd);
-    } else {
-        // Unconditionally: the flag may look clean while the shell still
-        // holds the strip.
-        unregister_native(hwnd);
-        MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-        re_assert_topmost(hwnd);
-    }
+fn setting_reserves_notch() -> bool {
+    notch_mode_reserves_work_area(settings::get("kiri-notch-mode").as_deref())
 }
 
-/// Brings the notch AppBar in line with the configured `kiri-notch-mode`.
-/// Deciding from the mode makes every re-registration path self-healing.
+/// Reserves the notch's strip or gives it back, as the settings say.
 pub fn reconcile_notch() {
-    let _guard = lock(&MAIN_APPBAR_LOCK);
-    let mode = crate::settings::get("kiri-notch-mode");
-    if let Some(hwnd) = crate::windows::handle(Role::Notch) {
-        set_notch_reservation(hwnd, notch_mode_reserves_work_area(mode.as_deref()));
+    static RETRYING: AtomicBool = AtomicBool::new(false);
+    if !settle_notch(setting_reserves_notch) {
+        // The setting may change until there is a monitor.
+        retry(&RETRYING, || settle_notch(setting_reserves_notch));
     }
 }
 
-/// Applies an explicit notch mode (the caller knows it even when the settings
-/// cache has not caught up yet).
+/// The same for a mode that the settings may not have yet.
 pub fn apply_notch_mode(reserve: bool) {
-    let _guard = lock(&MAIN_APPBAR_LOCK);
-    if let Some(hwnd) = crate::windows::handle(Role::Notch) {
-        set_notch_reservation(hwnd, reserve);
+    if !settle_notch(|| reserve) {
+        reconcile_notch();
     }
 }
 
-// ---- Dock ------------------------------------------------------------------
+/// False if there is no monitor yet.
+fn settle_notch(reserves: impl Fn() -> bool) -> bool {
+    let Some(window) = handle(Role::Notch) else {
+        return true;
+    };
+    let _deciding = NOTCH.decide();
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return true;
+    }
+    if !reserves() {
+        NOTCH.release(window);
+        re_assert_topmost(window);
+        return true;
+    }
+    let Some(monitor) = active_monitor() else {
+        return false;
+    };
+    let scale = scale_on(&monitor);
+    if let Some(strip) = NOTCH.reserve(window, monitor.rect, notch_strip_px(scale)) {
+        let width = strip.right - strip.left;
+        let at = IntRect::new(strip.left, strip.top, width, notch_window_px(scale));
+        place_window(window, at);
+        re_assert_topmost(window);
+        show_window(window);
+    }
+    true
+}
 
-/// Registers the dock as a bottom AppBar (fixed mode) as tall as the dock's bar across the
-/// active monitor, shows the window (the app places it: the pill, centred on the bottom
-/// edge) and hides Windows' taskbar. Retries in the background while the window or monitor
-/// isn't ready.
+// ---- dock --------------------------------------------------------------------------------------
+
+/// Reserves the dock's strip, or moves it to where it belongs now, and hides the Windows taskbar.
 pub fn register_dock() {
-    register_dock_inner(0);
-}
-
-/// Hides the dock and removes its AppBar.
-pub fn disable_dock() {
-    let _guard = lock(&DOCK_APPBAR_LOCK);
-    if let Some(hwnd) = crate::windows::handle(Role::Dock) {
-        unsafe {
-            let _ = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
-        }
-        unregister_native(hwnd);
+    static RETRYING: AtomicBool = AtomicBool::new(false);
+    if !settle_dock() {
+        retry(&RETRYING, settle_dock);
     }
-    DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
 }
 
-fn retry_dock(attempt: i32, delay_ms: u64) {
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(delay_ms));
-        register_dock_inner(attempt + 1);
-    });
-}
-
-fn register_dock_inner(attempt: i32) {
-    // Registration retries may outlive a settings change that disabled the dock.
-    if !crate::settings::dock_enabled() || SHUTTING_DOWN.load(Ordering::Relaxed) {
-        return;
+/// False if there is no window or monitor yet.
+fn settle_dock() -> bool {
+    if !dock_wanted() {
+        return true;
     }
-    let Some(hwnd) = crate::windows::handle(Role::Dock) else {
-        if attempt < 10 {
-            retry_dock(attempt, 500);
-        }
-        return;
+    let (Some(window), Some(monitor)) = (handle(Role::Dock), active_monitor()) else {
+        return false;
     };
-    let Some(monitor) = crate::monitor::active_monitor() else {
-        if attempt < 10 {
-            retry_dock(attempt, 500);
-        }
-        return;
-    };
-    let pr = dock_bar_height_px(monitor.scale_factor);
+    let _deciding = DOCK.decide();
+    // It may have been turned off or changed its mode while this waited.
+    if !dock_wanted() || !setting_reserves_dock() {
+        return true;
+    }
+    let height = dock_strip_px(settings::dock_icon_size(), scale_on(&monitor));
+    if DOCK.reserve(window, monitor.rect, height).is_none() {
+        // The taskbar still goes once the dock is seen (`shell`), only without the strip.
+        return true;
+    }
+    let was_hidden = NATIVE_TASKBAR_HIDDEN.load(Ordering::SeqCst);
+    if present_dock(window) && hide_taskbar() && !was_hidden {
+        // The taskbar's own space was in the way until now.
+        DOCK.reserve(window, monitor.rect, height);
+    }
+    true
+}
 
-    // Serialize with disable_dock, then check the setting again.
-    let _guard = lock(&DOCK_APPBAR_LOCK);
-    if !crate::settings::dock_enabled() {
-        return;
-    }
-    update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
-        let callback_message = RegisterWindowMessageW(windows::core::w!("KiriDockAppBar"));
-        if callback_message == 0 {
-            return;
-        }
-        let mut abd = APPBARDATA {
-            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-            hWnd: hwnd,
-            uCallbackMessage: callback_message,
-            ..Default::default()
-        };
-        if !DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-            let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
-            let registered = SHAppBarMessage(ABM_NEW, &mut abd);
-            crate::diagnostics::record("dock_appbar", &format!("registration_result={registered}"));
-            if registered == 0 {
-                return;
-            }
-            DOCK_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
-        }
-        let m = monitor.rect;
-        abd.uEdge = ABE_BOTTOM;
-        abd.rc = RECT {
-            left: m.x,
-            top: m.bottom() - pr,
-            right: m.right(),
-            bottom: m.bottom(),
-        };
-        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-        SHAppBarMessage(ABM_SETPOS, &mut abd);
-        // The reserved strip spans the monitor; the window is only the dock's pill, centred
-        // on its bottom edge and sized to its content, and the app places it itself.
-    }
-    re_assert_topmost(hwnd);
-    if show_window(hwnd) && crate::taskbar::set_taskbar_visibility(false, false) {
-        NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
+/// Shows the dock on top if that is right now. Returns whether it is visible.
+fn present_dock(window: HWND) -> bool {
+    re_assert_topmost(window);
+    if may_show_dock(CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed)) {
+        show_window(window)
+    } else {
+        is_visible(window)
     }
 }
 
-/// Smart/peek mode (no AppBar): shows the dock window and hides Windows' taskbar once it is
-/// on screen. The app places the window itself (the bar, or a thin strip while it is
-/// tucked away). Retries in the background (`attempts` × `delay_ms`) until it is shown.
+/// Only call it with the dock in sight: the user must never be left with neither.
+fn hide_taskbar() -> bool {
+    taskbar::set_taskbar_visibility(false, false)
+}
+
+/// Shows the dock without reserving space and hides the Windows taskbar, in the background.
+/// Tries again only while the dock can't be shown.
 pub fn place_dock_bottom(attempts: u32, delay_ms: u64) {
-    std::thread::spawn(move || {
-        for attempt in 0..attempts {
-            if !crate::settings::dock_enabled() || SHUTTING_DOWN.load(Ordering::Relaxed) {
-                return;
-            }
-            if let Some(hwnd) = crate::windows::handle(Role::Dock) {
-                re_assert_topmost(hwnd);
-                if show_window(hwnd) {
-                    if crate::taskbar::set_taskbar_visibility(false, false) {
-                        NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
-                    }
+    let _ = thread::Builder::new()
+        .name("kiri-dock-show".into())
+        .spawn(move || {
+            for _ in 0..attempts {
+                if show_dock_without_strip() {
                     return;
                 }
+                thread::sleep(Duration::from_millis(delay_ms));
             }
-            if attempt + 1 < attempts {
-                std::thread::sleep(Duration::from_millis(delay_ms));
-            }
+        });
+}
+
+/// Whether there is nothing left to try.
+fn show_dock_without_strip() -> bool {
+    let _deciding = DOCK.decide();
+    if !dock_wanted() {
+        return true;
+    }
+    let Some(window) = handle(Role::Dock) else {
+        return false;
+    };
+    if present_dock(window) {
+        hide_taskbar();
+        return true;
+    }
+    // Hidden on purpose. The app shows it again itself.
+    !may_show_dock(CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed))
+}
+
+/// Gives the dock's strip back; the dock stays.
+pub(crate) fn release_dock() {
+    if let Some(window) = handle(Role::Dock) {
+        let _deciding = DOCK.decide();
+        DOCK.release(window);
+    }
+}
+
+/// Hides the dock and gives its strip back. The Windows taskbar has to be there again already.
+pub fn disable_dock() {
+    let Some(window) = handle(Role::Dock) else {
+        return;
+    };
+    let _deciding = DOCK.decide();
+    // SAFETY: a plain call, which does nothing to a window that is gone.
+    let _ = unsafe { ShowWindow(window, SW_HIDE) };
+    DOCK.release(window);
+}
+
+pub(crate) fn dock_has_strip() -> bool {
+    DOCK_APPBAR_REGISTERED.load(Ordering::SeqCst)
+}
+
+/// Gives both strips back on the way out, with `SHUTTING_DOWN` already set. It waits for no lock:
+/// a thread that is just registering one looks at the flag afterwards.
+pub fn release_all() {
+    for strip in [&NOTCH, &DOCK] {
+        if taskbar::explorer_is_hung() {
+            // The strips end with Kiri's windows anyway.
+            strip.registered.store(false, Ordering::SeqCst);
+        } else if let Some(window) = handle(strip.role) {
+            strip.release(window);
         }
-    });
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{dock_reserved_height, notch_mode_reserves_work_area};
+    use super::*;
 
     #[test]
-    fn the_dock_reserves_its_bar_for_any_icon_size() {
-        assert_eq!(dock_reserved_height(34.), 62.);
-        assert_eq!(dock_reserved_height(24.), 52.);
-        assert_eq!(dock_reserved_height(56.), 84.);
+    fn the_dock_strip_is_as_high_as_the_dock() {
+        for (icon, height) in [(24.0, 52), (34.0, 62), (56.0, 84)] {
+            assert_eq!(dock_strip_px(icon, 1.0), height);
+        }
+        assert_eq!(dock_strip_px(34.0, 1.25), 78);
+        assert_eq!(dock_strip_px(34.0, 1.1 * 1.5), 102);
     }
 
     #[test]
-    fn only_fixed_notch_mode_reserves_the_work_area() {
-        assert!(notch_mode_reserves_work_area(Some("fixed")));
-        assert!(!notch_mode_reserves_work_area(Some("smart")));
-        assert!(!notch_mode_reserves_work_area(Some("peek")));
-        // Legacy alias for smart
-        assert!(!notch_mode_reserves_work_area(Some("auto-hide")));
-        // Unset defaults to fixed, matching SETTINGS.md
-        assert!(notch_mode_reserves_work_area(None));
+    fn notch_sizes_are_cut_to_whole_pixels() {
+        assert_eq!((notch_strip_px(1.0), notch_window_px(1.0)), (40, 480));
+        assert_eq!((notch_strip_px(1.12), notch_window_px(1.251)), (44, 600));
+    }
+
+    #[test]
+    fn only_the_fixed_notch_reserves_space() {
+        for (mode, reserves) in [
+            (None, true),
+            (Some("fixed"), true),
+            (Some("smart"), false),
+            (Some("peek"), false),
+            (Some("auto-hide"), false),
+        ] {
+            assert_eq!(notch_mode_reserves_work_area(mode), reserves, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_fixed_dock_reserves_space() {
+        for (mode, reserves) in [
+            (Some("fixed"), true),
+            (Some("smart"), false),
+            (Some("peek"), false),
+            (None, false),
+        ] {
+            assert_eq!(dock_mode_reserves_work_area(mode), reserves, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_full_screen_game_keeps_the_dock_away() {
+        assert!(may_show_dock(false) && !may_show_dock(true));
     }
 }

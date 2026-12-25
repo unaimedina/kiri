@@ -158,7 +158,7 @@ pub fn run_from_args() -> bool {
 pub fn start(marker: &Path) -> std::io::Result<()> {
     let mut started = STARTED
         .lock()
-        .map_err(|_| std::io::Error::other("taskbar watchdog lock poisoned"))?;
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if *started {
         return Ok(());
     }
@@ -254,9 +254,7 @@ fn run(parent: u32, marker: &Path) {
 /// Blocks until `parent` exits or the stop event is set. Uses no CPU while
 /// waiting.
 pub fn wait_for_parent(parent: u32, stop_event: &str) -> Wake {
-    use windows::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0,
-    };
+    use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{
         OpenEventW, OpenProcess, WaitForMultipleObjects, INFINITE, PROCESS_SYNCHRONIZE,
         SYNCHRONIZATION_SYNCHRONIZE,
@@ -274,8 +272,8 @@ pub fn wait_for_parent(parent: u32, stop_event: &str) -> Wake {
             Ok(process) => process,
             // Only a missing PID is an exited parent. Access denied or another
             // failure must not restore the taskbar over a live Kiri.
-            Err(_) => {
-                let gone = GetLastError() == ERROR_INVALID_PARAMETER;
+            Err(error) => {
+                let gone = error.code() == ERROR_INVALID_PARAMETER.to_hresult();
                 let stopped = event.is_some_and(|event| {
                     windows::Win32::System::Threading::WaitForSingleObject(event, 0)
                         == WAIT_OBJECT_0
@@ -402,6 +400,15 @@ mod tests {
     fn stop_events_are_per_process() {
         assert_ne!(stop_event_name(1), stop_event_name(2));
         assert!(stop_event_name(42).starts_with("Local\\"));
+    }
+
+    #[test]
+    fn a_process_that_does_not_exist_has_ended() {
+        // Process ids are multiples of four.
+        assert_eq!(
+            wait_for_parent(u32::MAX - 1, "Local\\KiriWatchdogTest-none"),
+            Wake::ParentExited
+        );
     }
 
     fn sleeper() -> std::process::Child {

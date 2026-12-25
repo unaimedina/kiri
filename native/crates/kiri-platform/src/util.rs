@@ -1,5 +1,6 @@
 //! Small Windows and file helpers shared by the services.
 
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -34,14 +35,32 @@ pub fn now_ms() -> i64 {
 /// Replaces a file in one step: whoever reads it finds the old content or the new one, and a
 /// failure leaves the old one.
 pub fn atomic_write_file(path: &Path, content: &[u8]) -> Result<(), String> {
+    write_and_replace(path, content, false)
+}
+
+/// The same, for what must survive a power cut: the content is on the disk before it replaces
+/// the old one.
+pub(crate) fn durable_write_file(path: &Path, content: &[u8]) -> Result<(), String> {
+    write_and_replace(path, content, true)
+}
+
+fn write_and_replace(path: &Path, content: &[u8], flush: bool) -> Result<(), String> {
     static WRITES: AtomicU32 = AtomicU32::new(0);
     let number = WRITES.fetch_add(1, Ordering::Relaxed);
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(format!(".tmp-{}-{number}", std::process::id()));
     let draft = path.with_file_name(name);
 
-    let result = std::fs::write(&draft, content)
-        .map_err(|error| format!("Could not write {}: {error}", draft.display()))
+    let write = || {
+        let mut file = std::fs::File::create(&draft)?;
+        file.write_all(content)?;
+        if flush {
+            file.sync_all()?;
+        }
+        Ok(())
+    };
+    let result = write()
+        .map_err(|error: std::io::Error| format!("Could not write {}: {error}", draft.display()))
         .and_then(|()| {
             replace(&draft, path)
                 .map_err(|error| format!("Could not replace {}: {error}", path.display()))

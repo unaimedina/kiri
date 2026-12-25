@@ -1,639 +1,314 @@
-//! The shell layer: how Kiri's notch and dock replace Windows' taskbar.
-//!
-//! - interaction state the UI reports (notch hover and rects, the dock bar —
-//!   physical screen pixels), consumed by the mouse hook in [`crate::hooks`] and the
-//!   overlap loop;
-//! - dock and notch modes (`fixed` reserves an AppBar, `smart`/`peek` don't);
-//! - the overlap loop that tells the UI when the foreground window covers
-//!   the dock or notch, is maximized, or is fullscreen;
-//! - the exit path that gives Windows its taskbar back.
-//!
-//! [`start`] starts every service of this layer.
+//! Kiri in the place of the Windows shell: what the dock and the notch ask for, the hand-over
+//! between the dock and the Windows taskbar, and the way out.
 
-use crate::bus::{emit, Event};
-use crate::state::*;
-use crate::types::IntRect;
-use crate::windows::{re_assert_topmost, Role};
+use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::Ordering;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, Once, PoisonError, TryLockError};
+use std::thread;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::HWND;
 
-static STARTED: OnceLock<()> = OnceLock::new();
+use crate::bus::{self, Event};
+use crate::state::{
+    CURRENT_DOCK_OVERLAP, CURRENT_FOREGROUND_MAXIMIZED, CURRENT_NOTCH_OVERLAP, DOCK_OVERLAP_RECT,
+    MAIN_APPBAR_REGISTERED, NATIVE_TASKBAR_HIDDEN, NOTCH_IS_HOVERED, NOTCH_IS_VISIBLE, NOTCH_RECT,
+    SHUTTING_DOWN, TRAY_INTERACTION_ACTIVE,
+};
+use crate::types::IntRect;
+use crate::windows::{handle, re_assert_topmost, Role};
+use crate::{appbar, diagnostics, display, hooks, osd, settings, taskbar, updater, watchdog};
 
-/// Starts the shell layer: hooks ([`crate::hooks::start`]), the display
-/// monitor ([`crate::display::start`]), the overlap loop and the bus
-/// listeners that re-register AppBars on `kiri-scale` changes and follow
-/// the active monitor. Call once the windows are registered. Idempotent.
+mod front;
+mod overlap;
+mod watch;
+
+const SCALE_KEY: &str = "kiri-scale";
+/// How long the layout takes to settle after a change of mode.
+const SETTLE_TIME: Duration = Duration::from_millis(500);
+/// What a tray operation gets to put the taskbar back as it found it.
+const TRAY_PATIENCE: Duration = Duration::from_millis(300);
+
+/// Starts the hooks, the display watcher and the overlap loop, once.
 pub fn start() {
-    if STARTED.set(()).is_err() {
-        return;
-    }
-    crate::hooks::start();
-    crate::display::start();
-    start_overlap_loop();
-    crate::bus::add_listener(|event| match event {
-        Event::SettingChanged { key, .. }
-            if key == "kiri-scale" || key == crate::settings::DOCK_ICON_SIZE_KEY =>
-        {
-            std::thread::spawn(re_register_appbars);
-        }
-        Event::ActiveMonitorChanged { .. } => {
-            std::thread::spawn(crate::display::on_active_monitor_changed);
-        }
-        _ => {}
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        hooks::start();
+        display::start();
+        let _ = thread::Builder::new()
+            .name("kiri-overlap".into())
+            .spawn(watch::run);
+        bus::add_listener(on_event);
     });
 }
 
-/// A scale or dock icon size change alters the reserved strips: reconcile the notch from the
-/// live mode (peek/smart never hold a reservation) and re-register a fixed dock.
-fn re_register_appbars() {
-    crate::appbar::reconcile_notch();
-    if crate::settings::get("kiri-dock-mode").as_deref() == Some("fixed") {
-        crate::appbar::register_dock();
+/// Runs on whatever thread emits, so the work goes to another one.
+fn on_event(event: &Event) {
+    match event {
+        Event::SettingChanged { key, .. }
+            if key == SCALE_KEY || key == settings::DOCK_ICON_SIZE_KEY =>
+        {
+            thread::spawn(|| {
+                appbar::reconcile_notch();
+                if appbar::setting_reserves_dock() {
+                    appbar::register_dock();
+                }
+            });
+        }
+        Event::ActiveMonitorChanged { .. } => {
+            thread::spawn(display::on_active_monitor_changed);
+        }
+        _ => {}
     }
 }
 
-// ---- Interaction state reported by the UI ---------------------------------
+// ---- what the UI reports -----------------------------------------------------------------------
 
-/// The notch's own hover state. Re-evaluates hit-testing right away: during a
-/// native drag the UI never sees the pointer leave.
-pub fn set_notch_hovered(hovered: bool) {
-    NOTCH_IS_HOVERED.store(hovered, Ordering::Relaxed);
-    crate::hooks::refresh_main_interaction();
+fn store(slot: &Mutex<Option<IntRect>>, rect: IntRect) {
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(rect);
 }
 
-/// Whether the notch is actually on screen (smart/peek can slide it away).
+pub fn set_notch_hovered(hovered: bool) {
+    NOTCH_IS_HOVERED.store(hovered, Ordering::Relaxed);
+    // During a drag no mouse message would tell that the pointer left.
+    hooks::refresh_main_interaction();
+}
+
+/// While it isn't visible, the mouse goes through the notch.
 pub fn set_notch_visible(visible: bool) {
     NOTCH_IS_VISIBLE.store(visible, Ordering::Relaxed);
 }
 
-/// Where the dock bar shows (physical screen pixels): the overlap loop, the Start menu and
-/// moved tray menus use it. Report the full bar even while an auto-hiding dock is tucked
-/// away. The dock window itself is exactly this rect, so nothing else needs it for input.
-pub fn set_dock_bar_rect(rect: IntRect) {
-    if let Ok(mut r) = DOCK_OVERLAP_RECT.lock() {
-        *r = Some(rect);
-    }
-}
-
-/// The notch's interactive rect (physical screen pixels).
+/// The part of the notch that reacts to the mouse.
 pub fn update_notch_rect(rect: IntRect) {
-    if let Ok(mut r) = NOTCH_RECT.lock() {
-        *r = Some(rect);
-    }
+    store(&NOTCH_RECT, rect);
 }
 
-// ---- Dock and notch modes ---------------------------------------------------
+/// The whole bar, also while it is tucked away.
+pub fn set_dock_bar_rect(rect: IntRect) {
+    store(&DOCK_OVERLAP_RECT, rect);
+}
 
 fn emit_dock_state() {
-    let current = CURRENT_DOCK_OVERLAP.load(Ordering::Relaxed);
-    if current != -1 {
-        emit(Event::DockOverlap(current == 1));
+    let covered = CURRENT_DOCK_OVERLAP.load(Ordering::Relaxed);
+    if covered >= 0 {
+        bus::emit(Event::DockOverlap(covered == 1));
     }
-    emit(Event::DockMaximized(
-        CURRENT_FOREGROUND_MAXIMIZED.load(Ordering::Relaxed),
-    ));
+    let maximized = CURRENT_FOREGROUND_MAXIMIZED.load(Ordering::Relaxed);
+    bus::emit(Event::DockMaximized(maximized));
 }
 
-/// Shows the dock in `mode` ("fixed" registers an AppBar as tall as the bar; the app always
-/// places the window itself: the pill, or a strip while an auto-hiding dock is tucked) and
-/// hands the taskbar over once it is on screen. Disables the dock instead when `kiri-dock-enabled` is off.
-/// Returns at once; placement retries in the background.
+// ---- dock --------------------------------------------------------------------------------------
+
+/// Held while the dock is turned on or off or changes its mode. Each of these runs on a thread of
+/// its own, and the user can be quick.
+static DOCK_SWITCH: Mutex<()> = Mutex::new(());
+
+fn switching() -> MutexGuard<'static, ()> {
+    DOCK_SWITCH.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Shows the dock for the first time and takes the Windows taskbar away.
 pub fn init_dock(mode: &str) {
-    if !crate::settings::dock_enabled() {
-        disable_dock();
-        return;
-    }
-    let Some(hwnd) = crate::windows::handle(Role::Dock) else {
-        return;
-    };
-    if !crate::appbar::show_window(hwnd) {
-        return;
-    }
-    re_assert_topmost(hwnd);
-    if mode == "fixed" {
-        crate::appbar::register_dock();
+    let _switching = switching();
+    if settings::dock_enabled() {
+        turn_dock_on(appbar::dock_mode_reserves_work_area(Some(mode)));
     } else {
-        crate::appbar::place_dock_bottom(20, 200);
+        turn_dock_off();
     }
-    // Reset overlap state so the overlap loop re-syncs cleanly, and sync the
-    // adaptive-dock signal in case a maximized window is already in front.
-    CURRENT_DOCK_OVERLAP.store(0, Ordering::Relaxed);
-    emit(Event::DockOverlap(false));
-    emit(Event::DockMaximized(
-        CURRENT_FOREGROUND_MAXIMIZED.load(Ordering::Relaxed),
-    ));
 }
 
-/// Gives Windows its taskbar back and hides the dock. Keeps the dock if
-/// Explorer has not made its taskbar visible.
-pub fn disable_dock() {
-    // Clear first: the WinEvent hook could re-hide the taskbar mid-ShowWindow.
-    NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
-    if !crate::taskbar::set_taskbar_visibility(true, true) {
-        return;
-    }
-    crate::appbar::disable_dock();
-    DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-    crate::appbar::reconcile_notch();
-}
-
-/// Turns the dock on (in its saved mode, "smart" by default) or off.
+/// Follows the setting that turns the dock on and off.
 pub fn toggle_dock(enable: bool) {
-    if enable {
-        let mode = crate::settings::get("kiri-dock-mode").unwrap_or_else(|| "smart".into());
-        init_dock(&mode);
-    } else {
-        disable_dock();
-    }
-}
-
-/// Reconciles both AppBars with the settings (e.g. after the UI changed size).
-pub fn sync_appbar() {
-    crate::appbar::reconcile_notch();
-    if let Some(hwnd) = crate::windows::handle(Role::Dock) {
-        if crate::settings::dock_enabled() && DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-            crate::appbar::register_dock();
-        } else {
-            re_assert_topmost(hwnd);
-        }
-    }
-}
-
-/// Switches the dock between "fixed" and the AppBar-less modes. A disabled
-/// dock only keeps the mode in settings (applied on re-enable).
-pub fn change_dock_mode(mode: &str) {
-    if !crate::settings::dock_enabled() {
+    let _switching = switching();
+    // A change that came later has a thread of its own, which may have been faster.
+    if enable != settings::dock_enabled() {
         return;
     }
-    let Some(hwnd) = crate::windows::handle(Role::Dock) else {
+    if enable {
+        turn_dock_on(appbar::setting_reserves_dock());
+    } else {
+        turn_dock_off();
+    }
+}
+
+fn turn_dock_on(fixed: bool) {
+    let Some(window) = handle(Role::Dock) else {
         return;
     };
-    if mode == "fixed" {
-        crate::appbar::register_dock();
-    } else {
-        crate::appbar::show_window(hwnd);
-        let raw = hwnd.0 as isize;
-        std::thread::spawn(move || {
-            crate::appbar::unregister_native(HWND(raw as *mut _));
-        });
-        DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-        crate::appbar::place_dock_bottom(10, 300);
+    if !appbar::show_window(window) {
+        return;
     }
-    re_assert_topmost(hwnd);
+    re_assert_topmost(window);
+    if fixed {
+        appbar::register_dock();
+    } else {
+        appbar::place_dock_bottom(20, 200);
+    }
+    // The UI starts from a known state, also with a maximized window already in front. If the
+    // dock is covered, the overlap loop sees the difference and says so.
+    CURRENT_DOCK_OVERLAP.store(0, Ordering::Relaxed);
     emit_dock_state();
-    // Second sync after layout settles.
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_millis(500));
-        if DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-            crate::appbar::register_dock();
+}
+
+/// The dock goes only once the taskbar is back. False if it isn't.
+fn turn_dock_off() -> bool {
+    // First, or the hook on the taskbar's events hides it again.
+    NATIVE_TASKBAR_HIDDEN.store(false, Ordering::SeqCst);
+    if !taskbar::set_taskbar_visibility(true, true) {
+        return false;
+    }
+    appbar::disable_dock();
+    // The work area has moved.
+    appbar::reconcile_notch();
+    true
+}
+
+/// Turns the dock off again after it failed. Not while somebody else is at it.
+fn finish_dock_switch() {
+    let _switching = match DOCK_SWITCH.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    if !settings::dock_enabled() && turn_dock_off() {
+        diagnostics::record("dock", "taskbar restored after the dock was turned off");
+    }
+}
+
+pub fn change_dock_mode(mode: &str) {
+    let window = {
+        let _switching = switching();
+        let Some(window) = handle(Role::Dock).filter(|_| settings::dock_enabled()) else {
+            return;
+        };
+        let fixed = appbar::dock_mode_reserves_work_area(Some(mode));
+        // As in `toggle_dock`.
+        if fixed != appbar::setting_reserves_dock() {
+            return;
+        }
+        if fixed {
+            appbar::register_dock();
+        } else {
+            appbar::show_window(window);
+            appbar::release_dock();
+            appbar::place_dock_bottom(10, 300);
+        }
+        window
+    };
+    re_assert_topmost(window);
+    emit_dock_state();
+    thread::spawn(|| {
+        thread::sleep(SETTLE_TIME);
+        if appbar::dock_has_strip() {
+            appbar::register_dock();
         }
     });
 }
 
-/// Switches the notch between "fixed" (reserves the top strip) and
-/// "smart"/"peek", spanning the window across the active monitor's top.
+/// Puts both bars where they belong after a change of size or place.
+pub fn sync_appbar() {
+    appbar::reconcile_notch();
+    if settings::dock_enabled() && appbar::dock_has_strip() {
+        appbar::register_dock();
+    } else if let Some(window) = handle(Role::Dock) {
+        re_assert_topmost(window);
+    }
+}
+
+// ---- notch -------------------------------------------------------------------------------------
+
 pub fn change_notch_mode(mode: &str) {
-    let Some(hwnd) = crate::windows::handle(Role::Notch) else {
+    let Some(window) = handle(Role::Notch) else {
         return;
     };
-    if mode == "fixed" {
-        crate::appbar::apply_notch_mode(true);
+    if appbar::notch_mode_reserves_work_area(Some(mode)) {
+        appbar::apply_notch_mode(true);
     } else {
-        crate::appbar::show_window(hwnd);
-        crate::appbar::apply_notch_mode(false);
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(100));
-            if !MAIN_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-                if let Some(hwnd) = crate::windows::handle(Role::Notch) {
-                    re_assert_topmost(hwnd);
-                }
-            }
-        });
+        appbar::show_window(window);
+        appbar::apply_notch_mode(false);
+        thread::sleep(Duration::from_millis(100));
+        if !MAIN_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+            re_assert_topmost(window);
+        }
     }
-    crate::appbar::place_notch_window();
-    let current = CURRENT_NOTCH_OVERLAP.load(Ordering::Relaxed);
-    if current != -1 {
-        emit(Event::NotchOverlap(current == 1));
+    appbar::place_notch_window();
+    let covered = CURRENT_NOTCH_OVERLAP.load(Ordering::Relaxed);
+    if covered >= 0 {
+        bus::emit(Event::NotchOverlap(covered == 1));
     }
 }
 
-// ---- Exit ------------------------------------------------------------------
+// ---- the way out -------------------------------------------------------------------------------
 
-/// Unregisters the notch and dock AppBars.
-pub fn release_appbars() {
-    crate::appbar::release_all();
-}
-
-/// Every quit path: stops the services, releases the AppBars, restores
-/// Windows' taskbar and releases the watchdog. The app exits itself afterwards.
+/// Gives everything back to Windows. It can run on the UI thread, on one that is panicking or on
+/// one of the console, and has under 3 s when the session ends: so it waits for nobody for long,
+/// and doesn't insist. What fails is left to the watchdog, which acts when this process is gone
+/// and nobody released it.
 pub fn prepare_exit() {
-    crate::diagnostics::record("shutdown", "restoring taskbar and releasing AppBars");
-    SHUTTING_DOWN.store(true, Ordering::Relaxed);
-    release_appbars();
-    crate::taskbar::set_taskbar_visibility(true, true);
-    NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
-    crate::osd::set_native_osd_suppressed(false);
-    // Everything is back: the watchdog exits without touching anything. A
-    // restart or update starts the next Kiri only after this.
-    crate::watchdog::signal_clean_exit();
+    // Before anything else: nothing hides or registers any more.
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    appbar::release_all();
+    let tray_active = !wait_until_idle(TRAY_PATIENCE, || {
+        TRAY_INTERACTION_ACTIVE.load(Ordering::SeqCst)
+    });
+    let restored = taskbar::restore_before_exit(tray_active);
+    NATIVE_TASKBAR_HIDDEN.store(false, Ordering::SeqCst);
+    let hung = taskbar::explorer_is_hung();
+    if !hung {
+        osd::set_native_osd_suppressed(false);
+    }
+    if restored {
+        watchdog::signal_clean_exit();
+    }
+    diagnostics::record(
+        "taskbar_restore",
+        &format!("restored={restored} tray_active={tray_active} explorer_hung={hung}"),
+    );
 }
 
-/// Starts a new Kiri process (for restart). Call after [`prepare_exit`] and
-/// after releasing the single-instance handles, then exit.
+/// Whether `busy` ended within `limit`.
+fn wait_until_idle(limit: Duration, busy: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while busy() {
+        if start.elapsed() >= limit {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+/// Starts Kiri again, after [`prepare_exit`] and with the single-instance handles closed. If the
+/// update of this session doesn't start, the version before it does.
 pub fn relaunch() -> std::io::Result<()> {
-    // After an update the new executable sits at the path the old one had.
-    let exe = match crate::updater::installed_exe() {
+    let start = |exe: &Path| Command::new(exe).spawn().map(drop);
+    let exe = match updater::installed_exe() {
         Some(exe) => exe,
         None => std::env::current_exe()?,
     };
-    match std::process::Command::new(&exe).spawn() {
-        Ok(_) => Ok(()),
-        // The update does not start: put the previous version back and start that.
-        Err(error) if crate::updater::roll_back_install() => {
-            crate::diagnostics::record("restart", &format!("updated Kiri did not start: {error}"));
-            std::process::Command::new(&exe).spawn()?;
-            Ok(())
+    start(&exe).or_else(|error| {
+        if !updater::roll_back_install() {
+            return Err(error);
         }
-        Err(error) => Err(error),
-    }
-}
-
-// ---- Overlap loop ----------------------------------------------------------
-
-/// The horizontal span of the dock bar (physical screen px).
-fn dock_span_px(dock: IntRect) -> (i32, i32) {
-    (dock.x, dock.x + dock.width)
-}
-
-/// Whether a window `(left, right, bottom)` reaches into the dock's span
-/// below `trigger_y`.
-fn window_reaches_dock(span: (i32, i32), window: (i32, i32, i32), trigger_y: i32) -> bool {
-    window.0 < span.1 - 4 && window.1 > span.0 + 4 && window.2 > trigger_y + 4
-}
-
-/// Recognizes the native Start/Search surface by its host process (its window
-/// title is localized).
-fn is_start_menu_process(process_id: u32) -> bool {
-    if process_id == 0 {
-        return false;
-    }
-    unsafe { crate::app_names::process_image_path(process_id) }
-        .is_some_and(|path| is_start_menu_process_path(&path))
-}
-
-fn is_start_menu_process_path(path: &str) -> bool {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str());
-    name.is_some_and(|name| {
-        name.eq_ignore_ascii_case("StartMenuExperienceHost.exe")
-            || name.eq_ignore_ascii_case("SearchHost.exe")
+        diagnostics::record("relaunch", &format!("rolled back: {error}"));
+        start(&exe)
     })
-}
-
-fn is_primary_monitor(flags: u32) -> bool {
-    const PRIMARY_MONITOR_FLAG: u32 = 1;
-    flags & PRIMARY_MONITOR_FLAG != 0
-}
-
-fn class_name(hwnd: HWND) -> String {
-    let mut class = [0u8; 256];
-    let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameA(hwnd, &mut class) };
-    String::from_utf8_lossy(&class[..len as usize]).into_owned()
-}
-
-fn start_overlap_loop() {
-    std::thread::Builder::new()
-        .name("kiri-overlap".into())
-        .spawn(overlap_loop)
-        .ok();
-}
-
-/// Watches the foreground window every 150 ms and reports
-/// `DockOverlap`/`NotchOverlap`/`DockMaximized`/`VisibilityChange`; also
-/// keeps Windows' taskbar hidden and polls for a capture UI.
-fn overlap_loop() {
-    use windows::Win32::Foundation::{POINT, RECT};
-    use windows::Win32::Graphics::Dwm::{
-        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
-    };
-    use windows::Win32::Graphics::Gdi::{
-        ClientToScreen, GetMonitorInfoA, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-        GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, WS_CAPTION, WS_EX_TOOLWINDOW, WS_MAXIMIZE,
-    };
-
-    let mut last_visible = true;
-    let mut last_dock_overlap: Option<bool> = None;
-    let mut last_notch_overlap: Option<bool> = None;
-    let mut last_dock_maximized: Option<bool> = None;
-    let mut last_fg_maximized = false;
-    let mut last_hwnd = HWND(std::ptr::null_mut());
-    let mut last_emit = Instant::now();
-    let mut is_known_shell = false;
-    let my_process_id = std::process::id();
-    let mut last_monitor_update = Instant::now() - Duration::from_secs(5);
-    let mut cached_scale = 1.0f64;
-    // Re-check the native flyout every ~1.5s.
-    let mut osd_sync_ticks = 0u32;
-
-    loop {
-        if SHUTTING_DOWN.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(150));
-            continue;
-        }
-        unsafe {
-            let now = Instant::now();
-            if now.duration_since(last_monitor_update) > Duration::from_millis(1000) {
-                if let Some(m) = crate::monitor::active_monitor() {
-                    cached_scale = m.scale_factor;
-                    last_monitor_update = now;
-                }
-            }
-            let mut hwnd = GetForegroundWindow();
-
-            // Kiri's HUD and menus (and native popup menus, #32768) can
-            // briefly become the foreground window. Keep evaluating the last
-            // real foreground window until an external app takes focus, or the
-            // smart dock flashes.
-            let mut foreground_pid = 0u32;
-            if !hwnd.is_invalid() {
-                GetWindowThreadProcessId(hwnd, Some(&mut foreground_pid));
-            }
-            let is_popup_menu = !hwnd.is_invalid() && class_name(hwnd) == "#32768";
-            if (foreground_pid == my_process_id || is_popup_menu)
-                && !last_hwnd.is_invalid()
-                && IsWindow(Some(last_hwnd)).as_bool()
-                && IsWindowVisible(last_hwnd).as_bool()
-                && !IsIconic(last_hwnd).as_bool()
-            {
-                hwnd = last_hwnd;
-            }
-
-            // The first meaningful window: skip Kiri's own, invisible,
-            // minimized and cloaked ones. Never treat the unchecked window at
-            // the bound as valid.
-            let mut check_count = 0;
-            let mut found_window = false;
-            while !hwnd.is_invalid() && check_count < 512 {
-                let mut process_id = 0u32;
-                GetWindowThreadProcessId(hwnd, Some(&mut process_id));
-                let class = class_name(hwnd);
-                let is_kiri = process_id == my_process_id || class.contains("Kiri");
-                let mut cloaked = 0u32;
-                let is_cloaked =
-                    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4)
-                        .is_ok()
-                        && cloaked != 0;
-                let mut rect = RECT::default();
-                let has_valid_rect = GetWindowRect(hwnd, &mut rect).is_ok()
-                    && (rect.right - rect.left) > 0
-                    && (rect.bottom - rect.top) > 0;
-                if is_kiri
-                    || class == "#32768"
-                    || !IsWindowVisible(hwnd).as_bool()
-                    || IsIconic(hwnd).as_bool()
-                    || is_cloaked
-                    || !has_valid_rect
-                {
-                    hwnd = GetWindow(hwnd, GW_HWNDNEXT).unwrap_or_default();
-                    check_count += 1;
-                } else {
-                    found_window = true;
-                    break;
-                }
-            }
-            if !found_window {
-                hwnd = HWND(std::ptr::null_mut());
-            }
-            // The bar where it shows, even while an auto-hiding dock is tucked away.
-            let overlap_span = DOCK_OVERLAP_RECT
-                .lock()
-                .ok()
-                .and_then(|r| *r)
-                .map(|r| (dock_span_px(r), r.y));
-
-            let mut should_overlap = false;
-            let mut should_notch_overlap = false;
-            let mut should_maximized = false;
-            let mut current_is_fs = false;
-
-            // The foreground hwnd doesn't change when the user clicks
-            // maximize, so check that cheaply every tick.
-            let fg_is_maximized = !hwnd.is_invalid() && IsZoomed(hwnd).as_bool();
-
-            if !hwnd.is_invalid()
-                && (hwnd != last_hwnd
-                    || fg_is_maximized != last_fg_maximized
-                    || last_emit.elapsed() >= Duration::from_secs(3))
-            {
-                last_hwnd = hwnd;
-                last_fg_maximized = fg_is_maximized;
-                let class = class_name(hwnd);
-                let mut text = [0u16; 512];
-                let text_len = GetWindowTextW(hwnd, &mut text);
-                let title = String::from_utf16_lossy(&text[..text_len as usize]);
-                let is_desktop = class == "Progman" || class == "WorkerW";
-                let is_start_class =
-                    class == "Windows.UI.Core.CoreWindow" || class == "SimpleWindow";
-                let mut process_id = 0u32;
-                GetWindowThreadProcessId(hwnd, Some(&mut process_id));
-                let is_start = is_start_class
-                    && ((title == "Start" || title == "Search")
-                        || is_start_menu_process(process_id));
-                let is_shell =
-                    class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd" || is_start;
-                is_known_shell = is_desktop || is_shell;
-            }
-
-            if !hwnd.is_invalid() {
-                if !is_known_shell {
-                    let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-                    let is_transient = (ex_style & WS_EX_TOOLWINDOW.0) != 0;
-                    let mut rect = RECT::default();
-                    let has_rect = !is_transient
-                        && (DwmGetWindowAttribute(
-                            hwnd,
-                            DWMWA_EXTENDED_FRAME_BOUNDS,
-                            &mut rect as *mut _ as *mut _,
-                            std::mem::size_of::<RECT>() as u32,
-                        )
-                        .is_ok()
-                            || GetWindowRect(hwnd, &mut rect).is_ok());
-                    let h_monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                    let mut mi = MONITORINFO {
-                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                        ..Default::default()
-                    };
-                    if has_rect && GetMonitorInfoA(h_monitor, &mut mi).as_bool() {
-                        let screen = mi.rcMonitor;
-                        // Overlap only matters on the monitor Kiri is on.
-                        let on_kiri_monitor =
-                            crate::monitor::origin_is_active((screen.left, screen.top))
-                                .unwrap_or_else(|| is_primary_monitor(mi.dwFlags));
-                        let is_maximized = IsZoomed(hwnd).as_bool() || (style & WS_MAXIMIZE.0) != 0;
-                        let is_maximized_standard = is_maximized && (style & WS_CAPTION.0) != 0;
-
-                        let mut is_client_fullscreen = false;
-                        let mut client = RECT::default();
-                        if GetClientRect(hwnd, &mut client).is_ok() {
-                            let mut tl = POINT {
-                                x: client.left,
-                                y: client.top,
-                            };
-                            let mut br = POINT {
-                                x: client.right,
-                                y: client.bottom,
-                            };
-                            let _ = ClientToScreen(hwnd, &mut tl);
-                            let _ = ClientToScreen(hwnd, &mut br);
-                            is_client_fullscreen = tl.x <= screen.left
-                                && tl.y <= screen.top
-                                && br.x >= screen.right
-                                && br.y >= screen.bottom;
-                        }
-                        let matches_screen = rect.left <= screen.left
-                            && rect.top <= screen.top
-                            && rect.right >= screen.right
-                            && rect.bottom >= screen.bottom;
-                        // Truly fullscreen: client covers the screen, or the
-                        // window does without being a standard maximized one.
-                        current_is_fs = on_kiri_monitor
-                            && (is_client_fullscreen || matches_screen)
-                            && !is_maximized_standard;
-
-                        if on_kiri_monitor && (current_is_fs || is_maximized) {
-                            should_overlap = true;
-                            should_notch_overlap = true;
-                            // Standard maximized windows leave the dock's
-                            // strip empty, so the dock can stretch to a full
-                            // taskbar; true fullscreen windows should not.
-                            should_maximized = is_maximized && !current_is_fs;
-                        } else if on_kiri_monitor {
-                            if let Some((span, top)) = overlap_span {
-                                should_overlap = window_reaches_dock(
-                                    span,
-                                    (rect.left, rect.right, rect.bottom),
-                                    top,
-                                );
-                            }
-                            if let Some(nr) = NOTCH_RECT.lock().ok().and_then(|r| *r) {
-                                let trigger_y = screen.top + (36.0 * cached_scale) as i32;
-                                if rect.left < nr.right() - 4
-                                    && rect.right > nr.x + 4
-                                    && rect.top < trigger_y - 4
-                                {
-                                    should_notch_overlap = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                last_hwnd = hwnd;
-                is_known_shell = false;
-            }
-
-            // Only report dock overlap while the dock is visible: before
-            // init_dock shows it, an overlap would hide it right away.
-            let dock_visible = crate::windows::is_visible(Role::Dock);
-            let effective_dock_overlap = should_overlap && dock_visible;
-
-            CURRENT_DOCK_OVERLAP.store(effective_dock_overlap as i32, Ordering::Relaxed);
-            CURRENT_NOTCH_OVERLAP.store(should_notch_overlap as i32, Ordering::Relaxed);
-            CURRENT_FOREGROUND_FULLSCREEN.store(current_is_fs, Ordering::Relaxed);
-
-            let resync = last_emit.elapsed() >= Duration::from_secs(3);
-            if Some(effective_dock_overlap) != last_dock_overlap || resync {
-                emit(Event::DockOverlap(effective_dock_overlap));
-                last_dock_overlap = Some(effective_dock_overlap);
-                last_emit = Instant::now();
-            }
-            if Some(should_notch_overlap) != last_notch_overlap || resync {
-                emit(Event::NotchOverlap(should_notch_overlap));
-                last_notch_overlap = Some(should_notch_overlap);
-            }
-            // Adaptive dock signal; not guarded by dock visibility, so
-            // init_dock can emit the current value when the dock is enabled.
-            CURRENT_FOREGROUND_MAXIMIZED.store(should_maximized, Ordering::Relaxed);
-            if Some(should_maximized) != last_dock_maximized || resync {
-                emit(Event::DockMaximized(should_maximized));
-                last_dock_maximized = Some(should_maximized);
-            }
-
-            // Fullscreen hides Kiri's overlays.
-            if current_is_fs == last_visible {
-                last_visible = !current_is_fs;
-                emit(Event::VisibilityChange(last_visible));
-            }
-
-            osd_sync_ticks += 1;
-            if osd_sync_ticks >= 10 {
-                osd_sync_ticks = 0;
-                crate::osd::sync();
-            }
-
-            // Enforce native taskbar hiding. Also covers a session whose first
-            // hide failed (Explorer or a watchdog restoring it at that moment).
-            let should_hide = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                || (crate::settings::dock_enabled()
-                    && !TASKBAR_SHOWN_FOR_TRAY.load(Ordering::Relaxed)
-                    && dock_visible);
-            if should_hide
-                && (crate::taskbar::refresh_taskbar_owner()
-                    || crate::taskbar::any_native_taskbar_visible())
-                && crate::taskbar::set_taskbar_visibility(false, false)
-            {
-                NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
-            }
-        }
-        crate::hooks::poll_capture_ui();
-        std::thread::sleep(Duration::from_millis(150));
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     #[test]
-    fn smart_dock_overlap_uses_the_expanded_bar_instead_of_the_live_pill() {
-        let expanded = dock_span_px(IntRect::new(480, 0, 960, 84));
-        assert_eq!(expanded, (480, 1440));
-        let pill = (935, 985);
-        let run_dialog = (12, 620, 1190);
-        let trigger_y = 1116;
-        assert!(window_reaches_dock(expanded, run_dialog, trigger_y));
-        assert!(!window_reaches_dock(pill, run_dialog, trigger_y));
-        assert!(!window_reaches_dock(expanded, (12, 620, 900), trigger_y));
-        assert!(!window_reaches_dock(expanded, (0, 400, 1190), trigger_y));
-        assert!(!window_reaches_dock(
-            expanded,
-            (1500, 1800, 1190),
-            trigger_y
-        ));
-    }
-
-    #[test]
-    fn recognizes_start_menu_hosts_without_relying_on_localized_titles() {
-        assert!(is_start_menu_process_path(
-            r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"
-        ));
-        assert!(is_start_menu_process_path(
-            r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
-        ));
-        assert!(!is_start_menu_process_path(r"C:\Windows\explorer.exe"));
-    }
-
-    #[test]
-    fn overlap_detection_is_limited_to_the_primary_monitor() {
-        assert!(is_primary_monitor(1));
-        assert!(!is_primary_monitor(0));
+    fn the_exit_waits_for_a_tray_operation_but_not_for_ever() {
+        let looks = Cell::new(0);
+        let ends = || {
+            looks.set(looks.get() + 1);
+            looks.get() < 3
+        };
+        assert!(wait_until_idle(Duration::from_secs(20), ends));
+        assert_eq!(looks.get(), 3);
+        assert!(!wait_until_idle(Duration::from_millis(20), || true));
     }
 }
