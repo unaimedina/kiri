@@ -96,6 +96,23 @@ pub(super) fn win_number(s: &mut Shell, tx: &mut Tx, i: usize) {
     }
 }
 
+/// Runs `work`, which brings a window forward or minimizes it and says whether it could: it waits
+/// for the app of the window.
+fn focus(work: impl FnOnce() -> bool + Send + 'static) {
+    spawn("dock-focus", work, |s, done, _| {
+        if !done {
+            // Windows marked the window if it still exists. If not, its slot is out of date.
+            eprintln!("kiri dock: a window did not come to the front");
+        }
+        data::refresh_windows(s);
+    });
+}
+
+/// Gives the focus back to the window that had it before a popup of the dock.
+pub(super) fn focus_back(hwnd: isize) {
+    focus(move || platform::windows_list::give_focus_back(hwnd));
+}
+
 /// A click on an app: a tray-only app opens from its tray icon; one window toggles
 /// (minimize when it was in front at the press); several windows focus the most recent, or
 /// show their previews when one was in front; Ctrl cycles them; no window launches it.
@@ -126,11 +143,7 @@ fn app_click(s: &mut Shell, tx: &mut Tx, item: &Item, app: &AppInfo, ctrl: bool,
         }
         1 => {
             let h = windows[0];
-            spawn(
-                "dock-focus",
-                move || platform::windows_list::focus_window(h, fg),
-                |s, _, _| data::refresh_windows(s),
-            );
+            focus(move || platform::windows_list::focus_window(h, fg));
         }
         _ if ctrl => {
             // Ctrl+click: the next window after the one in front.
@@ -139,22 +152,14 @@ fn app_click(s: &mut Shell, tx: &mut Tx, item: &Item, app: &AppInfo, ctrl: bool,
                 .and_then(|f| windows.iter().position(|h| *h == f))
                 .map_or(0, |i| (i + 1) % windows.len());
             let h = windows[next];
-            spawn(
-                "dock-focus",
-                move || platform::windows_list::activate_window(h),
-                |_, _, _| {},
-            );
+            focus(move || platform::windows_list::activate_window(h));
         }
         _ => {
             let front = platform::windows_list::front_window_of(&windows, fg);
             if front.is_some() && s.settings.dock_preview_enabled() {
                 popup::open_preview_pinned(s, tx, item, app);
             } else {
-                spawn(
-                    "dock-focus",
-                    move || platform::windows_list::focus_app_windows(&windows, fg),
-                    |_, _, _| {},
-                );
+                focus(move || platform::windows_list::focus_app_windows(&windows, fg));
             }
         }
     }
@@ -164,11 +169,7 @@ fn app_click(s: &mut Shell, tx: &mut Tx, item: &Item, app: &AppInfo, ctrl: bool,
 pub(super) fn pick_window(s: &mut Shell, tx: &mut Tx, hwnd: i64) {
     popup::close(s, tx);
     let h = hwnd as isize;
-    spawn(
-        "dock-focus",
-        move || platform::windows_list::activate_window(h),
-        |_, _, _| {},
-    );
+    focus(move || platform::windows_list::activate_window(h));
 }
 
 /// A preview's close button: closes that window and shows the rest.

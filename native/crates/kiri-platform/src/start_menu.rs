@@ -14,6 +14,7 @@ mod placement;
 mod power;
 mod takeover;
 
+pub(crate) use foreground::activate_through_front;
 pub use foreground::{force_foreground, is_foreground};
 pub use native::{is_native_start_open, toggle_native_start};
 pub use placement::{placement, placement_sized};

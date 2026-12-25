@@ -8,6 +8,7 @@
 use crate::com::ComScope;
 use crate::types::AppInfo;
 
+mod dialog;
 mod focus;
 mod group;
 mod identity;
@@ -20,7 +21,7 @@ mod watch;
 
 pub use focus::{
     activate_window, close_window, focus_app_windows, focus_window, foreground_window,
-    front_window_of,
+    front_window_of, give_focus_back,
 };
 pub use watch::start_hooks;
 
