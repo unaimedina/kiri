@@ -231,9 +231,7 @@ pub(super) fn apply_windows(s: &mut Shell, windows: &[AppInfo], tray: Vec<TrayAp
     s.dock.active_order = items::merge_active_order(&s.dock.active_order, &active);
     s.dock.tray = tray;
     s.dock.active = active;
-    for a in s.dock.active.clone() {
-        fetch_icon(s, &a.path, Some(&a.name), a.hwnd);
-    }
+    fetch_active_icons(s);
     refresh_items(s, false);
 }
 
@@ -242,8 +240,14 @@ fn handles(app: &AppInfo) -> impl Iterator<Item = i64> + '_ {
     all.chain(app.hwnd)
 }
 
-/// Drops the icons of windows that are gone: nothing asks for them again.
+/// Drops the icons of windows and profiles that are gone: nothing asks for them again.
 fn forget_closed_windows(s: &mut Shell, active: &[AppInfo]) {
+    let marked: HashSet<String> = active.iter().filter_map(profile_icon_key).collect();
+    for key in s.dock.active.iter().filter_map(profile_icon_key) {
+        if !marked.contains(&key) {
+            s.dock.icons.remove(&key);
+        }
+    }
     let open: HashSet<i64> = active.iter().flat_map(handles).collect();
     for app in &s.dock.active {
         if items::is_browser_host(&app.path) {
@@ -422,7 +426,43 @@ pub(super) fn fetch_icon(s: &mut Shell, path: &str, name: Option<&str>, hwnd: Op
     );
 }
 
-/// The icon to draw for an app: the user's own first, then the one of its window.
+fn fetch_active_icons(s: &mut Shell) {
+    for app in s.dock.active.clone() {
+        fetch_icon(s, &app.path, Some(&app.name), app.hwnd);
+        fetch_profile_icon(s, &app);
+    }
+}
+
+/// Where the icon marked for the profile of an item is kept. The browser draws the file again
+/// when the picture of the profile changes, and that needs another key.
+pub(super) fn profile_icon_key(app: &AppInfo) -> Option<String> {
+    let (file, changed) = app.profile.as_ref()?.icon.as_ref()?;
+    Some(format!("{}|{changed:?}", file.display()))
+}
+
+/// Asks for the browser's icon with the mark of the item's profile, as the taskbar shows it.
+fn fetch_profile_icon(s: &mut Shell, app: &AppInfo) {
+    let px = s.dock.icon_px;
+    let icon = app.profile.as_ref().and_then(|p| p.icon.as_ref());
+    let (Some((file, _)), Some(key)) = (icon, profile_icon_key(app)) else {
+        return;
+    };
+    if px == 0 || !s.dock.icons.begin(&key) {
+        return;
+    }
+    let generation = s.dock.icons.generation();
+    let file = file.clone();
+    spawn(
+        "dock-profile-icon",
+        move || {
+            let png = platform::util::image_file_to_png(file.to_str()?)?;
+            icons::decode(&png, px)
+        },
+        move |s, image, _| s.dock.icons.finish(generation, &key, image),
+    );
+}
+
+/// The icon to draw for an app: the user's own first, then the one of its profile or window.
 pub(super) fn app_image<'a>(s: &'a Shell, app: &AppInfo) -> Option<&'a rune::Pixels> {
     let d = &s.dock;
     let own = items::fetch_key(&app.path, Some(&app.name), app.hwnd);
@@ -439,6 +479,7 @@ pub(super) fn app_image<'a>(s: &'a Shell, app: &AppInfo) -> Option<&'a rune::Pix
         d.icons.get(&items::fetch_key(path, Some(name), app.hwnd))
     };
     custom()
+        .or_else(|| d.icons.get(&profile_icon_key(app)?))
         .or_else(live)
         .or_else(|| d.icons.get(&own))
         .or_else(|| d.icons.get(&app.path).filter(|_| by_path))
@@ -455,9 +496,7 @@ pub(super) fn reload_icons(s: &mut Shell) {
     for p in s.dock.pins.clone() {
         fetch_icon(s, &p.path, Some(&p.name), None);
     }
-    for a in s.dock.active.clone() {
-        fetch_icon(s, &a.path, Some(&a.name), a.hwnd);
-    }
+    fetch_active_icons(s);
 }
 
 pub(super) fn load_custom_icons(s: &mut Shell) {

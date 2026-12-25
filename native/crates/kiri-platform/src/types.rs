@@ -1,6 +1,8 @@
 //! Plain data that the services hand to the app.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +69,8 @@ pub struct BrowserProfile {
     pub data_dir: Option<String>,
     /// What the user calls it, or the folder if that isn't known.
     pub name: String,
+    /// The browser's icon with the mark of the profile, and when the browser last drew it.
+    pub icon: Option<(PathBuf, SystemTime)>,
 }
 
 // ---- Media -----------------------------------------------------------------------------------
@@ -298,6 +302,7 @@ mod tests {
                     folder: "Default".into(),
                     data_dir: None,
                     name: "Ana".into(),
+                    icon: None,
                 },
             )],
             ..AppInfo::default()

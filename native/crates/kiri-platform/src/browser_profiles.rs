@@ -3,6 +3,7 @@
 //! The browser puts on each window the command that opens it again, with the folder of the
 //! profile, and an AppUserModelID like `Chrome.UserData.Profile2` (only `Chrome` for the first
 //! profile). What the user calls the profile is in the `Local State` file of the browser's data.
+//! In the folder of the profile is the icon that the taskbar shows for its windows.
 //! Everything here only reads, and nothing of it may be logged: it is personal.
 
 use std::collections::{HashMap, HashSet};
@@ -71,6 +72,7 @@ fn profile(folder: String, data_dir: Option<String>) -> BrowserProfile {
         folder,
         data_dir,
         name: String::new(),
+        icon: None,
     }
 }
 
@@ -122,12 +124,13 @@ pub(crate) fn name_profiles(apps: &mut [AppInfo]) {
             app.profiles.clear();
         }
         for (_, profile) in &mut app.profiles {
-            let names = names_of(&app.path, profile.data_dir.as_deref());
-            let known = names
+            let known = known_to(&app.path, profile.data_dir.as_deref());
+            let found = known
                 .as_ref()
-                .and_then(|names| find(names, &profile.folder));
-            match known {
-                Some((folder, name)) => {
+                .and_then(|(data, names)| Some((data, find(names, &profile.folder)?)));
+            match found {
+                Some((data, (folder, name))) => {
+                    profile.icon = icon_in(&data.join(folder));
                     profile.folder.clone_from(folder);
                     profile.name.clone_from(name);
                 }
@@ -147,16 +150,29 @@ fn find<'a>(names: &'a Names, folder: &str) -> Option<(&'a String, &'a String)> 
     })
 }
 
-/// The profiles that a browser knows.
-fn names_of(program: &str, data_dir: Option<&str>) -> Option<Arc<Names>> {
+/// The icon that a browser draws for a profile: its own one with the picture of the profile.
+/// It draws it again when the user chooses another.
+fn icon_in(folder: &Path) -> Option<(PathBuf, SystemTime)> {
+    ["Google", "Edge", "Brave", "Vivaldi", "Chromium"]
+        .iter()
+        .find_map(|brand| {
+            let file = folder.join(format!("{brand} Profile.ico"));
+            let changed = std::fs::metadata(&file).ok()?.modified().ok()?;
+            Some((file, changed))
+        })
+}
+
+/// The folder with the data of a browser and the profiles in it.
+fn known_to(program: &str, data_dir: Option<&str>) -> Option<(PathBuf, Arc<Names>)> {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let folders = match data_dir {
         Some(data) => vec![PathBuf::from(data)],
         None => data_folders(Path::new(program), local.as_deref()),
     };
-    folders
-        .iter()
-        .find_map(|folder| read_names(&folder.join("Local State")))
+    folders.into_iter().find_map(|folder| {
+        let names = read_names(&folder.join("Local State"))?;
+        Some((folder, names))
+    })
 }
 
 /// Where a browser may keep its data. `...\Google\Chrome\Application\chrome.exe` has it in
@@ -230,7 +246,7 @@ fn parse_names(content: &[u8]) -> Option<Names> {
 /// The arguments that open a window of a profile. None for one that the browser doesn't know:
 /// it would create it.
 pub(crate) fn arguments(program: &str, profile: &BrowserProfile) -> Option<String> {
-    let names = names_of(program, profile.data_dir.as_deref())?;
+    let (_, names) = known_to(program, profile.data_dir.as_deref())?;
     let folder = names.get_key_value(&profile.folder)?.0;
     Some(match &profile.data_dir {
         Some(data) => format!("--user-data-dir=\"{data}\" --profile-directory=\"{folder}\""),
@@ -392,6 +408,9 @@ mod tests {
         let state = r#"{"profile":{"info_cache":{
             "Default":{"name":" Ana "},"Profile 2":{"name":"Büro"},"Profile 3":{"name":""}}}}"#;
         std::fs::write(data.join("Local State"), state).unwrap();
+        std::fs::create_dir_all(data.join("Profile 2")).unwrap();
+        let icon = data.join("Profile 2").join("Google Profile.ico");
+        std::fs::write(&icon, "icon").unwrap();
         let data_dir = data.to_str().unwrap().to_owned();
         let app = |folders: &[&str], data_dir: &str| AppInfo {
             path: CHROME.into(),
@@ -424,6 +443,9 @@ mod tests {
                 pair("Gone", "Gone")
             ]
         );
+        let icons = apps[0].profiles.iter().map(|(_, p)| p.icon.as_ref());
+        let icons: Vec<_> = icons.map(|icon| icon.map(|(file, _)| file)).collect();
+        assert_eq!(icons, [None, Some(&icon), None, None]);
         // Without the file, the folders.
         assert_eq!(
             named(&apps[1]),
