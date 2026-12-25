@@ -13,9 +13,10 @@
 //! keeps the icon its window sets.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use image::RgbaImage;
-use windows::core::HSTRING;
+use windows::core::{HRESULT, HSTRING};
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
@@ -27,6 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
 use crate::com::ComScope;
 
+/// The shell doesn't have the answer yet (`E_PENDING`, which the `windows` crate lacks).
+const E_PENDING: HRESULT = HRESULT(0x8000000A_u32 as i32);
 /// The jumbo icon size every modern icon carries.
 pub const JUMBO_PX: u32 = 256;
 /// The extra-large size an icon without a jumbo frame still has.
@@ -49,7 +52,7 @@ fn image(parsing_name: &str, size: u32, flags: SIIGBF) -> Option<Arc<[u8]>> {
     unsafe {
         let item: IShellItemImageFactory =
             SHCreateItemFromParsingName(&HSTRING::from(parsing_name), None).ok()?;
-        let bitmap = item.GetImage(size, flags).ok()?;
+        let bitmap = when_ready(|| item.GetImage(size, flags)).ok()?;
         if bitmap.is_invalid() {
             return None;
         }
@@ -57,6 +60,20 @@ fn image(parsing_name: &str, size: u32, flags: SIIGBF) -> Option<Arc<[u8]>> {
         let _ = DeleteObject(bitmap.into());
         png
     }
+}
+
+/// Asks again while the shell says that it doesn't have the answer yet, as it does when many icons
+/// are read at once. Without this, an app would keep its small icon.
+fn when_ready<T>(mut ask: impl FnMut() -> windows::core::Result<T>) -> windows::core::Result<T> {
+    const TRIES: u32 = 10;
+    const PAUSE: Duration = Duration::from_millis(20);
+    for _ in 1..TRIES {
+        match ask() {
+            Err(error) if error.code() == E_PENDING => std::thread::sleep(PAUSE),
+            answer => return answer,
+        }
+    }
+    ask()
 }
 
 /// The icon of a path or `shell:` name, without a thumbnail or the shortcut arrow.
@@ -193,6 +210,27 @@ mod tests {
                 Rgba([0, 0, 0, 0])
             }
         })
+    }
+
+    #[test]
+    fn only_a_pending_answer_is_asked_for_again() {
+        let mut asked = 0;
+        let mut ask = |ready_at: u32, code: HRESULT| {
+            asked = 0;
+            let answer = when_ready(|| {
+                asked += 1;
+                if asked >= ready_at {
+                    Ok(asked)
+                } else {
+                    Err(code.into())
+                }
+            });
+            (answer.ok(), asked)
+        };
+        assert_eq!(ask(1, E_PENDING), (Some(1), 1));
+        assert_eq!(ask(3, E_PENDING), (Some(3), 3));
+        assert_eq!(ask(3, windows::Win32::Foundation::E_FAIL), (None, 1));
+        assert_eq!(ask(u32::MAX, E_PENDING), (None, 10));
     }
 
     #[test]

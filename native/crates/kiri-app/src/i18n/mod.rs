@@ -93,7 +93,13 @@ pub fn locale() -> &'static str {
 /// Applies a `kiri-language` setting value (resolving `system` against Windows); returns
 /// the active locale code.
 pub fn apply_language_setting(setting: Option<&str>) -> &'static str {
-    let code = resolve_language(setting, &system_languages());
+    // The locale is shared by all the tests, so in them "system" can't depend on the PC.
+    let system = if cfg!(test) {
+        vec!["en-US".to_owned()]
+    } else {
+        system_languages()
+    };
+    let code = resolve_language(setting, &system);
     set_locale(code);
     code
 }
