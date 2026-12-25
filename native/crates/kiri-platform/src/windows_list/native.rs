@@ -3,8 +3,9 @@
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetClassNameW, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindow, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+    GetAncestor, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GW_OWNER,
+    WS_EX_TOOLWINDOW,
 };
 
 fn text(units: &[u16], length: i32) -> String {
@@ -65,4 +66,16 @@ pub(super) fn is_top_level(hwnd: HWND) -> bool {
 pub(super) fn main_window_of(hwnd: HWND) -> HWND {
     // SAFETY: it accepts any value.
     unsafe { GetAncestor(hwnd, GA_ROOTOWNER) }
+}
+
+/// The windows that a dialog or a flyout works for, nearest first. Empty for a main window.
+pub(super) fn owners_of(hwnd: HWND) -> Vec<isize> {
+    // Windows change while this looks, so a circle can't be ruled out.
+    const MOST: usize = 16;
+    // SAFETY: it accepts any value.
+    let owner = |hwnd: &HWND| unsafe { GetWindow(*hwnd, GW_OWNER) }.ok();
+    std::iter::successors(owner(&hwnd), owner)
+        .take(MOST)
+        .map(|hwnd| hwnd.0 as isize)
+        .collect()
 }

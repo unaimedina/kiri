@@ -639,7 +639,7 @@ fn on_key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
             let was_activating = p.kind.activating();
             close(s, tx);
             if was_activating && restore != 0 {
-                platform::start_menu::force_foreground(restore);
+                actions::focus_back(restore);
             }
             true
         }

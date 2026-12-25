@@ -31,7 +31,8 @@ pub(super) fn windows() -> Vec<Listed> {
         .collect()
 }
 
-fn top_level() -> Vec<HWND> {
+/// Every window of the desktop, from front to back.
+pub(super) fn top_level() -> Vec<HWND> {
     unsafe extern "system" fn add(hwnd: HWND, windows: LPARAM) -> BOOL {
         // SAFETY: the list below, which nothing else uses during the enumeration.
         unsafe { &mut *(windows.0 as *mut Vec<HWND>) }.push(hwnd);

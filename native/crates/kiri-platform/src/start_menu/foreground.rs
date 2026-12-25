@@ -4,12 +4,13 @@
 //! empty input of Kiri's own makes it the last one (PowerToys does the same). If that isn't
 //! enough, sharing the input queue of the window in front is.
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, INPUT, INPUT_MOUSE};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsChild,
-    IsHungAppWindow, SetForegroundWindow, GUITHREADINFO,
+    IsHungAppWindow, SendMessageTimeoutW, SetForegroundWindow, GUITHREADINFO, SMTO_ABORTIFHUNG,
+    SMTO_BLOCK, WM_NULL,
 };
 
 use crate::windows::to_hwnd;
@@ -102,6 +103,41 @@ pub fn force_foreground(hwnd: isize) -> bool {
     is_front(window)
 }
 
+/// Whether the thread of the window answers now. Windows takes five seconds to call one hung.
+fn answers(window: HWND) -> bool {
+    const PATIENCE_MS: u32 = 150;
+    // SAFETY: an empty message without pointers, which fails for a window that is gone.
+    unsafe {
+        SendMessageTimeoutW(
+            window,
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            PATIENCE_MS,
+            None,
+        )
+    }
+    .0 != 0
+}
+
+/// Activates another app's window with the right of the window in front. Unlike
+/// [`force_foreground`], it leaves the focus inside the window to its app, and never shares input
+/// with the window itself: it may be busy, and would hold back the one in front too. Not for the
+/// UI thread. Returns whether Windows agreed.
+pub(crate) fn activate_through_front(window: HWND) -> bool {
+    // SAFETY: a plain query.
+    let front = unsafe { GetForegroundWindow() };
+    if front.is_invalid() || !answers(front) {
+        return false;
+    }
+    let Some(_shared) = SharedInput::with(front) else {
+        return false;
+    };
+    // SAFETY: a plain call, which fails for a window that is gone.
+    unsafe { SetForegroundWindow(window) }.as_bool()
+}
+
 pub fn is_foreground(hwnd: isize) -> bool {
     is_front(to_hwnd(hwnd))
 }
@@ -116,5 +152,6 @@ mod tests {
         assert!(!force_foreground(0));
         assert!(!has_focus(HWND::default()));
         assert!(SharedInput::with(HWND::default()).is_none());
+        assert!(!answers(HWND::default()));
     }
 }
