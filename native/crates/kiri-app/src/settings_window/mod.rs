@@ -14,12 +14,14 @@
 //! * Background work (update checks, city search, dialogs) runs through
 //!   `app::spawn`; every result is dropped when the window closed meanwhile.
 pub mod city;
+mod city_field;
 pub mod dialogs;
 #[cfg(debug_assertions)]
 pub mod harness;
 pub mod model;
 mod preview;
 mod rows;
+mod scenes;
 pub mod search;
 mod tab_about;
 mod tab_appearance;
@@ -29,6 +31,7 @@ mod tab_notch;
 mod tab_overlays;
 mod tab_shortcuts;
 mod tab_start;
+mod transfer;
 pub mod widgets;
 
 use std::collections::{HashMap, HashSet};
@@ -90,8 +93,10 @@ pub struct SettingsWindowState {
     pub(crate) update_notes: Option<String>,
     pub(crate) export: FileStatus,
     pub(crate) import: FileStatus,
-    /// Bumped by every export/import, so an old "reset to idle" timer does nothing.
-    pub(crate) file_generation: u64,
+    /// Count the exports and the imports, so the timer that ends a result's message only ends
+    /// its own.
+    pub(crate) export_generation: u64,
+    pub(crate) import_generation: u64,
     pub(crate) setup_error: Option<String>,
     pub(crate) disclosures: HashSet<&'static str>,
     pub(crate) preview_open: bool,
@@ -128,7 +133,8 @@ impl Default for SettingsWindowState {
             update_notes: None,
             export: FileStatus::Idle,
             import: FileStatus::Idle,
-            file_generation: 0,
+            export_generation: 0,
+            import_generation: 0,
             setup_error: None,
             disclosures: HashSet::new(),
             preview_open: true,

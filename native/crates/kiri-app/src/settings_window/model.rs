@@ -1,8 +1,9 @@
-//! Pure settings-window logic (no UI framework): tabs, value formatting, the notch panel rules,
-//! theme colour maths and status labels, mirroring `src/settings/useSettings.ts`.
+//! What the settings window knows without drawing anything: its pages, the values its controls
+//! write, and the states and labels of its rows.
+use crate::state::Settings;
 use crate::ui::IconName;
 
-/// Sidebar tabs in display order (`src/Settings.tsx` `TABS`).
+/// A page, in the order of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     General,
@@ -143,7 +144,7 @@ pub const DOCK_ICON_SIZE: Range = Range::new(
     crate::platform::settings::DOCK_ICON_SIZE_STEP,
 );
 
-/// `kiri-scale` bounds and step (AppearanceTab).
+/// Limits of `kiri-scale`, as `Settings::scale` clamps it.
 pub const SCALE_MIN: f64 = 0.8;
 pub const SCALE_MAX: f64 = 1.3;
 
@@ -153,15 +154,16 @@ pub fn step_scale(scale: f64, dir: i32) -> f64 {
     next.clamp(SCALE_MIN, SCALE_MAX)
 }
 
-/// `kiri-theme-saturation` / `kiri-theme-brightness` derived from a colour
-/// (`hexToHsl(color).s / 100`, `.l / 100`).
+/// The values of `kiri-theme-saturation` and `kiri-theme-brightness` (0 to 1) that go with the
+/// colour `hex`.
 pub fn saturation_brightness(hex: &str) -> (String, String) {
     let hsl = kiri_logic::theme::hex_to_hsl(hex);
     (fmt_num(hsl.s / 100.0), fmt_num(hsl.l / 100.0))
 }
 
-/// Notch panels in the order the notch cycles through them (NotchTab `PANEL_CHOICES`):
-/// (value, setting key, label key).
+// ---- notch panels ---------------------------------------------------------------------------
+
+/// The notch's panels in its own order: id, setting that turns it on, label key.
 pub const PANELS: [(&str, &str, &str); 4] = [
     (
         "calendar",
@@ -181,24 +183,34 @@ pub const PANELS: [(&str, &str, &str); 4] = [
     ),
 ];
 
-/// Whether a panel toggle can change: the last enabled panel stays on.
-pub fn panel_toggle_allowed(on: bool, enabled_count: usize) -> bool {
-    !(on && enabled_count <= 1)
+/// Whether the notch has the panel `id`.
+pub fn panel_enabled(settings: &Settings, id: &str) -> bool {
+    PANELS
+        .iter()
+        .any(|(panel, key, _)| *panel == id && settings.bool(key))
 }
 
-/// The default-panel select's value: the stored panel if it is on, else the first one on.
+/// The panel a click on the notch opens: the stored one, or the first that is on if that one
+/// is off.
 pub fn effective_default_panel(stored: &str, on: impl Fn(&str) -> bool) -> &str {
     if on(stored) {
         return stored;
     }
     PANELS
         .iter()
-        .find(|(p, _, _)| on(p))
-        .map(|(p, _, _)| *p)
+        .map(|(panel, _, _)| *panel)
+        .find(|panel| on(panel))
         .unwrap_or("command-center")
 }
 
-/// Hardware module mode: `"auto"`, `"true"` or `"false"` (`asModuleMode`).
+/// Whether a panel toggle can change: the last enabled panel stays on.
+pub fn panel_toggle_allowed(on: bool, enabled_count: usize) -> bool {
+    !(on && enabled_count <= 1)
+}
+
+// ---- hardware modules -----------------------------------------------------------------------
+
+/// The choice of a hardware module's list: forced on or off, or as the hardware says.
 pub fn module_mode(raw: Option<&str>) -> &'static str {
     match raw {
         Some("true") => "true",
@@ -207,15 +219,18 @@ pub fn module_mode(raw: Option<&str>) -> &'static str {
     }
 }
 
-/// `resolveModule(mode, detected)`.
+/// Whether a module with that setting is active on a PC where the hardware was `detected`.
 pub fn module_active(raw: Option<&str>, detected: bool) -> bool {
     match module_mode(raw) {
-        "auto" => detected,
-        m => m == "true",
+        "true" => true,
+        "false" => false,
+        _ => detected,
     }
 }
 
-/// Update UI state (`updateStatus`).
+// ---- update, export and import --------------------------------------------------------------
+
+/// The state of the update row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateStatus {
     Idle,
@@ -229,18 +244,19 @@ pub enum UpdateStatus {
 }
 
 impl UpdateStatus {
-    /// Label key and arguments for the update row (`getUpdateLabel`).
     pub fn label_key(&self) -> &'static str {
         match self {
+            UpdateStatus::Idle => "settings.about.check",
             UpdateStatus::Checking => "settings.about.checking",
             UpdateStatus::Available(_) => "settings.about.available",
             UpdateStatus::UpToDate => "settings.about.upToDate",
             UpdateStatus::Downloading => "settings.about.downloading",
             UpdateStatus::Installing => "settings.about.installing",
-            UpdateStatus::Error(_) => "settings.about.noUpdates",
-            UpdateStatus::Idle => "settings.about.check",
+            UpdateStatus::Error(_) => "settings.about.updateFailed",
         }
     }
+
+    /// Work is under way: another press does nothing.
     pub fn busy(&self) -> bool {
         matches!(
             self,
@@ -258,29 +274,26 @@ pub enum FileStatus {
     Error,
 }
 
-/// Label key for the export row (`getExportLabel`).
-pub fn export_label_key(s: FileStatus) -> &'static str {
-    match s {
+pub fn export_label_key(status: FileStatus) -> &'static str {
+    match status {
+        FileStatus::Idle => "settings.about.export",
         FileStatus::Busy => "settings.about.exporting",
         FileStatus::Success => "settings.about.exported",
         FileStatus::Error => "ui.aboutTab.exportFailedTryAgain",
-        FileStatus::Idle => "settings.about.export",
     }
 }
 
-/// Label key for the import row (`getImportLabel`).
-pub fn import_label_key(s: FileStatus) -> &'static str {
-    match s {
+pub fn import_label_key(status: FileStatus) -> &'static str {
+    match status {
+        FileStatus::Idle => "settings.about.import",
         FileStatus::Busy => "settings.about.importing",
         FileStatus::Success => "settings.about.imported",
         FileStatus::Error => "ui.aboutTab.importFailedCheckTheFileAndTryAgain",
-        FileStatus::Idle => "settings.about.import",
     }
 }
 
-/// Start-button presets (DockTab `START_ICON_PRESETS`): setting value, label key, thumbnail.
-/// Older preset ids map to `default`
-/// ([`crate::dock::icons::start_preset_key`]).
+/// The Start button's own icons: setting value, label key, thumbnail. Older values are mapped
+/// to these by `dock::icons::start_preset_key`.
 pub const START_ICONS: [(&str, &str, &[u8]); 2] = [
     (
         "default",
@@ -390,23 +403,76 @@ mod tests {
     }
 
     #[test]
-    fn last_panel_stays_on() {
+    fn one_notch_panel_always_stays_on() {
         assert!(!panel_toggle_allowed(true, 1));
         assert!(panel_toggle_allowed(true, 2));
         assert!(panel_toggle_allowed(false, 1));
-        let on = |p: &str| p == "system";
-        assert_eq!(effective_default_panel("calendar", on), "system");
-        assert_eq!(effective_default_panel("system", on), "system");
-        assert_eq!(effective_default_panel("x", |_| false), "command-center");
+        assert!(panel_toggle_allowed(false, 0));
     }
 
     #[test]
-    fn modules_resolve() {
-        assert_eq!(module_mode(None), "auto");
-        assert_eq!(module_mode(Some("weird")), "auto");
-        assert!(module_active(None, true));
-        assert!(!module_active(Some("false"), true));
-        assert!(module_active(Some("true"), false));
+    fn a_click_opens_a_panel_that_is_on() {
+        let with = |on: &'static [&str]| move |panel: &str| on.contains(&panel);
+        assert_eq!(
+            effective_default_panel("devices", with(&["calendar", "devices"])),
+            "devices"
+        );
+        assert_eq!(
+            effective_default_panel("calendar", with(&["devices", "system"])),
+            "system"
+        );
+        assert_eq!(
+            effective_default_panel("calendar", with(&[])),
+            "command-center"
+        );
+        let settings = Settings::default();
+        assert!(panel_enabled(&settings, "calendar"));
+        assert!(!panel_enabled(&settings, "devices") && !panel_enabled(&settings, "radio"));
+    }
+
+    #[test]
+    fn modules_follow_the_hardware_unless_forced() {
+        for (raw, mode, without, with) in [
+            (Some("true"), "true", true, true),
+            (Some("false"), "false", false, false),
+            (Some("auto"), "auto", false, true),
+            (Some("maybe"), "auto", false, true),
+            (None, "auto", false, true),
+        ] {
+            assert_eq!(module_mode(raw), mode, "{raw:?}");
+            assert_eq!(module_active(raw, false), without, "{raw:?}");
+            assert_eq!(module_active(raw, true), with, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn every_state_of_the_about_rows_has_its_label() {
+        use UpdateStatus::*;
+        let updates = [
+            (Idle, false),
+            (Checking, true),
+            (Available("9.9.9".into()), false),
+            (UpToDate, false),
+            (Downloading, true),
+            (Installing, true),
+            (Error("offline".into()), false),
+        ];
+        let mut keys = Vec::new();
+        for (status, busy) in updates {
+            assert_eq!(status.busy(), busy, "{status:?}");
+            keys.push(status.label_key());
+        }
+        use FileStatus as F;
+        for status in [F::Idle, F::Busy, F::Success, F::Error] {
+            keys.push(export_label_key(status));
+            keys.push(import_label_key(status));
+        }
+        for key in &keys {
+            assert_ne!(crate::i18n::t(key), *key);
+        }
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), 15, "no two states read the same");
     }
 
     #[test]
@@ -427,20 +493,5 @@ mod tests {
         assert_eq!(drive_letter("drive:d").as_deref(), Some("D"));
         assert_eq!(drive_letter("drive:DD"), None);
         assert_eq!(drive_letter("folder:x"), None);
-    }
-
-    #[test]
-    fn update_labels() {
-        assert_eq!(
-            UpdateStatus::Error("x".into()).label_key(),
-            "settings.about.noUpdates"
-        );
-        assert!(UpdateStatus::Checking.busy());
-        assert!(!UpdateStatus::Idle.busy());
-        assert_eq!(
-            export_label_key(FileStatus::Success),
-            "settings.about.exported"
-        );
-        assert_eq!(import_label_key(FileStatus::Idle), "settings.about.import");
     }
 }

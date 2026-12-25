@@ -1,12 +1,10 @@
-//! Notch tab (src/settings/NotchTab.tsx): behaviour, panels, music, shelf, weather (with
-//! the city search) and the status widgets.
-use std::time::Duration;
-
+//! Notch tab: behaviour, panels, music, shelf, weather and status widgets.
 use rune::{col, el, row, text, El, Tx};
 
+use super::city_field::{clear_city, on_city_input, select_city};
 use super::rows::{disclosure, group, group_label, row_with, toggle_row, LABEL_X, ROW_X};
 use super::widgets;
-use super::{bool_str, city, model, set};
+use super::{bool_str, model, set};
 use crate::state::settings::EdgeMode;
 use crate::state::theme::ColorExt;
 use crate::state::Shell;
@@ -25,87 +23,32 @@ pub(super) fn behavior_options() -> Vec<SelectOption> {
     ]
 }
 
-// ---- city search -----------------------------------------------------------------------------
-
-/// The city field changed: search after a 300 ms pause (shorter queries clear the results).
-fn on_city_input(s: &mut Shell, _: &mut Tx) {
-    let w = &mut s.settings_win;
-    w.city_generation += 1;
-    let generation = w.city_generation;
-    let session = w.session;
-    let query = w.city.text.trim().to_string();
-    if query.chars().count() < city::MIN_QUERY {
-        w.city_results.clear();
-        w.city_dropdown = false;
-        return;
-    }
-    let language = crate::i18n::locale().to_string();
-    crate::app::spawn(
-        "settings-city",
-        move || {
-            std::thread::sleep(Duration::from_millis(300));
-            city::search(&query, &language).unwrap_or_else(|e| {
-                eprintln!("kiri: city search: {e}");
-                Vec::new()
-            })
-        },
-        move |s, results, _| {
-            let w = &mut s.settings_win;
-            if w.session != session || w.city_generation != generation {
-                return;
-            }
-            w.city_dropdown = !results.is_empty();
-            w.city_results = results;
-        },
-    );
-}
-
-/// Stores a picked city: coordinates first, then the name (the weather service reloads on it).
-pub(super) fn select_city(s: &mut Shell, c: city::City) {
-    let w = &mut s.settings_win;
-    w.city_dropdown = false;
-    w.city_results.clear();
-    w.city_generation += 1;
-    w.city.replace_text(c.name.clone());
-    w.city_stored = c.name.clone();
-    set(s, "kiri-weather-lat", Some(&c.latitude.to_string()));
-    set(s, "kiri-weather-lon", Some(&c.longitude.to_string()));
-    set(s, "kiri-weather-city", Some(&c.name));
-}
-
-/// Clears the stored city (the weather follows the IP location again).
-fn clear_city(s: &mut Shell, _: &mut Tx) {
-    let w = &mut s.settings_win;
-    w.city_dropdown = false;
-    w.city_results.clear();
-    w.city_generation += 1;
-    w.city.replace_text("");
-    w.city_stored.clear();
-    set(s, "kiri-weather-lat", None);
-    set(s, "kiri-weather-lon", None);
-    set(s, "kiri-weather-city", None);
-}
-
 // ---- view ------------------------------------------------------------------------------------
 
-/// A panel switch; the last panel that is on cannot be turned off.
+/// The switch of one notch panel. The last one that is on stays on, and says why.
 fn panel_toggle(
     s: &Shell,
     key: &'static str,
-    enabled: usize,
+    enabled_count: usize,
     icon: IconName,
     label: String,
     desc: String,
 ) -> El {
     let p = s.palette();
     let on = s.settings.bool(key);
-    let toggle = ui::toggle(p, &format!("{key}-toggle"), on).label(label.clone());
-    let control = if model::panel_toggle_allowed(on, enabled) {
-        toggle.on_press(move |s: &mut Shell, _: &mut Tx| set(s, key, Some(bool_str(!on))))
+    let switch = ui::toggle(p, &format!("{key}-toggle"), on).label(label.clone());
+    let control = if model::panel_toggle_allowed(on, enabled_count) {
+        switch.on_press(move |s: &mut Shell, _: &mut Tx| set(s, key, Some(bool_str(!on))))
     } else {
+        // A disabled control shows no tooltip, so what is around it does.
         el().key(format!("{key}-wrap"))
             .help(t!("ui.notchTab.atLeastOnePanel"))
-            .child(toggle.opacity(0.5).disabled(true))
+            .child(
+                switch
+                    .opacity(0.5)
+                    .cursor(rune::Cursor::Default)
+                    .disabled(true),
+            )
     };
     row_with(p, key, icon, label, Some(desc), control)
 }
@@ -223,12 +166,7 @@ pub fn view(s: &Shell) -> Vec<El> {
     ));
     if !remember {
         let stored = settings.string("kiri-notch-default-panel");
-        let is_on = |panel: &str| {
-            model::PANELS
-                .iter()
-                .find(|(p, _, _)| *p == panel)
-                .is_some_and(|(_, k, _)| settings.bool(k))
-        };
+        let is_on = |panel: &str| model::panel_enabled(settings, panel);
         let value = model::effective_default_panel(&stored, is_on).to_string();
         let options: Vec<SelectOption> = model::PANELS
             .iter()

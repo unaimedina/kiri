@@ -100,7 +100,6 @@ pub fn dispatch(s: &mut Shell, ev: &Event, tx: &mut Tx) -> bool {
     start::on_event(s, ev, tx);
     run_dialog::on_event(s, ev, tx);
     settings_window::on_event(s, ev, tx);
-    onboarding::on_event(s, ev, tx);
     shortcuts::on_event(s, ev, tx);
     !matches!(ev, Event::AudioVisualization(_))
 }

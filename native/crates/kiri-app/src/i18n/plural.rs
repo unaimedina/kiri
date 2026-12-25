@@ -1,19 +1,6 @@
 //! CLDR cardinal plural rules (integer counts) for Kiri's locales, as `Intl.PluralRules`
 //! reports them to i18next.
 
-/// The categories `Intl.PluralRules(locale)` can produce (without `zero`).
-pub fn categories(locale: &str) -> &'static [&'static str] {
-    match base(locale) {
-        "ru" => &["one", "few", "many", "other"],
-        "it" | "fr" | "es" | "pt" => &["one", "many", "other"],
-        _ => &["one", "other"],
-    }
-}
-
-fn base(locale: &str) -> &str {
-    locale.split(['-', '_']).next().unwrap_or(locale)
-}
-
 fn million_multiple(n: u64) -> bool {
     n != 0 && n.is_multiple_of(1_000_000)
 }
