@@ -1,6 +1,5 @@
-//! The startup splash (3.2 s Kiri mark animation) and the auto-update splash — the
-//! `splash-screen` / `update-splash` parts of src/Overlay.tsx. Both are small, centred,
-//! click-through windows instead of a full-screen overlay.
+//! The startup splash (3.2 s Kiri mark animation) and the auto-update splash:
+//! two small, centred, click-through windows.
 //!
 //! The splash is the mark coming to life: the little mist cloud settles in, its aura breathes
 //! out once (swells and brightens, then relaxes), and the whole mark fades as the shell takes
@@ -44,7 +43,7 @@ const FADE_IN_AFTER: Duration = Duration::from_millis(24);
 
 // ---- splash record ----------------------------------------------------------------------
 
-/// What the web overlay kept in localStorage (`kiri-first-run`, `kiri-app-version`).
+/// What the splash has already shown (`overlay.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Record {
     pub first_run_done: bool,

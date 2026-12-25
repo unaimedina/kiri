@@ -129,9 +129,7 @@ fn month_header(row: El, s: &Shell, p: &Palette, current: bool) -> El {
         .min_w(0.)
         .pl(0.)
         .justify_start()
-        .help(t!(
-            "ui.calendar.changeMonthOrYearScrollToBrowseShiftScrollChanges"
-        ))
+        .help(t!("ui.calendar.openMonthPicker"))
         .child(
             text(format!("{} {}", month_name(c.month, false), c.year))
                 .font(kiri::font(12., kiri::W_MEDIUM))
@@ -190,7 +188,7 @@ fn today_button(p: &Palette) -> El {
 }
 
 fn picker_header(row: El, s: &Shell, p: &Palette) -> El {
-    let done = t!("ui.calendar.doneChoosingMonth");
+    let done = t!("ui.calendar.closeMonthPicker");
     row.gap(2.)
         .child(arrow("cal/year-prev", p, -12, t!("ui.calendar.year")))
         .child(

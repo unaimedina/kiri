@@ -1,6 +1,6 @@
 //! Windows services for Kiri: hooks, media, audio, radios, apps, settings IO.
 //!
-//! A plain Rust library with no Tauri and no UI-toolkit dependency. The app
+//! A plain Rust library without a UI-toolkit dependency. The app
 //! calls these functions (blocking ones off its UI thread) and receives
 //! [`bus::Event`]s through the sink it installs with [`bus::set_sink`].
 //!

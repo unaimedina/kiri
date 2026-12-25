@@ -75,7 +75,7 @@ pub(super) fn content(s: &Shell, g: Guide, fit: f32) -> El {
     } else if tour.choices.is_none() {
         e = e.child(
             label(
-                t!("ui.onboarding.gettingThingsReady"),
+                t!("ui.onboarding.loading"),
                 z(12.),
                 kiri::W_REGULAR,
                 g.muted,
@@ -103,12 +103,12 @@ fn explanation(surface: TourSurface, mode: SurfaceMode) -> String {
     use SurfaceMode::{Fixed, Peek, Smart};
     use TourSurface::{Dock, Notch};
     match (surface, mode) {
-        (Notch, Fixed) => t!("ui.onboarding.staysVisibleWithYourClockAndQuickInformationInReach"),
-        (Notch, Smart) => t!("ui.onboarding.movesAsideWhenAWindowOverlapsItReturnToThe"),
-        (Notch, Peek) => t!("ui.onboarding.waitsAtTheTopEdgeMoveThereToRevealIt"),
-        (Dock, Fixed) => t!("ui.onboarding.staysVisibleAndReservesSpaceBeneathYourWindows"),
-        (Dock, Smart) => t!("ui.onboarding.movesAsideWhenAWindowOverlapsItReturnToThe2"),
-        (Dock, Peek) => t!("ui.onboarding.waitsAtTheBottomEdgeMoveThereToRevealIt"),
+        (Notch, Fixed) => t!("ui.onboarding.notchFixedDesc"),
+        (Notch, Smart) => t!("ui.onboarding.notchSmartDesc"),
+        (Notch, Peek) => t!("ui.onboarding.notchPeekDesc"),
+        (Dock, Fixed) => t!("ui.onboarding.dockFixedDesc"),
+        (Dock, Smart) => t!("ui.onboarding.dockSmartDesc"),
+        (Dock, Peek) => t!("ui.onboarding.dockPeekDesc"),
     }
 }
 
@@ -231,10 +231,10 @@ fn preferences(s: &Shell, choices: OnboardingChoices, g: Guide, fit: f32) -> El 
     let rows = [
         ("settings.tabs.appearance", appearance(s)),
         (
-            "ui.onboarding.startWithWindows",
+            "ui.onboarding.autostart",
             toggle(
                 "ob/autostart",
-                "ui.onboarding.startWithWindows",
+                "ui.onboarding.autostart",
                 choices.autostart,
                 OnboardingChoice::Autostart(!choices.autostart),
             ),

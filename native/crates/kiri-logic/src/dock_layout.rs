@@ -1,7 +1,7 @@
 //! The dock's geometry and hit-testing (pure), in view points before `kiri-scale` (the dock's
 //! views zoom by it).
 //!
-//! The dock is Kiri's pill (`src/Dock.css`): a tab rising from the bottom edge, centred on the
+//! The dock is Kiri's pill: a tab rising from the bottom edge, centred on the
 //! monitor and as wide as its content, the tiles `GAP` apart inside `PAD_X`/`PAD_Y` padding.
 //! Its window is exactly the pill, so slots touch for input: the gaps (and the dividers in
 //! them) are split between the neighbours' hit areas and the padding belongs to the first and

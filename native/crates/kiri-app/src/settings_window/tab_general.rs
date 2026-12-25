@@ -1,4 +1,4 @@
-//! General tab (src/settings/GeneralTab.tsx).
+//! General tab.
 use rune::{El, Tx};
 
 use super::rows::{self, action_row, group, group_label, row_with, toggle_row};
@@ -68,9 +68,9 @@ fn set_autostart(s: &mut Shell, on: bool) {
 }
 
 fn open_setup(s: &mut Shell, _: &mut Tx) {
-    // A failed save blocks setup, like flushPendingSaves() in the web UI.
+    // A failed save blocks setup.
     let result = if s.settings_win.save_error.is_some() {
-        Err(t!("ui.generalTab.saveBeforeSetup"))
+        Err(t!("ui.generalTab.tourNeedsSaving"))
     } else {
         platform::onboarding::open()
     };
@@ -213,7 +213,7 @@ pub fn view(s: &Shell) -> Vec<El> {
         "welcome-to-kiri",
         IconName::Compass,
         t!("ui.generalTab.setupGuide"),
-        Some(t!("ui.generalTab.replaySetupAndTheQuickGuide")),
+        Some(t!("ui.generalTab.tourDesc")),
         rows::button(
             p,
             "open-setup",

@@ -1,4 +1,4 @@
-//! Weather city search: the Open-Meteo geocoding API (same request as useSettings.ts).
+//! Weather city search: the Open-Meteo geocoding API.
 use serde::Deserialize;
 
 /// One search result.

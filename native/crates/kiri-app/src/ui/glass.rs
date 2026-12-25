@@ -6,7 +6,7 @@
 //! a control is a faint fill of the text colour with a hairline, a floating panel adds one
 //! soft neutral shadow. Colours derive from the palette's text colour so light and custom
 //! themes keep working (`text_mix(p, a)` = the text colour at alpha `a`). The module name is
-//! historical (the web UI called these "Liquid Glass"); the look is Kiri's flat material.
+//! historical (an earlier look was made of glass); the look is Kiri's flat material.
 use rune::{Color, El};
 
 use super::kiri::{self, Edge, Elevation};

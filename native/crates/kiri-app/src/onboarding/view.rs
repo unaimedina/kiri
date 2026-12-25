@@ -249,7 +249,7 @@ fn primary(s: &Shell, g: Guide, fit: f32) -> El {
     let caption = if tour.busy {
         t!("ui.onboarding.saving")
     } else if tour.step == 0 {
-        t!("ui.onboarding.showMeAround")
+        t!("ui.onboarding.begin")
     } else if last {
         t!("ui.onboarding.getStarted")
     } else {

@@ -112,20 +112,20 @@ describe("the reference", () => {
 		expect(tables(catalog)).toBe(
 			[
 				"",
-				"## Shared controls",
+				"## Used in several places",
 				"",
 				"| Reference key | English text |",
 				"| --- | --- |",
 				"| `hello` | Hello |",
 				"",
-				"## Wi-Fi panel",
+				"## Wi-Fi",
 				"",
 				"| Reference key | English text |",
 				"| --- | --- |",
 				"| `ui.wifiPanel.join` | Join |",
 				"| `ui.wifiPanel.leave` | Leave |",
 				"",
-				"## Wi-Fi panel → Advanced",
+				"## Wi-Fi → Advanced",
 				"",
 				"| Reference key | English text |",
 				"| --- | --- |",
@@ -144,11 +144,11 @@ describe("the reference", () => {
 	});
 
 	test("names the groups for people", () => {
-		expect(heading("dock.preview")).toBe("Dock → Settings previews");
-		expect(heading("common.mediaLayout")).toBe("Shared controls → Media Layout");
-		expect(heading("ui.aboutTab")).toBe("Settings: About");
+		expect(heading("dock.preview")).toBe("Dock → What the example shows");
+		expect(heading("common.mediaLayout")).toBe("Used in several places → Media Layout");
+		expect(heading("ui.aboutTab")).toBe("About page");
 		expect(heading("shed.ui")).toBe("Shed → Ui");
-		expect(heading("ui")).toBe("Additional interface text");
+		expect(heading("ui")).toBe("Everything else");
 		expect(heading("constructor")).toBe("Constructor");
 	});
 

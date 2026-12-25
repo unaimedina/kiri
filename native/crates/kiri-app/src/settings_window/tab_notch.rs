@@ -42,7 +42,7 @@ fn panel_toggle(
     } else {
         // A disabled control shows no tooltip, so what is around it does.
         el().key(format!("{key}-wrap"))
-            .help(t!("ui.notchTab.atLeastOnePanel"))
+            .help(t!("ui.notchTab.lastPanel"))
             .child(
                 switch
                     .opacity(0.5)
@@ -88,10 +88,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             if delay == 0 {
                 t!("settings.notch.peekInstant")
             } else {
-                t!(
-                    "ui.notchTab.restOnTheTopEdgeForNotchedgedelayMsToReveal",
-                    notchEdgeDelay = delay
-                )
+                t!("ui.notchTab.peekDesc", notchEdgeDelay = delay)
             },
         ));
     }
@@ -117,7 +114,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             "kiri-calendar-monday-first",
             IconName::Calendar,
             "ui.notchTab.mondayFirstCalendar",
-            "ui.notchTab.startEachWeekOnMondayInsteadOfSunday",
+            "ui.notchTab.weekStartDesc",
         ));
         panels.push(toggle_row(
             s,
@@ -133,7 +130,7 @@ pub fn view(s: &Shell) -> Vec<El> {
         enabled,
         IconName::SlidersHorizontal,
         t!("ui.notchTab.commandCenter"),
-        t!("ui.notchTab.quickTogglesWiFiAndBluetooth"),
+        t!("ui.notchTab.commandCenterDesc"),
     ));
     panels.push(panel_toggle(
         s,
@@ -149,17 +146,17 @@ pub fn view(s: &Shell) -> Vec<El> {
         enabled,
         IconName::Headphones,
         t!("ui.notchTab.connectedDevices"),
-        t!("ui.notchTab.batteriesAndAudioOfYourConnectedDevices"),
+        t!("ui.notchTab.devicesDesc"),
     ));
     let remember = settings.notch_remember_panel();
     panels.push(row_with(
         p,
         "remember-last-panel",
         IconName::PanelTop,
-        t!("ui.notchTab.rememberLastPanel"),
-        Some(t!("ui.notchTab.reopenThePanelYouLastUsedTurnOffToChoose")),
+        t!("ui.notchTab.reopenLast"),
+        Some(t!("ui.notchTab.reopenLastDesc")),
         ui::toggle(p, "remember-panel-toggle", remember)
-            .label(t!("ui.notchTab.rememberLastPanel"))
+            .label(t!("ui.notchTab.reopenLast"))
             .on_press(move |s: &mut Shell, _: &mut Tx| {
                 set(s, "kiri-notch-remember-panel", Some(bool_str(!remember)))
             }),
@@ -177,7 +174,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             "default-panel",
             IconName::PanelTop,
             t!("ui.notchTab.defaultPanel"),
-            Some(t!("ui.notchTab.openThisPanelWhenYouClickTheNotch")),
+            Some(t!("ui.notchTab.defaultPanelDesc")),
             ui::select(
                 p,
                 "default-panel-select",
@@ -254,7 +251,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             p,
             "music-options",
             t!("ui.notchTab.musicOptions"),
-            t!("ui.notchTab.layoutAndVisualEffects"),
+            t!("ui.notchTab.musicDesc"),
             open,
             |s: &mut Shell, _: &mut Tx| super::toggle_disclosure(s, "music-options"),
             body,
@@ -273,7 +270,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             "kiri-shelf-persist",
             IconName::Archive,
             "ui.notchTab.keepItems",
-            "ui.notchTab.keepShelfItemsAfterAppCloses",
+            "ui.notchTab.shelfKeepDesc",
         )],
     ));
 
@@ -296,7 +293,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             p,
             "status-widgets",
             t!("ui.notchTab.chooseStatusWidgets"),
-            t!("ui.notchTab.arrangeWhatAppearsBesideTheClock"),
+            t!("ui.notchTab.widgetsDesc"),
             open,
             |s: &mut Shell, _: &mut Tx| super::toggle_disclosure(s, "status-widgets"),
             body,

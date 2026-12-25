@@ -70,14 +70,14 @@ pub const STEPS: [Step; 8] = [
     Step {
         reveals: Some(TourSurface::Notch),
         hints: &[
-            "ui.onboarding.hoverToRevealWidgets",
-            "ui.onboarding.whileHoveringClickSwipeOrScrollToOpenAndSwitch",
-            "ui.onboarding.findQuickControlsAndSettingsInCommandCenter",
+            "ui.onboarding.islandHintHover",
+            "ui.onboarding.islandHintPanels",
+            "ui.onboarding.islandHintCommandCenter",
         ],
         ..page(
             Anchor::Island,
             "ui.onboarding.meetTheIsland",
-            "ui.onboarding.musicWidgetsAndQuickControlsTogetherAtTheTopOf",
+            "ui.onboarding.islandSummary",
         )
     },
     Step {
@@ -85,19 +85,19 @@ pub const STEPS: [Step; 8] = [
         ..page(
             Anchor::Island,
             "ui.onboarding.keepItInReach",
-            "ui.onboarding.chooseWhenYourIslandStaysOnScreen",
+            "ui.onboarding.islandModeSummary",
         )
     },
     Step {
         reveals: Some(TourSurface::Dock),
         hints: &[
-            "ui.onboarding.hoverForWindowPreviews",
-            "ui.onboarding.dragYourAppsToReorderThem",
+            "ui.onboarding.dockHintPreviews",
+            "ui.onboarding.dockHintOrder",
         ],
         ..page(
             Anchor::Dock,
             "ui.onboarding.meetTheDock",
-            "ui.onboarding.yourAppsLiveDownHereNowInPlaceOfThe",
+            "ui.onboarding.dockSummary",
         )
     },
     Step {
@@ -105,13 +105,13 @@ pub const STEPS: [Step; 8] = [
         ..page(
             Anchor::Dock,
             "ui.onboarding.giveYourAppsSomeSpace",
-            "ui.onboarding.chooseWhenYourDockStaysOnScreen",
+            "ui.onboarding.dockModeSummary",
         )
     },
     Step {
         hints: &[
-            "ui.onboarding.useYourKeyboardControlsAsUsual",
-            "ui.onboarding.enableEdgeHoverInSettings",
+            "ui.onboarding.overlaysHintKeys",
+            "ui.onboarding.overlaysHintEdge",
         ],
         ..page(
             Anchor::Center,
@@ -124,15 +124,15 @@ pub const STEPS: [Step; 8] = [
         ..page(
             Anchor::Center,
             "ui.onboarding.makeYourselfAtHome",
-            "ui.onboarding.aFewSmallChoicesYourWay",
+            "ui.onboarding.preferencesSummary",
         )
     },
     Step {
         cover: true,
         hints: &[
-            "ui.onboarding.openSettingsFromCommandCenter",
-            "ui.onboarding.orRightClickTheDockForOptions",
-            "ui.onboarding.quitToRestoreTheWindowsTaskbar",
+            "ui.onboarding.doneHintSettings",
+            "ui.onboarding.doneHintDock",
+            "ui.onboarding.doneHintQuit",
         ],
         ..page(
             Anchor::Center,

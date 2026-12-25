@@ -34,7 +34,7 @@ pub(in super::super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
     let body = if s.notch.panels.quick.devices.bluetooth.is_none() {
         style::empty().child(style::spinner(18., muted))
     } else if !s.notch.panels.quick.devices.has_rows() {
-        let message = t!("ui.connectedDevicesPanel.noDevicesConnected");
+        let message = t!("ui.connectedDevicesPanel.empty");
         style::empty().child(style::empty_text(p, message))
     } else {
         let groups = group_devices(entries(s), s.settings.low_battery_threshold());
@@ -124,7 +124,7 @@ fn levels(entry: &DeviceEntry, low: u32, p: &Palette) -> El {
     let meters = row().items_end().gap(8.);
     match entry.battery {
         BatteryLevels::Unknown if entry.wired => el(),
-        BatteryLevels::Unknown => text(t!("ui.connectedDevicesPanel.noBatteryInfo"))
+        BatteryLevels::Unknown => text(t!("ui.connectedDevicesPanel.batteryUnknown"))
             .font(style::regular(9.5))
             .color(p.text_muted.color()),
         BatteryLevels::Whole(charge) => meters.child(meter(None, charge, low, p)),

@@ -148,8 +148,8 @@ pub fn rows(target: Target, ctx: &MenuCtx) -> Vec<Row> {
         ]),
         Target::Start => join([start_tools(), kiri_group()]),
         Target::TaskView => join([
-            vec![item("ui.dock.openTaskView", Action::OpenTaskView)],
-            vec![item("ui.dock.hideTaskView", Action::HideTaskView)],
+            vec![item("ui.dock.taskViewOpen", Action::OpenTaskView)],
+            vec![item("ui.dock.taskViewHide", Action::HideTaskView)],
         ]),
         Target::Extra { kind, removable } => extra_rows(kind, removable),
         Target::App(app) => app_rows(app, ctx),
@@ -183,7 +183,7 @@ fn extra_rows(kind: &str, removable: bool) -> Vec<Row> {
         "custom" => Some(Action::RemoveFolder),
         _ => None,
     };
-    let remove = remove.map(|action| danger("ui.dock.removeFromDock", action));
+    let remove = remove.map(|action| danger("ui.dock.removeExtra", action));
     join([open, remove.into_iter().collect()])
 }
 
@@ -239,7 +239,7 @@ fn app_rows(app: &AppInfo, ctx: &MenuCtx) -> Vec<Row> {
 fn tray_rows(ids: &[String]) -> Vec<Row> {
     let label = |number: usize| {
         if ids.len() == 1 {
-            Label::key("ui.dock.appTrayMenu")
+            Label::key("ui.dock.trayMenu")
         } else {
             Label {
                 key: "ui.dock.trayMenuValue1",

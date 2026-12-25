@@ -93,7 +93,7 @@ impl NavGroup {
     }
 }
 
-/// JavaScript `String(number)` for the values the settings UI writes (sliders, scale):
+/// The shortest text of a number, for the values the settings UI writes (sliders, scale):
 /// rounded to 4 decimals, trailing zeros removed (`1.0` → `"1"`, `0.55` → `"0.55"`).
 pub fn fmt_num(v: f64) -> String {
     let s = format!("{:.4}", (v * 10_000.0).round() / 10_000.0);
@@ -279,7 +279,7 @@ pub fn export_label_key(status: FileStatus) -> &'static str {
         FileStatus::Idle => "settings.about.export",
         FileStatus::Busy => "settings.about.exporting",
         FileStatus::Success => "settings.about.exported",
-        FileStatus::Error => "ui.aboutTab.exportFailedTryAgain",
+        FileStatus::Error => "ui.aboutTab.exportFailed",
     }
 }
 
@@ -288,7 +288,7 @@ pub fn import_label_key(status: FileStatus) -> &'static str {
         FileStatus::Idle => "settings.about.import",
         FileStatus::Busy => "settings.about.importing",
         FileStatus::Success => "settings.about.imported",
-        FileStatus::Error => "ui.aboutTab.importFailedCheckTheFileAndTryAgain",
+        FileStatus::Error => "ui.aboutTab.importFailed",
     }
 }
 
@@ -362,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_format_like_javascript() {
+    fn numbers_take_their_shortest_form() {
         assert_eq!(fmt_num(1.0), "1");
         assert_eq!(fmt_num(0.55), "0.55");
         assert_eq!(fmt_num(0.1 + 0.2), "0.3");

@@ -1,4 +1,4 @@
-//! Appearance tab (src/settings/AppearanceTab.tsx).
+//! Appearance tab.
 use rune::{row, text, El, Tx};
 
 use super::rows::{group, group_label, row_with, toggle_row};
@@ -140,7 +140,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             "kiri-edge-shine-enabled",
             IconName::SunDim,
             "ui.appearanceTab.edgeShine",
-            "ui.appearanceTab.softReflectionsAroundTheDockAndNotchTurnOffIf",
+            "ui.appearanceTab.reflectionsDesc",
         ),
         toggle_row(
             s,

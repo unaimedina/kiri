@@ -111,13 +111,13 @@ fn offer(network: &WifiNetwork, ask_again: bool) -> Offer {
 fn error_text(code: String) -> String {
     match code.as_str() {
         "wrong-password" => t!("ui.wifiPanel.wrongPassword"),
-        "password-required" => t!("ui.wifiPanel.enterThePassword"),
-        "password-length" => t!("ui.wifiPanel.wiFiPasswordsAre8To63Characters"),
-        "unsupported" => t!("ui.wifiPanel.connectToThisNetworkInWindowsSettings"),
-        "not-found" => t!("ui.wifiPanel.thisNetworkIsOutOfRange"),
-        "timeout" => t!("ui.wifiPanel.couldnTConnectInTime"),
-        "no-adapter" => t!("ui.wifiPanel.noWiFiAdapterFound"),
-        "location-denied" => t!("ui.wifiPanel.locationAccessIsOff"),
+        "password-required" => t!("ui.wifiPanel.errorPasswordMissing"),
+        "password-length" => t!("ui.wifiPanel.errorPasswordLength"),
+        "unsupported" => t!("ui.wifiPanel.errorUseWindows"),
+        "not-found" => t!("ui.wifiPanel.errorOutOfRange"),
+        "timeout" => t!("ui.wifiPanel.errorTimeout"),
+        "no-adapter" => t!("ui.wifiPanel.errorNoAdapter"),
+        "location-denied" => t!("ui.wifiPanel.errorLocation"),
         _ => code,
     }
 }

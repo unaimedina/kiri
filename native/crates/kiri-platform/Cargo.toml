@@ -1,6 +1,6 @@
 [package]
 name = "kiri-platform"
-description = "Kiri's Windows services (ported from src-tauri without Tauri)."
+description = "Kiri's Windows services."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

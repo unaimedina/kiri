@@ -35,7 +35,7 @@ fn open_settings(page: &'static str) {
 pub(in super::super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
     let p = s.palette();
     let w = &s.notch.panels.quick.wifi;
-    let more = t!("ui.wifiPanel.moreWiFiSettings");
+    let more = t!("ui.wifiPanel.openWindowsSettings");
     style::panel()
         .child(header(w, p))
         .child(style::body(body(w, p)))
@@ -58,11 +58,11 @@ fn header(w: &Wifi, p: &Palette) -> El {
         style::icon(IconName::RefreshCw, 14., muted)
     };
     style::header()
-        .child(back.help(t!("ui.bluetoothPanel.backToControls")))
+        .child(back.help(t!("ui.bluetoothPanel.backToCommandCenter")))
         .child(style::title(p, t!("notch.commandCenter.wifi")))
         .child(
             style::icon_button("wifi-scan", p, refresh, scanning || !on, scan)
-                .help(t!("ui.wifiPanel.scanForNetworks")),
+                .help(t!("ui.wifiPanel.scan")),
         )
         .child(style::switch("wifi-switch", p, on, toggle_radio))
 }
@@ -70,13 +70,13 @@ fn header(w: &Wifi, p: &Palette) -> El {
 fn body(w: &Wifi, p: &Palette) -> El {
     let muted = p.text_muted.color();
     if w.enabled == Some(false) {
-        return style::empty().child(style::empty_text(p, t!("ui.wifiPanel.wiFiIsOff")));
+        return style::empty().child(style::empty_text(p, t!("ui.wifiPanel.radioOff")));
     }
     let Some(list) = &w.list else {
         return style::empty().child(style::spinner(18., muted));
     };
     if list.location_denied {
-        let message = t!("ui.wifiPanel.windowsOnlyListsWiFiNetworksForAppsWithLocation");
+        let message = t!("ui.wifiPanel.locationHint");
         let settings = t!("ui.wifiPanel.locationSettings");
         return style::empty()
             .child(style::icon(IconName::MapPin, 18., muted))
@@ -92,9 +92,9 @@ fn body(w: &Wifi, p: &Palette) -> El {
     }
     if list.networks.is_empty() {
         let message = if w.scan_ends.is_some() {
-            t!("ui.wifiPanel.lookingForNetworks")
+            t!("ui.wifiPanel.searching")
         } else {
-            t!("ui.wifiPanel.noNetworksFound")
+            t!("ui.wifiPanel.empty")
         };
         return style::empty().child(style::empty_text(p, message));
     }
@@ -143,7 +143,7 @@ fn actions(w: &Wifi, network: &WifiNetwork, p: &Palette) -> El {
     let busy = w.connecting.as_ref() == Some(&network.ssid);
     let mut actions = style::row_actions();
     if offer.windows {
-        let note = t!("ui.wifiPanel.thisNetworkNeedsASignInWindowsHandles");
+        let note = t!("ui.wifiPanel.enterpriseHint");
         let settings = t!("dock.options.openSettings");
         return actions
             .child(style::note(p, note))

@@ -26,34 +26,29 @@ The page is made from [\`en.json\`](../src/i18n/locales/en.json) and may contain
 
 /** Names for the parts of a key that don't explain themselves. */
 const NAMES: Record<string, string> = {
-	aboutTab: "Settings: About",
-	app: "Notch and system controls",
-	appearanceTab: "Settings: Appearance",
-	battery: "Battery status",
-	batteryTooltip: "Battery tooltip",
-	bluetoothPanel: "Bluetooth panel",
-	calendar: "Calendar and timer",
+	aboutTab: "About page",
+	app: "Notch: timer, shelf and notices",
+	appearanceTab: "Appearance page",
+	batteryTooltip: "Battery details",
+	bluetoothPanel: "Bluetooth",
+	common: "Used in several places",
 	commandCenter: "Command Center",
-	common: "Shared controls",
-	connectedDevices: "Device groups",
-	connectedDevicesPanel: "Connected devices panel",
-	deviceLooks: "Device appearance",
-	dock: "Dock",
-	dockExtras: "Dock folders",
-	dockTab: "Settings: Dock",
-	featurePreview: "Settings previews",
-	generalTab: "Settings: General",
-	music: "Music controls",
-	notch: "Notch",
-	notchTab: "Settings: Notch",
-	onboarding: "Welcome and setup",
-	overlay: "Overlays",
-	preview: "Settings previews",
-	previewDock: "Dock preview",
-	previewMediaPlayer: "Music preview",
+	connectedDevices: "Kinds of devices",
+	connectedDevicesPanel: "Connected devices",
+	deviceLooks: "Device drawings",
+	dockExtras: "Windows folders in the dock",
+	dockTab: "Dock page",
+	featurePreview: "Example at the top of a page",
+	generalTab: "General page",
+	nav: "Sidebar",
+	notchTab: "Notch page",
+	onboarding: "Welcome tour",
+	preview: "What the example shows",
+	runDialog: "Run box",
 	settings: "Settings",
-	weather: "Weather",
-	wifiPanel: "Wi-Fi panel"
+	tray: "Notification icons",
+	useSettings: "Windows dialogs",
+	wifiPanel: "Wi-Fi"
 };
 
 /** The group of messages without one of their own. */
@@ -69,7 +64,7 @@ function partName(part: string): string {
 export function heading(group: string): string {
 	const parts = group.split(".");
 	if (parts[0] === "ui") parts.shift();
-	return parts.map(partName).join(" → ") || "Additional interface text";
+	return parts.map(partName).join(" → ") || "Everything else";
 }
 
 const HTML: Record<string, string> = {

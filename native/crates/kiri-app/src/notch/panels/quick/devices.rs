@@ -354,10 +354,7 @@ fn duration(seconds: Option<u64>) -> Option<String> {
 fn pc_status(pc: &BatteryDetails) -> String {
     if pc.charging {
         match duration(pc.seconds_to_full) {
-            Some(time) => t!(
-                "ui.connectedDevicesPanel.chargingValue1ToFull",
-                value1 = time
-            ),
+            Some(time) => t!("ui.connectedDevicesPanel.chargingTimeLeft", value1 = time),
             None => t!("notch.status.charging"),
         }
     } else if pc.plugged_in {
@@ -378,7 +375,7 @@ fn status(d: &Devices, entry: &DeviceEntry) -> String {
     match entry.battery {
         _ if entry.wired && entry.id == JACK_ID => t!("ui.connectedDevicesPanel.headphoneJack"),
         _ if entry.wired => t!("ui.connectedDevicesPanel.usb"),
-        BatteryLevels::Parts { .. } => t!("ui.connectedDevicesPanel.eachBudAndTheCase"),
+        BatteryLevels::Parts { .. } => t!("ui.connectedDevicesPanel.partsHint"),
         _ => t!("notch.commandCenter.connected"),
     }
 }
@@ -465,7 +462,7 @@ mod tests {
             charging: true,
             ..Default::default()
         };
-        assert_eq!(pc_status(&pc), "Charging · 30 min to full");
+        assert_eq!(pc_status(&pc), "Charging, full in 30 min");
         pc.seconds_to_full = None;
         assert_eq!(pc_status(&pc), "Charging");
         pc.charging = false;

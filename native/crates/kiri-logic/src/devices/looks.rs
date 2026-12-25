@@ -34,7 +34,7 @@ pub const DEVICE_LOOKS: [DeviceLook; 5] = [
 pub const WIRED_DEVICE_LOOKS: [DeviceLook; 5] = [
     look(DeviceArtKey::HeadphonesWired, "ui.deviceLooks.headphones"),
     look(DeviceArtKey::EarbudsUsbc, "ui.deviceLooks.earbudsUsbC"),
-    look(DeviceArtKey::EarbudsJack, "ui.deviceLooks.earbuds35Mm"),
+    look(DeviceArtKey::EarbudsJack, "ui.deviceLooks.wiredEarbuds"),
     look(DeviceArtKey::Speaker, "ui.deviceLooks.speaker"),
     look(DeviceArtKey::Microphone, "ui.deviceLooks.microphone"),
 ];

@@ -1,4 +1,4 @@
-//! Startup and shutdown orchestration (was `main.rs` of the Tauri app).
+//! Startup and shutdown orchestration.
 //!
 //! Order for the app's `main`:
 //! 1. [`run_special_process`] — if true, exit at once (taskbar watchdog or its

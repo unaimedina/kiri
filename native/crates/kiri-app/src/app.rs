@@ -35,7 +35,7 @@ static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 static DEV_SUFFIX: OnceLock<Option<String>> = OnceLock::new();
 static HANDLE: OnceLock<AppHandle<Shell>> = OnceLock::new();
 
-/// The app icon shown in the tray (same artwork as the Tauri build).
+/// The app icon shown in the tray.
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../../public/tray-32.png");
 
 /// `Some(suffix)` when running as a shell-only development instance (`KIRI_INSTANCE`).

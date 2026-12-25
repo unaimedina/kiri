@@ -1,6 +1,6 @@
-//! The Settings window (port of src/Settings.tsx + src/settings/*): a normal, resizable,
+//! The Settings window (tabs in `tab_*.rs`): a normal, resizable,
 //! taskbar-visible window with a Mica backdrop, a custom title bar (drag region + close
-//! button), sidebar tabs with a search field and every setting row of the web UI.
+//! button), sidebar tabs with a search field and a row for each setting.
 //!
 //! * Single instance: [`open`] focuses (and restores) the existing window. Closing it drops
 //!   its page state ([`SettingsWindowState::reset`] on the next open); the last save error
@@ -51,7 +51,7 @@ use model::{FileStatus, NavGroup, Range, Tab, UpdateStatus};
 /// The settings window's key.
 pub const KEY: &str = "settings";
 
-/// Logical size before `kiri-scale` (Settings.tsx `resize_settings_window`).
+/// Logical size before `kiri-scale`.
 const BASE_W: f32 = 800.;
 const BASE_H: f32 = 600.;
 /// Smallest logical size.
@@ -72,7 +72,7 @@ const SEARCH: &str = "settings/search";
 
 /// `Shell::settings_win`.
 pub struct SettingsWindowState {
-    /// The last failed write (`useSettings` `saveError`), shown as a banner.
+    /// The last failed write, shown as a banner.
     pub save_error: Option<String>,
     pub(crate) tab: Tab,
     /// The sidebar search field.
@@ -758,12 +758,10 @@ fn save_error_banner(s: &Shell) -> Option<El> {
                     .shrink()
                     .gap(2.)
                     .child(
-                        text(t!(
-                            "ui.settings.changesCouldNotBeSavedYourSavedSettingsHaveBeen"
-                        ))
-                        .wrap()
-                        .font(kiri::BODY)
-                        .color(p.text.color()),
+                        text(t!("ui.settings.saveFailed"))
+                            .wrap()
+                            .font(kiri::BODY)
+                            .color(p.text.color()),
                     )
                     .child(
                         text(detail)
@@ -775,9 +773,9 @@ fn save_error_banner(s: &Shell) -> Option<El> {
             .child(
                 el().key("dismiss-save-error")
                     .role("button")
-                    .label(t!("ui.settings.dismissSaveError"))
+                    .label(t!("ui.settings.saveFailedDismiss"))
                     .cursor(rune::Cursor::Pointer)
-                    .help(t!("ui.settings.dismissSaveError"))
+                    .help(t!("ui.settings.saveFailedDismiss"))
                     .child(ui::icon(IconName::X, 16., p.text_muted.color()))
                     .on_press(|s: &mut Shell| s.settings_win.save_error = None),
             ),

@@ -1,16 +1,15 @@
-//! Start Kiri with Windows, compatible with what tauri-plugin-autostart 2.7
-//! (auto-launch 0.6) wrote, so an existing user's choice carries over:
+//! Start Kiri with Windows, in the form every version of Kiri has used, so an
+//! existing user's choice carries over:
 //!
 //! - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value name
-//!   [`APP_NAME`] (Tauri's `package_info().name`, i.e. `productName`), data
+//!   [`APP_NAME`], data
 //!   `"<exe path> "` (path, a space, then the joined arguments: none).
 //! - `...\Explorer\StartupApproved\Run` holds Task Manager's override: the
 //!   entry counts as disabled when its last eight bytes are not all zero. On
 //!   enable it is reset to the "enabled" value when that key exists.
 //!
-//! auto-launch's default mode first tried HKLM (admin only); Kiri runs
-//! unelevated, so it always ended up in HKCU. Both hives are read, as
-//! auto-launch did.
+//! Kiri writes to HKCU, which needs no administrator, but reads both hives:
+//! an administrator may have added it for everyone.
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR};
@@ -20,7 +19,7 @@ use windows::Win32::System::Registry::{
     REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 
-/// The Run value name (`productName`, as tauri-plugin-autostart used it).
+/// The Run value name.
 pub const APP_NAME: &str = "Kiri";
 
 const RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";

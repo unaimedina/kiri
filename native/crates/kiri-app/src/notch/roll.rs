@@ -1,4 +1,4 @@
-//! Odometer-style text (the `RollDigit` of src/App.tsx): when a character changes, the old
+//! Odometer-style text: when a character changes, the old
 //! one rolls up and out while the new one rolls in from below (0.4 s, Kiri's curve).
 //! Characters are matched from the right, so digits keep their slot when the text grows
 //! (`9:59` → `10:00`). Reusable by the timer.

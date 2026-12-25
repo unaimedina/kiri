@@ -4,12 +4,9 @@
 
 | crate | role |
 | --- | --- |
-| `kiri-logic` | Pure logic ported from the TypeScript frontend (theme math, messages, geometry, dock layout, start menu, …). No Win32, no UI toolkit, no I/O. |
-| `kiri-platform` | Windows services ported from `src-tauri` (hooks, media, audio, settings IO, AppBars, taskbar, updater). No UI toolkit. |
+| `kiri-logic` | Pure logic (theme math, messages, geometry, dock layout, start menu, …). No Win32, no UI toolkit, no I/O. |
+| `kiri-platform` | Windows services (hooks, media, audio, settings IO, AppBars, taskbar, updater). No UI toolkit. |
 | `kiri-app` | The Rune binary `kiri`: windows, views, state. This document covers it. |
-
-References here and in code comments to `src-tauri`, `src/*.tsx`, `src/*.css` or "the Tauri app" mean
-the original app these crates were ported from; it was removed and is only in the git history.
 
 Run: `cargo run -p kiri-app` (or `KIRI_INSTANCE=dev cargo run -p kiri-app` for a shell-only
 instance beside an installed Kiri; see *Development switches*). Gates, from `native/`:
@@ -70,8 +67,8 @@ splash is done (each call restarts the wait). Commit is unchanged; the pages com
 (Start's first open after a trim measured ~10 ms slower). Windows are cheap once the GPU device
 exists (a hidden HUD ~1.5 MiB, Start or the dock popup ~1 MiB), so they stay pre-created.
 
-Order: `lifecycle::run_special_process()` → `lifecycle::init()` (single instance with the same
-`KiriSingleInstance`/`KiriOpenSettings` names as Tauri; false = exit) → panic hook (cleanup) →
+Order: `lifecycle::run_special_process()` → `lifecycle::init()` (single instance, with the names
+`KiriSingleInstance`/`KiriOpenSettings` in every version; false = exit) → panic hook (cleanup) →
 the windowless `rune::App<Shell>` (`keep_running`; `on_quit`, `on_quit_request` (logoff,
 `WM_ENDSESSION`) and `on_panic` all call `cleanup`) → `bus::set_sink` into a channel drained by
 a `kiri-bus` thread that calls `AppHandle::update(|s, tx| state::dispatch(s, &ev, tx))` →
@@ -297,7 +294,7 @@ once both HWNDs are registered (production only: the hooks look the windows up b
 
 ## `dock` (`src/dock/`)
 
-The dock replaces Windows' taskbar with Kiri's pill (the look of `src/Dock.css`): a tab rising
+The dock replaces Windows' taskbar with Kiri's pill: a tab rising
 from the bottom edge of the active monitor, centred, as wide as its content, square where it
 meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
 
@@ -368,7 +365,7 @@ meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
 
 ## `notch` (`src/notch/`)
 
-Port of the `main` window (src/App.tsx). The window (`Surface::overlay`, `Role::Notch`) spans
+The window (`Surface::overlay`, `Role::Notch`) spans
 the active monitor's top edge (`appbar::NOTCH_WINDOW_HEIGHT` × `kiri-scale`, `notch::placement`);
 `kiri-notch-mode` goes through `shell::change_notch_mode` (a dev instance only places the
 window). Everything the notch knows lives in `NotchState`; `poll` runs its state machine
@@ -449,7 +446,7 @@ Implemented panels:
 
 ## `overlay` (`src/overlay/`)
 
-Port of src/Overlay.tsx: the volume HUD with its per-app mixer (left edge), the brightness HUD
+The volume HUD with its per-app mixer (left edge), the brightness HUD
 (right edge), the startup splash and the auto-update splash. Every surface is a small
 `Surface::overlay` sized to its content: the HUD windows are created once (hidden) and shown on
 demand; the splashes are opened for their run and closed afterwards. None holds
@@ -470,14 +467,14 @@ reported with `start_menu::set_visible` so the dock stays up underneath.
 
 ## `settings_window` and `onboarding`
 
-`settings_window` (port of src/Settings.tsx): a `Surface::panel` (`Role::Settings`) with Mica,
+`settings_window`: a `Surface::panel` (`Role::Settings`) with Mica,
 a custom title bar (`Titlebar`, no native caption controls), sidebar tabs and search. `open`
 focuses an existing window instead of opening a second one; closing drops its page state.
 Opened by `Event::OpenSettings` (tray, second launch, Start entry). Writes go through
 `settings_window::set` → `Settings::set`; a dev instance only updates the running instance.
 Background work (update checks, city search, dialogs) runs through `app::spawn`. The Start-icon
 thumbnails are embedded from `crates/kiri-app/assets/start-icons/*.png`; the feature preview is
-a static mock (the web UI's animated scenes are not ported).
+a static mock.
 
 `onboarding` (first-run setup): a `Surface::popup` column on the notch's monitor, registered as
 `Role::Overlay` while open so `platform::onboarding::set_active` can make it interactive and

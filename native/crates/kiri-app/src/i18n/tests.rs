@@ -232,7 +232,7 @@ fn every_bundled_message_is_used() {
 fn bundled_counts_pick_their_form() {
     let t = Translator::bundled();
     let english = catalog("en");
-    for name in ["openShelfCount", "connectedCount"] {
+    for name in ["connectedCount"] {
         for (count, form) in [(1, "one"), (4, "other")] {
             let source = english["ui"]["app"][format!("{name}_{form}")]
                 .as_str()

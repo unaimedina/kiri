@@ -76,12 +76,12 @@ impl Bluetooth {
 /// The text of an error: the platform's codes translated, anything else as it is.
 fn error_text(code: String) -> String {
     match code.as_str() {
-        "not-found" => t!("ui.bluetoothPanel.refreshAndTryAgain"),
-        "unsupported" => t!("ui.bluetoothPanel.canConnectHeadphonesAndSpeakersOnly"),
-        "timeout" => t!("ui.bluetoothPanel.theDeviceDidnTAnswerInTime"),
-        "cancelled" => t!("ui.bluetoothPanel.pairingWasCancelled"),
-        "failed" => t!("ui.bluetoothPanel.couldnTPairWithThisDevice"),
-        "not-ready" => t!("ui.bluetoothPanel.putTheDeviceInPairingModeFirst"),
+        "not-found" => t!("ui.bluetoothPanel.errorStale"),
+        "unsupported" => t!("ui.bluetoothPanel.errorAudioOnly"),
+        "timeout" => t!("ui.bluetoothPanel.errorNoAnswer"),
+        "cancelled" => t!("ui.bluetoothPanel.errorCancelled"),
+        "failed" => t!("ui.bluetoothPanel.errorPairing"),
+        "not-ready" => t!("ui.bluetoothPanel.errorNotReady"),
         _ => code,
     }
 }
@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn unknown_errors_are_shown_as_they_are() {
         assert_eq!(error_text("Odd (12)".into()), "Odd (12)");
-        assert_eq!(error_text("cancelled".into()), "Pairing was cancelled");
+        assert_eq!(error_text("cancelled".into()), "You stopped pairing");
     }
 
     #[test]

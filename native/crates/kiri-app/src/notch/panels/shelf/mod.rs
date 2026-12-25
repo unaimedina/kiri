@@ -292,7 +292,7 @@ pub fn preview_setup(s: &mut Shell, empty: bool) {
     sh.started = true;
     if !empty {
         sh.shelf.add_text(
-            "Meeting notes: ship the Rune port of the notch panels, then review the shelf.",
+            "Meeting notes: try the notch panels on two monitors, then review the shelf.",
             now,
         );
         let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());

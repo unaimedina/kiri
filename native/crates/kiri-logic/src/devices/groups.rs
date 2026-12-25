@@ -121,9 +121,9 @@ impl DeviceGroupKey {
             Self::Low => "ui.connectedDevices.needsCharging",
             Self::Pc => "ui.connectedDevices.thisPc",
             Self::Audio => "ui.connectedDevices.audio",
-            Self::Phone => "ui.connectedDevices.phoneWatch",
+            Self::Phone => "ui.connectedDevices.phonesAndWatches",
             Self::Accessories => "ui.connectedDevices.accessories",
-            Self::Usb => "ui.connectedDevices.drivesCameras",
+            Self::Usb => "ui.connectedDevices.storageAndCameras",
             Self::Other => "ui.connectedDevices.other",
         }
     }

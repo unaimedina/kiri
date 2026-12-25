@@ -1,7 +1,6 @@
 //! The notch's connectivity and system panels: Wi-Fi and Bluetooth (sub-views of the Command
 //! Center's tiles), Connected devices and System (tabs), and Background apps (the Command
-//! Center's tray button). Ports of `src/components/{WifiPanel,BluetoothPanel,
-//! ConnectedDevicesPanel,SystemPanel}.tsx`.
+//! Center's tray button).
 //!
 //! The panels are state ([`State`], at `shell.notch.panels.quick`) and functions with the shape
 //! the notch's panel slots in `notch/panels.rs` call: [`view`], [`preferred_size`],

@@ -39,7 +39,7 @@ pub(super) fn load_choices(s: &Shell) {
 fn loaded(tour: &mut Tour, settings: &HashMap<String, String>, autostart: Result<bool, String>) {
     let autostart = autostart.unwrap_or_else(|e| {
         eprintln!("kiri: onboarding: {e}");
-        tour.error = t!("ui.onboarding.couldnTLoadSetupValue1", value1 = e);
+        tour.error = t!("ui.onboarding.errorLoading", value1 = e);
         false
     });
     tour.choices = Some(onboarding_choices(settings, autostart));
@@ -87,10 +87,7 @@ pub(super) fn dismiss(s: &mut Shell, _: &mut Tx) {
         |s, result, tx| match result {
             Ok(()) => finish(s, tx),
             Err(e) => {
-                s.onboarding.tour.error = t!(
-                    "ui.onboarding.couldnTFinishSetupPleaseTryAgainValue1",
-                    value1 = e
-                );
+                s.onboarding.tour.error = t!("ui.onboarding.errorFinishing", value1 = e);
             }
         },
     );
@@ -112,10 +109,7 @@ pub(super) fn change_choice(s: &mut Shell, choice: OnboardingChoice) {
                 (Ok(()), Some(choices)) => apply(choices, choice),
                 (Ok(()), None) => {}
                 (Err(e), _) => {
-                    tour.error = t!(
-                        "ui.onboarding.couldnTFinishSavingPleaseTryAgainValue1",
-                        value1 = e
-                    );
+                    tour.error = t!("ui.onboarding.errorSaving", value1 = e);
                 }
             }
         },
@@ -149,10 +143,7 @@ pub(super) fn change_appearance(s: &mut Shell, mode: ThemeMode) {
         },
         |s, result, _| {
             if let Err(e) = result {
-                s.onboarding.tour.error = t!(
-                    "ui.onboarding.couldnTChangeAppearancePleaseTryAgainValue1",
-                    value1 = e
-                );
+                s.onboarding.tour.error = t!("ui.onboarding.errorAppearance", value1 = e);
             }
         },
     );

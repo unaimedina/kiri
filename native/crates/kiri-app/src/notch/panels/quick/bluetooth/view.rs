@@ -36,13 +36,13 @@ pub(in super::super) fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
     let p = s.palette();
     let b = &s.notch.panels.quick.bluetooth;
     let body = if !b.is_on() {
-        style::empty().child(style::empty_text(p, t!("ui.bluetoothPanel.bluetoothIsOff")))
+        style::empty().child(style::empty_text(p, t!("ui.bluetoothPanel.radioOff")))
     } else if b.adding {
         nearby(b, p)
     } else {
         paired(s, p)
     };
-    let more = t!("ui.bluetoothPanel.moreBluetoothSettings");
+    let more = t!("ui.bluetoothPanel.openWindowsSettings");
     style::panel()
         .child(header(b, p))
         .child(style::body(body))
@@ -60,13 +60,13 @@ fn header(b: &Bluetooth, p: &Palette) -> El {
     let adding = b.adding;
     let (title, back) = if adding {
         (
-            t!("ui.bluetoothPanel.addADevice"),
-            t!("ui.bluetoothPanel.backToDevices"),
+            t!("ui.bluetoothPanel.pairNew"),
+            t!("ui.bluetoothPanel.backToList"),
         )
     } else {
         (
             t!("notch.commandCenter.bluetooth"),
-            t!("ui.bluetoothPanel.backToControls"),
+            t!("ui.bluetoothPanel.backToCommandCenter"),
         )
     };
     let arrow = style::icon(IconName::ChevronLeft, 14., muted);
@@ -83,7 +83,7 @@ fn header(b: &Bluetooth, p: &Palette) -> El {
         let plus = style::icon(IconName::Plus, 14., muted);
         header = header.child(
             style::icon_button("bt-add", p, plus, !b.is_on(), |s, _| show_adding(s, true))
-                .help(t!("ui.bluetoothPanel.addADevice")),
+                .help(t!("ui.bluetoothPanel.pairNew")),
         );
     }
     header.child(style::switch("bt-switch", p, b.is_on(), |s, _| {
@@ -104,7 +104,7 @@ fn paired(s: &Shell, p: &Palette) -> El {
     match &b.devices {
         None => style::empty().child(style::spinner(18., p.text_muted.color())),
         Some(list) if list.is_empty() => {
-            let message = t!("ui.bluetoothPanel.noPairedDevices");
+            let message = t!("ui.bluetoothPanel.noneSaved");
             style::empty()
                 .child(style::empty_text(p, message))
                 .child(style::button(
@@ -129,7 +129,7 @@ fn device_status(b: &Bluetooth, device: &BtDevice) -> String {
         // Removing a connected device disconnects it first.
         (Some(Action::Remove), true, _) => t!("ui.bluetoothPanel.disconnecting"),
         (_, false, _) => t!("notch.commandCenter.notConnected"),
-        (_, true, Some(percent)) => t!("ui.bluetoothPanel.connectedValue1", value1 = percent),
+        (_, true, Some(percent)) => t!("ui.bluetoothPanel.connectedBattery", value1 = percent),
         (_, true, None) => t!("notch.commandCenter.connected"),
     }
 }
@@ -189,7 +189,7 @@ fn actions(s: &Shell, device: &BtDevice, p: &Palette) -> El {
             move |s, _| act(s, &id, action),
         ));
     } else {
-        let note = t!("ui.bluetoothPanel.connectsOnItsOwnWhenItSTurnedOnAnd");
+        let note = t!("ui.bluetoothPanel.connectsItself");
         actions = actions.child(style::note(p, note));
     }
     let id = device.id.clone();
@@ -207,7 +207,7 @@ fn actions(s: &Shell, device: &BtDevice, p: &Palette) -> El {
 
 fn nearby(b: &Bluetooth, p: &Palette) -> El {
     if b.nearby.is_empty() {
-        let message = t!("ui.bluetoothPanel.lookingForDevicesMakeSureYoursIsInPairingMode");
+        let message = t!("ui.bluetoothPanel.searching");
         return style::empty()
             .child(style::spinner(18., p.text_muted.color()))
             .child(style::empty_text(p, message));
@@ -221,7 +221,7 @@ fn nearby_row(b: &Bluetooth, device: &BtNearbyDevice, p: &Palette) -> El {
     let status = if pairing {
         t!("ui.bluetoothPanel.pairing")
     } else {
-        t!("ui.bluetoothPanel.clickToPair")
+        t!("ui.bluetoothPanel.pairHint")
     };
     let mut line = style::row_main("bt-near-main", p, false, free)
         .child(style::row_icon(p, kind_icon(device.kind), false))
@@ -280,7 +280,7 @@ fn prompt_view(b: &Bluetooth, prompt: &BtPairingRequest, p: &Palette) -> El {
 /// The field for the PIN that the device shows.
 fn pin_form(b: &Bluetooth, p: &Palette) -> El {
     let empty = b.pin.text.trim().is_empty();
-    let placeholder = t!("ui.bluetoothPanel.pinShownOnTheDevice");
+    let placeholder = t!("ui.bluetoothPanel.pinLabel");
     let input = text_input(&b.pin, style::input_font())
         .key(PIN_FIELD)
         .single_line()

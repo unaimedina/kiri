@@ -42,7 +42,7 @@ pub fn battery_tooltip(
     let mut lines = vec![status(details, percent)];
     if let Some(time) = details.seconds_to_full.and_then(duration) {
         if details.charging {
-            lines.push(Message::new("ui.batteryTooltip.aboutValue1UntilFull").arg("value1", time));
+            lines.push(Message::new("ui.batteryTooltip.timeToFull").arg("value1", time));
         }
     }
     if let Some(mode) = details
@@ -53,10 +53,10 @@ pub fn battery_tooltip(
         lines.push(Message::new("ui.batteryTooltip.powerModeValue1").text("value1", mode));
     }
     if energy_saver {
-        lines.push(Message::new("ui.batteryTooltip.energySaverIsOn"));
+        lines.push(Message::new("ui.batteryTooltip.energySaver"));
     }
     if let Some(health) = details.health_percent {
-        let key = "ui.batteryTooltip.batteryHealthValue1OfOriginalCapacity";
+        let key = "ui.batteryTooltip.health";
         lines.push(Message::new(key).num("value1", health));
     }
     lines
@@ -65,7 +65,7 @@ pub fn battery_tooltip(
 fn status(details: &BatteryDetails, percent: f64) -> Message {
     let message = match (details.plugged_in, details.charging) {
         (true, true) => Message::new("battery.pluggedCharging"),
-        (true, false) if percent >= 100. => Message::new("ui.batteryTooltip.fullyChargedPercent"),
+        (true, false) if percent >= 100. => Message::new("ui.batteryTooltip.full"),
         (true, false) => Message::new("battery.pluggedNotCharging"),
         (false, _) => match details.seconds_left.and_then(duration) {
             Some(time) => {
@@ -152,7 +152,7 @@ mod tests {
         let expected = [
             "value1PercentRemaining value1=(hoursHr hours=1) percent=64",
             "powerModeValue1 value1=Balanced",
-            "energySaverIsOn",
+            "energySaver",
         ];
         assert_eq!(lines(&details, true), expected);
         details.seconds_left = Some(0.);
@@ -174,9 +174,9 @@ mod tests {
         };
         let expected = [
             "pluggedCharging percent=80",
-            "aboutValue1UntilFull value1=(restMin rest=25)",
+            "timeToFull value1=(restMin rest=25)",
             "powerModeValue1 value1=Balanced",
-            "batteryHealthValue1OfOriginalCapacity value1=91",
+            "health value1=91",
         ];
         assert_eq!(lines(&details, false), expected);
         details.charging = false;
@@ -184,7 +184,7 @@ mod tests {
         details.power_mode = None;
         assert_eq!(lines(&details, false), ["pluggedNotCharging percent=80"]);
         details.percent = Some(100.);
-        assert_eq!(lines(&details, false), ["fullyChargedPercent percent=100"]);
+        assert_eq!(lines(&details, false), ["full percent=100"]);
     }
 
     #[test]

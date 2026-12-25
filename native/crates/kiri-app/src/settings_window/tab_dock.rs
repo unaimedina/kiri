@@ -1,4 +1,4 @@
-//! Dock tab (src/settings/DockTab.tsx), including the dock extras (drives, special and
+//! Dock tab, including the dock extras (drives, special and
 //! custom folders). The Start button icon picker lives here too and shows in the Start
 //! menu tab.
 use std::sync::OnceLock;
@@ -112,7 +112,7 @@ fn pick_custom_icon(_: &mut Shell, _: &mut Tx) {
 fn add_custom_folder(_: &mut Shell, _: &mut Tx) {
     dialogs::pick_folder(
         super::owner(),
-        t!("ui.useSettings.addAFolderToTheDock"),
+        t!("ui.useSettings.folderDialogTitle"),
         |s: &mut Shell, path, _: &mut Tx| {
             let Some(path) = path else {
                 return;
@@ -179,12 +179,9 @@ pub fn view(s: &Shell) -> Vec<El> {
                 s,
                 "kiri-dock-edge-delay",
                 if delay == 0 {
-                    t!("ui.dockTab.revealInstantlyOnBottomEdgeContact")
+                    t!("ui.dockTab.peekInstantDesc")
                 } else {
-                    t!(
-                        "ui.dockTab.restOnTheBottomEdgeForDockedgedelayMsToReveal",
-                        dockEdgeDelay = delay
-                    )
+                    t!("ui.dockTab.peekDesc", dockEdgeDelay = delay)
                 },
             ));
         }
@@ -208,7 +205,7 @@ pub fn view(s: &Shell) -> Vec<El> {
                 "kiri-dock-show-background-apps",
                 IconName::Layers,
                 "ui.dockTab.showBackgroundApps",
-                "ui.dockTab.keepAppsInTheDockWhenTheyCloseToThe",
+                "ui.dockTab.backgroundAppsDesc",
             ),
             (
                 "kiri-dock-show-hidden-icons",
@@ -226,13 +223,13 @@ pub fn view(s: &Shell) -> Vec<El> {
                 "kiri-dock-separator-enabled",
                 IconName::Columns2,
                 "ui.dockTab.appSeparator",
-                "ui.dockTab.showADividerBeforeUnpinnedApps",
+                "ui.dockTab.dividerDesc",
             ),
             (
                 "kiri-dock-task-view",
                 IconName::Copy,
                 "ui.dock.taskView",
-                "ui.dockTab.showTheTaskViewButtonBesideStart",
+                "ui.dockTab.taskViewDesc",
             ),
             (
                 "kiri-run-dialog-enabled",
@@ -269,9 +266,7 @@ pub fn view(s: &Shell) -> Vec<El> {
             "dock-extras",
             IconName::LayoutPanelLeft,
             t!("ui.dockTab.dockExtras"),
-            Some(t!(
-                "ui.dockTab.showDrivesFoldersAndTheRecycleBinBesideTheApps"
-            )),
+            Some(t!("ui.dockTab.extrasDesc")),
             ui::select(
                 p,
                 "dock-extras-position",
@@ -287,8 +282,8 @@ pub fn view(s: &Shell) -> Vec<El> {
             items.push(disclosure(
                 p,
                 "dock-extras-disclosure",
-                t!("ui.dockTab.manageDockExtras"),
-                t!("ui.dockTab.drivesFoldersAndRecycleBin"),
+                t!("ui.dockTab.extrasManage"),
+                t!("ui.dockTab.extrasManageDesc"),
                 open,
                 |s: &mut Shell, _: &mut Tx| {
                     super::toggle_disclosure(s, "dock-extras");
@@ -314,7 +309,7 @@ fn extras_body(s: &Shell) -> Vec<El> {
         "kiri-dock-extras-drives",
         IconName::HardDrive,
         "ui.dockTab.drives",
-        "ui.dockTab.fixedRemovableAndConnectedNetworkDrives",
+        "ui.dockTab.drivesDesc",
     )];
     if settings.dock_extras_drives() {
         let hidden_raw = settings.string("kiri-dock-extras-hidden-drives");
@@ -359,7 +354,7 @@ fn extras_body(s: &Shell) -> Vec<El> {
         "kiri-dock-extras-recycle-bin",
         IconName::Trash,
         "ui.dockTab.recycleBin",
-        "ui.dockTab.showTheRecycleBinInTheExtras",
+        "ui.dockTab.recycleBinDesc",
     ));
 
     let enabled = extras::parse_enabled_folders(settings.raw("kiri-dock-extras-folders"));
@@ -368,7 +363,7 @@ fn extras_body(s: &Shell) -> Vec<El> {
         "special-folders",
         IconName::FolderOpen,
         t!("ui.dockTab.specialFolders"),
-        Some(t!("ui.dockTab.pickTheFoldersThatAppearInTheExtras")),
+        Some(t!("ui.dockTab.windowsFoldersDesc")),
         row()
             .w_full()
             .flex_wrap()
@@ -442,7 +437,7 @@ fn extras_body(s: &Shell) -> Vec<El> {
         "custom-folders",
         IconName::FolderPlus,
         t!("ui.dockTab.customFolders"),
-        Some(t!("ui.dockTab.addAnyFolderToTheExtrasSection")),
+        Some(t!("ui.dockTab.customFoldersDesc")),
         list,
     ));
     body

@@ -85,7 +85,7 @@ fn tile(s: &Shell, item: &ShelfItem) -> El {
     };
     let name = match item.kind {
         ItemType::Text => t!(
-            "ui.app.textValue1Chars",
+            "ui.app.shelfTextLength",
             value1 = item.text.as_ref().map_or(0, |t| t.chars().count())
         ),
         ItemType::File => item.name.clone(),
@@ -179,7 +179,7 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>, _: PanelId, _size: (f32, f32)) -> El {
             .border(1., white(0.25))
             .border_dash(4., 3.)
             .child(
-                text(t!("ui.app.dropFilesOrSelectedTextHere"))
+                text(t!("ui.app.shelfEmpty"))
                     .font(kiri::font(12., kiri::W_REGULAR))
                     .color(p.text.color())
                     .opacity(0.55),

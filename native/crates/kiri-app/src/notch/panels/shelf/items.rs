@@ -134,21 +134,10 @@ pub(super) fn add(s: &mut Shell, payload: &DragPayload, tx: &mut Tx) {
         items_changed(s);
     }
     match added.notice {
-        Some(AddNotice::Full) => notify(
-            s,
-            t!(
-                "ui.app.shelfIsFullShelfMaxItemsRemoveAnItemFirst",
-                SHELF_MAX_ITEMS = MAX_ITEMS
-            ),
-            tx,
-        ),
+        Some(AddNotice::Full) => notify(s, t!("ui.app.shelfFull", SHELF_MAX_ITEMS = MAX_ITEMS), tx),
         Some(AddNotice::Partial { room, wanted }) => notify(
             s,
-            t!(
-                "ui.app.shelfIsFullAddedRoomOfValue2Items",
-                room = room,
-                value2 = wanted
-            ),
+            t!("ui.app.shelfPartlyAdded", room = room, value2 = wanted),
             tx,
         ),
         None => {}
@@ -185,7 +174,7 @@ pub(super) fn open_item(s: &mut Shell, id: &str, tx: &mut Tx) {
     };
     if item.kind == ItemType::Text {
         tx.copy(item.text.clone().unwrap_or_default());
-        notify(s, t!("ui.app.copiedToClipboard"), tx);
+        notify(s, t!("ui.app.shelfCopied"), tx);
     } else if let Some(path) = item.path.clone() {
         let id = item.id.clone();
         app::spawn(
@@ -208,10 +197,10 @@ pub(super) fn open_item(s: &mut Shell, id: &str, tx: &mut Tx) {
 /// A file that is there but won't open (no app for it, no access) is still worth keeping.
 fn open_failed(s: &mut Shell, id: &str, gone: bool, tx: &mut Tx) {
     if gone {
-        notify(s, t!("ui.app.fileNoLongerExistsRemovedFromShelf"), tx);
+        notify(s, t!("ui.app.shelfFileMissing"), tx);
         remove(s, id, tx);
     } else {
-        notify(s, t!("ui.app.couldnTOpenTheFile"), tx);
+        notify(s, t!("ui.app.shelfOpenFailed"), tx);
     }
 }
 

@@ -1,4 +1,4 @@
-//! The brightness HUD (right screen edge) — port of `BrightnessNotch` in src/Overlay.tsx.
+//! The brightness HUD, on the right edge of the screen.
 use std::time::{Duration, Instant};
 
 use rune::{el, Cx, Drag, El, Phase, Spring, Tx};

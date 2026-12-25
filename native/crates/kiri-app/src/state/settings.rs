@@ -1,5 +1,5 @@
 //! Typed view of Kiri's flat `kiri-*` string settings with today's defaults
-//! (SETTINGS.md, src/settings/useSettings.ts). Values come from `platform::settings`; writes go
+//! (SETTINGS.md). Values come from `platform::settings`; writes go
 //! through [`Settings::set`] and come back as `Event::SettingChanged`, which `state::dispatch`
 //! applies to `Shell::settings` before the features' `on_event` run.
 use std::collections::BTreeMap;

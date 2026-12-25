@@ -109,7 +109,7 @@ fn status(s: &Shell, color: Color) -> El {
     let timer = &s.notch.panels.calendar.timer;
     let end = || time_in(timer.remaining(), s.settings.time_format_24h());
     let label = if timer.editing() {
-        t!("ui.app.typeToSetDuration")
+        t!("ui.app.timerTyping")
     } else if timer.finished() {
         t!("notch.calendar.timesUp")
     } else if timer.paused() {
