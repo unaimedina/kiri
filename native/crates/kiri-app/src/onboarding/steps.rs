@@ -31,7 +31,7 @@ pub enum Control {
     Preferences,
 }
 
-/// One page of the tour. Its texts are message keys.
+/// One page of the tour.
 #[derive(Clone, Copy, Debug)]
 pub struct Step {
     pub anchor: Anchor,
@@ -45,100 +45,108 @@ pub struct Step {
     pub control: Option<Control>,
 }
 
-/// A plain page of its texts alone; the table below adds the rest.
-const fn page(anchor: Anchor, title: &'static str, text: &'static str) -> Step {
-    Step {
-        anchor,
-        cover: false,
-        reveals: None,
-        title,
-        text,
-        hints: &[],
-        control: None,
+impl Step {
+    /// A page of its texts alone. The names are message keys under `ui.onboarding`.
+    const fn new(anchor: Anchor, title: &'static str, text: &'static str) -> Self {
+        Self {
+            anchor,
+            cover: false,
+            reveals: None,
+            title,
+            text,
+            hints: &[],
+            control: None,
+        }
+    }
+
+    const fn cover(self) -> Self {
+        Self {
+            cover: true,
+            ..self
+        }
+    }
+
+    const fn introduces(self, surface: TourSurface, hints: &'static [&'static str]) -> Self {
+        Self {
+            reveals: Some(surface),
+            hints,
+            ..self
+        }
+    }
+
+    const fn asks(self, control: Control) -> Self {
+        Self {
+            control: Some(control),
+            ..self
+        }
     }
 }
 
-pub const STEPS: [Step; 8] = [
-    Step {
-        cover: true,
-        ..page(
-            Anchor::Center,
-            "ui.onboarding.welcomeTitle",
-            "ui.onboarding.welcomeSummary",
-        )
-    },
-    Step {
-        reveals: Some(TourSurface::Notch),
-        hints: &[
+/// How the desktop looks comes first, as it changes the rest of the tour. The dock goes before the
+/// notch: it stands in for the taskbar, which has just gone.
+pub const STEPS: [Step; 7] = [
+    Step::new(
+        Anchor::Center,
+        "ui.onboarding.welcomeTitle",
+        "ui.onboarding.welcomeSummary",
+    )
+    .cover(),
+    Step::new(
+        Anchor::Center,
+        "ui.onboarding.basicsTitle",
+        "ui.onboarding.basicsSummary",
+    )
+    .asks(Control::Preferences),
+    Step::new(
+        Anchor::Dock,
+        "ui.onboarding.dockTitle",
+        "ui.onboarding.dockSummary",
+    )
+    .introduces(
+        TourSurface::Dock,
+        &[
+            "ui.onboarding.dockHintPreviews",
+            "ui.onboarding.dockHintOrder",
+            "ui.onboarding.dockHintMenu",
+        ],
+    ),
+    Step::new(
+        Anchor::Dock,
+        "ui.onboarding.dockModeTitle",
+        "ui.onboarding.modeSummary",
+    )
+    .asks(Control::Mode(TourSurface::Dock)),
+    Step::new(
+        Anchor::Island,
+        "ui.onboarding.islandTitle",
+        "ui.onboarding.islandSummary",
+    )
+    .introduces(
+        TourSurface::Notch,
+        &[
             "ui.onboarding.islandHintHover",
             "ui.onboarding.islandHintPanels",
             "ui.onboarding.islandHintCommandCenter",
         ],
-        ..page(
-            Anchor::Island,
-            "ui.onboarding.meetTheIsland",
-            "ui.onboarding.islandSummary",
-        )
-    },
+    ),
+    Step::new(
+        Anchor::Island,
+        "ui.onboarding.islandModeTitle",
+        "ui.onboarding.modeSummary",
+    )
+    .asks(Control::Mode(TourSurface::Notch)),
     Step {
-        control: Some(Control::Mode(TourSurface::Notch)),
-        ..page(
-            Anchor::Island,
-            "ui.onboarding.keepItInReach",
-            "ui.onboarding.islandModeSummary",
-        )
-    },
-    Step {
-        reveals: Some(TourSurface::Dock),
-        hints: &[
-            "ui.onboarding.dockHintPreviews",
-            "ui.onboarding.dockHintOrder",
-        ],
-        ..page(
-            Anchor::Dock,
-            "ui.onboarding.meetTheDock",
-            "ui.onboarding.dockSummary",
-        )
-    },
-    Step {
-        control: Some(Control::Mode(TourSurface::Dock)),
-        ..page(
-            Anchor::Dock,
-            "ui.onboarding.giveYourAppsSomeSpace",
-            "ui.onboarding.dockModeSummary",
-        )
-    },
-    Step {
-        hints: &[
-            "ui.onboarding.overlaysHintKeys",
-            "ui.onboarding.overlaysHintEdge",
-        ],
-        ..page(
-            Anchor::Center,
-            "ui.onboarding.aLittleLessInterruption",
-            "ui.onboarding.volumeAndBrightnessOnScreenSides",
-        )
-    },
-    Step {
-        control: Some(Control::Preferences),
-        ..page(
-            Anchor::Center,
-            "ui.onboarding.makeYourselfAtHome",
-            "ui.onboarding.preferencesSummary",
-        )
-    },
-    Step {
-        cover: true,
         hints: &[
             "ui.onboarding.doneHintSettings",
-            "ui.onboarding.doneHintDock",
+            "ui.onboarding.doneHintSliders",
             "ui.onboarding.doneHintQuit",
         ],
-        ..page(
+        ..Step::new(
             Anchor::Center,
             "ui.onboarding.alreadySetUp",
             "ui.onboarding.alreadyRunningTryIt",
         )
+        .cover()
     },
 ];
 
@@ -358,13 +366,13 @@ mod tests {
         use Anchor::{Center, Dock, Island};
         assert_eq!(
             anchors,
-            [Center, Island, Island, Dock, Dock, Center, Center, Center]
+            [Center, Center, Dock, Dock, Island, Island, Center]
         );
         let covers: Vec<usize> = (0..STEPS.len()).filter(|i| STEPS[*i].cover).collect();
-        assert_eq!(covers, [0, 7]);
-        assert!(is_last(7) && !is_last(6));
+        assert_eq!(covers, [0, 6]);
+        assert!(is_last(6) && !is_last(5));
         let reveals: Vec<_> = STEPS.iter().filter_map(|step| step.reveals).collect();
-        assert_eq!(reveals, [TourSurface::Notch, TourSurface::Dock]);
+        assert_eq!(reveals, [TourSurface::Dock, TourSurface::Notch]);
     }
 
     /// The keys are data, so the scan of `t!` calls does not see them.

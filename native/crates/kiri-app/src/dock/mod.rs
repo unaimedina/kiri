@@ -562,7 +562,7 @@ fn update_visibility(s: &mut Shell, tx: &mut Tx) {
         EdgeMode::Peek => true,
         _ => s.dock.overlapped,
     };
-    if !auto_hide || s.dock.start_menu_open {
+    if !auto_hide || s.dock.start_menu_open || is_introduced(s) {
         s.dock.outside_since = None;
         if s.dock.tucked {
             reveal(s);
@@ -583,6 +583,12 @@ fn update_visibility(s: &mut Shell, tx: &mut Tx) {
     } else {
         tx.wake_after(TICK);
     }
+}
+
+/// The setup tour is showing the dock to the user.
+fn is_introduced(s: &Shell) -> bool {
+    s.onboarding
+        .introduces(crate::onboarding::TourSurface::Dock)
 }
 
 fn tuck(s: &mut Shell, tx: &mut Tx) {
@@ -620,6 +626,11 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
 
     if s.dock.start_icon.is_none() && s.dock.icon_px > 0 {
         data::load_start_icon(s);
+    }
+
+    if s.dock.tucked && is_introduced(s) {
+        reveal(s);
+        changed = true;
     }
 
     // Tucked: dwell in the strip reveals the bar.

@@ -419,7 +419,17 @@ fn weather_group(s: &Shell) -> El {
                 .pl(LABEL_X)
                 .pr(ROW_X)
                 .pb(16.)
-                .child(block),
+                .child(block)
+                // Its licence (CC BY 4.0) asks for the credit.
+                .child(
+                    text(t!(
+                        "settings.notch.weatherSource",
+                        source = "Open-Meteo.com"
+                    ))
+                    .font(kiri::CAPTION)
+                    .color(p.text_muted.color())
+                    .mt(8.),
+                ),
         );
     }
     group(p, "notch/weather", items)

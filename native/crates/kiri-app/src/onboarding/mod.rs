@@ -1,4 +1,4 @@
-//! The setup tour: eight pages that introduce Kiri and ask for a few choices.
+//! The setup tour: a few pages that introduce Kiri and ask for a few choices.
 //!
 //! The tour lives in its own window, opened on demand: a transparent column (card width plus
 //! margins, full monitor height) on the monitor hosting the notch, registered as
@@ -63,13 +63,28 @@ pub enum TourSurface {
 pub struct OnboardingState {
     pub open: bool,
     /// The surface the current step points at.
-    pub reveal: Option<TourSurface>,
+    reveal: Option<TourSurface>,
     /// Runs once when the tour closes.
     pub on_close: Option<OnClose>,
     /// The open tour's page state.
     pub(crate) tour: Tour,
     /// Counts the tours, so what an earlier one started does not reach the open one.
     session: u64,
+}
+
+impl OnboardingState {
+    /// Whether the page on screen introduces `surface`, which then shows whatever its mode.
+    pub fn introduces(&self, surface: TourSurface) -> bool {
+        self.reveal == Some(surface)
+    }
+
+    #[cfg(test)]
+    pub fn introducing(surface: TourSurface) -> Self {
+        Self {
+            reveal: Some(surface),
+            ..Self::default()
+        }
+    }
 }
 
 /// Page state of the open tour.
@@ -371,11 +386,11 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!((r[0].x, r[0].y, r[0].w, r[0].h), (24., 340., 500., 400.));
         // Island intro: the card under the island plus the arrow above it.
-        let r = region_rects(&tour(1));
+        let r = region_rects(&tour(4));
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].y, 96.);
         // Travelling from the centre: the region spans both positions.
-        let mut t = tour(1);
+        let mut t = tour(4);
         t.travel = Some((96., 340.));
         let r = region_rects(&t);
         assert_eq!((r[0].y, r[0].h), (96., 340. + 400. - 96.));
@@ -399,15 +414,14 @@ mod tests {
             revealed.push(s.onboarding.reveal);
         }
         let (notch, dock) = (Some(TourSurface::Notch), Some(TourSurface::Dock));
-        assert_eq!(revealed[..5], [None, notch, None, dock, None]);
-        assert_eq!(revealed[5..], [None; 3]);
+        assert_eq!(revealed, [None, None, dock, None, notch, None, None]);
     }
 
     #[test]
     fn a_new_page_clears_the_error() {
-        let mut s = shell(1);
+        let mut s = shell(4);
         s.onboarding.tour.error = "no".into();
-        set_step(&mut s, 2);
+        set_step(&mut s, 5);
         assert!(s.onboarding.tour.error.is_empty());
         assert_eq!(
             s.onboarding.tour.travel, None,
@@ -417,11 +431,11 @@ mod tests {
 
     #[test]
     fn a_card_sent_on_keeps_its_whole_path_visible() {
-        let mut s = shell(2);
-        set_step(&mut s, 3);
+        let mut s = shell(3);
+        set_step(&mut s, 4);
         assert_eq!(s.onboarding.tour.travel, Some((96., 584.)));
         let first = s.onboarding.tour.travel_generation;
-        set_step(&mut s, 5);
+        set_step(&mut s, 6);
         assert_eq!(s.onboarding.tour.travel, Some((96., 584.)));
         end_travel(&mut s, first);
         assert!(s.onboarding.tour.travel.is_some(), "an older arrival");

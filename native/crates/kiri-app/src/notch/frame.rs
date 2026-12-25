@@ -10,6 +10,7 @@ use super::pulses::Showing;
 use super::state::{Frame, NotchState};
 use super::{live, navigation, panels, surface, update_card};
 use super::{BUBBLE_H, DRAG_OUTLINE_GAP, KEY, STARTUP_DELAY};
+use crate::onboarding::TourSurface;
 use crate::platform;
 use crate::platform::types::IntRect;
 use crate::platform::windows::Role;
@@ -57,7 +58,8 @@ impl Scene {
         let [start, widen, settled] = startup_deadlines(n.created.unwrap_or(now));
         let (ready, expanded) = (now >= start, now >= widen);
         let alert_on_screen = n.alerts.on_screen(now);
-        let forced = alert_on_screen || (ready && now < settled);
+        let toured = s.onboarding.introduces(TourSurface::Notch);
+        let forced = alert_on_screen || toured || (ready && now < settled);
         let hidden = !forced && n.visibility.hides(settings.notch_mode(), now);
         let presence = if !ready {
             Presence::Starting

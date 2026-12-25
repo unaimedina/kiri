@@ -393,17 +393,17 @@ mod tests {
         for (step, there, not_there) in [
             (0, vec!["ob/skip"], vec!["ob/back"]),
             (
-                2,
+                5,
                 vec!["ob/back", "ob/mode-island-peek"],
                 vec!["ob/mode-dock-peek"],
             ),
-            (4, vec!["ob/mode-dock-smart"], vec!["ob/mode-island-smart"]),
+            (3, vec!["ob/mode-dock-smart"], vec!["ob/mode-island-smart"]),
             (
-                6,
+                1,
                 vec!["ob/appearance", "ob/autostart", "ob/auto-update"],
                 vec![],
             ),
-            (7, vec!["ob/primary"], vec!["ob/skip"]),
+            (6, vec!["ob/primary"], vec!["ob/skip"]),
         ] {
             let rt = runtime(step);
             for key in there {
@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_choice_is_saved_before_it_shows() {
-        let mut rt = runtime(2);
+        let mut rt = runtime(5);
         press(&mut rt, "ob/mode-island-fixed");
         assert!(!rt.state.onboarding.tour.busy, "it is the current one");
         press(&mut rt, "ob/mode-island-peek");

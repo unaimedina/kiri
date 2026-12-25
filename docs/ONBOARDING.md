@@ -20,13 +20,14 @@ It is a 500×400 card on the notch's monitor, scaled by `kiri-scale` and shrunk 
 | # | Title | Content |
 | --- | --- | --- |
 | 1 | Hello, this is Kiri | Cover |
-| 2 | Meet the Island | How to open and use the notch |
-| 3 | Keep it in reach | Choose the notch mode: Fixed, Smart or Peek |
-| 4 | Meet the Dock | Hover previews, drag to reorder |
-| 5 | Give your apps some space | Choose the dock mode |
-| 6 | A little less interruption | Volume and brightness at the screen sides |
-| 7 | Make yourself at home | Appearance (Dark, Light, Windows accent, and the current custom theme if there is one), start with Windows, automatic updates |
-| 8 | Already set up | Where to find Settings and how to quit |
+| 2 | First, the basics | Appearance (Dark, Light, Windows accent, and the current custom theme if there is one), start with Windows, automatic updates |
+| 3 | Your apps live down here | What the dock does and how to use it |
+| 4 | When should the Dock show? | Choose the dock mode: Fixed, Smart or Peek |
+| 5 | Something new at the top | How to open and use the notch |
+| 6 | And the Island? | Choose the notch mode |
+| 7 | Already set up | Where to find Settings, the volume and brightness sliders, and what happens on quitting |
+
+Pages 3 and 5 bring out the dock and the notch, even if their mode hides them.
 
 The footer has a page counter, Back, Skip and the main button. Enter advances and Escape dismisses. The buttons are disabled while something is loading or saving.
 

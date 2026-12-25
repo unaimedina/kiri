@@ -216,6 +216,7 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | `settings.notch.compactGlowDesc` | Soft light around the collapsed artwork |
 | `settings.notch.weather` | Weather |
 | `settings.notch.weatherAuto` | Location detected automatically |
+| `settings.notch.weatherSource` | Weather data by {{source}} |
 | `settings.notch.cityPlaceholder` | City |
 | `settings.notch.cityClear` | Clear city |
 
@@ -714,18 +715,15 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | `ui.onboarding.defaultMode` | Default: {{mode}} |
 | `ui.onboarding.welcomeTitle` | Hello, this is Kiri |
 | `ui.onboarding.welcomeSummary` | A dock, a notch and quick controls for your Windows desktop. |
-| `ui.onboarding.meetTheIsland` | Meet the Island |
+| `ui.onboarding.islandTitle` | Something new at the top |
 | `ui.onboarding.islandSummary` | The time, your music and the switches you use most, in one small pill. |
-| `ui.onboarding.keepItInReach` | Keep it in reach |
-| `ui.onboarding.islandModeSummary` | Should the Island always show, or step back when you need the room? |
-| `ui.onboarding.meetTheDock` | Meet the Dock |
-| `ui.onboarding.dockSummary` | It does the work of the Windows taskbar while Kiri is open. |
-| `ui.onboarding.giveYourAppsSomeSpace` | Give your apps some space |
-| `ui.onboarding.dockModeSummary` | Should the Dock always show, or step back when you need the room? |
-| `ui.onboarding.aLittleLessInterruption` | A little less interruption |
-| `ui.onboarding.volumeAndBrightnessOnScreenSides` | Kiri puts volume and brightness controls on the sides of your screen. |
-| `ui.onboarding.makeYourselfAtHome` | Make yourself at home |
-| `ui.onboarding.preferencesSummary` | Three last things. You can change them later in Settings. |
+| `ui.onboarding.islandModeTitle` | And the Island? |
+| `ui.onboarding.dockTitle` | Your apps live down here |
+| `ui.onboarding.dockSummary` | The Dock does the work of the Windows taskbar while Kiri is open. |
+| `ui.onboarding.dockModeTitle` | When should the Dock show? |
+| `ui.onboarding.modeSummary` | Pick one and see how it feels. The change is immediate. |
+| `ui.onboarding.basicsTitle` | First, the basics |
+| `ui.onboarding.basicsSummary` | You'll find all of this again in Settings. |
 | `ui.onboarding.alreadySetUp` | Already set up |
 | `ui.onboarding.alreadyRunningTryIt` | Kiri is running. Try the notch and the dock. |
 | `ui.onboarding.closeSetup` | Close setup |
@@ -748,10 +746,9 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | `ui.onboarding.islandHintCommandCenter` | Command Center has Wi-Fi, sound and the way into Settings. |
 | `ui.onboarding.dockHintPreviews` | Point at an app to see its windows. |
 | `ui.onboarding.dockHintOrder` | Drag an app to give it another place. |
-| `ui.onboarding.overlaysHintKeys` | They appear when you press the volume or brightness keys. |
-| `ui.onboarding.overlaysHintEdge` | Settings can also open them from the sides of the screen. |
+| `ui.onboarding.dockHintMenu` | A right-click on the Dock has more options. |
 | `ui.onboarding.doneHintSettings` | Settings is in Command Center. |
-| `ui.onboarding.doneHintDock` | A right-click on the Dock has more options. |
+| `ui.onboarding.doneHintSliders` | The volume and brightness keys bring up Kiri's own sliders. |
 | `ui.onboarding.doneHintQuit` | The Windows taskbar comes back whenever you quit Kiri. |
 | `ui.onboarding.errorLoading` | The tour couldn't start: {{value1}} |
 | `ui.onboarding.errorFinishing` | The tour couldn't close properly. Give it another try. {{value1}} |

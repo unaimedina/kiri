@@ -11,7 +11,7 @@
 //!
 //! Scenes: one per tab (`general`, `appearance`, `appearance-custom`, `notch`,
 //! `notch-widgets`, `dock`, `dock-extras`, `start`, `overlays`, `shortcuts`,
-//! `about`), `onboarding-0` … `onboarding-7` (one per step), and the `-light` variant of each.
+//! `about`), `onboarding-0` … `onboarding-6` (one per step), and the `-light` variant of each.
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
@@ -133,7 +133,6 @@ const SCENES: &[(&str, fn(&mut Shell))] = scenes![
     "onboarding-4" => [] |s: &mut Shell| onboarding_step(s, 4),
     "onboarding-5" => [] |s: &mut Shell| onboarding_step(s, 5),
     "onboarding-6" => [] |s: &mut Shell| onboarding_step(s, 6),
-    "onboarding-7" => [] |s: &mut Shell| onboarding_step(s, 7),
 ];
 
 fn init() -> Shell {

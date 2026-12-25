@@ -11,6 +11,7 @@ use rune::{Env, PointerButton, Runtime};
 
 use super::popup::{self, Kind, Target};
 use super::{actions, bar, data, item_of, items, Item};
+use crate::onboarding::{OnboardingState, TourSurface};
 use crate::platform::bus::Event;
 use crate::platform::monitor::Monitor;
 use crate::platform::types::IntRect;
@@ -479,6 +480,24 @@ fn peek_tucks_into_the_strip_and_a_rest_there_reveals_the_whole_bar() {
     set_cursor(Some(ON_BAR));
     visibility(&mut rt);
     assert!(rt.state.dock.outside_since.is_none());
+    tuck(&mut rt);
+}
+
+#[test]
+fn the_tour_brings_the_dock_out() {
+    let mut rt = runtime_with(&[("kiri-dock-mode", "peek")]);
+    tuck(&mut rt);
+    set_cursor(Some(AWAY));
+    rt.state.onboarding = OnboardingState::introducing(TourSurface::Notch);
+    poll(&mut rt);
+    assert!(rt.state.dock.tucked, "this page is about the notch");
+    rt.state.onboarding = OnboardingState::introducing(TourSurface::Dock);
+    poll(&mut rt);
+    assert!(!rt.state.dock.tucked);
+    rt.state.dock.outside_since = long_ago();
+    visibility(&mut rt);
+    assert!(!rt.state.dock.tucked, "it stays while the page is there");
+    rt.state.onboarding = OnboardingState::default();
     tuck(&mut rt);
 }
 

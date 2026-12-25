@@ -14,6 +14,7 @@ use super::update_card::apply_update_notice;
 use super::*;
 use crate::anim::FrameClock;
 use crate::notch::alerts::AlertNote;
+use crate::onboarding::{OnboardingState, TourSurface};
 use crate::platform::bus::{Edge, Event};
 use crate::platform::types::{UpdateNotice, UpdateNoticeKind};
 use crate::state::settings::EdgeMode;
@@ -207,6 +208,18 @@ fn peek_mode_hides_until_an_event_or_hover() {
     assert_eq!(s.notch.y.target(), -100.);
     s.notch.requests.push(NotchRequest::Peek(3000));
     drain_requests(&mut s);
+    step(&mut s, now);
+    assert!(s.notch.frame.shown);
+}
+
+#[test]
+fn the_tour_brings_the_notch_out() {
+    let mut s = shell(&[("kiri-notch-mode", "peek")]);
+    let now = Instant::now();
+    s.onboarding = OnboardingState::introducing(TourSurface::Dock);
+    step(&mut s, now);
+    assert!(!s.notch.frame.shown);
+    s.onboarding = OnboardingState::introducing(TourSurface::Notch);
     step(&mut s, now);
     assert!(s.notch.frame.shown);
 }
