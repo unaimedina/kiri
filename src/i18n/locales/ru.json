@@ -257,7 +257,7 @@
 			"imported": "Импортировано",
 			"importDesc": "Загрузить настройки из файла",
 			"madeBy": "Автор",
-			"license": "Лицензия GPL-3.0",
+			"license": "Лицензия MIT",
 			"licenseTitle": "Открыть лицензию на GitHub"
 		},
 		"dialogs": {

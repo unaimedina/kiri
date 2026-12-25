@@ -254,7 +254,7 @@
 			"imported": "Imported",
 			"importDesc": "Load settings from a file",
 			"madeBy": "Made by",
-			"license": "GPL-3.0 license",
+			"license": "MIT license",
 			"licenseTitle": "Read the license on GitHub"
 		},
 		"dialogs": {

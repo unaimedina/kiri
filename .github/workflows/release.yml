@@ -27,6 +27,8 @@ on:
       - "docs/SHORTCUTS.md"
       - "VERSION"
       - "LICENSE"
+      - "LICENSES/**"
+      - "NOTICE.md"
       - "package.json"
       - "bun.lock"
       - "scripts/version.mjs"

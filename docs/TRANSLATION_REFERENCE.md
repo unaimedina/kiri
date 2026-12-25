@@ -323,7 +323,7 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | `settings.about.imported` | Imported |
 | `settings.about.importDesc` | Load settings from a file |
 | `settings.about.madeBy` | Made by |
-| `settings.about.license` | GPL-3.0 license |
+| `settings.about.license` | MIT license |
 | `settings.about.licenseTitle` | Read the license on GitHub |
 
 ## Settings → Dialogs

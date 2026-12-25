@@ -110,7 +110,7 @@
     </InstallExecuteSequence>
 
     <!--
-      UI: welcome + license (GPL-3.0, generated from LICENSE by build.ps1), progress,
+      UI: welcome + license (every licence text, joined by build.ps1), progress,
       and a finish page with "Launch Kiri" checked. Quiet and passive installs
       (msiexec /qn, /passive, the updater's /qb!) never launch Kiri.
     -->

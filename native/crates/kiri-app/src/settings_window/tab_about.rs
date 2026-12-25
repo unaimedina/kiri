@@ -12,8 +12,8 @@ use crate::t;
 use crate::ui::{self, glass, kiri, IconName, MarkImage};
 
 const AUTHOR_URL: &str = "https://github.com/unaimedina";
-/// The GPL's legal notice, linked from the header.
-const LICENSE_URL: &str = "https://github.com/unaimedina/kiri/blob/main/LICENSE";
+/// What each part of Kiri is licensed under, linked from the header.
+const LICENSE_URL: &str = "https://github.com/unaimedina/kiri/blob/main/NOTICE.md";
 
 /// Checks for an update (`manual`: the user asked, skipping the cache).
 pub fn check_updates(s: &mut Shell, _: &mut Tx, manual: bool) {

@@ -24,6 +24,8 @@ on:
       - "docs/SHORTCUTS.md"
       - "VERSION"
       - "LICENSE"
+      - "LICENSES/**"
+      - "NOTICE.md"
       - "package.json"
       - "bun.lock"
       - "scripts/version.mjs"
@@ -39,6 +41,8 @@ on:
       - "docs/SHORTCUTS.md"
       - "VERSION"
       - "LICENSE"
+      - "LICENSES/**"
+      - "NOTICE.md"
       - "package.json"
       - "bun.lock"
       - "scripts/version.mjs"
@@ -189,7 +193,8 @@ jobs:
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/dist"
-          cp "${exes[@]}" ../LICENSE "$RUNNER_TEMP/dist/"
+          cp "${exes[@]}" "$RUNNER_TEMP/dist/"
+          cat ../LICENSE ../NOTICE.md ../LICENSES/GPL-3.0.txt > "$RUNNER_TEMP/dist/LICENSE"
           {
             echo "## Native build"
             echo

@@ -176,4 +176,6 @@ Kiri is available in English, Spanish, French, Italian, Russian, and Brazilian a
 
 ## License
 
-Kiri is licensed under the [GPL-3.0](LICENSE).
+Kiri is licensed under the [MIT License](LICENSE).
+
+It started from [Bloom](https://github.com/little-systems/bloom). The texts of the app and a few documents still contain work by Bloom's authors and stay under GPL-3.0, and so do the built program, which includes those texts, and every version up to 1.1.2. [`NOTICE.md`](NOTICE.md) has the details.
