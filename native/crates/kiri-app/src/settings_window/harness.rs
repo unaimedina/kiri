@@ -7,6 +7,8 @@
 //! KIRI_SETTINGS_PREVIEW=1 kiri.exe --snap dock.png --scene dock --settle
 //! ```
 //!
+//! `KIRI_PREVIEW_LANGUAGE=es` shows them in that language, to see whether a translation fits.
+//!
 //! Scenes: one per tab (`general`, `appearance`, `appearance-custom`, `notch`,
 //! `notch-widgets`, `dock`, `dock-extras`, `start`, `overlays`, `shortcuts`,
 //! `about`), `onboarding-0` … `onboarding-7` (one per step), and the `-light` variant of each.
@@ -36,15 +38,16 @@ thread_local! {
 }
 
 fn base(light: bool, extra: &[(&str, &str)]) -> Shell {
+    let language = std::env::var("KIRI_PREVIEW_LANGUAGE").unwrap_or_else(|_| "en".into());
     let mut map = BTreeMap::new();
-    map.insert("kiri-language".to_string(), "en".to_string());
+    map.insert("kiri-language".to_string(), language.clone());
     if light {
         map.insert("kiri-theme-mode".to_string(), "light".to_string());
     }
     for (k, v) in extra {
         map.insert(k.to_string(), v.to_string());
     }
-    crate::i18n::apply_language_setting(Some("en"));
+    crate::i18n::apply_language_setting(Some(&language));
     let mut s = Shell::new(Settings::from_map(map), None);
     let w = &mut s.settings_win;
     w.caps = HardwareCaps {

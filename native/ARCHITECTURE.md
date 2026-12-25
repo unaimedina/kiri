@@ -589,7 +589,8 @@ scene headlessly, e.g. `KIRI_PANELS_PREVIEW=1 kiri.exe --snap music.png --scene 
 
 * `KIRI_PANELS_PREVIEW=1` (`notch/panels/preview.rs`): the notch panels.
 * `KIRI_OVERLAY_PREVIEW=1` (`overlay/preview.rs`): the HUDs, splashes and the Run window.
-* `KIRI_SETTINGS_PREVIEW=1` (`settings_window/harness.rs`): one Settings tab or onboarding step.
+* `KIRI_SETTINGS_PREVIEW=1` (`settings_window/harness.rs`): one Settings tab or onboarding step,
+  in the language of `KIRI_PREVIEW_LANGUAGE` (English without it).
 * `KIRI_DOCK_PREVIEW=1` (`dock/preview.rs`): the dock's pill with fake apps (`dock`,
   `dock-hover`, `dock-icon-only`, `dock-extras`, `dock-large`, `dock-adaptive`).
 

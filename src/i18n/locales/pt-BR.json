@@ -234,6 +234,7 @@
 			"upToDate": "Você tem a versão mais recente",
 			"downloading": "Baixando atualização…",
 			"installing": "Instalando…",
+			"updateFailed": "Não foi possível atualizar. Tente novamente.",
 			"check": "Procurar atualizações",
 			"installDesc": "Instalar e reiniciar",
 			"currentVersion": "Versão em execução: v{{version}}",
@@ -278,7 +279,8 @@
 			"addApp": "Adicionar app ao dock…",
 			"appOptions": "Opções do Kiri",
 			"closeWindow": "Fechar janela",
-			"closeAllWindows": "Fechar todas as janelas"
+			"closeAllWindows": "Fechar todas as janelas",
+			"back": "Voltar"
 		},
 		"options": {
 			"openSettings": "Abrir configurações",
@@ -574,6 +576,7 @@
 			"dockPeekDesc": "Fica fora de vista.\nLeve o ponteiro à parte de baixo para chamá-lo.",
 			"theIsland": "A Ilha",
 			"theDock": "O Dock",
+			"defaultMode": "Padrão: {{mode}}",
 			"welcomeTitle": "Olá, este é o Kiri",
 			"welcomeSummary": "Um dock, um notch e controles rápidos para a sua área de trabalho do Windows.",
 			"meetTheIsland": "Conheça a Ilha",
@@ -649,7 +652,9 @@
 			"phonesAndWatches": "Celulares e relógios",
 			"accessories": "Acessórios",
 			"storageAndCameras": "Armazenamento e câmeras",
-			"other": "Outros"
+			"other": "Outros",
+			"leftBud": "E",
+			"rightBud": "D"
 		},
 		"deviceLooks": {
 			"headphones": "Fones de ouvido",

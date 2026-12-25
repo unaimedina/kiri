@@ -236,6 +236,7 @@
 			"upToDate": "У вас последняя версия",
 			"downloading": "Загрузка обновления…",
 			"installing": "Установка…",
+			"updateFailed": "Не удалось обновить. Повторите попытку.",
 			"check": "Проверить обновления",
 			"installDesc": "Установить и перезапустить",
 			"currentVersion": "Работает v{{version}}",
@@ -280,7 +281,8 @@
 			"addApp": "Добавить приложение в док…",
 			"appOptions": "Параметры Kiri",
 			"closeWindow": "Закрыть окно",
-			"closeAllWindows": "Закрыть все окна"
+			"closeAllWindows": "Закрыть все окна",
+			"back": "Назад"
 		},
 		"options": {
 			"openSettings": "Открыть настройки",
@@ -578,6 +580,7 @@
 			"dockPeekDesc": "Не видно на экране.\nПодведите указатель к низу, чтобы вызвать.",
 			"theIsland": "Остров",
 			"theDock": "Док",
+			"defaultMode": "По умолчанию: {{mode}}",
 			"welcomeTitle": "Привет, это Kiri",
 			"welcomeSummary": "Док, вырез и быстрые элементы управления для рабочего стола Windows.",
 			"meetTheIsland": "Знакомьтесь: Остров",
@@ -653,7 +656,9 @@
 			"phonesAndWatches": "Телефоны и часы",
 			"accessories": "Аксессуары",
 			"storageAndCameras": "Накопители и камеры",
-			"other": "Другое"
+			"other": "Другое",
+			"leftBud": "Л",
+			"rightBud": "П"
 		},
 		"deviceLooks": {
 			"headphones": "Наушники",
