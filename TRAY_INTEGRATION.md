@@ -1,102 +1,110 @@
-# Dock background apps and system actions
+# Tray integration
 
-An unpinned app remains in the dock after its last window closes only if Kiri
-observed that app with a window during the current session and it still has a
-live notification icon. Other tray-only apps do not fill the dock. Pinned apps
-show a grey dot from startup when they are already active in the tray. Windowed
-apps retain their normal window dots and previews.
-Running unpinned apps appear to the right of the pinned group. Settings > Dock >
-App Separator controls the thin theme-aware divider; it is on by default and
-appears only when an unpinned app is present.
+While Kiri hides the Windows taskbar, the icons of the notification area are still needed. Kiri doesn't host them: they stay in Explorer, and Kiri lists them and presses them there.
 
-- Click a background app to invoke its notification icon's default action.
-- Right-click a background app for Kiri's menu. Its "App tray menu" entry
-  opens the app's native tray context menu.
-- An app with several tray icons has a separate menu entry for each icon.
-- Start's context menu includes Task Manager, Disk Management, Device Manager,
-  Computer Management and Windows settings shortcuts. The dock background menu
-  includes Task Manager and Taskbar Settings.
+## Code
 
-## Implementation and compatibility
+All in `native/crates/kiri-platform/src/`:
 
-`tray.rs` reads notification-icon candidates from Windows 11's
-`HKCU\Control Panel\NotifyIconSettings`. Each candidate must match a running
-process path and pass `Shell_NotifyIconGetRect`; historical entries alone never
-count as running. Explorer-hosted system icons (including Bluetooth) are excluded
-because their process path is shared with File Explorer windows. The dock reconciles tray owners with actual window handles,
-including applications launched through shell IDs. A shared browser tray does
-not combine multiple PWAs. Pinned shell IDs also match visible app windows when
-their executable paths differ, so opening Kiri's Settings window does not add
-an unpinned duplicate of a pinned Kiri app.
+| Path | Contents |
+| --- | --- |
+| `tray.rs` | Public API |
+| `tray/roster.rs` | Which icons exist |
+| `tray/exposure.rs` | Temporarily exposing the hidden taskbar |
+| `tray/explorer.rs`, `tray/labels.rs` | Pressing an icon on Windows 11 |
+| `tray/classic.rs`, `tray/classic/toolbar.rs` | Windows 10 |
+| `tray/follow_up.rs`, `tray/menu.rs` | What happens after a click or a menu |
+| `taskbar.rs`, `taskbar/` | Hiding and restoring the taskbar |
+| `app_tray.rs` | Kiri's own tray icon, unrelated to the above |
 
-Native interactions use UI Automation. Windows reports the chevron rectangle for
-an icon hidden in the overflow, so hidden icons are matched by the live
-`UIOrderList` order against Explorer's overflow buttons, with equal-count and
-nonempty-label checks. Any label that uniquely identifies another icon must
-also agree with that order. App-defined tooltip text may differ from the
-executable description, so it cannot be required to contain the process name.
-Promoted icons are matched to the
-taskbar's XAML controls by screen position, accounting for display scaling.
-Failure produces a user-visible error. Menu opening temporarily exposes the
-native tray and restores the taskbar on completion or error, without changing
-AppBar state or icon promotion preferences. Windows' connection/transaction
-timeouts bound UIA provider calls.
+The API is `get_tray_apps` (changes nothing on screen), `open_tray_app`, `show_tray_context_menu`, `wait_for_interaction_end` and `resolve_path`.
 
-On the classic taskbar of Windows 10, which has neither that registry key nor
-the XAML notification area, `tray/classic.rs` reads the icons from Explorer's
-two notification toolbars (`SysPager › ToolbarWindow32` and
-`NotifyIconOverflowWindow › ToolbarWindow32`). Each button's data points at
-Explorer's record of the icon; its owner window and uID are read from
-Explorer's memory through a buffer the toolbar fills (`TB_GETBUTTON`,
-`ReadProcessMemory`), and icons whose owner window is gone are skipped. A click
-or right-click is posted to the toolbar at the button's rectangle, so Explorer
-forwards it to the app in the notification version the app registered with.
-The classic path is chosen when the `SysPager` toolbar exists, which Windows 11
-no longer has.
+## Listing icons
 
-The registry layout, Explorer's UIA tree and its toolbar records are Windows
-implementation details. Windows versions or alternative shells that do not
-expose them keep the existing window-based dock behavior.
-Background processes without notification icons are not included.
+Results are grouped by executable path (ignoring case) and sorted. Kiri's own icon and icons hosted by `explorer.exe` are left out.
 
-API references:
+**Windows 10** is detected by the toolbar under `Shell_TrayWnd`. Kiri reads the buttons of that toolbar and of the overflow toolbar with `TB_*` messages, using memory allocated in Explorer. Messages time out after 500 ms; if one goes unanswered, the remote buffer is deliberately not freed, because Explorer may still write to it.
 
-- [Shell_NotifyIconGetRect](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyicongetrect)
-- [IUIAutomationElement3::ShowContextMenu](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement3-showcontextmenu)
+**Windows 11** has no toolbar to read. Kiri reads `HKCU\Control Panel\NotifyIconSettings`, which gives each icon's executable, identity, first tooltip and whether it is promoted to the taskbar. Windows never cleans this list, so an icon counts only if its executable has windows (top-level or message-only) and `Shell_NotifyIconGetRect` returns a rectangle for it. Explorer's `UIOrderList` gives the order.
 
-## Validation
+## Using an icon
 
-Automated checks:
+### One at a time
 
-```powershell
-cd native
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-# Optional read-only integration check against the current desktop:
-cargo test -p kiri-platform --locked live_tray_discovery -- --ignored --nocapture
-```
+Only one interaction runs at once. A second gets "Another tray icon is being opened."
 
-Manual acceptance checks (required before merging):
+### Exposing the taskbar
 
-1. On Kiri startup, unrelated tray-only apps stay out of the dock; pinned apps
-   already active in the tray show a grey dot.
-2. Start an unpinned Discord with one window: one normal dot, no duplicate entry.
-3. Close Discord to the tray: one grey dot, no window thumbnail.
-4. Right-click its dock icon: Discord's own menu appears and its actions work.
-5. Click the background icon: Discord responds through its tray default action.
-6. Quit Discord through its native menu: unpinned icon disappears; pinned dot clears
-   within the 10-second safety poll.
-7. Repeat with an icon in overflow, a promoted icon, and an app with multiple icons.
-   Include apps whose tooltips differ from their executable names, such as
-   Tailscale, Phone Link, and Windows Security.
-8. Exit/restart Explorer, exit Kiri during menu opening, and toggle the dock off:
-   the taskbar must return to the intended state with no transparent residue.
-9. Check Start and dock system actions, including denied UAC and launch errors.
-10. Check light/dark themes, large Kiri scale, multiple monitors and mixed DPI.
-11. Toggle App Separator off and on: only the divider changes; unpinned apps stay
-    on the right. Open pinned Kiri and check that Settings appears without a
-    second unpinned Kiri icon. File Explorer must not show Bluetooth tray actions.
+Explorer's controls can't be pressed on a hidden window. When Kiri is hiding the taskbar, it makes the taskbar layered, click-through and almost fully transparent (alpha 1, because at 0 UI Automation can drop controls), moves it back to its corner and shows it without activating it. No AppBar message is sent. Afterwards it closes the overflow if it opened it, hides the taskbar again with its previous style and position, and checks the result. It doesn't hide it again if Kiri is shutting down, the dock was disabled or the taskbar is no longer meant to be hidden.
 
-Live discovery, the Discord background dot, and Discord's native context menu
-have been exercised on the development machine. The broader compatibility,
-menu-action, and restoration checks above still require end-to-end validation.
+### Pressing
+
+- **Windows 10:** left or right button messages posted to the toolbar. Icons whose owner is gone are skipped.
+- **Windows 11:** UI Automation. A promoted icon is the only button at its rectangle on the taskbar. For an overflow icon, Kiri opens the overflow and matches the icon by order and label: by position when the order is known, the counts are equal and no label contradicts it; otherwise by name (executable, description, installed app name or tooltip). **Failing to find an icon is acceptable; pressing another app's icon is not.** A left click uses the Invoke pattern, a menu `ShowContextMenu`. Button names are translated, so controls are identified only by automation id and class.
+
+Kiri calls `AllowSetForegroundWindow` first, so the app may take the foreground.
+
+### After a click
+
+Many apps don't bring their window forward when driven this way. Kiri waits up to 1.2 s:
+
+1. If the app is already in front, nothing more is done.
+2. A main window that has just appeared is raised.
+3. Otherwise, if something else new appeared (a flyout), it is left alone.
+4. Otherwise the topmost visible main window is raised.
+5. Otherwise, if there was a visible one before the click, the click hid it and it stays hidden.
+6. Otherwise the largest hidden main window is raised.
+
+An app's windows are those of the same executable or of one in its folder or below (the folder rule doesn't apply to Program Files roots, drive roots or the Windows folder). Kiri never double-clicks.
+
+### After a right click
+
+Kiri waits up to 1.2 s for the app's menu, moves it next to the pointer inside the monitor (downwards in the upper half; upwards in the lower half, clear of the dock), keeps it there if the app moves it, and waits up to 60 s for it to close. The taskbar is hidden again before that wait.
+
+## Failures
+
+`open_tray_app` tries each icon of the app. If all fail, it raises an existing window or launches the executable, and reports success. It doesn't do this with an empty path, for `explorer.exe` or during shutdown.
+
+A failed menu returns an error to show the user, such as "This tray icon is no longer running.", "The Windows taskbar is not available." or "Windows' hidden tray icons could not be opened."
+
+Explorer can hang. A hung taskbar is not exposed or touched, UI Automation calls have timeouts, and toolbar messages use `SendMessageTimeoutW`.
+
+## Where the icons show
+
+- **Dock:** an app's icon is shown while the app is pinned or has had a window since its icon appeared. Clicking a tray-only app activates its icon, and the dock's context menu offers its tray menu.
+- **Dock settings:** `kiri-dock-show-background-apps`, `kiri-dock-show-hidden-icons` and `kiri-dock-hidden-background-paths` filter unpinned background apps ([SETTINGS.md](SETTINGS.md)). Pins always show.
+- **Hidden icons button:** lists the icons that no dock item carries.
+- **Notch:** the Background apps panel reads every 3 s while shown. A click activates and closes the notch; a right click opens the menu.
+
+There is no notification of tray changes. The dock refreshes when windows change and every 10 s, so a new icon can take a moment.
+
+## Limits
+
+- Kiri depends on undocumented details of Explorer: registry values, control ids, class names. A Windows update can break listing or pressing.
+- On Windows 11 the tooltip is the one the app first registered, not the current one.
+- There is no double click, and no balloon notification handling or live icon updates.
+- An icon that can't be matched with certainty isn't pressed.
+
+## Hiding and restoring the taskbar
+
+Before changing anything, Kiri durably writes `%APPDATA%\com.unaimedina.kiri\taskbar_hidden.flag` with the auto-hide state, its process id and every taskbar's position. It then sets auto-hide, hides every taskbar (primary and secondary) and moves them off screen. It keeps them hidden on window events, display changes and a 150 ms loop that also notices a new Explorer.
+
+It doesn't hide when the dock is off, Kiri is shutting down, a tray interaction is running, Explorer is hung, no watchdog could start, or the marker belongs to another running Kiri.
+
+Restoring puts back the saved state and positions, shows the taskbars and verifies them. The marker is removed only once verified, so restoring can be repeated.
+
+On exit Kiri marks itself as shutting down, releases its AppBars, waits for a tray interaction (300 ms) and restores. This covers Quit, Restart and reset, the installer's `--quit` and `--before-uninstall`, updates, sign out, panics and Ctrl+C. A separate watchdog process restores the taskbar if Kiri dies without saying so, and the next start restores it from the marker.
+
+## Invariants for contributors
+
+1. When in doubt, the taskbar is visible.
+2. Write the marker before touching the taskbar, and remove it only after a verified restore.
+3. Keep the marker's format: other versions of Kiri and the watchdog read it.
+4. Every new exit or restart path goes through `shell::prepare_exit`, which restores the taskbar and releases the AppBars.
+5. Touch an exposed taskbar only through the exposure in `tray/exposure.rs`, so dropping it restores the taskbar.
+6. Set the shutdown flag first, and never hide the taskbar once it is set.
+7. Never press an icon on a guess.
+8. Never block on Explorer without a timeout.
+9. Identify Explorer's controls by id and class, never by their translated names.
+
+Test by hand with [docs/TRAY_TESTING.md](docs/TRAY_TESTING.md).

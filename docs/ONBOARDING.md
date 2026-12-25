@@ -1,71 +1,73 @@
-# First-time setup
+# First-run setup
 
-The overlay hosts one walkthrough of the live desktop:
-welcome → Island introduction → Island visibility → Dock introduction → Dock
-visibility → volume/brightness introduction → appearance/startup/update preferences → finish.
-Introductions and options share a position near the corresponding surface, so each
-page stays short. A single opaque card keeps the same dimensions throughout and
-follows the selected appearance, including light text/control styling and adaptive
-accent colors.
-Curved arrows point toward the live Island and Dock from outside the card. On
-smaller layouts with less space at the edge, the arrows sit inside the card.
-Their bounds are included in the native window region so they remain visible.
+A short guide that introduces the notch and dock and asks for a few preferences.
 
-The actual Island or Dock is temporarily revealed during its introduction, including in
-Smart or Peek mode. This does not change the saved mode or enable a disabled
-component. The visibility-options screens use normal hiding so mode changes can be tested live.
-Leaving the introduction or closing the walkthrough restores normal hiding.
+## When it appears
 
-New installations select Island **Fixed** and Dock **Smart**. Startup and automatic
-updates remain explicit choices; replay loads the current configuration.
+Kiri keeps `{"completed": …}` in `%APPDATA%\com.unaimedina.kiri\onboarding.json`. When that file is missing at startup, Kiri creates it:
 
-Open **Settings → General → Welcome to Kiri → Open setup** to replay it.
-All choices apply immediately: visibility uses the normal settings/event path,
-startup uses the autostart entry, and automatic updates use the persisted updater
-preference. Failed changes leave the selected value unchanged and show an error.
-Skipping or closing the walkthrough keeps choices already applied.
+- no `settings.json`: a fresh install, so `completed` is `false`;
+- a `settings.json`: an existing user, so `completed` is `true` and the setup is skipped.
 
-The compact Dark/Light/Adaptive Color choice also applies immediately. Replaying
-setup preserves an existing Custom or Adaptive Accent theme until another mode is
-explicitly selected. Adaptive Color seeds saturation and brightness from the Windows
-accent, matching Settings. Custom Color remains available in Settings.
-Command Center and its Settings shortcut are introduced in the Island copy;
-the finish page also explains the Dock context-menu route to Settings.
+An unreadable file counts as completed.
 
-Content fades out in place before changing pages. The card moves using a transform,
-without resizing, and new text fades in without vertical movement. The window region
-covers its travel path during motion and tightens afterward. Reduced motion removes
-both the movement and fades; keyboard focus never scrolls the outgoing text.
+While `completed` is `false`, the setup opens at startup, after the startup animation and only if nothing else has the screen.
 
-## Lifecycle
+It is a 500×400 card on the notch's monitor, scaled by `kiri-scale` and shrunk to fit the screen.
 
-`onboarding.json` in `%APPDATA%\com.unaimedina.kiri` stores only
-`{"completed": true|false}`. It is independent of the application version,
-`kiri-first-run`, settings import/reset, and the startup/update splash.
+## Pages
 
-At backend startup, before the settings cache is initialized:
+| # | Title | Content |
+| --- | --- | --- |
+| 1 | Hello, this is Kiri | Cover |
+| 2 | Meet the Island | How to open and use the notch |
+| 3 | Keep it in reach | Choose the notch mode: Fixed, Smart or Peek |
+| 4 | Meet the Dock | Hover previews, drag to reorder |
+| 5 | Give your apps some space | Choose the dock mode |
+| 6 | A little less interruption | Volume and brightness at the screen sides |
+| 7 | Make yourself at home | Appearance (Dark, Light, Windows accent, and the current custom theme if there is one), start with Windows, automatic updates |
+| 8 | Already set up | Where to find Settings and how to quit |
 
-- An existing settings file migrates to completed, avoiding an unsolicited wizard
-  for existing users after an upgrade.
-- A fresh installation writes pending immediately. If setup is interrupted,
-  creating settings later does not accidentally mark it completed.
-- A pending installation opens setup after the normal splash. Upgrading a
-  completed installation only plays the existing version splash.
+The footer has a page counter, Back, Skip and the main button. Enter advances and Escape dismisses. The buttons are disabled while something is loading or saving.
 
-The overlay takes keyboard focus while setup is open and reports the panel bounds
-as its native window region. Outside the panel, the desktop remains accessible.
-On dismissal it returns to the HUD's normal click-through behavior and restores
-the preceding foreground window when available.
+## What it saves
 
-## Manual verification
+Each choice is saved as soon as you make it, not at the end. The controls start from the current settings.
 
-1. Run `cargo run -p kiri-app` in `native/`, open Settings, and use **Open setup**.
-2. Follow the live Island and Dock introductions, check both visibility selectors,
-   save preferences, and finish. Verify the chosen modes apply and temporary
-   reveals end when leaving each surface.
-3. Replay setup and confirm it reflects the saved choices. Close with Escape and
-   confirm keyboard focus and normal volume/brightness overlays recover.
-4. Check a smaller screen and Windows scaling above 100%, including larger Kiri
-   scaling. Verify buttons and guide cards remain visible.
-5. On a clean Windows user/profile, verify automatic setup runs once after the
-   splash and does not recur after completion or an application version change.
+| Choice | Saved as |
+| --- | --- |
+| Notch mode | `kiri-notch-mode` |
+| Dock mode | `kiri-dock-mode` |
+| Appearance | `kiri-theme-mode`; the Windows accent option also writes `kiri-theme-saturation` and `kiri-theme-brightness` |
+| Start with Windows | The Windows `Run` registry key, not a setting |
+| Automatic updates | `kiri-auto-update` |
+
+The keys are described in [SETTINGS.md](../SETTINGS.md).
+
+Get started, Skip, the close button and Escape set `completed` to `true`. Closing the window any other way, such as Alt+F4, leaves it `false`, so the setup returns at the next start.
+
+While it is open, updates are not installed automatically and no update card is shown.
+
+## Running it again
+
+Open Settings → General → App and press **Open setup** in the "Setup guide" row. This doesn't reset `completed`. It is refused during the startup or update animation, or after a failed settings save.
+
+To test the real first run, quit Kiri and write `{"completed": false}` to `onboarding.json`. Deleting the file is not enough if `settings.json` exists.
+
+## Working on it
+
+| Path (under `native/crates/`) | Contents |
+| --- | --- |
+| `kiri-app/src/onboarding/` | Window, pages (`steps.rs`), view and actions |
+| `kiri-logic/src/onboarding_state.rs` | State logic |
+| `kiri-platform/src/onboarding.rs` | `onboarding.json` |
+
+Texts are `ui.onboarding.*` entries in `src/i18n/locales/en.json`; see [TRANSLATING.md](../TRANSLATING.md).
+
+[Development switches](../native/ARCHITECTURE.md), run from `native/`:
+
+- `KIRI_INSTANCE=dev` starts a shell-only instance beside an installed Kiri. Signalling the event `KiriOnboarding-dev` opens the setup. Nothing is saved: choices change only the settings in memory, autostart is left alone and completion is not recorded.
+- With `KIRI_INSTANCE`, `KIRI_OVERLAY_DEMO=onboarding` also opens the setup at startup.
+- `KIRI_SETTINGS_PREVIEW=1` renders a single setup step or Settings tab, in debug builds.
+
+Run the tests with `cargo test --workspace --locked`.

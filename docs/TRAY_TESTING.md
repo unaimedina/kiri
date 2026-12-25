@@ -1,63 +1,60 @@
-# Hidden Tray Testing
+# Manual tests: tray, taskbar and exit
 
-## Automated checks
+Automated tests can't drive Explorer, so check these by hand after changing tray, taskbar or exit code. Background: [TRAY_INTEGRATION.md](../TRAY_INTEGRATION.md).
 
-- `cargo test -p kiri-logic --locked` (in `native/`) covers hidden-tray filtering, per-icon
-  labels, click/right-click target order, and hidden-background settings.
-- `cargo test -p kiri-platform --locked` covers tray discovery helpers, GUID/UID identity,
-  overflow label matching, and rejection of zero-area registry entries.
-- `cargo test -p kiri-platform --locked live_tray_icons_resolve_and_support_click -- --ignored --nocapture`
-  is a read-only live check against the current Windows desktop. It opens the
-  overflow, resolves every live app icon, and asserts each icon exposes the
-  click pattern. It does not activate apps or open native menus.
+## Setup
 
-Native context menus are owned by each tray app. Opening every menu
-automatically can trigger app actions and cannot run reliably in CI, so the
-interaction matrix below is manual.
+- Use a release build or an installed `kiri.exe`. A `KIRI_INSTANCE` instance never hides the taskbar.
+- Note whether the Windows taskbar is set to auto-hide. Run the restore tests with it both on and off.
+- Have running: an app with a promoted tray icon, one with an overflow icon, one with several icons, and one that closes to the tray.
+- Repeat on Windows 10 and Windows 11 if both paths changed.
 
-## Interaction matrix
+**"Restored"** below means: the taskbar is back on every monitor with your own auto-hide setting, the Win key opens the Windows Start menu, the Windows volume flyout works, the watchdog process has exited, `taskbar_hidden.flag` is gone and no screen space stays reserved.
 
-Test each icon kind that is present on the machine:
+## Tray icons
 
-| Icon kind | Example | Expected |
-| --- | --- | --- |
-| Classic app, UID identity | Windhawk | Left-click activates; right-click opens its menu |
-| Classic app, GUID identity | Discord, Vanguard | Left-click activates; right-click opens its menu |
-| Packaged/UWP app | WhatsApp, AMD Software | Left-click activates; right-click opens its menu |
-| Multiple icons for one app | NVIDIA Settings + GPU status | Each tile has its own tooltip and opens its own icon |
-| Promoted icon | Any icon shown outside the overflow | Same behavior as an overflow icon |
-| Tray-only app | Windhawk while closed | Moves to the hidden tray when the setting is on |
-| Stale registry entry | Old NVIDIA/uninstalled entries | Must not appear in the popup |
+- [ ] Promoted and overflow apps appear; Kiri's own icon doesn't.
+- [ ] Clicking a tray-only app in the dock brings its window forward, for promoted and overflow icons.
+- [ ] Clicking an app whose window is visible behind others raises it.
+- [ ] An icon that opens a flyout: the flyout stays.
+- [ ] The tray menu from the dock's context menu belongs to the right app, for each icon of a multi-icon app.
+- [ ] The menu appears inside the screen with the pointer in the upper half and in the lower half.
+- [ ] The hidden icons button (`kiri-dock-show-hidden-icons`) opens, and click and right click work there.
+- [ ] The notch's Background apps panel does the same.
+- [ ] Two quick interactions: the second is rejected cleanly.
+- [ ] After closing an app, its icon disappears within about 10 s.
+- [ ] No taskbar flashes on screen or stays clickable during any of the above.
 
-For every icon:
+## Taskbar hiding
 
-- [ ] Single click activates the icon and closes the popup.
-- [ ] Double click closes the popup after the first click and does not trigger
-      a second activation. Kiri sends one native activation per tile click; it
-      does not synthesize a separate double-click event.
-- [ ] Right-click opens the app's native menu at the icon, and choosing an item
-      works.
-- [ ] Escape closes the popup and returns focus to the app that was focused
-      before opening it.
-- [ ] Clicking anywhere outside the popup closes it and does not leave the
-      popup intercepting clicks.
+- [ ] At start the taskbar disappears on every monitor.
+- [ ] Restart Explorer: it is hidden again and tray icons still work.
+- [ ] Plug and unplug a monitor, and change resolution and scaling: it stays hidden.
+- [ ] Turn the dock off: the taskbar is restored. Turn it on: hidden again.
 
-## Popup behavior
+## Exit paths
 
-- [ ] The popup is visually tucked behind the dock, not floating above it.
-- [ ] Its bottom corners stay inside the dock on short docks.
-- [ ] It stays on-screen at non-100% Kiri scale and in light, dark, custom, and
-      adaptive themes.
-- [ ] The empty state appears and the arrow still toggles when there are no
-      hidden icons.
+Each must end **restored**:
 
-## Background and dock behavior
+- [ ] Quit from Kiri's tray icon.
+- [ ] Quit from Settings.
+- [ ] Ctrl+C in the console of a debug build run without `KIRI_INSTANCE`.
+- [ ] Quit while a tray menu is opening.
+- [ ] Uninstall with the MSI while Kiri runs.
+- [ ] Sign out, then sign in without Kiri starting.
 
-- [ ] With hidden tray icons enabled, closing an unpinned app's last window
-      removes it from the dock and shows it in the hidden tray.
-- [ ] Pinning that app keeps it in the dock.
-- [ ] With hidden tray icons disabled, right-clicking an unpinned running app
-      shows Hide from Dock when in Background / Show in Dock when in
-      Background.
-- [ ] Kiri Options -> Show Hidden Background Apps restores manually hidden
-      apps.
+These restart Kiri, which must hide the taskbar again; quit afterwards and check **restored**:
+
+- [ ] Restart from the tray icon and from Settings.
+- [ ] Reset to defaults.
+- [ ] Update, from the MSI and from the portable zip.
+
+## Crashes
+
+- [ ] In Task Manager → Details, end only the main `kiri.exe` (not the watchdog): **restored**.
+- [ ] End the process tree of Kiri: **restored** (the watchdog runs outside the tree).
+- [ ] End both processes: the taskbar stays hidden. Start Kiri, then quit: **restored**.
+
+## Log
+
+After a normal quit, `%LOCALAPPDATA%\com.unaimedina.kiri\diagnostics.log` has a `taskbar_restore` line with `restored=true`.
