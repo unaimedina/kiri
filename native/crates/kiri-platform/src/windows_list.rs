@@ -5,8 +5,11 @@
 //! each one ([`identity`]) and puts those of one app together ([`group`]). [`watch`] tells when
 //! it is worth asking again, and remembers the order in which windows were used ([`recency`]).
 
+use std::collections::HashSet;
+
+use crate::browser_profiles;
 use crate::com::ComScope;
-use crate::types::AppInfo;
+use crate::types::{AppInfo, BrowserProfile};
 
 mod dialog;
 mod focus;
@@ -41,13 +44,19 @@ struct Listed {
     hwnd: isize,
     title: String,
     app: App,
+    /// For the windows of a browser itself.
+    profile: Option<BrowserProfile>,
 }
 
 /// The running apps with their windows, those in front first. Blocks: call it from a worker.
 pub fn active_windows() -> Vec<AppInfo> {
     let _com = ComScope::enter();
     let windows = survey::windows();
-    group::by_app(windows, &recency::snapshot())
+    let open: HashSet<isize> = windows.iter().map(|window| window.hwnd).collect();
+    browser_profiles::keep_windows(&open);
+    let mut apps = group::by_app(windows, &recency::snapshot());
+    browser_profiles::name_profiles(&mut apps);
+    apps
 }
 
 #[cfg(test)]

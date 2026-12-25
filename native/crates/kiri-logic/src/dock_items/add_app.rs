@@ -47,6 +47,8 @@ fn browse(installed: &[AppInfo], running: &[AppInfo], pins: &[AppInfo]) -> Vec<S
         !listed.iter().any(|other| other.same_app(&identity))
     };
     let running: Vec<AppInfo> = listable(running)
+        // They would add the browser again.
+        .filter(|app| !app.is_other_profile)
         .filter(|app| is_new(app, &listed))
         .cloned()
         .collect();

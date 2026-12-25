@@ -42,7 +42,14 @@ pub fn build_dock_items(
     filter: &ItemFilter,
 ) -> DockItems {
     let identities: Vec<Identity> = active.iter().map(AppInfo::identity).collect();
-    let (chosen, mut used) = assign(pins, &identities);
+    // A pin opens the browser, whatever the profile. It takes only one of its items, always
+    // the same.
+    let free: Vec<bool> = active.iter().map(|app| !app.is_other_profile).collect();
+    let chosen = assign(pins, &identities, free);
+    let mut used = vec![false; active.len()];
+    for i in chosen.iter().flatten() {
+        used[*i] = true;
+    }
     let pinned = pins
         .iter()
         .zip(chosen)
@@ -73,6 +80,7 @@ fn merged(pin: &AppInfo, running: Option<&AppInfo>) -> AppInfo {
         item.all_hwnds.clone_from(&running.all_hwnds);
         item.tray_ids.clone_from(&running.tray_ids);
         item.is_background = running.is_background;
+        item.profile.clone_from(&running.profile);
         // The window of a web app has the browser's path, and could get its icon.
         if !is_web_app_id(&pin.path) {
             item.icon_path = Some(running.path.clone());
@@ -120,10 +128,10 @@ const EVIDENCE: [Evidence; 7] = [
     |pin, running| !pin.has_program && !pin.identity.is_web_app && pin.identity.same_app(running),
 ];
 
-/// The running item of each pin, and which items are taken. All pins go through one kind of
+/// The running item of each pin, among those that are `free`. All pins go through one kind of
 /// evidence before the next, so that a vague match never takes the window of another pin
 /// that fits it exactly.
-fn assign(pins: &[AppInfo], running: &[Identity]) -> (Vec<Option<usize>>, Vec<bool>) {
+fn assign(pins: &[AppInfo], running: &[Identity], mut free: Vec<bool>) -> Vec<Option<usize>> {
     let pins: Vec<Pin> = pins
         .iter()
         .map(|pin| {
@@ -136,37 +144,61 @@ fn assign(pins: &[AppInfo], running: &[Identity]) -> (Vec<Option<usize>>, Vec<bo
         })
         .collect();
     let mut chosen = vec![None; pins.len()];
-    let mut used = vec![false; running.len()];
     for matches in EVIDENCE {
         for (pin, choice) in pins.iter().zip(&mut chosen) {
             if choice.is_none() {
-                *choice = (0..running.len()).find(|&i| !used[i] && matches(pin, &running[i]));
+                *choice = (0..running.len()).find(|&i| free[i] && matches(pin, &running[i]));
                 if let Some(i) = *choice {
-                    used[i] = true;
+                    free[i] = false;
                 }
             }
         }
     }
-    (chosen, used)
+    chosen
 }
 
 /// The order of the running apps: the ones that still run keep their place, new ones go last.
+/// Another profile of a browser goes next to it.
 pub fn merge_active_order(previous: &[String], running: &[AppInfo]) -> Vec<String> {
     let keys: Vec<String> = running.iter().map(item_key).collect();
     let live: HashSet<&String> = keys.iter().collect();
     let mut placed = HashSet::new();
-    previous
+    let mut order: Vec<String> = previous
         .iter()
-        .filter(|key| live.contains(key))
-        .chain(&keys)
-        .filter(|key| placed.insert(*key))
+        .filter(|key| live.contains(key) && placed.insert(*key))
         .cloned()
-        .collect()
+        .collect();
+    for (app, key) in running.iter().zip(&keys) {
+        if !placed.insert(key) {
+            continue;
+        }
+        let place = app
+            .is_other_profile
+            .then(|| last_of_browser(&order, &app.key_without_profile(), running, &keys))
+            .flatten()
+            .map_or(order.len(), |last| last + 1);
+        order.insert(place, key.clone());
+    }
+    order
+}
+
+/// Where the last item of a browser is.
+fn last_of_browser(
+    order: &[String],
+    browser: &str,
+    running: &[AppInfo],
+    keys: &[String],
+) -> Option<usize> {
+    order.iter().rposition(|placed| {
+        let app = keys.iter().position(|key| key == placed);
+        app.is_some_and(|i| running[i].key_without_profile() == browser)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dock_apps::{split_profiles, BrowserProfile};
 
     const ALL: ItemFilter = ItemFilter {
         show_background_apps: true,
@@ -291,6 +323,76 @@ mod tests {
             ..ALL
         };
         assert_eq!(build(&[], &[window], &filter).unpinned.len(), 1);
+    }
+
+    /// A browser with a window of each profile, the last one used first.
+    fn browser(folders: &[&str]) -> Vec<AppInfo> {
+        let handles = || (1..).zip(folders);
+        let app = AppInfo {
+            all_hwnds: Some(handles().map(|(h, _)| (h, "Title".to_owned())).collect()),
+            window_profiles: handles()
+                .map(|(h, folder)| {
+                    let profile = BrowserProfile {
+                        folder: (*folder).to_owned(),
+                        ..BrowserProfile::default()
+                    };
+                    (h, profile)
+                })
+                .collect(),
+            ..window("Google Chrome", r"C:\G\chrome.exe", 1)
+        };
+        split_profiles(vec![app])
+    }
+
+    #[test]
+    fn a_pinned_browser_takes_one_profile_and_the_others_run_beside_it() {
+        let shortcut = AppInfo {
+            executable: Some("chrome.exe".into()),
+            ..AppInfo::new("Google Chrome", r"C:\Menu\Google Chrome.lnk")
+        };
+        for pin in [
+            AppInfo::new("Google Chrome", r"C:\G\chrome.exe"),
+            shortcut.clone(),
+        ] {
+            // Also when the other profile was used last, and with a second pin of the browser.
+            let active = browser(&["Profile 1", "Default"]);
+            let items = build(&[pin.clone(), shortcut.clone()], &active, &ALL);
+            assert_eq!(handles(&items.pinned), [Some(2), None]);
+            assert_eq!(handles(&items.unpinned), [Some(1)]);
+            let folder = |item: &AppInfo| item.profile.clone().unwrap().folder;
+            assert_eq!(folder(&items.pinned[0]), "Default");
+            assert_eq!(folder(&items.unpinned[0]), "Profile 1");
+            // The key and the name stay those of the pin.
+            assert_eq!(item_key(&items.pinned[0]), item_key(&pin));
+            // Alone, any profile is the browser.
+            let items = build(&[pin], &browser(&["Profile 1"]), &ALL);
+            assert_eq!(handles(&items.pinned), [Some(1)]);
+            assert!(items.unpinned.is_empty() && items.pinned[0].profile.is_none());
+        }
+    }
+
+    #[test]
+    fn profiles_stay_together() {
+        let pad = window("Pad", r"C:\pad.exe", 9);
+        let with_pad = |mut apps: Vec<AppInfo>| {
+            apps.push(pad.clone());
+            apps
+        };
+        let order = merge_active_order(&[], &with_pad(browser(&["Profile 2"])));
+        let chrome = order[0].clone();
+        let two = with_pad(browser(&["Profile 2", "Default"]));
+        let order = merge_active_order(&order, &two);
+        let second = format!("{chrome}|profile2");
+        assert_eq!(order, [chrome.as_str(), &second, r"c:/pad.exe:pad.exe"]);
+        // One more goes after them, and the rest keep their place.
+        let three = with_pad(browser(&["Profile 10", "Default", "Profile 2"]));
+        let order = merge_active_order(&order, &three);
+        assert_eq!(order.len(), 4);
+        assert_eq!(order[..2], [chrome.clone(), second]);
+        assert_eq!(order[2], format!("{chrome}|profile10"));
+        // Back to one.
+        let order = merge_active_order(&order, &with_pad(browser(&["Profile 2"])));
+        assert_eq!(order, [chrome.as_str(), r"c:/pad.exe:pad.exe"]);
     }
 
     #[test]

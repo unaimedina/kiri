@@ -227,7 +227,11 @@ fn app_rows(app: &AppInfo, ctx: &MenuCtx) -> Vec<Row> {
         }
     }
     join([
-        vec![item(pin, Action::TogglePin)],
+        // A pin stands for the browser, not for one of its profiles.
+        (!app.is_other_profile)
+            .then(|| item(pin, Action::TogglePin))
+            .into_iter()
+            .collect(),
         icon,
         background,
         kiri_group(),
@@ -320,6 +324,22 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn another_profile_of_a_browser_has_no_pin_row() {
+        let app = AppInfo {
+            is_running: true,
+            hwnd: Some(1),
+            is_other_profile: true,
+            ..AppInfo::new("Browser", r"C:\browser.exe")
+        };
+        let rows = rows(Target::App(&app), &MenuCtx::default());
+        assert_eq!(
+            actions(&rows),
+            [Action::AddApp, Action::NewInstance, Action::CloseWindows]
+        );
+        assert_ne!(rows[0], Row::Divider);
     }
 
     #[test]

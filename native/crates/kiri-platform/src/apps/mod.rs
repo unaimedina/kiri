@@ -15,7 +15,7 @@ use crate::app_names::{
 };
 use crate::bus::{self, Event};
 use crate::settings::IDENTIFIER;
-use crate::types::AppInfo;
+use crate::types::{AppInfo, BrowserProfile};
 use crate::util::{moved_squirrel_exe, shell_execute};
 
 mod apps_folder;
@@ -32,6 +32,7 @@ pub use icon_cache::{clear_icon_cache, get_cache_key, ICON_CACHE_FILE};
 pub use icons::get_app_icon;
 pub use pins::{load_pinned_apps, save_pinned_apps};
 pub use scan::{get_installed_apps, is_windows_tool, start_folder, trigger_app_scan};
+pub(crate) use web_apps::argument;
 
 type Png = std::sync::Arc<[u8]>;
 
@@ -160,6 +161,18 @@ pub fn launch_new_instance(app_path: &str, app_name: Option<&str>) {
     let installed = installed();
     let web_app = app_name.and_then(|name| web_app_of(&installed, app_path, name));
     launch(web_app.unwrap_or(app_path));
+}
+
+/// Opens another window of a profile of a browser.
+pub fn launch_profile_window(program: &str, profile: &BrowserProfile) {
+    let Some(arguments) = crate::browser_profiles::arguments(program, profile) else {
+        launch(program);
+        return;
+    };
+    // The arguments aren't logged: they name the profile.
+    if let Err(code) = shell_execute("open", program, Some(&arguments)) {
+        eprintln!("Could not start {program} (code {code})");
+    }
 }
 
 /// Shows a file in its folder.

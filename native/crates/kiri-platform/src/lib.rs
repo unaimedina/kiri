@@ -16,6 +16,7 @@
 
 pub mod accent;
 pub mod app_names;
+mod browser_profiles;
 pub mod bus;
 pub(crate) mod com;
 pub mod diagnostics;

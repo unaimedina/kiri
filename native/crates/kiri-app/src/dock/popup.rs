@@ -340,14 +340,28 @@ pub(super) fn hover_popup(s: &mut Shell, tx: &mut Tx, item: &Item) {
     );
 }
 
-fn tooltip_label(s: &Shell, item: &Item) -> String {
+pub(super) fn tooltip_label(s: &Shell, item: &Item) -> String {
     match item {
         Item::Start => t!("dock.tooltip.start"),
         Item::TaskView => t!("ui.dock.taskView"),
         Item::Extra(id) => super::extra_of(s, id).map(|e| e.name).unwrap_or_default(),
-        Item::Pin(_) | Item::Running(_) => app_of(s, item).map(|a| a.name).unwrap_or_default(),
+        Item::Pin(_) | Item::Running(_) => app_of(s, item)
+            .map(|a| match &a.profile {
+                Some(profile) => with_profile(a.name, &profile.name),
+                None => a.name,
+            })
+            .unwrap_or_default(),
         Item::Chevron => t!("dock.tray.title"),
     }
+}
+
+/// The name of an app or a window, and the profile it belongs to.
+fn with_profile(name: String, profile: &str) -> String {
+    t!(
+        "dock.tooltip.withProfile",
+        name = name,
+        profile = profile.to_owned()
+    )
 }
 
 /// The window preview opened by a click on an app with several windows, one of them in
@@ -724,7 +738,22 @@ fn preview_view(s: &Shell, windows: &[(i64, String)], size: (f32, f32)) -> El {
     for (i, (hwnd, title)) in windows.iter().enumerate() {
         let c = l.cells[i];
         let hwnd = *hwnd;
-        let title_w = c[2] - 2. * geo::PREVIEW_CELL_PAD - 24.;
+        let mut title_w = c[2] - 2. * geo::PREVIEW_CELL_PAD - 24.;
+        // The profile of a browser, before the title and never more than half of the line.
+        let profile = data::profile_of_window(s, hwnd).map(|name| {
+            let w = measure(name, kiri::CAPTION).ceil().min((title_w - 4.) / 2.);
+            title_w -= w + 4.;
+            text(name.to_owned())
+                .key(format!("dock-popup/profile/{hwnd}"))
+                .font(kiri::CAPTION)
+                .color(p.text_muted.color())
+                .truncate()
+                .w(w)
+        });
+        let label = match data::profile_of_window(s, hwnd) {
+            Some(name) => with_profile(title.clone(), name),
+            None => title.clone(),
+        };
         let close_btn = el()
             .key(format!("dock-popup/close/{hwnd}"))
             .size(20., 20.)
@@ -744,7 +773,7 @@ fn preview_view(s: &Shell, windows: &[(i64, String)], size: (f32, f32)) -> El {
             .hover_fill(glass::text_mix(p, 0.07))
             .cursor(rune::Cursor::Pointer)
             .role("button")
-            .label(title.clone())
+            .label(label)
             .on_press(move |s: &mut Shell, tx: &mut Tx| actions::pick_window(s, tx, hwnd))
             .child(
                 row()
@@ -753,6 +782,7 @@ fn preview_view(s: &Shell, windows: &[(i64, String)], size: (f32, f32)) -> El {
                     .h(geo::PREVIEW_TITLE_H - 4.)
                     .items_center()
                     .gap(4.)
+                    .children(profile)
                     .child(
                         text(title.clone())
                             .font(kiri::CAPTION)

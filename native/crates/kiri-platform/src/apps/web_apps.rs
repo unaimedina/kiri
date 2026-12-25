@@ -6,7 +6,7 @@ use super::Png;
 use crate::util::image_file_to_png;
 
 /// The value of `flag` (such as `--app-id=`) in a command line.
-pub(super) fn argument(line: &str, flag: &str) -> Option<String> {
+pub(crate) fn argument(line: &str, flag: &str) -> Option<String> {
     let value = &line[line.find(flag)? + flag.len()..];
     let value = match value.strip_prefix('"') {
         Some(quoted) => quoted.split('"').next(),

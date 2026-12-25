@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use kiri_logic::dock_apps::{
-    merge_tray_apps, parse_hidden_background_paths_str, select_dock_tray_apps, AppInfo, TrayApp,
+    merge_tray_apps, parse_hidden_background_paths_str, select_dock_tray_apps, split_profiles,
+    AppInfo, TrayApp,
 };
 use kiri_logic::dock_items::{self, ItemFilter};
 
@@ -223,7 +224,8 @@ pub(super) fn apply_windows(s: &mut Shell, windows: &[AppInfo], tray: Vec<TrayAp
         pins.iter().any(|pin| items::is_same_app(pin, &item))
     };
     let shown = select_dock_tray_apps(windows, &tray, &s.dock.observed_tray, is_pinned);
-    let active = merge_tray_apps(windows, &shown.visible);
+    // After the tray icons: they belong to the browser, not to a profile.
+    let active = split_profiles(merge_tray_apps(windows, &shown.visible));
     forget_closed_windows(s, &active);
     s.dock.observed_tray = shown.observed;
     s.dock.active_order = items::merge_active_order(&s.dock.active_order, &active);
@@ -291,6 +293,15 @@ pub(super) fn refresh_items(s: &mut Shell, now: bool) {
         s.dock.running.update(&live, hold);
     }
     super::sync_rect(s);
+}
+
+/// The name of the profile a window belongs to, while its browser shows several.
+pub(super) fn profile_of_window(s: &Shell, hwnd: i64) -> Option<&str> {
+    s.dock.active.iter().find_map(|app| {
+        let profile = app.profile.as_ref()?;
+        let is_own = app.all_hwnds.iter().flatten().any(|(h, _)| *h == hwnd);
+        is_own.then_some(profile.name.as_str())
+    })
 }
 
 /// Tray icons no dock item stands for (the chevron's popup).

@@ -3,12 +3,14 @@
 //! differently; [`identity`] tells when two records mean the same one.
 
 pub(crate) mod identity;
+mod profiles;
 mod tray;
 mod web_apps;
 
 use identity::{file_name, Identity};
 pub(crate) use tray::chosen_first;
 
+pub use profiles::{split_profiles, BrowserProfile};
 pub use tray::{
     merge_tray_apps, parse_hidden_background_paths_str, select_dock_tray_apps,
     select_hidden_tray_apps, tray_icon_label, tray_interaction_ids, DockTrayApps,
@@ -34,6 +36,12 @@ pub struct AppInfo {
     /// Name and path of the running item a pin stands for: its icon is stored under those.
     pub icon_name: Option<String>,
     pub icon_path: Option<String>,
+    /// The profile of each window, for [`split_profiles`]. Empty unless there are several.
+    pub window_profiles: Vec<(i64, BrowserProfile)>,
+    /// The profile of its windows, while the browser has windows of several.
+    pub profile: Option<BrowserProfile>,
+    /// The browser itself is another item. Pins stand for that one.
+    pub is_other_profile: bool,
 }
 
 impl AppInfo {
@@ -46,7 +54,22 @@ impl AppInfo {
     }
 
     pub(crate) fn identity(&self) -> Identity {
-        Identity::new(&self.name, &self.path, self.executable.as_deref())
+        let mut identity = Identity::new(&self.name, &self.path, self.executable.as_deref());
+        identity.key = self.key();
+        identity
+    }
+
+    pub(crate) fn key(&self) -> String {
+        let browser = self.key_without_profile();
+        match &self.profile {
+            Some(profile) if self.is_other_profile => format!("{browser}|{}", profile.key()),
+            _ => browser,
+        }
+    }
+
+    /// The same for every profile of a browser.
+    pub(crate) fn key_without_profile(&self) -> String {
+        identity::key(&self.name, &self.path, self.executable.as_deref())
     }
 }
 

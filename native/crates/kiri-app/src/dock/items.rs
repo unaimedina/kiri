@@ -2,7 +2,7 @@
 //! item helpers (re-exported from [`kiri_logic::dock_items`]).
 pub use kiri_logic::dock_items::*;
 
-use kiri_logic::dock_apps::{AppInfo, TrayApp};
+use kiri_logic::dock_apps::{AppInfo, BrowserProfile, TrayApp};
 
 use crate::platform;
 
@@ -17,6 +17,18 @@ pub fn from_platform(a: &platform::types::AppInfo) -> AppInfo {
             .all_hwnds
             .as_ref()
             .map(|v| v.iter().map(|(h, t)| (*h as i64, t.clone())).collect()),
+        window_profiles: a
+            .profiles
+            .iter()
+            .map(|(h, p)| {
+                let profile = BrowserProfile {
+                    folder: p.folder.clone(),
+                    data_dir: p.data_dir.clone(),
+                    name: p.name.clone(),
+                };
+                (*h as i64, profile)
+            })
+            .collect(),
         ..AppInfo::default()
     }
 }
@@ -31,6 +43,15 @@ pub fn to_platform_pin(a: &AppInfo) -> platform::types::AppInfo {
         hwnd: None,
         executable: a.executable.clone(),
         all_hwnds: None,
+        profiles: Vec::new(),
+    }
+}
+
+pub fn to_platform_profile(p: &BrowserProfile) -> platform::types::BrowserProfile {
+    platform::types::BrowserProfile {
+        folder: p.folder.clone(),
+        data_dir: p.data_dir.clone(),
+        name: p.name.clone(),
     }
 }
 

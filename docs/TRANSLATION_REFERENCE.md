@@ -382,6 +382,7 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | --- | --- |
 | `dock.tooltip.start` | Start |
 | `dock.tooltip.closeWindow` | Close window |
+| `dock.tooltip.withProfile` | {{name}} ({{profile}}) |
 
 ## Dock → Toast
 
