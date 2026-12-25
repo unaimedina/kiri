@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClassLongPtrW, GetWindowThreadProcessId, SendMessageTimeoutW, GCLP_HICON, HICON, ICON_BIG,
     SMTO_ABORTIFHUNG, WM_GETICON,
 };
-use wmi::{COMLibrary, WMIConnection};
+use wmi::WMIConnection;
 
 use super::shell_icon::{
     app_image, large_icon_png, png_edge, pngs_show_same_picture, shell_icon_png,
@@ -32,10 +32,9 @@ fn command_line(pid: u32) -> Option<String> {
         #[serde(rename = "CommandLine")]
         command_line: Option<String>,
     }
-    // SAFETY: the caller keeps COM initialized on this thread.
-    let com = unsafe { COMLibrary::assume_initialized() };
+    let _com = ComScope::enter();
     let query = format!("SELECT CommandLine FROM Win32_Process WHERE ProcessId = {pid}");
-    let processes: Vec<Process> = WMIConnection::new(com).ok()?.raw_query(query).ok()?;
+    let processes: Vec<Process> = WMIConnection::new().ok()?.raw_query(query).ok()?;
     processes.into_iter().next()?.command_line
 }
 

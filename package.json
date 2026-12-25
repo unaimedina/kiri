@@ -18,7 +18,7 @@
     "third-party": "bun scripts/third-party.ts"
   },
   "devDependencies": {
-    "lucide-react": "^1.92.0",
-    "oxfmt": "0.83.0"
+    "lucide-react": "^1.95.0",
+    "oxfmt": "0.84.0"
   }
 }

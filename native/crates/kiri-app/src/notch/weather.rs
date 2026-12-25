@@ -325,10 +325,7 @@ pub fn fetch(config: &WeatherConfig) -> Result<WeatherData, String> {
     if !config.enabled {
         return Err("switched off".into());
     }
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .build()
-        .new_agent();
+    let agent = crate::http::agent(REQUEST_TIMEOUT);
     let get = |url: &str| -> Result<Value, String> {
         let body = agent
             .get(url)

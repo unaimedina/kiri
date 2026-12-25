@@ -21,7 +21,7 @@ use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
     WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_INFINITE,
 };
-use wmi::{COMLibrary, WMIConnection};
+use wmi::WMIConnection;
 
 use crate::bus::{self, Event};
 use crate::com::ComScope;
@@ -267,9 +267,8 @@ fn read(panel: &WMIConnection) -> Option<u32> {
 }
 
 fn watch() {
-    let panel = COMLibrary::new()
-        .and_then(|com| WMIConnection::with_namespace_path(NAMESPACE, com))
-        .ok();
+    let _com = ComScope::enter();
+    let panel = WMIConnection::with_namespace_path(NAMESPACE).ok();
     let found = panel.and_then(|panel| read(&panel).map(|percent| (panel, percent)));
     set_brightness_detected(found.is_some());
     let Some((panel, percent)) = found else {
@@ -326,6 +325,19 @@ fn next_look(since_own_ms: i64, module_on: bool) -> (Duration, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Any event will do: most PCs have no panel whose brightness Windows knows.
+    #[test]
+    fn notifications_arrive_in_a_com_scope() {
+        #[derive(serde::Deserialize)]
+        struct AnyEvent {}
+        let _com = ComScope::enter();
+        let clock = "SELECT * FROM __InstanceModificationEvent WITHIN 1 \
+                     WHERE TargetInstance ISA 'Win32_LocalTime'";
+        let wmi = WMIConnection::new().unwrap();
+        let mut events = wmi.raw_notification::<AnyEvent>(clock).unwrap();
+        assert!(events.next().unwrap().is_ok());
+    }
 
     #[test]
     fn only_the_newest_value_is_written() {

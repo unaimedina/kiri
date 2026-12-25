@@ -189,11 +189,7 @@ struct Cache {
 }
 
 fn fetch_remote(endpoint: &str) -> Result<Option<Announcement>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(FETCH_TIMEOUT))
-        .build()
-        .into();
-    let mut response = agent
+    let mut response = crate::http::agent(FETCH_TIMEOUT)
         .get(endpoint)
         .header("Cache-Control", "no-cache")
         .call()

@@ -76,19 +76,7 @@ pub fn parse(body: &str) -> Result<Vec<City>, String> {
 
 /// Blocking search (run it on a background thread).
 pub fn search(query: &str, language: &str) -> Result<Vec<City>, String> {
-    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-    // SChannel with the Windows root store (no bundled TLS stack or certificates).
-    let agent = ureq::Agent::config_builder()
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .timeout_global(Some(std::time::Duration::from_secs(10)))
-        .build()
-        .new_agent();
-    let body = agent
+    let body = crate::http::agent(std::time::Duration::from_secs(10))
         .get(&search_url(query, language))
         .call()
         .map_err(|e| e.to_string())?
