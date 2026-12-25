@@ -608,6 +608,7 @@ fn browser(profiles: &[(&str, &str)]) -> AppInfo {
                     folder: (*folder).into(),
                     data_dir: None,
                     name: (*name).into(),
+                    icon: None,
                 };
                 (h, profile)
             })
@@ -669,6 +670,43 @@ fn a_browser_has_an_item_for_each_profile() {
     assert!(data::app_image(&s, &main).is_some() && data::app_image(&s, &work).is_some());
     let saved = items::to_platform_pin(&actions::pin_record(&main, &[]));
     assert!(saved.profiles.is_empty() && saved.all_hwnds.is_none());
+}
+
+#[test]
+fn each_profile_shows_the_icon_its_browser_marked() {
+    let mut s = shell();
+    let icon = |folder: &str, second| {
+        let changed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(second);
+        Some((std::path::Path::new(folder).join("icon.ico"), changed))
+    };
+    let mut open = browser(&[("Default", "Home"), ("Profile 1", "Work")]);
+    open.window_profiles[0].1.icon = icon("Default", 1);
+    open.window_profiles[1].1.icon = icon("Profile 1", 1);
+    data::apply_windows(&mut s, &[open.clone()], Vec::new());
+    let [home, work] = [s.dock.active[0].clone(), s.dock.active[1].clone()];
+    let keys = [&home, &work].map(|app| data::profile_icon_key(app).unwrap());
+    assert_ne!(keys[0], keys[1]);
+
+    // Until they are read, the icon of the browser.
+    let size = |s: &Shell, app: &AppInfo| data::app_image(s, app).map(|image| image.size().0);
+    s.dock.icons.insert(format!("{BROWSER}:browser"), image());
+    assert_eq!([size(&s, &home), size(&s, &work)], [Some(1), Some(1)]);
+    let marked = |w: u32| rune::Pixels::from_rgba(w, 1, vec![9; 4 * w as usize]);
+    s.dock.icons.insert(keys[0].clone(), marked(2));
+    s.dock.icons.insert(keys[1].clone(), marked(3));
+    assert_eq!([size(&s, &home), size(&s, &work)], [Some(2), Some(3)]);
+
+    // Another picture for a profile: its old icon isn't used any more, nor kept.
+    open.window_profiles[1].1.icon = icon("Profile 1", 2);
+    data::apply_windows(&mut s, &[open], Vec::new());
+    assert_eq!(size(&s, &s.dock.active[1]), Some(1));
+    assert!(s.dock.icons.get(&keys[1]).is_none() && s.dock.icons.get(&keys[0]).is_some());
+
+    // The icon the user chose for the browser stays.
+    s.dock
+        .custom_icons
+        .insert(format!("{BROWSER}:browser"), marked(4));
+    assert_eq!(size(&s, &home), Some(4));
 }
 
 #[test]

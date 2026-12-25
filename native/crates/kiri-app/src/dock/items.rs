@@ -25,6 +25,7 @@ pub fn from_platform(a: &platform::types::AppInfo) -> AppInfo {
                     folder: p.folder.clone(),
                     data_dir: p.data_dir.clone(),
                     name: p.name.clone(),
+                    icon: p.icon.clone(),
                 };
                 (*h as i64, profile)
             })
@@ -52,6 +53,7 @@ pub fn to_platform_profile(p: &BrowserProfile) -> platform::types::BrowserProfil
         folder: p.folder.clone(),
         data_dir: p.data_dir.clone(),
         name: p.name.clone(),
+        icon: p.icon.clone(),
     }
 }
 

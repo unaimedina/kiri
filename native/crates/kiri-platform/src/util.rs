@@ -12,7 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 mod images;
 mod programs;
 
-pub(crate) use images::{data_url_bytes, image_file_to_png, png_data_url};
+pub use images::image_file_to_png;
+pub(crate) use images::{data_url_bytes, png_data_url};
 pub(crate) use images::{hbitmap_to_png, icon_to_png};
 pub(crate) use programs::{
     get_shortcut_icon_location, get_window_app_user_model_id, get_window_relaunch_command,

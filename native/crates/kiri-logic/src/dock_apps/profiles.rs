@@ -1,5 +1,8 @@
 //! One item for each profile of a browser, once windows of several are open.
 
+use std::path::PathBuf;
+use std::time::SystemTime;
+
 use super::identity::fold_path;
 use super::AppInfo;
 
@@ -15,6 +18,8 @@ pub struct BrowserProfile {
     pub data_dir: Option<String>,
     /// What the user calls it.
     pub name: String,
+    /// The file with the browser's icon marked for this profile, and when it changed.
+    pub icon: Option<(PathBuf, SystemTime)>,
 }
 
 impl BrowserProfile {
@@ -101,6 +106,7 @@ mod tests {
             folder: folder.into(),
             data_dir: None,
             name: format!("Name of {folder}"),
+            icon: None,
         }
     }
 

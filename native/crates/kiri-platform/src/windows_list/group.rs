@@ -114,6 +114,7 @@ mod tests {
                 folder: folder.into(),
                 data_dir: None,
                 name: String::new(),
+                icon: None,
             }),
             ..window(hwnd, "C:\\chrome.exe", "chrome.exe", "Chrome")
         };
