@@ -95,6 +95,7 @@ unsafe extern "system" fn on_window(
         CAPTURE_RECHECK.store(true, Ordering::Relaxed);
         if event == EVENT_SYSTEM_FOREGROUND {
             keyboard::foreground_changed();
+            guarded(|| crate::start_menu::foreground_changed(window));
         }
     }
 }

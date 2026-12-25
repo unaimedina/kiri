@@ -12,11 +12,13 @@ mod foreground;
 mod native;
 mod placement;
 mod power;
+mod takeover;
 
 pub use foreground::{force_foreground, is_foreground};
 pub use native::{is_native_start_open, toggle_native_start};
 pub use placement::{placement, placement_sized};
 pub use power::power;
+pub(crate) use takeover::foreground_changed;
 
 /// Which monitor the menu opens on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
@@ -258,6 +260,13 @@ fn run() {
     create_message_queue();
     // SAFETY: no precondition.
     THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
+    // It sleeps between keys, and has to answer in time also when every core is busy.
+    // SAFETY: the handle always means the calling thread.
+    if let Err(error) =
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) }
+    {
+        record("keyboard_hook", &format!("priority not raised: {error}"));
+    }
     let Ok(ticker) = Ticker::start() else {
         return;
     };
