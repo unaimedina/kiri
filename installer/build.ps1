@@ -87,7 +87,7 @@ $licenseRtf = Join-Path $obj 'license.rtf'
 $name = "kiri-$Version-x64.msi"
 $msi = Join-Path $OutDir $name
 $wxs = Join-Path $PSScriptRoot 'kiri.wxs'
-$icon = Join-Path $root 'src-tauri\icons\icon.ico'
+$icon = Join-Path $root 'public\kiri.ico'
 
 & $Wix build $wxs `
     -arch x64 `

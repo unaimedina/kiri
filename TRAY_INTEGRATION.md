@@ -23,7 +23,7 @@ appears only when an unpinned app is present.
 `HKCU\Control Panel\NotifyIconSettings`. Each candidate must match a running
 process path and pass `Shell_NotifyIconGetRect`; historical entries alone never
 count as running. Explorer-hosted system icons (including Bluetooth) are excluded
-because their process path is shared with File Explorer windows. The frontend reconciles tray owners with actual window handles,
+because their process path is shared with File Explorer windows. The dock reconciles tray owners with actual window handles,
 including applications launched through shell IDs. A shared browser tray does
 not combine multiple PWAs. Pinned shell IDs also match visible app windows when
 their executable paths differ, so opening Kiri's Settings window does not add
@@ -69,14 +69,11 @@ API references:
 Automated checks:
 
 ```powershell
-bun run build
-bun test scripts/dockApps.test.ts
-cd src-tauri
-cargo check --locked
-cargo clippy --locked --all-targets
-cargo test --locked
+cd native
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 # Optional read-only integration check against the current desktop:
-cargo test --locked live_tray_discovery -- --ignored --nocapture
+cargo test -p kiri-platform --locked live_tray_discovery -- --ignored --nocapture
 ```
 
 Manual acceptance checks (required before merging):

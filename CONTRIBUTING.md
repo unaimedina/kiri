@@ -42,7 +42,7 @@ Search open and closed issues for the symptom, feature area, and likely tracker 
 
 ## Setup
 
-Windows 11, [rustup](https://rustup.rs/) and the Visual Studio C++ build tools are required. The Rust versions are pinned, so rustup installs the right one on first build. Kiri is the Rune app in `native/`:
+Windows 11, [rustup](https://rustup.rs/) and the Visual Studio C++ build tools are required. The Rust version is pinned, so rustup installs the right one on first build. Kiri is the Rune app in `native/`:
 
 ```bash
 cd native
@@ -57,7 +57,7 @@ cargo run -p kiri-app
 
 [`native/ARCHITECTURE.md`](native/ARCHITECTURE.md) describes the crates and the development switches.
 
-The legacy Tauri app (`src-tauri/` and the React frontend in `src/`) also needs Bun 1.4: `bun install`, then `bun run tauri dev`. The translation catalogs in `src/i18n/locales/` are shared by both apps, so translation changes are checked with `bun run i18n:check`, `bun run i18n:reference --check` and `bun run i18n:test`.
+The translation catalogs are in `src/i18n/locales/`. Changes to them are checked with [Bun](https://bun.sh/) 1.4: `bun install`, then `bun run i18n:check`, `bun run i18n:reference --check` and `bun run i18n:test`.
 
 ## Translations
 

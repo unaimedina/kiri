@@ -93,9 +93,9 @@ Language files are included in a normal release; editing a file on GitHub does n
 
 ## Maintainer and developer notes
 
-The app uses i18next/react-i18next and [standard i18next JSON v4 catalogs](https://www.i18next.com/misc/json-format): nested message keys, default `{{name}}` interpolation, and `_one`/`_other` plural suffixes. Files are passed directly to i18next; there is no Kiri-specific format conversion. The `tCount` convenience helper calls the normal `t(key, { count })` API. Catalogs can later be imported into tooling that supports i18next JSON v4.
+The app reads [standard i18next JSON v4 catalogs](https://www.i18next.com/misc/json-format): nested message keys, default `{{name}}` interpolation, and `_one`/`_other` plural suffixes. There is no Kiri-specific format conversion. Catalogs can later be imported into tooling that supports i18next JSON v4.
 
-English is the source of truth. Kiri's validation rejects malformed submissions, and runtime sanitization discards unknown entries, empty/whitespace text, invalid types, and messages with incorrect placeholders before i18next resolves per-message English fallback. These checks do not require translators to learn a custom file format. Catalogs are bundled locally; no translation account, service, credential, or network request is required by the app.
+English is the source of truth. Kiri's validation rejects malformed submissions, and runtime sanitization discards unknown entries, empty/whitespace text, invalid types, and messages with incorrect placeholders before resolving per-message English fallback. These checks do not require translators to learn a custom file format. Catalogs are bundled locally; no translation account, service, credential, or network request is required by the app.
 
 ```powershell
 bun run i18n:check
@@ -103,17 +103,16 @@ bun run i18n:check --missing
 bun run i18n:reference
 bun run i18n:reference --check
 bun run i18n:test
-bun run build
 ```
 
-The checker reports coverage without failing on missing translations. Malformed JSON, unknown keys, invalid values, placeholder mismatches, and literal calls missing English messages fail CI. Coverage compares English entries; extra plural forms do not inflate it. Dynamic message-key expressions still require code review.
+The checker reports coverage without failing on missing translations. Malformed JSON, unknown keys, invalid values, placeholder mismatches, and literal `t!` keys missing from English (a test in `native/`) fail CI. Coverage compares English entries; extra plural forms do not inflate it. Dynamic message-key expressions still require code review.
 
-For new UI, add a complete English message and use `t("semantic.messageKey", { name })` with `{{name}}` in the message. Translate complete sentences, not concatenated fragments, so word order can change. For counts use `tCount("semantic.message", count)` or `t("semantic.message", { count })`, with `message_one`/`message_other` English source entries. Run `bun run i18n:reference` after changing English, and commit the generated reference. Use stable identifiers for program behavior; do not compare translated labels. Components rendering translations must call `useTranslation()` so changes also update memoized UI. Add the locale to memo dependencies when translated output is cached.
+For new UI, add a complete English message and use `t!("semantic.messageKey", name = value)` with `{{name}}` in the message. Translate complete sentences, not concatenated fragments, so word order can change. For counts use `i18n::t_count("semantic.message", count, &[])`, with `message_one`/`message_other` English source entries. Run `bun run i18n:reference` after changing English, and commit the generated reference. Use stable identifiers for program behavior; do not compare translated labels. Do not keep translated text across a language change.
 
 Do not require contributors to update every language for a new feature. When English meaning changes, use a new semantic key or explicitly request review of existing translations; the validator cannot judge whether wording is still accurate.
 
-To add another language, create a partial JSON catalog, import/register it in `src/i18n/runtime.ts`, and add its bundled catalog to `src-tauri/src/i18n.rs` for the native tray. Use canonical locale codes and native display names. Regional variants are distinct; an unsupported Portuguese region does not silently select Brazilian or European Portuguese. Add the relevant fallback/locale tests. The currently registered languages use left-to-right layout; right-to-left languages require a separate layout pass before being offered in the picker.
+To add another language, create a partial JSON catalog, register it in `LOCALES` and `CATALOG_SOURCES` in `native/crates/kiri-app/src/i18n/mod.rs`, and add it to `native/crates/kiri-platform/src/i18n.rs` for the tray menu. Use canonical locale codes and native display names. Regional variants are distinct; an unsupported Portuguese region does not silently select Brazilian or European Portuguese. Add the relevant fallback/locale tests. The currently registered languages use left-to-right layout; right-to-left languages require a separate layout pass before being offered in the picker.
 
-Before release run the normal frontend/Rust gates and test a deliberately partial catalog on Windows. Include startup, live switching, external edits/removal of `kiri-language`, import/reset, saved-language restart, native tray, long strings, and larger UI scale. These cases matter beyond checking the JSON files.
+Before release run the normal Rust gates and test a deliberately partial catalog on Windows. Include startup, live switching, external edits/removal of `kiri-language`, import/reset, saved-language restart, native tray, long strings, and larger UI scale. These cases matter beyond checking the JSON files.
 
 If translation volume later justifies Crowdin or another service, import these same catalogs and let it propose reviewed PRs. The application and English fallback do not depend on that choice. Contributions remain covered by Kiri's GPL-3.0 license.

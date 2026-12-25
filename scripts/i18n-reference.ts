@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { flatten } from "../src/i18n/catalog";
+import { flatten } from "./i18n-catalog";
 
 const root = join(import.meta.dir, "..");
 const output = join(root, "docs", "TRANSLATION_REFERENCE.md");

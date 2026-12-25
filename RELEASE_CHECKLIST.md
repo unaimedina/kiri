@@ -22,7 +22,7 @@ What lands on `main` ships, so the checks happen before merging.
 
 ## 1. Before merging to `main`
 
-- [ ] CI and Build green on the branch or pull request, and `bun run build` passes locally.
+- [ ] CI and Build green on the branch or pull request, and the `native/` checks pass locally.
 - [ ] Commit subjects are conventional and user-facing: they become the
       release notes. `bun run next-version` shows the version `main` would
       release and `bun run changelog` what it would list.
@@ -101,40 +101,7 @@ every version file, adds the `CHANGELOG.md` section, commits
 `git push origin main kiri-vX.Y.Z` (or pass `--push`); the tag push makes the
 Release workflow build and publish that tag.
 
-### Legacy Tauri installers
-
-Installers for the legacy Tauri app are no longer built automatically. To
-attach them to a release, run the Legacy installers workflow from the Actions
-tab with "Use workflow from" set to the `kiri-vX.Y.Z` tag, then:
-
-- [ ] Confirm every asset is present for both architectures: `x64` and `arm64`
-      setup `.exe`, `.msi`, and their `.sig` files, plus one `latest.json` with
-      `windows-x86_64*` and `windows-aarch64*` entries.
-- [ ] Updater channel health: `bun scripts/verify-updater.mjs kiri-vX.Y.Z`
-      passes. It fetches `latest.json` and every installer the way the legacy
-      app does, within its `CHECK_TIMEOUT_SECS` budget (`src-tauri/src/updater.rs`).
-- [ ] Any network/timeout change was tested against a degraded connection, not
-      just a fast one. Update paths must tolerate slow GitHub routes (SYN retries
-      alone can take ~21 s).
-
-## 3. After publishing (legacy installers)
-
-- [ ] `bun scripts/verify-updater.mjs kiri-vX.Y.Z` passes.
-- [ ] **N‑1 install smoke test**: on a machine still running the previous
-      version, click Settings → About → Check for Updates. It must find the new
-      version. Auto-install waits ~24 h by design (`MIN_AUTO_INSTALL_AGE_SECS`),
-      but the badge/label must appear immediately.
-- [ ] Fresh install: download `Kiri_X.Y.Z_x64-setup.exe`, install, confirm it
-      launches and About shows the new version.
-- [ ] Fresh install on Windows on ARM (a real ARM64 PC or an ARM64 VM):
-      `Kiri_X.Y.Z_arm64-setup.exe` installs, launches, and About shows the new
-      version. Its update check must find the next release through the
-      `windows-aarch64` entry.
-- [ ] Quit from the tray on the fresh install; confirm the taskbar returns.
-- [ ] If users must be told something (workarounds, known issues), pin a
-      GitHub issue with direct installer links.
-
-## 4. If something is broken
+## 3. If something is broken
 
 - [ ] Fix forward: merge a `fix:` commit and the Release workflow publishes a
       patch release.

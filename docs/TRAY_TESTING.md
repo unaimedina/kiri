@@ -2,11 +2,11 @@
 
 ## Automated checks
 
-- `bun test scripts/dockApps.test.ts` covers hidden-tray filtering, per-icon
+- `cargo test -p kiri-logic --locked` (in `native/`) covers hidden-tray filtering, per-icon
   labels, click/right-click target order, and hidden-background settings.
-- `cargo test --locked` covers tray discovery helpers, GUID/UID identity,
+- `cargo test -p kiri-platform --locked` covers tray discovery helpers, GUID/UID identity,
   overflow label matching, and rejection of zero-area registry entries.
-- `cargo test --locked live_tray_icons_resolve_and_support_click -- --ignored --nocapture`
+- `cargo test -p kiri-platform --locked live_tray_icons_resolve_and_support_click -- --ignored --nocapture`
   is a read-only live check against the current Windows desktop. It opens the
   overflow, resolves every live app icon, and asserts each icon exposes the
   click pattern. It does not activate apps or open native menus.

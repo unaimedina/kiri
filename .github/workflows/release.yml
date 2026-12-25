@@ -16,15 +16,13 @@ on:
     branches: [main]
     tags: ["kiri-v*"]
     # Pushes to main that don't change what the app is built from (docs, the
-    # website, the legacy frontend) release nothing and start no build; their
+    # website) release nothing and start no build; their
     # commits are counted by the next run. Tag pushes ignore this filter.
     paths:
       - "native/**"
       - "installer/**"
-      - "integrations/**"
       - "public/**"
       - "src/i18n/**"
-      - "src-tauri/icons/**"
       # A native test reads its example (docs/SHORTCUTS.md).
       - "docs/SHORTCUTS.md"
       - "VERSION"

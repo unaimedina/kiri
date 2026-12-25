@@ -1,13 +1,5 @@
 # Kiri Settings Reference
 
-## Agent notifications
-
-`kiri-agent-alerts-enabled` is a string boolean, default `"true"`, controlling
-Claude Code, Codex and OpenCode live activities and notch notifications. Each agent must also be
-connected in Settings → Integrations. Hooks/plugins live in the agent's own user
-configuration; bridge details live under `agents/` in Kiri's app config directory.
-See [agent integration details](integrations/README.md).
-
 All settings are stored in `settings.json` in the app config directory (`%APPDATA%/com.unaimedina.kiri/`). The file is a flat JSON object with `kiri-` prefixed keys. Kiri watches this file for external changes and applies them in real-time. A settings folder from before the rename is copied and its keys renamed on first start; imported files with old keys are migrated the same way.
 
 ## Quick Start
@@ -185,11 +177,11 @@ Example:
 
 ## Event System
 
-Kiri uses two Tauri events for settings synchronization:
+Kiri uses two internal events for settings synchronization:
 
 ### `settings-changed`
 
-- **Emitted by:** `save_setting` command (frontend or backend)
+- **Emitted by:** saving a setting in Kiri
 - **Payload:** `{ "key": "kiri-...", "value": ... }`
 - **Purpose:** Broadcasts changes made through the Kiri UI to all windows
 - **Key format:** Kiri-prefixed keys as-is (e.g. `"kiri-dock-mode"`)
@@ -200,7 +192,6 @@ Kiri uses two Tauri events for settings synchronization:
 - **Payload:** `{ "key": "kiri-...", "value": ... }` or `{ "key": "kiri-...", "value": null }` for removed keys
 - **Purpose:** Broadcasts changes made by external editors (VS Code, notepad, scripts)
 - **Key format:** Kiri-prefixed keys as-is
-- **Behavior:** Also syncs values to `localStorage` for instant frontend reads
 
 ### Flow
 
@@ -213,11 +204,9 @@ Diffs against SETTINGS_CACHE
     ↓
 Emits settings-external-changed for each changed/removed key
     ↓
-useSettingsSync hook updates React state + localStorage
+The UI state is updated
     ↓
-useSettingsSync hook updates React state
-    ↓
-UI re-renders with new values
+UI redraws with new values
 ```
 
 ## Example: Changing Dock Mode via Script

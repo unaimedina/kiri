@@ -29,23 +29,6 @@ export function validMessage(value: unknown, source: string): value is string {
 	);
 }
 
-/** Only known, structurally valid messages reach the translation engine. */
-export function sanitizeCatalog(source: Catalog, target: unknown): Catalog {
-	const result: Catalog = {};
-	if (!isObject(target)) return result;
-	for (const [key, value] of Object.entries(target)) {
-		if (["__proto__", "prototype", "constructor"].includes(key)) continue;
-		const reference = sourceEntry(source, key);
-		if (typeof reference === "string") {
-			if (validMessage(value, reference)) result[key] = value;
-		} else if (isObject(reference)) {
-			const child = sanitizeCatalog(reference as Catalog, value);
-			if (Object.keys(child).length > 0) result[key] = child;
-		}
-	}
-	return result;
-}
-
 export function flatten(catalog: unknown, prefix = "", result = new Map<string, unknown>()) {
 	if (!isObject(catalog)) {
 		result.set(prefix, catalog);

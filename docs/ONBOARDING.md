@@ -1,6 +1,6 @@
 # First-time setup
 
-The existing `overlay` webview hosts one walkthrough of the live desktop:
+The overlay hosts one walkthrough of the live desktop:
 welcome → Island introduction → Island visibility → Dock introduction → Dock
 visibility → volume/brightness introduction → appearance/startup/update preferences → finish.
 Introductions and options share a position near the corresponding surface, so each
@@ -21,7 +21,7 @@ updates remain explicit choices; replay loads the current configuration.
 
 Open **Settings → General → Welcome to Kiri → Open setup** to replay it.
 All choices apply immediately: visibility uses the normal settings/event path,
-startup uses the autostart plugin, and automatic updates use the persisted updater
+startup uses the autostart entry, and automatic updates use the persisted updater
 preference. Failed changes leave the selected value unchanged and show an error.
 Skipping or closing the walkthrough keeps choices already applied.
 
@@ -39,7 +39,7 @@ both the movement and fades; keyboard focus never scrolls the outgoing text.
 
 ## Lifecycle
 
-`onboarding.json` in Tauri's app configuration directory stores only
+`onboarding.json` in `%APPDATA%\com.unaimedina.kiri` stores only
 `{"completed": true|false}`. It is independent of the application version,
 `kiri-first-run`, settings import/reset, and the startup/update splash.
 
@@ -59,7 +59,7 @@ the preceding foreground window when available.
 
 ## Manual verification
 
-1. Run `bun run tauri dev`, open Settings, and use **Open setup**.
+1. Run `cargo run -p kiri-app` in `native/`, open Settings, and use **Open setup**.
 2. Follow the live Island and Dock introductions, check both visibility selectors,
    save preferences, and finish. Verify the chosen modes apply and temporary
    reveals end when leaving each surface.

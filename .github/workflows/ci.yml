@@ -1,21 +1,17 @@
 name: CI
 
-# Lints the workflows and checks the legacy Tauri app and its frontend; runs
-# only when those (or the files `bun run version --check` compares) change.
+# Lints the workflows and checks the version files, the translation catalogs and
+# the scripts; runs only when those change. The app is checked by build.yml.
 on:
   pull_request:
     branches: [main]
     paths:
-      - "src/**"
-      - "src-tauri/**"
+      - "src/i18n/**"
+      - "native/crates/*/src/i18n/**"
+      - "native/crates/kiri-platform/src/i18n.rs"
       - "scripts/**"
-      - "public/**"
-      - "*.html"
       - "package.json"
       - "bun.lock"
-      - "tsconfig*.json"
-      - "vite.config.ts"
-      - "rust-toolchain.toml"
       - "VERSION"
       - "native/Cargo.toml"
       - "native/Cargo.lock"
@@ -24,16 +20,12 @@ on:
   push:
     branches: [main]
     paths:
-      - "src/**"
-      - "src-tauri/**"
+      - "src/i18n/**"
+      - "native/crates/*/src/i18n/**"
+      - "native/crates/kiri-platform/src/i18n.rs"
       - "scripts/**"
-      - "public/**"
-      - "*.html"
       - "package.json"
       - "bun.lock"
-      - "tsconfig*.json"
-      - "vite.config.ts"
-      - "rust-toolchain.toml"
       - "VERSION"
       - "native/Cargo.toml"
       - "native/Cargo.lock"
@@ -71,9 +63,9 @@ jobs:
       - name: Test release scripts
         run: node --test scripts/next-version.test.mjs
 
-  build:
+  scripts:
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -93,40 +85,5 @@ jobs:
       - name: Check English phrase reference
         run: bun run i18n:reference --check
 
-      - name: Test translation fallback
+      - name: Test catalog validation
         run: bun run i18n:test
-
-      - name: Build frontend
-        run: bun run build
-
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: 1.95.0
-          components: clippy, rustfmt
-          targets: aarch64-pc-windows-msvc
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri
-
-      - name: Check Rust
-        run: cargo check --locked
-        working-directory: src-tauri
-
-      - name: Check formatting
-        run: cargo fmt --check
-        working-directory: src-tauri
-
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: src-tauri
-
-      # Release builds also ship ARM64 installers, cross-compiled on this x64
-      # runner (`ring` uses the runner's clang for the ARM64 C code).
-      - name: Clippy (ARM64)
-        run: cargo clippy --locked --all-targets --target aarch64-pc-windows-msvc -- -D warnings
-        working-directory: src-tauri
-
-      - name: Test Rust
-        run: cargo test --locked
-        working-directory: src-tauri
