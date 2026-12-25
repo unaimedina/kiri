@@ -18,7 +18,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "4d5785f0607c00647135c
 raw-window-handle = "0.6"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-base64 = "0.22"
+base64 = "0.23"
 # Settings window: native file/message dialogs and the city search request.
 rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 # 3.6 switched the default rustls provider to aws-lc-rs (needs cmake/NASM); 3.5 uses ring.
@@ -26,7 +26,7 @@ rfd = { version = "0.18", default-features = false, features = ["common-controls
 ureq = { version = "=3.5.0", features = ["native-tls"] }
 # Multi-colour SVGs with exact control (device drawings, agent logos) rasterised to pixels.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
