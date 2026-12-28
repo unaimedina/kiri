@@ -8,6 +8,9 @@
 //!
 //! * Win released with nothing in between (a lone press) → Kiri's Start menu toggles
 //!   (also while Kiri's menu has focus: the press is held back the same way).
+//! * Win released after a click or a turn of the wheel, or pressed while Ctrl, Shift or Alt
+//!   was already down (a chord given up, or the Office key, which is all four) → nothing. The
+//!   keys that follow in the same press work as always.
 //! * Another key goes down first (Win+E, Win+D, Win+Shift+S, …) → it is a shortcut after
 //!   all: the held-back Win press is injected, then that key, so Explorer sees the combo.
 //! * Win+L → the workstation is locked directly (an injected Win+L does not lock).
@@ -123,6 +126,9 @@ pub trait Env {
     fn win_physically_down(&self) -> bool;
     /// Ctrl, Shift or Alt is down.
     fn modifier_down(&self) -> bool;
+    /// How often a mouse button went down or a wheel turned so far (wraps). A count to compare
+    /// and not a message to the machine, which could come after the release of Win.
+    fn mouse_uses(&self) -> u32;
 }
 
 /// Hook state for the Win key. One per hook (it runs on one thread).
@@ -134,6 +140,11 @@ pub struct WinKeyState {
     run_used: bool,
     /// Another key went down during this press.
     combo_used: bool,
+    /// Ctrl, Shift or Alt was down before the held-back press. Unlike `combo_used` it only
+    /// keeps the menu closed: R can still be the first key.
+    after_modifier: bool,
+    /// [`Env::mouse_uses`] when the held-back press began.
+    mouse_uses: u32,
     /// Virtual key of the press held back from the shell, 0 when none.
     held_back: u16,
     /// The held-back press has been injected for a shortcut.
@@ -175,6 +186,8 @@ impl WinKeyState {
             key_down: false,
             run_used: false,
             combo_used: false,
+            after_modifier: false,
+            mouse_uses: 0,
             held_back: 0,
             forwarded: false,
             last_win_event: None,
@@ -261,7 +274,7 @@ impl WinKeyState {
             let outcome = if ev.down {
                 self.win_down(ev, since_last, env)
             } else {
-                self.win_up()
+                self.win_up(env)
             };
             self.last_event = ev.time;
             return outcome;
@@ -307,24 +320,27 @@ impl WinKeyState {
         if env.taskbar_hidden() && env.start_enabled() && !env.foreground_blocks_injection() {
             self.held_back = ev.vk;
             self.forwarded = false;
+            self.after_modifier = env.modifier_down();
+            self.mouse_uses = env.mouse_uses();
             return Outcome::swallow();
         }
         Outcome::pass()
     }
 
-    fn win_up(&mut self) -> Outcome {
-        let (held, forwarded, combo) = (self.held_back, self.forwarded, self.combo_used);
+    fn win_up(&mut self, env: &impl Env) -> Outcome {
+        let held_back = self.holds_back();
+        let alone = !self.combo_used && !self.after_modifier && self.mouse_uses == env.mouse_uses();
         self.clear_press();
-        if held != 0 && !forwarded {
-            // Explorer never saw this press, so it opens nothing.
-            let out = Outcome::swallow();
-            return if combo {
-                out
-            } else {
-                out.with(Action::ToggleStart)
-            };
+        if !held_back {
+            return Outcome::pass();
         }
-        Outcome::pass()
+        // Explorer never saw this press, so it opens nothing.
+        let out = Outcome::swallow();
+        if alone {
+            out.with(Action::ToggleStart)
+        } else {
+            out
+        }
     }
 
     fn other_key(&mut self, ev: KeyEvent, env: &impl Env) -> Outcome {
@@ -446,6 +462,7 @@ mod tests {
         numbers: bool,
         run: bool,
         elevated: bool,
+        mouse_uses: u32,
         down: RefCell<Vec<u16>>,
     }
 
@@ -457,6 +474,7 @@ mod tests {
                 numbers: true,
                 run: true,
                 elevated: false,
+                mouse_uses: 0,
                 down: RefCell::default(),
             }
         }
@@ -497,6 +515,9 @@ mod tests {
         }
         fn modifier_down(&self) -> bool {
             self.is_down(CTRL)
+        }
+        fn mouse_uses(&self) -> u32 {
+            self.mouse_uses
         }
     }
 
@@ -552,6 +573,11 @@ mod tests {
         /// Presses and releases.
         fn tap(&mut self, vk: u16) -> [Outcome; 2] {
             [self.press(vk), self.release(vk)]
+        }
+
+        /// Presses a mouse button or turns the wheel.
+        fn click(&mut self) {
+            self.pc.mouse_uses = self.pc.mouse_uses.wrapping_add(1);
         }
 
         /// The key goes up where the hook can't see it.
@@ -659,6 +685,73 @@ mod tests {
             desk.wait(450);
             assert_eq!(desk.press(VK_LWIN), passed());
             assert_eq!(desk.release(VK_LWIN), passed());
+        }
+    }
+
+    #[test]
+    fn win_with_the_mouse_opens_nothing() {
+        // Also when the count starts again.
+        for uses in [0, u32::MAX] {
+            let mut desk = Desk::with(|pc| pc.mouse_uses = uses);
+            desk.press(VK_LWIN);
+            desk.click();
+            assert_eq!(desk.press(VK_LWIN), hidden(), "a repeat");
+            assert_eq!(desk.release(VK_LWIN), hidden());
+            assert!(desk.hook.is_idle());
+            // That click was before this press.
+            assert_eq!(desk.tap(VK_LWIN), [hidden(), does(Action::ToggleStart)]);
+        }
+        // Windows decides about a press that it sees.
+        for mut desk in native_pcs() {
+            desk.press(VK_LWIN);
+            desk.click();
+            assert_eq!(desk.release(VK_LWIN), passed());
+        }
+    }
+
+    #[test]
+    fn the_mouse_changes_nothing_else_of_a_press() {
+        for key in [V, SIX, R, VK_L, CTRL] {
+            let mut desk = Desk::default();
+            desk.press(VK_LWIN);
+            let mut clicking = desk.clone();
+            clicking.click();
+            for _ in 0..2 {
+                assert_eq!(clicking.tap(key), desk.tap(key));
+                clicking.click();
+            }
+            assert_eq!(clicking.release(VK_LWIN), desk.release(VK_LWIN));
+        }
+    }
+
+    #[test]
+    fn a_modifier_held_before_win_opens_nothing() {
+        for modifier_first in [true, false] {
+            let mut desk = Desk::default();
+            desk.press(CTRL);
+            assert_eq!(desk.press(VK_LWIN), hidden());
+            if modifier_first {
+                assert_eq!(desk.release(CTRL), passed());
+                assert_eq!(desk.release(VK_LWIN), hidden());
+            } else {
+                assert_eq!(desk.release(VK_LWIN), hidden());
+                assert_eq!(desk.release(CTRL), passed());
+            }
+            assert!(desk.hook.is_idle() && desk.pc.down.borrow().is_empty());
+            // It counts for that press only.
+            assert_eq!(desk.tap(VK_LWIN), [hidden(), does(Action::ToggleStart)]);
+        }
+    }
+
+    #[test]
+    fn a_modifier_let_go_before_the_key_does_not_matter() {
+        for (key, action) in taken_keys() {
+            let mut desk = Desk::default();
+            desk.press(CTRL);
+            desk.press(VK_LWIN);
+            desk.release(CTRL);
+            assert_eq!(desk.tap(key), [does(action), hidden()]);
+            assert_eq!(desk.release(VK_LWIN), hidden());
         }
     }
 
@@ -787,10 +880,6 @@ mod tests {
                 assert_eq!(desk.tap(key), [passed(), passed()]);
             }
         }
-        // Win is still alone with a key that was down before.
-        let mut desk = Desk::default();
-        desk.press(CTRL);
-        assert_eq!(desk.tap(VK_LWIN), [hidden(), does(Action::ToggleStart)]);
     }
 
     #[test]
@@ -934,31 +1023,51 @@ mod tests {
         desk: Desk,
         /// The keys that are down, in the order they were pressed.
         fingers: Vec<u16>,
-        /// Something else was pressed since Win was.
+        /// Something else was pressed since Win was, a mouse button included, or Ctrl was down
+        /// already.
         win_is_accompanied: bool,
-        history: String,
+        /// The keys that went down or up; `None` for the mouse.
+        history: Vec<Option<(u16, bool)>>,
     }
 
     impl Session {
+        fn story(&self) -> String {
+            let step = |step: &Option<(u16, bool)>| match step {
+                Some((vk, down)) => format!(" {}{vk:X}", if *down { '+' } else { '-' }),
+                None => " click".to_owned(),
+            };
+            self.history.iter().map(step).collect()
+        }
+
+        fn click(&mut self) {
+            self.history.push(None);
+            self.desk.click();
+            self.win_is_accompanied = true;
+        }
+
         fn play(&mut self, vk: u16, down: bool) {
             let repeats = down && self.fingers.contains(&vk);
             self.fingers.retain(|key| *key != vk);
             if down {
                 self.fingers.push(vk);
             }
-            self.history += &format!(" {}{vk:X}", if down { '+' } else { '-' });
-            let history = &self.history;
+            self.history.push(Some((vk, down)));
             let was_known = self.desk.pc.is_down(vk);
             let was_held_back = self.desk.hook.holds_back();
 
             let outcome = self.desk.event(vk, down);
 
             let hides_a_release = outcome.swallow && !down && was_known;
-            assert!(!hides_a_release, "Windows still waits for it:{history}");
-            assert!(!repeats || outcome.actions.is_empty(), "twice:{history}");
+            assert!(
+                !hides_a_release,
+                "Windows still waits for it:{}",
+                self.story()
+            );
+            let does_nothing = outcome.actions.is_empty();
+            assert!(!repeats || does_nothing, "twice:{}", self.story());
             let opens_menu = outcome.actions.contains(&Action::ToggleStart);
             let is_lone_win = vk == VK_LWIN && !down && was_held_back && !self.win_is_accompanied;
-            assert_eq!(opens_menu, is_lone_win, "the menu:{history}");
+            assert_eq!(opens_menu, is_lone_win, "the menu:{}", self.story());
             for action in &outcome.actions {
                 let is_possible = match action {
                     Action::ToggleStart => true,
@@ -968,10 +1077,10 @@ mod tests {
                     }
                     Action::Lock | Action::Inject(_) => self.fingers.contains(&VK_LWIN),
                 };
-                assert!(is_possible, "{action:?}:{history}");
+                assert!(is_possible, "{action:?}:{}", self.story());
             }
             if !repeats && down {
-                self.win_is_accompanied = vk != VK_LWIN;
+                self.win_is_accompanied = vk != VK_LWIN || self.fingers.contains(&CTRL);
             }
         }
 
@@ -982,10 +1091,11 @@ mod tests {
                 fingers.reverse();
             }
             fingers.into_iter().for_each(|key| self.play(key, false));
-            let Self { desk, history, .. } = self;
-            assert!(desk.pc.down.borrow().is_empty(), "Windows:{history}");
-            assert!(desk.hook.is_idle(), "{history}");
-            assert!(desk.hook.claims.iter().all(Option::is_none), "{history}");
+            let Desk { pc, hook, .. } = &self.desk;
+            assert!(pc.down.borrow().is_empty(), "Windows:{}", self.story());
+            assert!(hook.is_idle(), "{}", self.story());
+            let claims_nothing = hook.claims.iter().all(Option::is_none);
+            assert!(claims_nothing, "{}", self.story());
         }
     }
 
@@ -1016,7 +1126,16 @@ mod tests {
                         next.play(key, down);
                         longer.push((next, down.then_some(key)));
                     }
-                    // A keyboard only repeats the last key, until another event.
+                    // A click only matters while Win is down, which includes being too early for
+                    // the next Win, and two in a row are like one. It doesn't stop the repeats
+                    // of a key.
+                    let win_is_down = session.fingers.contains(&VK_LWIN);
+                    if win_is_down && session.history.last() != Some(&None) {
+                        let mut next = session.clone();
+                        next.click();
+                        longer.push((next, repeating));
+                    }
+                    // A keyboard only repeats the last key, until another key.
                     if let Some(key) = repeating {
                         let mut next = session;
                         next.play(key, true);

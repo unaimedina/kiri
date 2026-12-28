@@ -30,6 +30,7 @@ mod pointer;
 mod shell_events;
 
 pub(crate) use capture::poll as poll_capture_ui;
+pub(crate) use keyboard::distrust as distrust_keyboard_hook;
 
 /// How often the hooks are looked after.
 const CARE_MS: u32 = 500;

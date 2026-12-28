@@ -2,9 +2,11 @@
 //! with the Win key. [`crate::win_key`] decides; here its decisions are carried out.
 //!
 //! The thread does nothing else: an event that waits too long for its answer reaches Explorer,
-//! which opens its own Start menu.
+//! which opens its own Start menu. For the same reason the settings, which are behind a lock, and
+//! the policy, which is in the registry, are read between the keys. The callback finds what was
+//! read last, at most [`super::CARE_MS`] ago.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::OnceLock;
@@ -25,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
-use super::{create_message_queue, guarded, input, integrity, next_message, Hook, Ticker};
+use super::{create_message_queue, guarded, input, integrity, mouse, next_message, Hook, Ticker};
 use crate::bus::{emit, Event};
 use crate::diagnostics::record;
 use crate::state::NATIVE_TASKBAR_HIDDEN;
@@ -39,10 +41,43 @@ const MASK_KEY: u16 = 0xE8;
 
 const DESKTOP_SWITCHED: u32 = WM_APP + 1;
 const FOREGROUND_CHANGED: u32 = WM_APP + 2;
+const DISTRUSTED: u32 = WM_APP + 3;
+
+/// What the user lets Kiri do with the Win key.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Features {
+    start: bool,
+    win_number: bool,
+    run: bool,
+}
+
+impl Features {
+    /// Slow: not for the callback.
+    fn read() -> Self {
+        Self {
+            start: start_menu::enabled(),
+            win_number: win_number_enabled(),
+            run: run_dialog::enabled(),
+        }
+    }
+
+    fn any(self) -> bool {
+        self.start || self.win_number || self.run
+    }
+}
 
 thread_local! {
     /// Only the thread of the hook touches it, so the callback never waits for a lock.
     static KEYS: RefCell<WinKeyState> = const { RefCell::new(WinKeyState::new()) };
+    /// Read by [`Keeper::tick`], which also installs the hook, so the callback never finds it
+    /// empty.
+    static FEATURES: Cell<Features> = const {
+        Cell::new(Features {
+            start: false,
+            win_number: false,
+            run: false,
+        })
+    };
 }
 /// The thread of the hook, 0 before it runs.
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -72,6 +107,12 @@ pub(super) fn foreground_changed() {
     post(FOREGROUND_CHANGED);
 }
 
+/// The Start menu of Windows opened although Kiri has its own. Maybe Windows removed the hook, so
+/// it is installed anew as soon as no Win press is in progress.
+pub(crate) fn distrust() {
+    post(DISTRUSTED);
+}
+
 fn post(message: u32) {
     let thread = THREAD.load(Ordering::Relaxed);
     if thread != 0 && NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
@@ -98,14 +139,15 @@ impl Env for System {
         NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
     }
     fn start_enabled(&self) -> bool {
-        start_menu::enabled()
+        FEATURES.get().start
     }
     fn win_number_enabled(&self) -> bool {
-        win_number_enabled()
+        FEATURES.get().win_number
     }
     fn run_enabled(&self) -> bool {
-        run_dialog::enabled()
+        FEATURES.get().run
     }
+    /// Asked anew each time: a key taken on an old answer would be lost.
     fn foreground_blocks_injection(&self) -> bool {
         integrity::foreground_blocks_injection()
     }
@@ -114,6 +156,9 @@ impl Env for System {
     }
     fn modifier_down(&self) -> bool {
         [VK_CONTROL, VK_SHIFT, VK_MENU].into_iter().any(is_down)
+    }
+    fn mouse_uses(&self) -> u32 {
+        mouse::uses()
     }
 }
 
@@ -191,9 +236,13 @@ fn carry_out(actions: &Receiver<Action>) {
 
 // ---- the hook ----
 
+/// Whether the hook has something to do. Also renews what its callback knows.
 fn wanted() -> bool {
-    NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-        && (start_menu::enabled() || win_number_enabled() || run_dialog::enabled())
+    NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) && {
+        let features = Features::read();
+        FEATURES.set(features);
+        features.any()
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -203,21 +252,47 @@ enum Care {
     Remove,
 }
 
-/// What the hook needs, given for how long it has been installed. It is never replaced during a
-/// Win press, whose release would be lost.
-fn care(wanted: bool, installed: Option<Duration>, idle: bool) -> Care {
+/// What the hook needs, given for how long it has been installed and whether it may be gone. It is
+/// never replaced during a Win press, whose release would be lost.
+fn care(wanted: bool, installed: Option<Duration>, distrusted: bool, idle: bool) -> Care {
     match installed {
         Some(_) if !wanted => Care::Remove,
-        Some(age) if age >= REFRESH && idle => Care::Install,
+        Some(age) if (distrusted || age >= REFRESH) && idle => Care::Install,
         None if wanted => Care::Install,
         _ => Care::Nothing,
     }
 }
 
-#[derive(Default)]
-struct Keeper {
-    hook: Option<(Hook, Instant)>,
+struct Keeper<H = Hook> {
+    hook: Option<(H, Instant)>,
+    /// Windows may have removed the hook. Stays until there is a new one.
+    distrusted: bool,
     failed: bool,
+}
+
+impl<H> Keeper<H> {
+    const fn new() -> Self {
+        Self {
+            hook: None,
+            distrusted: false,
+            failed: false,
+        }
+    }
+
+    /// The new hook takes the place of the old one, which goes only now. After a failure the old
+    /// one stays, as due for replacement as before, so the next tick tries again. Gives the error
+    /// if it is the first in a row: one line in the log is enough.
+    fn renew<E>(&mut self, installed: Result<H, E>) -> Option<E> {
+        match installed {
+            Ok(hook) => {
+                self.hook = Some((hook, Instant::now()));
+                self.distrusted = false;
+                self.failed = false;
+                None
+            }
+            Err(error) => (!std::mem::replace(&mut self.failed, true)).then_some(error),
+        }
+    }
 }
 
 impl Keeper {
@@ -229,10 +304,11 @@ impl Keeper {
             keys.is_idle()
         });
         let age = self.hook.as_ref().map(|(_, since)| since.elapsed());
-        match care(wanted(), age, idle) {
+        match care(wanted(), age, self.distrusted, idle) {
             Care::Nothing => {}
             Care::Remove => {
                 self.hook = None;
+                self.distrusted = false;
                 KEYS.with_borrow_mut(WinKeyState::reset);
             }
             Care::Install => self.install(),
@@ -240,18 +316,9 @@ impl Keeper {
     }
 
     fn install(&mut self) {
-        self.hook = None;
-        match Hook::install(WH_KEYBOARD_LL, Some(on_key)) {
-            Ok(hook) => {
-                self.hook = Some((hook, Instant::now()));
-                self.failed = false;
-            }
-            // Tried again at the next tick: one line is enough.
-            Err(error) => {
-                if !std::mem::replace(&mut self.failed, true) {
-                    record("keyboard_hook", &format!("not installed: {error}"));
-                }
-            }
+        // No key comes in while there are two: they wait until this thread asks for messages.
+        if let Some(error) = self.renew(Hook::install(WH_KEYBOARD_LL, Some(on_key))) {
+            record("keyboard_hook", &format!("not installed: {error}"));
         }
     }
 }
@@ -271,13 +338,20 @@ fn run() {
         return;
     };
     let mut ticker = Some(ticker);
-    let mut keeper = Keeper::default();
+    let mut keeper = Keeper::new();
     while let Some(message) = next_message() {
         match message.message {
             // The hook goes with the process. Until then its thread must answer, or every key
             // would wait for it.
             WM_TIMER if super::shutting_down() => ticker = None,
             WM_TIMER if ticker.is_some() => keeper.tick(),
+            DISTRUSTED if ticker.is_some() && !super::shutting_down() => {
+                keeper.distrusted = true;
+                // A press that is still held back lost its release with the hook, and would delay
+                // the new one.
+                KEYS.with_borrow_mut(WinKeyState::forget_held_back);
+                keeper.tick();
+            }
             DESKTOP_SWITCHED => KEYS.with_borrow_mut(WinKeyState::forget_held_back),
             FOREGROUND_CHANGED => KEYS.with_borrow_mut(|keys| {
                 if keys.holds_back() && integrity::foreground_blocks_injection() {
@@ -329,17 +403,58 @@ mod tests {
     #[test]
     fn the_hook_exists_only_while_it_is_wanted() {
         let young = Some(Duration::from_secs(1));
-        assert_eq!(care(false, None, true), Care::Nothing);
-        assert_eq!(care(true, None, true), Care::Install);
-        assert_eq!(care(true, young, true), Care::Nothing);
-        assert_eq!(care(false, young, true), Care::Remove);
-        assert_eq!(care(false, young, false), Care::Remove);
+        for distrusted in [false, true] {
+            assert_eq!(care(false, None, distrusted, true), Care::Nothing);
+            assert_eq!(care(true, None, distrusted, true), Care::Install);
+            assert_eq!(care(false, young, distrusted, true), Care::Remove);
+            assert_eq!(care(false, young, distrusted, false), Care::Remove);
+        }
+        assert_eq!(care(true, young, false, true), Care::Nothing);
     }
 
     #[test]
-    fn an_old_hook_is_replaced_between_presses() {
-        assert_eq!(care(true, Some(REFRESH), true), Care::Install);
-        assert_eq!(care(true, Some(REFRESH), false), Care::Nothing);
-        assert_eq!(care(false, Some(REFRESH), false), Care::Remove);
+    fn an_old_or_distrusted_hook_is_replaced_between_presses() {
+        for (age, distrusted) in [(REFRESH, false), (Duration::ZERO, true)] {
+            assert_eq!(care(true, Some(age), distrusted, true), Care::Install);
+            assert_eq!(care(true, Some(age), distrusted, false), Care::Nothing);
+            assert_eq!(care(false, Some(age), distrusted, false), Care::Remove);
+        }
+    }
+
+    #[test]
+    fn a_hook_stays_until_there_is_a_new_one() {
+        let mut keeper = Keeper::new();
+        assert_eq!(keeper.renew(Ok::<_, &str>("old")), None);
+        keeper.distrusted = true;
+        let since = keeper.hook.map(|(_, since)| since);
+        // Only the first failure is told, and none makes the hook look new.
+        assert_eq!(keeper.renew(Err("no")), Some("no"));
+        assert_eq!(keeper.renew(Err("no")), None);
+        assert_eq!(keeper.hook, since.map(|since| ("old", since)));
+        assert!(keeper.distrusted);
+
+        assert_eq!(keeper.renew(Ok::<_, &str>("new")), None);
+        assert_eq!(keeper.hook.map(|(hook, _)| hook), Some("new"));
+        assert!(!keeper.distrusted);
+        assert_eq!(keeper.renew(Err("again")), Some("again"));
+    }
+
+    #[test]
+    fn one_feature_is_enough_to_want_the_hook() {
+        let none = Features::default();
+        assert!(!none.any());
+        for features in [
+            Features {
+                start: true,
+                ..none
+            },
+            Features {
+                win_number: true,
+                ..none
+            },
+            Features { run: true, ..none },
+        ] {
+            assert!(features.any());
+        }
     }
 }
