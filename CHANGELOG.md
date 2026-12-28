@@ -6,6 +6,19 @@ and are tagged `kiri-v<version>`. Kiri stays below 1.0 while the native rewrite 
 New sections are generated from conventional commits with `bun run changelog --release <x.y.z>`;
 the Release workflow adds them automatically when it publishes a version.
 
+## 1.4.0 - 2026-12-28
+
+### Features
+
+- **run:** make the Run box a single field
+- **dock:** add an optional Show desktop button
+
+### Fixes
+
+- **start:** open only Kiri's menu over Task Manager
+- **start:** let go of the keys typed for a Windows shortcut
+- **start:** keep the Win key from opening the wrong menu
+
 ## 1.3.0 - 2026-12-25
 
 ### Features
