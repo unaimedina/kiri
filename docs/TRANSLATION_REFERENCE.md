@@ -446,15 +446,7 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | --- | --- |
 | `runDialog.title` | Run |
 | `runDialog.placeholder` | Program, folder, file or address |
-| `runDialog.run` | Run |
-| `runDialog.runAsAdmin` | Run as administrator |
-| `runDialog.keyCtrl` | Ctrl |
-| `runDialog.keyShift` | Shift |
-| `runDialog.keyEnter` | Enter |
-| `runDialog.browse` | Browse… |
 | `runDialog.notFound` | Windows can't find “{{name}}”. Make sure you typed the name correctly, and then try again. |
-| `runDialog.filterPrograms` | Programs |
-| `runDialog.filterAll` | All files |
 
 ## Shortcuts
 

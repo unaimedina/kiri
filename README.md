@@ -72,7 +72,7 @@ Like the dock, the notch can be fixed, smart or peek.
 - Search, a Pinned tab you arrange yourself by dragging apps into order or into folders, and power options.
 - All apps can be shown as a list or a grid, filtered to desktop or Store apps, and jumped through by letter.
 - Right-click an app to pin it, run it as administrator, open its file location or uninstall it.
-- Win+R opens Kiri's own Run box, which shares its history with the Windows one. You can switch back to the Windows box in Settings.
+- Win+R opens Kiri's own Run box, which shares its history with the Windows one. Ctrl+Shift+Enter runs the command as administrator. You can switch back to the Windows box in Settings.
 
 <br>
 

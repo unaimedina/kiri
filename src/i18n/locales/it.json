@@ -349,15 +349,7 @@
 	"runDialog": {
 		"title": "Esegui",
 		"placeholder": "Programma, cartella, file o indirizzo",
-		"run": "Esegui",
-		"runAsAdmin": "Esegui come amministratore",
-		"keyCtrl": "Ctrl",
-		"keyShift": "Shift",
-		"keyEnter": "Invio",
-		"browse": "Sfoglia…",
-		"notFound": "Windows non trova «{{name}}». Assicurati di aver scritto correttamente il nome e riprova.",
-		"filterPrograms": "Programmi",
-		"filterAll": "Tutti i file"
+		"notFound": "Windows non trova «{{name}}». Assicurati di aver scritto correttamente il nome e riprova."
 	},
 	"shortcuts": {
 		"failed": "{{name}} non è stata completata",
