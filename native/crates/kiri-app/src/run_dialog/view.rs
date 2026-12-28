@@ -1,9 +1,8 @@
-//! The Run window's view: a glass panel like the Start menu's, with the command field,
-//! suggestions from the Run history and the file system, and Browse / Run as
-//! administrator / Run.
+//! The Run window's view: a glass panel like the Start menu's that is the command field, and
+//! grows downwards for the suggestions (the Run history and the file system) or an error.
 use rune::{col, el, row, text, Cx, El, PointerPress, Spring, Tx};
 
-use super::{Close, Kind, Phase, Suggestion};
+use super::{Close, Kind, Phase, RunAs, Suggestion};
 use crate::anim::motion;
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Shell};
@@ -13,9 +12,16 @@ use crate::ui::{self, glass, kiri, IconName};
 /// Room around the panel for its shadow.
 const PAD_TOP: f32 = 20.;
 const PAD_X: f32 = 20.;
-const PAD_BOTTOM: f32 = 18.;
+pub(super) const PAD_BOTTOM: f32 = 18.;
 const RADIUS: f32 = kiri::R_SCREEN;
+const FIELD_H: f32 = 52.;
+/// From the panel's sides to the text: the field's, the error's and the suggestions'.
+const TEXT_X: f32 = 18.;
+const LIST_PAD: f32 = 8.;
 const ROW_H: f32 = 32.;
+const ERROR_PAD_BOTTOM: f32 = 16.;
+/// What fits in the window under the field. Windows' own messages take two or three lines.
+const ERROR_LINES: usize = 6;
 /// Same entrance as the Start menu (stiffness 520, damping 39, mass 0.7).
 const ENTRANCE: Spring = Spring::from_omega_zeta(27.3, 1.0);
 
@@ -38,7 +44,7 @@ fn suggestion(p: &Palette, index: usize, s: &Suggestion, selected: bool) -> El {
         .h(ROW_H)
         .items_center()
         .gap(8.)
-        .px(8.)
+        .px(TEXT_X - LIST_PAD)
         .radius(kiri::R_CONTROL)
         .cursor(rune::Cursor::Pointer)
         .hover_fill(glass::text_mix(p, kiri::FILL_HOVER))
@@ -77,28 +83,11 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         return el().key("run/root").w_full().h_full();
     }
     let p = s.palette();
-    let muted = p.text_muted.color();
-    let busy = r.running || r.browsing;
-    let has_text = !r.command.text.trim().is_empty();
-
-    let header = text(t!("runDialog.title"))
-        .font(kiri::font(kiri::TEXT_TITLE, kiri::W_MEDIUM))
-        .color(p.text.color());
-
-    let border = if r.error.is_some() {
-        glass::danger(p)
-    } else if r.command.focused {
-        p.accent.color()
-    } else {
-        kiri::hairline(p)
-    };
-    let field = glass::well(row(), p)
+    let field = row()
         .key("run/field")
-        .h(40.)
-        .px(12.)
+        .h(FIELD_H)
+        .px(TEXT_X)
         .items_center()
-        .radius(kiri::R_CONTROL)
-        .border(1., border)
         .child(
             ui::input(
                 p,
@@ -107,14 +96,13 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
                 &t!("runDialog.placeholder"),
                 |s: &mut Shell| &mut s.run.command,
             )
+            .font(kiri::font(kiri::TEXT_TITLE, kiri::W_REGULAR))
             .label(t!("runDialog.placeholder"))
-            .on_submit(|s: &mut Shell, tx: &mut Tx| super::run(s, false, tx))
+            .on_submit(|s: &mut Shell, tx: &mut Tx| super::run(s, RunAs::User, tx))
             .on_input_change(super::on_changed),
         );
 
     let mut panel = glass::panel(col().key("run/panel"), p, RADIUS)
-        .gap(12.)
-        .padding(16.)
         .offset(0., if r.entered { 0. } else { motion::RISE })
         .offset_motion(ENTRANCE)
         .opacity(if r.entered { 1. } else { 0. })
@@ -122,73 +110,40 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         // Presses on the panel stay on it (the root closes on a press outside).
         .on_background_press(|_: &mut Shell, _: &mut Tx| {})
         .on_secondary_press(|_: &mut Shell, _: PointerPress, _: &mut Tx| {})
-        .child(header)
         .child(field);
 
     if let Some(message) = &r.error {
         panel = panel.child(
-            text(message.clone())
-                .font(kiri::CAPTION)
-                .color(glass::danger(p))
-                .wrap(),
+            row()
+                .key("run/error")
+                .px(TEXT_X)
+                .pb(ERROR_PAD_BOTTOM)
+                .child(
+                    text(message.clone())
+                        .font(kiri::CAPTION)
+                        .color(glass::danger(p))
+                        .wrap_anywhere()
+                        .max_lines(ERROR_LINES)
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.),
+                ),
         );
-    }
-
-    if !r.suggestions.is_empty() {
+    } else if !r.suggestions.is_empty() {
         panel = panel.child(
-            col().key("run/suggestions").role("listbox").children(
-                r.suggestions
-                    .iter()
-                    .enumerate()
-                    .map(|(i, sug)| suggestion(p, i, sug, r.selected == Some(i))),
-            ),
+            col()
+                .key("run/suggestions")
+                .role("listbox")
+                .px(LIST_PAD)
+                .pb(LIST_PAD)
+                .children(
+                    r.suggestions
+                        .iter()
+                        .enumerate()
+                        .map(|(i, sug)| suggestion(p, i, sug, r.selected == Some(i))),
+                ),
         );
     }
-
-    // Ctrl+Shift+Enter runs as administrator, like Windows' Run box; the hint is also the
-    // mouse path to it.
-    let admin = row()
-        .key("run/admin")
-        .role("button")
-        .h(32.)
-        .items_center()
-        .gap(4.)
-        .px(8.)
-        .ml(-8.)
-        .radius(kiri::R_CONTROL)
-        .cursor(rune::Cursor::Pointer)
-        .hover_fill(glass::text_mix(p, kiri::FILL_HOVER))
-        .on_press(|s: &mut Shell, tx: &mut Tx| super::run(s, true, tx))
-        .child(kiri::keycap(p, t!("runDialog.keyCtrl")))
-        .child(kiri::keycap(p, t!("runDialog.keyShift")))
-        .child(kiri::keycap(p, t!("runDialog.keyEnter")))
-        .child(
-            text(t!("runDialog.runAsAdmin"))
-                .font(kiri::CAPTION)
-                .color(muted)
-                .pl(4.),
-        );
-
-    let footer = row()
-        .key("run/footer")
-        .items_center()
-        .gap(8.)
-        .child(admin)
-        .child(el().grow(1.))
-        .child(
-            ui::pill_button(p, "run/browse", Some(t!("runDialog.browse")), None, false)
-                .h(32.)
-                .on_press(|s: &mut Shell, tx: &mut Tx| super::browse(s, tx)),
-        )
-        .child(
-            ui::pill_button(p, "run/run", Some(t!("runDialog.run")), None, true)
-                .h(32.)
-                .opacity(if !has_text || busy { 0.5 } else { 1. })
-                .on_press(|s: &mut Shell, tx: &mut Tx| {
-                    let m = tx.mods();
-                    super::run(s, m.ctrl && m.shift, tx)
-                }),
-        );
 
     col()
         .key("run/root")
@@ -197,11 +152,10 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         .pt(PAD_TOP)
         .px(PAD_X)
         .pb(PAD_BOTTOM)
-        .justify_end()
         .on_key_preview(super::on_key)
         .on_background_press(|s: &mut Shell, tx: &mut Tx| super::close(s, Close::ClickOutside, tx))
         .on_secondary_press(|s: &mut Shell, _: PointerPress, tx: &mut Tx| {
             super::close(s, Close::ClickOutside, tx)
         })
-        .child(panel.child(footer))
+        .child(panel)
 }

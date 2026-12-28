@@ -197,15 +197,6 @@ pub fn expand_env(text: &str, lookup: impl Fn(&str) -> Option<String>) -> String
     expanded
 }
 
-/// A path as the Run field shows it after Browse: quoted when it contains a space.
-pub fn quote_path(path: &str) -> String {
-    if path.contains(' ') && !path.starts_with('"') {
-        format!("\"{path}\"")
-    } else {
-        path.to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,15 +378,5 @@ mod tests {
         ] {
             assert_eq!(expand_env(typed, lookup), expanded, "{typed}");
         }
-    }
-
-    #[test]
-    fn browse_quotes_paths_with_spaces() {
-        assert_eq!(
-            quote_path("C:\\Program Files\\a.exe"),
-            "\"C:\\Program Files\\a.exe\""
-        );
-        assert_eq!(quote_path("C:\\a.exe"), "C:\\a.exe");
-        assert_eq!(quote_path("\"C:\\a b\""), "\"C:\\a b\"");
     }
 }

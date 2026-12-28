@@ -348,15 +348,7 @@
 	"runDialog": {
 		"title": "Run",
 		"placeholder": "Program, folder, file or address",
-		"run": "Run",
-		"runAsAdmin": "Run as administrator",
-		"keyCtrl": "Ctrl",
-		"keyShift": "Shift",
-		"keyEnter": "Enter",
-		"browse": "Browse…",
-		"notFound": "Windows can't find “{{name}}”. Make sure you typed the name correctly, and then try again.",
-		"filterPrograms": "Programs",
-		"filterAll": "All files"
+		"notFound": "Windows can't find “{{name}}”. Make sure you typed the name correctly, and then try again."
 	},
 	"shortcuts": {
 		"failed": "{{name}} didn't finish",

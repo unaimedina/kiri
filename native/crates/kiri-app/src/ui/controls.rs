@@ -4,8 +4,8 @@
 //! must be unique within a window). Handlers take the shell state:
 //!
 //! ```ignore
-//! ui::pill_button(p, "cc/dnd", Some(t!("…")), Some(IconName::Moon), on)
-//!     .on_press(|s: &mut Shell, tx: &mut Tx| s.notch.toggle_dnd(tx))
+//! ui::round_button(p, "start/power", IconName::Power, 40., s.start.power_open)
+//!     .on_press(|s: &mut Shell| s.start.power_open = !s.start.power_open)
 //! ```
 //!
 //! Tooltips: use Rune's `El::help(text)` (drawn inside the window); [`tooltip`] is the Kiri
@@ -25,39 +25,6 @@ use crate::state::Shell;
 pub type Handler = Rc<dyn Fn(&mut Shell, &mut Tx)>;
 /// A shared handler that gets the chosen index.
 pub type IndexHandler = Rc<dyn Fn(&mut Shell, usize, &mut Tx)>;
-
-// ---- pill button --------------------------------------------------------------------------
-
-/// `.cc-pill-tile`: a flat button with an optional icon and label, 36 px tall
-/// (`.h(..)` overrides). Add `.on_press(..)`.
-pub fn pill_button(
-    p: &Palette,
-    key: &str,
-    label: Option<String>,
-    icon_name: Option<AnyIcon>,
-    active: bool,
-) -> El {
-    let state = if active {
-        GlassState::Active
-    } else {
-        GlassState::Rest
-    };
-    let fg = glass::control_fg(p, state);
-    let mut e = glass::control(row().key(key), p, state)
-        .h(36.)
-        .px(12.)
-        .radius(kiri::R_CONTROL)
-        .items_center()
-        .gap(8.)
-        .cursor(rune::Cursor::Pointer);
-    if let Some(i) = icon_name {
-        e = e.child(icon(i, 16., fg));
-    }
-    if let Some(label) = label {
-        e = e.child(text(label).font(kiri::BODY).color(fg));
-    }
-    e
-}
 
 // ---- round button --------------------------------------------------------------------------
 

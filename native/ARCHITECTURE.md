@@ -257,7 +257,7 @@ kiri::{shadow(e, p, Elevation, away), hairline, floating(e, p, radius), on_accen
        edge_tab(p, Edge, length), tab_corners(e, Edge, r), keycap}
 glass::{tile, panel, edge_surface, well, track, control(e, p, GlassState), control_fg,
         raised, vgradient, danger, text_mix}
-pill_button, round_button, toggle, segmented, slider (on_change(s, value, done, tx)),
+round_button, toggle, segmented, slider (on_change(s, value, done, tx)),
 menu(p, key, Vec<MenuEntry>, min_width)  // MenuEntry::item(label, f).icon(..).danger()
 tooltip(p, label)                       // hand-drawn tooltip; in-window tooltips use El::help
 scroll_list(key)

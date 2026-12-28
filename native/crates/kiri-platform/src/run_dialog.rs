@@ -24,9 +24,10 @@ use crate::bus::{emit, Event};
 use crate::types::IntRect;
 use crate::util::wide;
 
-/// Size of the window in 96-DPI pixels: the panel plus a margin for its shadow.
+/// Size of the window in 96-DPI pixels: the panel with every suggestion, plus a margin for
+/// its shadow.
 pub const WIDTH: f64 = 560.0;
-pub const HEIGHT: f64 = 480.0;
+pub const HEIGHT: f64 = 226.0;
 
 const MRU_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU";
 const POLICY_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";

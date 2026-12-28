@@ -18,7 +18,7 @@ pub mod text_input;
 
 pub use color_picker::color_picker;
 pub use controls::{
-    menu, pill_button, round_button, scroll_list, segmented, slider, toggle, tooltip, MenuEntry,
+    menu, round_button, scroll_list, segmented, slider, toggle, tooltip, MenuEntry,
 };
 pub use glyphs::GlyphName;
 pub use icon_names::{IconName, ICONS};

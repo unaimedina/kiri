@@ -8,7 +8,7 @@
 //! ```
 //!
 //! Scenes: `volume`, `volume-percent`, `volume-mixer`, `volume-mixer-empty`, `brightness`,
-//! `splash`, `update`, `run`, `run-error` (and the `-light` variant of each).
+//! `splash`, `update`, `run`, `run-empty`, `run-error` (and the `-light` variant of each).
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
@@ -97,9 +97,11 @@ const SCENES: &[(&str, fn(&mut Shell))] = scenes![
     "brightness" => Surface::Brightness, brightness_hud,
     "splash" => Surface::Splash, |s: &mut Shell| splash::preview_splash(s, 1.3),
     "update" => Surface::Update, update,
-    "run" => Surface::Run, |s: &mut Shell| crate::run_dialog::preview_setup(s, None),
+    "run" => Surface::Run, |s: &mut Shell| crate::run_dialog::preview_setup(s, "c", None),
+    "run-empty" => Surface::Run, |s: &mut Shell| crate::run_dialog::preview_setup(s, "", None),
     "run-error" => Surface::Run, |s: &mut Shell| crate::run_dialog::preview_setup(
         s,
+        "notepadd",
         Some(crate::t!("runDialog.notFound", name = "notepadd")),
     ),
 ];

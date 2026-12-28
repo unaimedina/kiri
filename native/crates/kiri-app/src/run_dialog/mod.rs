@@ -9,8 +9,12 @@
 //! monitor (`platform::run_dialog::placement`) with `win::place_exact`, so a move onto a
 //! monitor with another DPI does not leave it at Windows' suggested rect.
 //!
-//! It closes on Escape, a click outside the panel, losing the focus (except while the Browse
-//! dialog or a UAC prompt is up) and after a command starts. Escape and a click outside give
+//! It opens with the field alone; suggestions show under it on typing or with Up and Down, and
+//! an error takes their place. The panel hangs from the top of the window, so the field stays
+//! put while what is under it comes and goes.
+//!
+//! It closes on Escape, a click outside the panel, losing the focus (except while a UAC
+//! prompt is up) and after a command starts. Escape and a click outside give
 //! the focus back to the window that had it.
 //!
 //! Development: in a `KIRI_INSTANCE=<x>` instance, setting the named event `KiriRun-<x>`
@@ -44,7 +48,7 @@ const BLUR_CONFIRM_AFTER: Duration = Duration::from_millis(60);
 /// The panel is drawn once at its start pose before it rises in.
 const ENTER_AFTER: Duration = Duration::from_millis(24);
 /// Suggestions shown under the field.
-const MAX_SUGGESTIONS: usize = 7;
+const MAX_SUGGESTIONS: usize = 4;
 
 /// Why the window closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +75,13 @@ enum Phase {
     Open,
     /// One blank frame, then the window hides.
     Hiding,
+}
+
+/// Who a command runs as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunAs {
+    User,
+    Administrator,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,15 +112,15 @@ pub struct RunState {
     command: TextEdit,
     /// The Run history, most recent first (shared with Windows' Run dialog).
     history: Vec<String>,
+    /// What shows under the field, unless there is an error.
     suggestions: Vec<Suggestion>,
     selected: Option<usize>,
-    /// Bumped per keystroke so a late folder listing for older text is dropped.
+    /// Bumped when the list changes hands (a keystroke, the arrow keys, an error, a new open)
+    /// so a late folder listing is dropped.
     completion_generation: u64,
     error: Option<String>,
     /// A command is starting (a UAC prompt may hold the focus meanwhile).
-    running: bool,
-    /// The Browse dialog is open.
-    browsing: bool,
+    running: Option<RunAs>,
     /// Bumped per open and close so stale timers do nothing.
     generation: u64,
     blur: BlurGuard,
@@ -181,29 +192,32 @@ fn show(s: &mut Shell, tx: &mut Tx, rect: Option<IntRect>) {
 }
 
 /// Resets the window for a new open: the last command, selected (typing replaces it, as in
-/// Windows), and the history underneath.
+/// Windows), and nothing under the field.
 fn prepare_open(s: &mut Shell) {
+    let history = read_history();
     let r = &mut s.run;
-    r.generation += 1;
-    r.phase = Phase::Open;
-    r.open = true;
-    r.entered = false;
-    r.blur.reset();
-    r.error = None;
-    r.running = false;
-    r.browsing = false;
-    r.history = read_history();
-    let last = r.history.first().cloned().unwrap_or_default();
-    r.command.replace_text(last.clone());
-    r.command.set_selection(0, last.len());
-    r.suggestions = history_suggestions(&r.history, "");
-    r.selected = None;
+    reset(r, history);
     let generation = r.generation;
     crate::overlay::after(ENTER_AFTER, move |s, _| {
         if s.run.generation == generation && s.run.phase == Phase::Open {
             s.run.entered = true;
         }
     });
+}
+
+fn reset(r: &mut RunState, history: Vec<String>) {
+    r.generation += 1;
+    r.phase = Phase::Open;
+    r.open = true;
+    r.entered = false;
+    r.blur.reset();
+    r.error = None;
+    r.running = None;
+    r.history = history;
+    let last = r.history.first().cloned().unwrap_or_default();
+    r.command.replace_text(last.clone());
+    r.command.set_selection(0, last.len());
+    list(r, Vec::new());
 }
 
 /// Shows the window, takes the foreground and focuses the field.
@@ -248,7 +262,7 @@ fn take_foreground(generation: u64, hwnd: isize) {
         });
 }
 
-/// Brings the open window back to the front (after Browse or a refused UAC prompt).
+/// Brings the open window back to the front (after a command that did not start).
 fn refocus(s: &mut Shell, tx: &mut Tx) {
     if s.run.phase == Phase::Open {
         focus(s, tx);
@@ -270,9 +284,8 @@ fn on_window_focus(s: &mut Shell, active: bool, tx: &mut Tx) {
     let generation = s.run.generation;
     crate::overlay::after(BLUR_CONFIRM_AFTER, move |s, tx| {
         let r = &s.run;
-        // The Browse dialog and UAC prompts take the focus on purpose.
-        let same_open =
-            r.generation == generation && r.phase == Phase::Open && !r.browsing && !r.running;
+        // UAC prompts take the focus on purpose.
+        let same_open = r.generation == generation && r.phase == Phase::Open && r.running.is_none();
         let foreground =
             win::hwnd(KEY).is_some_and(|h| platform::start_menu::is_foreground(h.0 as isize));
         if r.blur.confirm(same_open, foreground) {
@@ -311,14 +324,20 @@ pub fn close(s: &mut Shell, reason: Close, _: &mut Tx) {
 
 // ---- suggestions ----------------------------------------------------------------------------
 
+/// Replaces the list under the field, with nothing chosen in it.
+fn list(r: &mut RunState, suggestions: Vec<Suggestion>) {
+    r.completion_generation += 1;
+    r.suggestions = suggestions;
+    r.selected = None;
+}
+
 /// The field's text changed by typing (not by the code: arrow keys, Tab, a reopen).
 fn on_changed(s: &mut Shell, _: &mut Tx) {
     let r = &mut s.run;
     let text = r.command.text.clone();
     r.error = None;
-    r.selected = None;
-    r.completion_generation += 1;
-    r.suggestions = history_suggestions(&r.history, &text);
+    let matches = history_suggestions(&r.history, &text);
+    list(r, matches);
     let Some((dir, prefix)) = logic::completion_query(&text) else {
         return;
     };
@@ -374,9 +393,24 @@ fn history_suggestions(history: &[String], text: &str) -> Vec<Suggestion> {
         .collect()
 }
 
-/// Up/Down: walks the list and shows the entry in the field (the list stays).
+/// Up/Down: walks the list and shows the entry in the field (the list stays). With no list it
+/// walks the history, from the command in the field if it is one of the history's. Any other text
+/// stays in the field: the first key only shows the history.
 fn move_selection(s: &mut Shell, delta: isize) {
     let r = &mut s.run;
+    if r.suggestions.is_empty() && !r.history.is_empty() {
+        let history = history_suggestions(&r.history, "");
+        list(r, history);
+        r.error = None;
+        let typed = r.command.text.trim();
+        r.selected = r
+            .suggestions
+            .iter()
+            .position(|sug| sug.text.eq_ignore_ascii_case(typed));
+        if r.selected.is_none() && !typed.is_empty() {
+            return;
+        }
+    }
     let len = r.suggestions.len();
     if len == 0 {
         return;
@@ -388,8 +422,13 @@ fn move_selection(s: &mut Shell, delta: isize) {
         (Some(i), true) => (i + len - 1) % len,
     };
     r.selected = Some(next);
+    // A folder listing still on its way would change the list under the selection.
+    r.completion_generation += 1;
     let text = r.suggestions[next].text.clone();
-    set_text(r, text);
+    // The only command of the history stays as it was, selected for typing over it.
+    if r.command.text != text {
+        set_text(r, text);
+    }
 }
 
 /// Tab or a click: puts a suggestion in the field and completes from there (a folder gets
@@ -417,12 +456,12 @@ fn set_text(r: &mut RunState, text: String) {
 
 // ---- actions --------------------------------------------------------------------------------
 
-fn run(s: &mut Shell, admin: bool, _: &mut Tx) {
+fn run(s: &mut Shell, run_as: RunAs, _: &mut Tx) {
     let typed = s.run.command.text.trim().to_string();
-    if typed.is_empty() || s.run.running {
+    if typed.is_empty() || s.run.running.is_some() {
         return;
     }
-    s.run.running = true;
+    s.run.running = Some(run_as);
     s.run.error = None;
     // A thread of its own (`app::spawn`): from thread-pool threads `ShellExecuteExW` can
     // report success without starting anything.
@@ -431,6 +470,7 @@ fn run(s: &mut Shell, admin: bool, _: &mut Tx) {
         move || {
             let expanded = logic::expand_env(&typed, env_var);
             let command = logic::split_command(&expanded, platform::run_dialog::exists);
+            let admin = run_as == RunAs::Administrator;
             let result = platform::run_dialog::shell_execute(&command.file, &command.args, admin);
             if result.is_ok() {
                 save_history(&typed);
@@ -438,7 +478,7 @@ fn run(s: &mut Shell, admin: bool, _: &mut Tx) {
             (command.file, result)
         },
         |s, (file, result), tx| {
-            s.run.running = false;
+            s.run.running = None;
             let message = match result {
                 Ok(()) => {
                     close(s, Close::Launch, tx);
@@ -448,44 +488,19 @@ fn run(s: &mut Shell, admin: bool, _: &mut Tx) {
                 Err(RunError::NotFound) => Some(t!("runDialog.notFound", name = file)),
                 Err(RunError::Other(message)) => Some(message),
             };
-            s.run.error = message;
+            if let Some(message) = message {
+                show_error(&mut s.run, message);
+            }
             // A UAC prompt may have taken the foreground.
             refocus(s, tx);
         },
     );
 }
 
-fn browse(s: &mut Shell, _: &mut Tx) {
-    if s.run.browsing {
-        return;
-    }
-    s.run.browsing = true;
-    let filters = [
-        (
-            t!("runDialog.filterPrograms"),
-            "*.exe;*.pif;*.com;*.bat;*.cmd".to_string(),
-        ),
-        (t!("runDialog.filterAll"), "*.*".to_string()),
-    ];
-    crate::app::spawn(
-        "run-browse",
-        move || {
-            let filters: Vec<(&str, &str)> = filters
-                .iter()
-                .map(|(label, spec)| (label.as_str(), spec.as_str()))
-                .collect();
-            crate::ui::file_dialog::pick_file(&filters)
-        },
-        |s, picked, tx| {
-            s.run.browsing = false;
-            if let Some(path) = picked {
-                let text = logic::quote_path(&path.to_string_lossy());
-                set_text(&mut s.run, text);
-                on_changed(s, tx);
-            }
-            refocus(s, tx);
-        },
-    );
+/// Shows `message` under the field, in place of the list.
+fn show_error(r: &mut RunState, message: String) {
+    list(r, Vec::new());
+    r.error = Some(message);
 }
 
 /// Keys the panel handles before the field (`on_key_preview`): true when handled.
@@ -496,10 +511,11 @@ fn on_key(s: &mut Shell, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     let m = key.mods;
     match key.key {
-        Key::Enter if m.ctrl && m.shift => run(s, true, tx),
+        Key::Enter if m.ctrl && m.shift => run(s, RunAs::Administrator, tx),
         Key::Up if !m.ctrl && !m.alt => move_selection(s, -1),
         Key::Down if !m.ctrl && !m.alt => move_selection(s, 1),
-        Key::Tab if !s.run.suggestions.is_empty() && !m.ctrl && !m.alt => {
+        // With no list it does nothing: there is nowhere else for the focus to go.
+        Key::Tab if !m.ctrl && !m.alt => {
             let index = s.run.selected.unwrap_or(0);
             accept(s, index, tx);
         }
@@ -511,10 +527,10 @@ fn on_key(s: &mut Shell, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
 
 // ---- preview ------------------------------------------------------------------------------
 
-/// The overlay preview harness (`overlay::preview`): the window open with a typed command,
-/// suggestions from a fake history and the folder it names, and `error` under the field.
+/// The overlay preview harness (`overlay::preview`): the window open with `typed` in the field
+/// and, under it, `error` or suggestions from a fake history and folder (none before typing).
 #[cfg(debug_assertions)]
-pub fn preview_setup(s: &mut Shell, error: Option<String>) {
+pub fn preview_setup(s: &mut Shell, typed: &str, error: Option<String>) {
     let r = &mut s.run;
     r.phase = Phase::Open;
     r.open = true;
@@ -522,21 +538,22 @@ pub fn preview_setup(s: &mut Shell, error: Option<String>) {
     r.history = ["notepad", "cmd", "control", "calc"]
         .map(String::from)
         .to_vec();
-    set_text(r, "c".into());
+    set_text(r, typed.into());
     r.command.focused = true;
-    r.suggestions = history_suggestions(&r.history, "c");
+    if let Some(message) = error {
+        show_error(r, message);
+        return;
+    }
+    if typed.is_empty() {
+        return;
+    }
+    r.suggestions = history_suggestions(&r.history, typed);
     r.suggestions.push(Suggestion {
         text: r"C:\Program Files".into(),
         kind: Kind::Folder,
         matched: 1,
     });
-    r.suggestions.push(Suggestion {
-        text: r"C:\config.sys".into(),
-        kind: Kind::File,
-        matched: 1,
-    });
-    r.selected = Some(1);
-    r.error = error;
+    r.selected = Some(0);
 }
 
 /// The window's logical size (see `platform::run_dialog::placement`).
@@ -619,6 +636,10 @@ fn start_dev_trigger(suffix: &str) {
 mod tests {
     use super::*;
 
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
     fn sug(text: &str, kind: Kind) -> Suggestion {
         Suggestion {
             text: text.into(),
@@ -645,6 +666,22 @@ mod tests {
         );
         let texts: Vec<_> = merged.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts, [r"C:\Windows", "notepad"]);
+    }
+
+    #[test]
+    fn the_list_never_passes_its_maximum() {
+        let history = strings(&["c1", "c2", "c3", "c4", "c5", "c6"]);
+        let matches = history_suggestions(&history, "c");
+        assert_eq!(matches.len(), MAX_SUGGESTIONS);
+        let paths = |n: usize| -> Vec<_> {
+            (0..n)
+                .map(|i| sug(&format!(r"C:\{i}"), Kind::Folder))
+                .collect()
+        };
+        for n in 0..=MAX_SUGGESTIONS {
+            let merged = merge_suggestions(paths(n), matches.clone());
+            assert_eq!(merged.len(), MAX_SUGGESTIONS, "{n} paths");
+        }
     }
 
     #[test]
@@ -675,9 +712,179 @@ mod tests {
         s.run.entered = true;
         s.run.suggestions = suggestions;
         s.run.command.focused = true;
-        let mut rt = rune::Runtime::new(s, view::view, (520., 440.), rune::Env::default());
+        runtime(s)
+    }
+
+    /// The window at its real size.
+    fn runtime(s: Shell) -> rune::Runtime<Shell> {
+        let size = (
+            platform::run_dialog::WIDTH as f32,
+            platform::run_dialog::HEIGHT as f32,
+        );
+        let mut rt = rune::Runtime::new(s, view::view, size, rune::Env::default());
         rt.frame(0.);
         rt
+    }
+
+    /// The window as it opens with this history.
+    fn just_opened(history: &[&str]) -> rune::Runtime<Shell> {
+        let mut s = Shell::new(crate::state::Settings::default(), None);
+        reset(&mut s.run, strings(history));
+        s.run.entered = true;
+        s.run.command.focused = true;
+        runtime(s)
+    }
+
+    fn type_text(rt: &mut rune::Runtime<Shell>, text: &str) {
+        rt.ime(rune::Ime::Commit(text.into()));
+        rt.frame(1. / 60.);
+    }
+
+    fn show(rt: &mut rune::Runtime<Shell>, change: impl FnOnce(&mut RunState)) {
+        change(&mut rt.state.run);
+        rt.invalidate();
+        // Long enough for anything that moves to settle.
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+    }
+
+    /// `[x, y, width, height]` of the element, if it is drawn.
+    fn rect(rt: &rune::Runtime<Shell>, key: &str) -> Option<[f32; 4]> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .map(|e| e.rect)
+    }
+
+    const HISTORY: &[&str] = &["notepad", "cmd", "control", "calc", "regedit"];
+
+    #[test]
+    fn it_opens_with_the_last_command_selected_and_no_list() {
+        let mut rt = just_opened(HISTORY);
+        assert_eq!(rt.state.run.command.text, "notepad");
+        assert!(rt.state.run.suggestions.is_empty());
+        assert_eq!(rect(&rt, "run/suggestions"), None);
+        // Tab has nothing to complete and leaves the focus where it is.
+        press(&mut rt, rune::Key::Tab, false);
+        assert_eq!(rt.state.run.command.text, "notepad");
+        // Typing replaces the command and brings the list.
+        type_text(&mut rt, "c");
+        assert_eq!(rt.state.run.command.text, "c");
+        assert_eq!(rt.state.run.suggestions.len(), 3);
+        assert!(rect(&rt, "run/suggestions").is_some());
+    }
+
+    #[test]
+    fn down_on_open_goes_to_the_command_before_the_last() {
+        let mut rt = just_opened(HISTORY);
+        press(&mut rt, rune::Key::Down, false);
+        assert_eq!(rt.state.run.command.text, "cmd");
+        assert_eq!(rt.state.run.selected, Some(1));
+        assert_eq!(rt.state.run.suggestions.len(), MAX_SUGGESTIONS);
+        press(&mut rt, rune::Key::Up, false);
+        assert_eq!(rt.state.run.command.text, "notepad");
+
+        let mut rt = just_opened(HISTORY);
+        press(&mut rt, rune::Key::Up, false);
+        assert_eq!(rt.state.run.command.text, "calc");
+    }
+
+    #[test]
+    fn arrows_with_one_command_or_none_leave_the_field_alone() {
+        let mut rt = just_opened(&["notepad"]);
+        for key in [rune::Key::Down, rune::Key::Down, rune::Key::Up] {
+            press(&mut rt, key, false);
+            assert_eq!(rt.state.run.command.text, "notepad");
+            assert_eq!(rt.state.run.selected, Some(0));
+        }
+        // Still selected, so typing replaces it.
+        type_text(&mut rt, "x");
+        assert_eq!(rt.state.run.command.text, "x");
+
+        let mut rt = just_opened(&[]);
+        press(&mut rt, rune::Key::Down, false);
+        assert_eq!(rt.state.run.command.text, "");
+        assert_eq!(rt.state.run.selected, None);
+    }
+
+    #[test]
+    fn the_first_arrow_keeps_a_text_that_matches_nothing() {
+        let mut rt = just_opened(HISTORY);
+        type_text(&mut rt, "ping 8");
+        assert!(rt.state.run.suggestions.is_empty());
+        press(&mut rt, rune::Key::Up, false);
+        assert_eq!(rt.state.run.command.text, "ping 8");
+        assert_eq!(rt.state.run.selected, None);
+        assert_eq!(rt.state.run.suggestions.len(), MAX_SUGGESTIONS);
+        press(&mut rt, rune::Key::Down, false);
+        assert_eq!(rt.state.run.command.text, "notepad");
+    }
+
+    #[test]
+    fn an_error_takes_the_place_of_the_list_until_a_key() {
+        let mut rt = just_opened(HISTORY);
+        type_text(&mut rt, "c");
+        let late_listing = rt.state.run.completion_generation;
+        show(&mut rt, |r| show_error(r, "No such thing".into()));
+        assert!(rect(&rt, "run/error").is_some());
+        assert_eq!(rect(&rt, "run/suggestions"), None);
+        assert_ne!(rt.state.run.completion_generation, late_listing);
+
+        press(&mut rt, rune::Key::Down, false);
+        assert_eq!(rt.state.run.error, None);
+        assert_eq!(rt.state.run.command.text, "c");
+        assert_eq!(rect(&rt, "run/error"), None);
+        assert!(rect(&rt, "run/suggestions").is_some());
+
+        show(&mut rt, |r| show_error(r, "No such thing".into()));
+        type_text(&mut rt, "x");
+        assert_eq!(rt.state.run.error, None);
+        assert_eq!(rect(&rt, "run/error"), None);
+    }
+
+    #[test]
+    fn the_field_stays_put_and_the_panel_fits_the_window() {
+        let window = platform::run_dialog::HEIGHT as f32;
+        let mut rt = just_opened(HISTORY);
+        let field = rect(&rt, "run/field").expect("field drawn");
+        let mut check = |what: &str, change: &dyn Fn(&mut RunState)| -> f32 {
+            show(&mut rt, change);
+            assert_eq!(rect(&rt, "run/field"), Some(field), "{what}");
+            let [_, y, _, h] = rect(&rt, "run/panel").expect("panel drawn");
+            assert!(
+                y + h <= window - view::PAD_BOTTOM + 0.5,
+                "{what}: ends at {}",
+                y + h
+            );
+            y + h
+        };
+        let alone = check("alone", &|_| {});
+        let full = check("full list", &|r| {
+            let all = history_suggestions(&r.history, "");
+            list(r, all);
+        });
+        // A full list ends right over the shadow's margin, just above the dock.
+        assert!((full - (window - view::PAD_BOTTOM)).abs() <= 0.5, "{full}");
+        let short = check("error", &|r| show_error(r, "No such thing".into()));
+        assert!(alone < short && short < full);
+        let words = "Windows could not do this for a reason it explains. ".repeat(40);
+        let long = check("long error", &|r| show_error(r, words.clone()));
+        assert!(short < long);
+        check("long path", &|r| show_error(r, r"C:\folder".repeat(200)));
+    }
+
+    #[test]
+    fn enter_runs_and_ctrl_shift_enter_runs_as_administrator() {
+        // `app::spawn` starts nothing in tests, so the command stays on its way.
+        for (ctrl_shift, run_as) in [(false, RunAs::User), (true, RunAs::Administrator)] {
+            let mut rt = just_opened(HISTORY);
+            press(&mut rt, rune::Key::Enter, ctrl_shift);
+            assert_eq!(rt.state.run.running, Some(run_as));
+            let mut rt = just_opened(&[]);
+            press(&mut rt, rune::Key::Enter, ctrl_shift);
+            assert_eq!(rt.state.run.running, None);
+        }
     }
 
     fn press(rt: &mut rune::Runtime<Shell>, key: rune::Key, ctrl_shift: bool) {
