@@ -484,6 +484,24 @@ and a click outside give the focus back (`start::restore_foreground`). Start's i
 (`start::icons::IconCache`, a small worker pool) and stay for the session. Start's open state is
 reported with `start_menu::set_visible` so the dock stays up underneath.
 
+A close is immediate for everything but the picture (`start::fade`, used by both). The state
+changes and `on_hidden` is reported at once, the focus goes back in the next turn of the UI
+thread, and the window becomes click-through and non-activating until the next show. The panel
+leaves the view, Rune fades a frozen picture of it that takes no input (`motion::FEEDBACK`), then
+timers draw a blank frame and hide the window 40 ms later; a generation counter drops them after a
+reopen, which goes on from the picture. With "Animation effects" off there is no wait for a fade.
+After a launch the window stays in front until it hides, so that Windows lets the new app come to
+the front.
+
+A shared window animates a commit only when input in that window caused it or its own `Tx` calls
+`animated()`; the `Tx` of `app::update` and of bus events belongs to another window. The first
+frame after a show lands whole too. That is why `Fade::poll`, run by the window itself, starts the
+entrance one frame after the show and asks for the motion of each open and close.
+
+In Start each page (pins, folder, all apps, search) has a key of its own and fades in as it rises
+(`motion::MENU`); the last one goes at once. The search page keeps its key while the query changes,
+so typing animates nothing but its first appearance.
+
 ## `settings_window` and `onboarding`
 
 `settings_window`: a `Surface::panel` (`Role::Settings`) with Mica,
@@ -618,7 +636,7 @@ scene headlessly, e.g. `KIRI_PANELS_PREVIEW=1 kiri.exe --snap music.png --scene 
 ## Known Rune issues
 
 * Debug builds need the 16 MiB main-thread stack (`build.rs`).
-* The Start panel's open transition scales from 0.98 (`start/view.rs`); besides the look, the
+* The Start panel's closing transition scales to 0.98 (`start/view.rs`); besides the look, the
   scale makes Rune register its shader-backed layer passes, which the drag preview of a pinned
   tile needs (without it, a debug build panics while dragging: "shader-backed layer prepared
   without LAYER_SHADER_EFFECTS_HOOK registered").

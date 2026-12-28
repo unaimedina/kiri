@@ -9,6 +9,7 @@ use rune::TextEdit;
 
 use crate::platform::start_menu::Anchor;
 
+use super::fade::Fade;
 use super::icons::IconCache;
 use super::model::{self, Filter, GridItem, ListRow};
 
@@ -66,6 +67,10 @@ pub struct StartState {
     /// Bumped on every open, so a pending hide or check from an earlier open is ignored.
     pub(super) generation: u64,
     pub(super) blur: BlurGuard,
+    /// How the panel comes and goes.
+    pub(super) fade: Fade,
+    /// The next frame starts at the top of the page.
+    pub(super) scroll_top: bool,
 
     // ---- data ----
     /// The installed apps (and shortcuts), by name.
@@ -135,6 +140,8 @@ impl Default for StartState {
             hwnd: 0,
             generation: 0,
             blur: BlurGuard::default(),
+            fade: Fade::default(),
+            scroll_top: false,
             apps: Vec::new(),
             listed: Vec::new(),
             installed: (Vec::new(), Vec::new()),
@@ -411,6 +418,7 @@ impl StartState {
         self.open = true;
         self.blur.reset();
         self.previous = previous;
+        self.scroll_top = true;
         self.power_open = false;
         self.menu = None;
         self.letters_open = false;
