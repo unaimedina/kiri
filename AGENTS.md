@@ -63,6 +63,14 @@ Before finishing: `bun run i18n:reference`, `bun run i18n:check`, `bun run i18n:
 - Commit messages and pull request descriptions never carry AI attribution: no `Co-Authored-By` trailer for an assistant and no "Generated with" line.
 - If a commit accidentally gets the wrong identity, stop and ask before rewriting any published branch or `main`.
 
+## Orchestration
+
+- **Orchestrator (you):** Claude Opus 5.6
+- **Code / execution:** Claude Opus 5.6 / DeepSeek V4.1 Flash 1213 (in the Claude harness)
+- **Review:** Claude Fable 5.2
+
+Where the Subagents section below names a different model, harness or reviewer, this section wins.
+
 ## Subagents
 
 Pick the cheapest model that can do the task well. Opus orchestrates: it splits the work, writes each brief and reviews every delegated diff before it is committed. In T3 Code, start OpenCode children with `delegate_task` (provider `opencode`) and Claude children with the native `Agent` tool.
