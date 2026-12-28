@@ -459,7 +459,9 @@ Kiri's Start menu (backend `platform::start_menu`) and Run window (Win+R, backen
 `platform::run_dialog`, logic `kiri_logic::run_dialog`) are focusable, topmost `Surface::popup`s
 with no taskbar entry (`Role::Start`, `Role::Run`), created once and then only hidden between
 opens, placed with `win::place_exact`. The Win key or Win+R is swallowed by Kiri's hook, so an
-open takes the foreground with `start_menu::force_foreground` off the UI thread (retried once).
+open takes the foreground with `start_menu::force_foreground` off the UI thread (retried once). With
+an elevated app in front the hook hears nothing: `hooks::elevated` borrows the foreground for the
+time that Win is held.
 They close on Escape, a click outside, losing the focus and after launching something; Escape
 and a click outside give the focus back (`start::restore_foreground`). Start's icons load lazily
 (`start::icons::IconCache`, a small worker pool) and stay for the session. Start's open state is

@@ -27,6 +27,9 @@
 //! could not bring its window in front of it reliably, and that app may be what the
 //! user wants to run something from.
 //!
+//! With an elevated app in front the hook usually doesn't hear the press at all.
+//! `hooks::elevated` takes care of that one, and this machine isn't told about it.
+//!
 //! Keyups can be missed (Win+L moves to the secure desktop, a hook timeout, a keyboard
 //! unplugged), so a Win event more than [`REPEAT_GAP_MS`] after the previous one is a new
 //! press, never auto-repeat; and a held-back Win that stopped repeating that long ago is
@@ -164,7 +167,7 @@ pub struct WinKeyState {
     typed: Vec<u16>,
 }
 
-fn is_win(vk: u16) -> bool {
+pub(crate) fn is_win(vk: u16) -> bool {
     vk == VK_LWIN || vk == VK_RWIN
 }
 
@@ -348,6 +351,11 @@ impl WinKeyState {
         }
         self.combo_used = false;
         self.run_used = false;
+        if env.win_physically_down() {
+            // It went down where the hook couldn't hear it, and this is a repeat. Windows knows
+            // about it, and must see it go up.
+            return Outcome::pass();
+        }
         if env.taskbar_hidden() && env.start_enabled() && !env.foreground_blocks_injection() {
             self.held_back = ev.vk;
             self.forwarded = false;
@@ -1048,6 +1056,21 @@ mod tests {
             let mut typing = desk.clone();
             assert_eq!(typing.press(key), passed());
             assert_eq!(desk.tap(VK_LWIN), [hidden(), does(Action::ToggleStart)]);
+        }
+    }
+
+    #[test]
+    fn a_win_that_went_down_unheard_goes_up_for_windows() {
+        // Pressed over an elevated window, and still held when another one comes to the front.
+        for win in [VK_LWIN, VK_RWIN] {
+            let mut desk = Desk::default();
+            desk.pc.sees(win, true);
+            desk.wait(700);
+            assert_eq!(desk.press(win), passed());
+            assert_eq!(desk.press(win), passed());
+            assert_eq!(desk.release(win), passed());
+            assert!(desk.hook.is_idle() && desk.pc.down.borrow().is_empty());
+            assert_eq!(desk.tap(win), [hidden(), does(Action::ToggleStart)]);
         }
     }
 

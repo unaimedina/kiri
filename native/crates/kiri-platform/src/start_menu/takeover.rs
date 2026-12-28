@@ -1,7 +1,7 @@
 //! Kiri's menu in place of the one of Windows when that one opens anyway.
 //!
-//! The keyboard hook misses some presses of the Win key: with an elevated app in front, when it
-//! answers too late, and Ctrl+Esc isn't its business at all. The menu of Windows opens then. It
+//! The keyboard hook misses some presses of the Win key: a very short one with an elevated app in
+//! front, when it answers too late, and Ctrl+Esc isn't its business at all. The menu of Windows opens then. It
 //! also opens when Windows has removed the hook, so the hook is installed anew each time.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};

@@ -323,7 +323,7 @@ pub fn close(s: &mut Shell, _: &mut Tx, reason: Close) {
 
 /// The window to give the focus back to on close (not the menu itself).
 fn previous_foreground(menu: isize) -> isize {
-    let foreground = unsafe { GetForegroundWindow() }.0 as isize;
+    let foreground = platform::start_menu::real_front(unsafe { GetForegroundWindow() }.0 as isize);
     if foreground == 0 || foreground == menu {
         0
     } else {

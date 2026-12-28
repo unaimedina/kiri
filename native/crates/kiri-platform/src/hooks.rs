@@ -21,6 +21,7 @@ use crate::state::SHUTTING_DOWN;
 
 mod capture;
 mod edges;
+mod elevated;
 pub(crate) mod input;
 mod integrity;
 mod keyboard;
@@ -30,6 +31,7 @@ mod pointer;
 mod shell_events;
 
 pub(crate) use capture::poll as poll_capture_ui;
+pub(crate) use elevated::real_front;
 pub(crate) use keyboard::distrust as distrust_keyboard_hook;
 
 /// How often the hooks are looked after.
@@ -40,6 +42,7 @@ pub fn start() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
         keyboard::start();
+        elevated::start();
         pointer::start();
         mouse::start();
         shell_events::start();

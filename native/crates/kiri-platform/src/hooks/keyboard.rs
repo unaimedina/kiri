@@ -27,7 +27,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
-use super::{create_message_queue, guarded, input, integrity, mouse, next_message, Hook, Ticker};
+use super::elevated::Borrowed;
+use super::{
+    create_message_queue, elevated, guarded, input, integrity, mouse, next_message, Hook, Ticker,
+};
 use crate::bus::{emit, Event};
 use crate::diagnostics::record;
 use crate::state::NATIVE_TASKBAR_HIDDEN;
@@ -183,6 +186,23 @@ fn physical_key(message: u32, raw: &KBDLLHOOKSTRUCT) -> Option<KeyEvent> {
 
 /// Whether the event stops here.
 fn handle(event: KeyEvent) -> bool {
+    if let Some(meaning) = elevated::on_key(event) {
+        // Windows knows about this Win: it must see it go up, but not as a lone press.
+        match meaning {
+            Borrowed::OpenMenu => {
+                input::tap(MASK_KEY);
+                if let Some(worker) = ACTIONS.get() {
+                    let _ = worker.send(Action::ToggleStart);
+                }
+            }
+            Borrowed::NoMenu => {
+                input::tap(MASK_KEY);
+                elevated::give_back_last();
+            }
+            Borrowed::Wait | Borrowed::Shortcut => {}
+        }
+        return false;
+    }
     let outcome = KEYS.try_with(|keys| {
         let mut keys = keys.try_borrow_mut().ok()?;
         Some(keys.on_key(event, &System))

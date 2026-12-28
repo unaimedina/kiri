@@ -27,7 +27,7 @@ const SETTLE: Duration = Duration::from_millis(60);
 /// The window in front, or 0.
 pub fn foreground_window() -> isize {
     // SAFETY: no arguments.
-    unsafe { GetForegroundWindow() }.0 as isize
+    crate::start_menu::real_front(unsafe { GetForegroundWindow() }.0 as isize)
 }
 
 /// The first of these windows that was in front, itself or through a dialog or flyout of its own.
