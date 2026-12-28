@@ -1,9 +1,10 @@
 //! The Run window's view: a glass panel like the Start menu's that is the command field, and
 //! grows downwards for the suggestions (the Run history and the file system) or an error.
-use rune::{col, el, row, text, Cx, El, PointerPress, Spring, Tx};
+use rune::{col, row, text, Cx, El, PointerPress, Transition, Tx};
 
 use super::{Close, Kind, Phase, RunAs, Suggestion};
 use crate::anim::motion;
+use crate::start::fade::POSED_OPACITY;
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Shell};
 use crate::t;
@@ -22,8 +23,6 @@ const ROW_H: f32 = 32.;
 const ERROR_PAD_BOTTOM: f32 = 16.;
 /// What fits in the window under the field. Windows' own messages take two or three lines.
 const ERROR_LINES: usize = 6;
-/// Same entrance as the Start menu (stiffness 520, damping 39, mass 0.7).
-const ENTRANCE: Spring = Spring::from_omega_zeta(27.3, 1.0);
 
 fn suggestion(p: &Palette, index: usize, s: &Suggestion, selected: bool) -> El {
     // History rows are plain text; only paths say whether they are a folder or a file.
@@ -79,10 +78,24 @@ fn suggestion(p: &Palette, index: usize, s: &Suggestion, selected: bool) -> El {
 /// The Run window.
 pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
     let r = &s.run;
+    let root = col()
+        .key("run/root")
+        .w_full()
+        .h_full()
+        .pt(PAD_TOP)
+        .px(PAD_X)
+        .pb(PAD_BOTTOM)
+        .on_key_preview(super::on_key)
+        .on_background_press(|s: &mut Shell, tx: &mut Tx| super::close(s, Close::ClickOutside, tx))
+        .on_secondary_press(|s: &mut Shell, _: PointerPress, tx: &mut Tx| {
+            super::close(s, Close::ClickOutside, tx)
+        });
     if r.phase != Phase::Open {
-        return el().key("run/root").w_full().h_full();
+        // Nothing but the picture of the panel that Rune fades (see `close`).
+        return root;
     }
     let p = s.palette();
+    let posed = r.fade.is_posed();
     let field = row()
         .key("run/field")
         .h(FIELD_H)
@@ -103,10 +116,16 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         );
 
     let mut panel = glass::panel(col().key("run/panel"), p, RADIUS)
-        .offset(0., if r.entered { 0. } else { motion::RISE })
-        .offset_motion(ENTRANCE)
-        .opacity(if r.entered { 1. } else { 0. })
-        .opacity_motion(ENTRANCE)
+        // Rises in as the Start menu does, and leaves the way it came, quicker.
+        .opacity(if posed { POSED_OPACITY } else { 1. })
+        .opacity_motion(motion::ENTER)
+        .offset(0., if posed { motion::RISE } else { 0. })
+        .offset_motion(motion::ENTER)
+        .transition(Transition::asymmetric(
+            Transition::none(),
+            Transition::offset(0., motion::RISE),
+        ))
+        .transition_motion(motion::ENTER, motion::FEEDBACK)
         // Presses on the panel stay on it (the root closes on a press outside).
         .on_background_press(|_: &mut Shell, _: &mut Tx| {})
         .on_secondary_press(|_: &mut Shell, _: PointerPress, _: &mut Tx| {})
@@ -145,17 +164,5 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         );
     }
 
-    col()
-        .key("run/root")
-        .w_full()
-        .h_full()
-        .pt(PAD_TOP)
-        .px(PAD_X)
-        .pb(PAD_BOTTOM)
-        .on_key_preview(super::on_key)
-        .on_background_press(|s: &mut Shell, tx: &mut Tx| super::close(s, Close::ClickOutside, tx))
-        .on_secondary_press(|s: &mut Shell, _: PointerPress, tx: &mut Tx| {
-            super::close(s, Close::ClickOutside, tx)
-        })
-        .child(panel)
+    root.child(panel)
 }

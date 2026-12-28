@@ -7,6 +7,7 @@
 //! belongs to the window behind. When the content changes width the window is placed again
 //! ([`sync_rect`]); running apps that open or close while the pointer is on the dock (or a
 //! press, drag or popup is in progress) wait until it is away, so nothing moves under it.
+//! [`glide`] draws the way there, and the way into and out of the bottom edge.
 //!
 //! Actions run on release: [`bar`] reads the press, [`actions`] runs it. Tooltips, window
 //! previews (live DWM thumbnails), menus, the hidden tray and Add App share one popup window
@@ -19,6 +20,7 @@
 pub mod actions;
 mod bar;
 mod data;
+mod glide;
 pub mod icons;
 pub mod items;
 mod lifetime;
@@ -36,6 +38,7 @@ use kiri_logic::dock_items::DockItems;
 use kiri_logic::dock_layout::{self, Held, Slot};
 use rune::{Cx, El, Pixels, PointerButton, Tx};
 
+use crate::anim::FrameClock;
 use crate::platform;
 use crate::platform::bus::Event;
 use crate::platform::monitor::Monitor;
@@ -99,6 +102,21 @@ pub enum Item {
     ShowDesktop,
 }
 
+/// What the dock shows first arrives in parts. Until all of them are there it isn't growing, only
+/// appearing.
+#[derive(Clone, Copy, Debug, Default)]
+struct Arrived {
+    pins: bool,
+    windows: bool,
+    extras: bool,
+}
+
+impl Arrived {
+    fn all(self) -> bool {
+        self.pins && self.windows && self.extras
+    }
+}
+
 /// A press on the bar, until its release.
 #[derive(Clone, Debug)]
 struct Press {
@@ -150,6 +168,7 @@ pub struct DockState {
     /// Number of the last request of windows and of extras: only its answer counts.
     poll_seq: u64,
     extras_seq: u64,
+    arrived: Arrived,
     // ---- images ----
     icons: icons::IconStore,
     custom_icons: HashMap<String, Pixels>,
@@ -159,8 +178,6 @@ pub struct DockState {
     /// Physical pixel size icons are decoded at.
     icon_px: u32,
     // ---- pointer ----
-    /// The window's width in view points (zoomed by `kiri-scale`).
-    view_w: f32,
     inside: bool,
     hovered: Option<Item>,
     hover_since: Option<Instant>,
@@ -189,6 +206,8 @@ pub struct DockState {
     launching: HashMap<String, Instant>,
     popup: Option<popup::Popup>,
     popup_gen: u64,
+    /// The popup's picture coming in and going out.
+    popup_fade: popup::Fade,
     /// Add App's search field.
     add_query: rune::TextEdit,
     /// The window in front when a popup that takes focus opened (given back on Escape).
@@ -196,8 +215,12 @@ pub struct DockState {
     thumbs: Vec<platform::thumbnail::Thumbnail>,
     // ---- placement ----
     monitor: Option<Monitor>,
-    /// The pill's physical rect (also while tucked).
+    /// The pill's physical rect where it belongs (also while it moves there or is tucked).
     bar_rect: IntRect,
+    /// Where the window was last placed. While something moves it can be larger than the pill.
+    placed: Option<IntRect>,
+    /// What is drawn while the pill moves.
+    glide: glide::Glide,
     hooks_started: bool,
     /// The last safety re-sync ([`RESYNC`]).
     resynced: Option<Instant>,
@@ -219,12 +242,12 @@ impl Default for DockState {
             repair_pins_later: false,
             poll_seq: 0,
             extras_seq: 0,
+            arrived: Arrived::default(),
             icons: icons::IconStore::default(),
             custom_icons: HashMap::new(),
             start_icon: None,
             settings_icon: None,
             icon_px: 0,
-            view_w: 0.,
             inside: false,
             hovered: None,
             hover_since: None,
@@ -243,11 +266,14 @@ impl Default for DockState {
             launching: HashMap::new(),
             popup: None,
             popup_gen: 0,
+            popup_fade: popup::Fade::default(),
             add_query: rune::TextEdit::default(),
             popup_restore: 0,
             thumbs: Vec::new(),
             monitor: None,
             bar_rect: IntRect::new(0, 0, 0, 0),
+            placed: None,
+            glide: glide::Glide::default(),
             hooks_started: false,
             resynced: None,
         }
@@ -258,6 +284,24 @@ impl Default for DockState {
 /// never write it: no settings, pins, icon cache or custom icon changes. Neither do tests.
 pub fn read_only() -> bool {
     cfg!(test) || crate::app::dev_instance().is_some()
+}
+
+/// Whether the user wants things to move ("Animation effects" in Windows' settings).
+fn animations_enabled() -> bool {
+    #[cfg(test)]
+    return tests::animations();
+    #[cfg(not(test))]
+    platform::system::animations_enabled()
+}
+
+/// Seconds since the last frame. Tests draw theirs at 60 Hz, however long they take.
+fn frame_time(clock: &mut FrameClock) -> f32 {
+    let time = clock.tick();
+    if cfg!(test) {
+        1. / 60.
+    } else {
+        time
+    }
 }
 
 /// `KIRI_DOCK_DEV_LIFT` (dev instances only): raise the dock by that many logical pixels so
@@ -330,27 +374,18 @@ pub fn rect(s: &Shell, m: &Monitor) -> IntRect {
     )
 }
 
-/// The strip a tucked pill leaves on the bottom edge: as wide as the pill, so it comes back
-/// where it was (and the rest of the edge stays the windows').
-fn strip_rect(bar: IntRect) -> IntRect {
-    IntRect::new(bar.x, bar.bottom() - STRIP_PX, bar.width, STRIP_PX)
-}
-
-/// Places the window again when the pill's rect changed (its content changed width, the
-/// window in front was maximized, a setting changed) and reports it.
+/// Reports the pill's rect when it changed (its content changed width, the window in front was
+/// maximized, a setting changed), and sends the pill, its tiles and the window there.
 pub(crate) fn sync_rect(s: &mut Shell) {
     let Some(m) = s.dock.monitor else {
         return;
     };
     let r = rect(s, &m);
-    if r == s.dock.bar_rect {
-        return;
+    if r != s.dock.bar_rect {
+        s.dock.bar_rect = r;
+        platform::shell::set_dock_bar_rect(r);
     }
-    s.dock.bar_rect = r;
-    platform::shell::set_dock_bar_rect(r);
-    if !s.dock.window_hidden {
-        win::place(KEY, if s.dock.tucked { strip_rect(r) } else { r });
-    }
+    glide::follow(s, true);
 }
 
 /// Opens the dock surface on `m` (called by `shell::open`).
@@ -358,6 +393,7 @@ pub fn open(s: &mut Shell, _: &mut Tx, m: &Monitor) {
     let r = rect(s, m);
     s.dock.bar_rect = r;
     s.dock.monitor = Some(*m);
+    s.dock.placed = Some(r);
     Surface::overlay(KEY, r, view)
         .role(Role::Dock)
         .title("Kiri dock")
@@ -503,8 +539,8 @@ pub fn replace(s: &mut Shell, tx: &mut Tx) {
     s.dock.bar_rect = r;
     s.dock.monitor = Some(m);
     platform::shell::set_dock_bar_rect(r);
-    win::place(KEY, if s.dock.tucked { strip_rect(r) } else { r });
-    popup::close(s, tx);
+    glide::reset(s);
+    popup::close_now(s, tx);
     // The pointer isn't where it was on the bar.
     lifetime::forget_hover(s);
     data::set_icon_px(s);
@@ -520,17 +556,13 @@ fn cursor() -> Option<(i32, i32)> {
     platform::monitor::cursor_position()
 }
 
-/// Whether the pointer is on the pill or the popup (by cursor position, not hover events).
+/// Whether the pointer is on the pill or the popup (by cursor position, not hover events). While
+/// the pill slides, only on the part that is out.
 fn pointer_on_dock(s: &Shell) -> bool {
     let Some((x, y)) = cursor() else {
         return false;
     };
-    let bar = if s.dock.tucked {
-        strip_rect(s.dock.bar_rect)
-    } else {
-        s.dock.bar_rect
-    };
-    bar.contains(x, y) || popup::rect(s).is_some_and(|r| r.contains(x, y))
+    glide::visible(s).contains(x, y) || popup::rect(s).is_some_and(|r| r.contains(x, y))
 }
 
 /// Something keeps the bar up: the pointer on it, a press, a popup, a native tray menu.
@@ -553,7 +585,8 @@ fn update_visibility(s: &mut Shell, tx: &mut Tx) {
             // Whatever took the screen may also take the pointer's leave and release.
             lifetime::forget_hover(s);
             lifetime::forget_press(s);
-            popup::close(s, tx);
+            popup::close_now(s, tx);
+            glide::land(s);
             win::hide(KEY);
         }
         return;
@@ -561,8 +594,7 @@ fn update_visibility(s: &mut Shell, tx: &mut Tx) {
     if s.dock.window_hidden {
         // The pill may have changed width while the window was hidden.
         s.dock.window_hidden = false;
-        let r = s.dock.bar_rect;
-        win::place(KEY, if s.dock.tucked { strip_rect(r) } else { r });
+        glide::reset(s);
         win::show(KEY);
     }
     let auto_hide = match mode(s) {
@@ -573,7 +605,7 @@ fn update_visibility(s: &mut Shell, tx: &mut Tx) {
     if !auto_hide || s.dock.start_menu_open || is_introduced(s) {
         s.dock.outside_since = None;
         if s.dock.tucked {
-            reveal(s);
+            reveal(s, tx);
         }
         return;
     }
@@ -603,19 +635,25 @@ fn tuck(s: &mut Shell, tx: &mut Tx) {
     s.dock.tucked = true;
     s.dock.dwell_since = None;
     lifetime::forget_hover(s);
-    popup::close(s, tx);
-    win::place(KEY, strip_rect(s.dock.bar_rect));
+    popup::close_now(s, tx);
+    glide::slide(s);
+    tx.wake_after(Duration::ZERO);
 }
 
-fn reveal(s: &mut Shell) {
+fn reveal(s: &mut Shell, tx: &mut Tx) {
     s.dock.tucked = false;
     s.dock.dwell_since = None;
     s.dock.outside_since = None;
-    win::place(KEY, s.dock.bar_rect);
+    glide::slide(s);
+    tx.wake_after(Duration::ZERO);
 }
 
-/// The pointer moved in the strip of a tucked dock: dwell, then reveal.
+/// The pointer moved in the window of a tucked dock: dwell in the strip, then reveal. While the
+/// pill is still going down, the rest of the window is nothing to rest on.
 fn strip_move(s: &mut Shell, tx: &mut Tx) {
+    if !pointer_on_dock(s) {
+        return;
+    }
     if s.dock.dwell_since.is_none() {
         s.dock.dwell_since = Some(Instant::now());
     }
@@ -635,7 +673,7 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
     }
 
     if s.dock.tucked && is_introduced(s) {
-        reveal(s);
+        reveal(s, tx);
         changed = true;
     }
 
@@ -645,7 +683,7 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
             if pointer_on_dock(s) {
                 let delay = Duration::from_millis(s.settings.dock_edge_delay() as u64);
                 if since.elapsed() >= delay {
-                    reveal(s);
+                    reveal(s, tx);
                     changed = true;
                 } else {
                     wake = wake.min(TICK);
@@ -703,6 +741,10 @@ pub fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
         }
     }
     sync_rect(s);
+    changed |= glide::step(s);
+    if s.dock.glide.moving() {
+        wake = Duration::ZERO;
+    }
 
     // Safety net: converge on the real windows, tray icons and drives.
     let due = s

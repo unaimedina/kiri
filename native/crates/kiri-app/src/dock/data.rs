@@ -85,6 +85,7 @@ pub(super) fn load_pins(_: &mut Shell) {
             fetch_icon(s, &p.path, Some(&p.name), None);
         }
         refresh_items(s, true);
+        s.dock.arrived.pins = true;
         refresh_windows(s);
     });
 }
@@ -212,6 +213,7 @@ pub(super) fn refresh_windows(s: &mut Shell) {
                 let windows: Vec<AppInfo> = windows.iter().map(items::from_platform).collect();
                 let tray = tray.iter().map(items::tray_from_platform).collect();
                 apply_windows(s, &windows, tray);
+                s.dock.arrived.windows = true;
             }
         },
     );
@@ -330,6 +332,7 @@ pub(super) fn load_extras(s: &mut Shell) {
     let request = s.dock.extras_seq;
     if s.settings.dock_extras_position() == DockExtrasPosition::Off {
         s.dock.extras.clear();
+        s.dock.arrived.extras = true;
         return;
     }
     let px = s.dock.icon_px.max(16);
@@ -352,6 +355,7 @@ pub(super) fn load_extras(s: &mut Shell) {
             if s.dock.extras_seq == request {
                 s.dock.extras = extras;
                 super::sync_rect(s);
+                s.dock.arrived.extras = true;
             }
         },
     );

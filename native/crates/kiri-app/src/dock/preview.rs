@@ -8,7 +8,7 @@
 //! ```
 //!
 //! Scenes: `dock`, `dock-hover`, `dock-icon-only`, `dock-extras`, `dock-large`,
-//! `dock-adaptive` (and the `-light` variant of each).
+//! `dock-adaptive`, and halfway through a move `dock-rising` and `dock-growing` (and the `-light` variant of each).
 use std::collections::BTreeMap;
 
 use kiri_logic::dock_apps::AppInfo;
@@ -131,7 +131,6 @@ fn base(light: bool, settings: &[(&str, &str)]) -> Shell {
     };
     s.dock.start_icon = Some((preset, glyph, image));
     data::refresh_items(&mut s, true);
-    s.dock.bar_rect = super::rect(&s, &s.dock.monitor.unwrap());
     s
 }
 
@@ -155,12 +154,33 @@ fn extras(s: &mut Shell) {
             image: None,
         },
     ];
-    s.dock.bar_rect = super::rect(s, &s.dock.monitor.unwrap());
+    super::sync_rect(s);
 }
 
 fn hover(s: &mut Shell) {
     let key = items::item_key(&s.dock.items.pinned[1]);
     s.dock.hovered = Some(Item::Pin(key));
+}
+
+/// Coming out of the bottom edge.
+fn rising(s: &mut Shell) {
+    s.dock.tucked = true;
+    super::glide::reset(s);
+    s.dock.tucked = false;
+    super::glide::slide(s);
+    super::glide::advance(s, 0.06);
+}
+
+/// Making room for the extras.
+fn growing(s: &mut Shell) {
+    s.dock.arrived = super::Arrived {
+        pins: true,
+        windows: true,
+        extras: true,
+    };
+    super::sync_rect(s);
+    extras(s);
+    super::glide::advance(s, 0.06);
 }
 
 macro_rules! scenes {
@@ -187,22 +207,24 @@ const SCENES: &[(&str, fn(&mut Shell))] = scenes![
     "dock-adaptive" => &[("kiri-dock-mode", "fixed"), ("kiri-dock-adaptive", "true")],
         |s: &mut Shell| {
             s.dock.maximized = true;
-            s.dock.bar_rect = super::rect(s, &s.dock.monitor.unwrap());
+            super::sync_rect(s);
         },
+    "dock-rising" => &[], rising,
+    "dock-growing" => &[("kiri-dock-extras-position", "right")], growing,
 ];
 
 fn init() -> Shell {
     base(false, &[])
 }
 
-/// The pill at its window size, on the bottom edge of a desktop.
+/// The dock's window at its size, on the bottom edge of a desktop.
 fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let desktop = if s.palette().is_light {
         rune::Color::srgb(0xd9dde4)
     } else {
         rune::Color::srgb(0x2b3442)
     };
-    let r = s.dock.bar_rect;
+    let r = s.dock.placed.unwrap_or(s.dock.bar_rect);
     col()
         .w_full()
         .h_full()

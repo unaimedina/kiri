@@ -6,7 +6,6 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::bus::{emit, Event};
-use crate::windows::{is_visible, Role};
 
 mod foreground;
 mod native;
@@ -57,7 +56,8 @@ fn is_same_click(visible: bool, since_blur: Option<Duration>) -> bool {
 }
 
 fn request_toggle(anchor: Anchor) {
-    let visible = VISIBLE.load(Ordering::Relaxed) || is_visible(Role::Start);
+    // Not whether its window is on screen: a closed menu fades there for a moment.
+    let visible = VISIBLE.load(Ordering::Relaxed);
     let blurred = *BLURRED.lock().unwrap_or_else(PoisonError::into_inner);
     if !is_same_click(visible, blurred.map(|at| at.elapsed())) {
         emit(Event::StartMenuToggle(anchor));

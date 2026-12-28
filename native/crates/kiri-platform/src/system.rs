@@ -231,6 +231,27 @@ pub fn snapshot() -> SystemSnapshot {
     }
 }
 
+// ---- Animations ----
+
+/// Whether the user wants animations ("Animation effects" in Windows' settings). Rune's own
+/// motion already follows it; ask here before moving something by hand or waiting for it.
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut enabled = windows::core::BOOL(1);
+    // SAFETY: Windows writes one BOOL, which lives through the call.
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    asked.is_err() || enabled.as_bool()
+}
+
 // ---- Windows' tools ----
 
 pub fn open_sound_settings() {

@@ -7,12 +7,14 @@ use std::borrow::Cow;
 use kiri_logic::reorder::DropZone;
 use kiri_logic::start_menu::{PinEntry, PowerAction, Tab, COLUMNS};
 use rune::{
-    col, el, row, text, Align, Cx, El, GrowthSpec, KeyEvent, PayloadHover, PayloadHoverPhase,
+    col, el, row, text, Align, Anim, Cx, El, GrowthSpec, KeyEvent, PayloadHover, PayloadHoverPhase,
     ScrollSpec, Side, Transition, Tx, Vec2,
 };
 
+use super::fade::POSED_OPACITY;
 use super::model::{self, Empty, Filter, GridItem, ListRow, MenuContext, MenuItem};
 use super::state::{grid_row_key, list_row_key, DraggedPin, MenuTarget, StartState};
+use crate::anim::motion;
 use crate::state::theme::{rgba, ColorExt, Palette};
 use crate::state::Shell;
 use crate::t;
@@ -41,6 +43,9 @@ const LIST_ICON: f32 = 24.;
 /// Letters per row of the letter picker.
 const LETTER_COLUMNS: usize = 7;
 
+/// The size the panel grows from as it opens.
+const START_SCALE: f32 = 0.98;
+
 /// Window-level keys (when no element inside the panel has focus).
 pub fn on_key(s: &mut Shell, key: &KeyEvent, tx: &mut Tx) -> bool {
     super::handle_key(s, key, tx)
@@ -48,43 +53,7 @@ pub fn on_key(s: &mut Shell, key: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
     let st = &s.start;
-    if !st.open {
-        // Closed: one blank frame before the window hides (see `close`).
-        return el().w_full().h_full();
-    }
     let p = s.palette();
-    let searching = st.searching();
-    let mut panel = glass::panel(col().key("start/panel"), p, kiri::R_SCREEN)
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .padding(PANEL_PAD)
-        .gap(12.)
-        .on_background_press(|s: &mut Shell| {
-            s.start.menu = None;
-            s.start.power_open = false;
-        })
-        .on_secondary_press(|s: &mut Shell, _, _: &mut Tx| s.start.menu = None)
-        // Rises a few px from the dock it opens from, growing from 98 % about its bottom
-        // centre, and fades in. (The scale also makes Rune register its shader-backed layer
-        // passes, which the drag preview of a pinned tile needs.)
-        .transition(Transition::asymmetric(
-            Transition::scale_anchor(0.98, Vec2::new(0.5, 1.0))
-                .combined(Transition::offset(0., crate::anim::motion::RISE)),
-            Transition::none(),
-        ))
-        .transition_motion(crate::anim::motion::ENTER, crate::anim::motion::FEEDBACK)
-        .child(header(st, p));
-    if !searching {
-        panel = panel.child(tabs(st, p));
-    }
-    if let Some(folder) = st.shown_folder() {
-        if let Some(h) = folder_header(st, p, folder) {
-            panel = panel.child(h);
-        }
-    }
-    panel = panel.child(body(s, p));
-
     let mut root = col()
         .key("start/root")
         .w_full()
@@ -100,8 +69,47 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
         })
         .on_secondary_press(|s: &mut Shell, _, tx: &mut Tx| {
             super::close(s, tx, super::Close::ClickOutside)
+        });
+    if !st.open {
+        // Closed: nothing but the picture of the panel that Rune fades, then a blank frame
+        // before the window hides (see `close`).
+        return root;
+    }
+    let searching = st.searching();
+    let posed = st.fade.is_posed();
+    let mut panel = glass::panel(col().key("start/panel"), p, kiri::R_SCREEN)
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .padding(PANEL_PAD)
+        .gap(12.)
+        .on_background_press(|s: &mut Shell| {
+            s.start.menu = None;
+            s.start.power_open = false;
         })
-        .child(panel);
+        .on_secondary_press(|s: &mut Shell, _, _: &mut Tx| s.start.menu = None)
+        // Rises a few px from the dock it opens from, growing from 98 % about its bottom
+        // centre, and fades in (`fade`).
+        .opacity(if posed { POSED_OPACITY } else { 1. })
+        .opacity_motion(motion::ENTER)
+        .offset(0., if posed { motion::RISE } else { 0. })
+        .offset_motion(motion::ENTER)
+        .origin(0.5, 1.0)
+        .scale(if posed { START_SCALE } else { 1. })
+        .scale_motion(motion::ENTER)
+        // Leaves the way it came, quicker. (The scale also makes Rune register its
+        // shader-backed layer passes, which the drag preview of a pinned tile needs.)
+        .transition(Transition::asymmetric(
+            Transition::none(),
+            Transition::scale_anchor(START_SCALE, Vec2::new(0.5, 1.0))
+                .combined(Transition::offset(0., motion::RISE)),
+        ))
+        .transition_motion(motion::ENTER, motion::FEEDBACK)
+        .child(header(st, p));
+    if !searching {
+        panel = panel.child(tabs(st, p));
+    }
+    root = root.child(panel.child(page(s, p)));
     if st.power_open {
         root = root.child(power_menu(p));
     }
@@ -270,6 +278,36 @@ fn folder_header(st: &StartState, p: &Palette, folder: usize) -> Option<El> {
 }
 
 // ---- body -----------------------------------------------------------------------------------
+
+/// What is under the search field and the tabs: the pins, an open folder, every app or the
+/// search results. Another page takes the place of the last one at once, fading in as it rises.
+fn page(s: &Shell, p: &Palette) -> El {
+    let st = &s.start;
+    let folder = st.shown_folder();
+    let key = if st.searching() {
+        "start/page/search"
+    } else if folder.is_some() {
+        "start/page/folder"
+    } else if st.tab == Tab::All {
+        "start/page/all"
+    } else {
+        "start/page/pinned"
+    };
+    let mut page = col()
+        .key(key)
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .gap(12.)
+        .transition(Transition::opacity().combined(Transition::offset(0., motion::RISE)))
+        .transition_motion(motion::MENU, Anim::INSTANT)
+        // Typing applies at once; only the page that the first letter brings fades in.
+        .enter_in_instant();
+    if let Some(header) = folder.and_then(|folder| folder_header(st, p, folder)) {
+        page = page.child(header);
+    }
+    page.child(body(s, p))
+}
 
 fn body(s: &Shell, p: &Palette) -> El {
     let st = &s.start;
@@ -723,6 +761,8 @@ fn letter_picker(st: &StartState, p: &Palette) -> El {
         .key("start/letters")
         .pin(Some(0.), Some(0.), Some(0.), Some(0.))
         .fill(p.bg_expanded.color())
+        .transition(Transition::opacity())
+        .transition_motion(motion::MENU, motion::FEEDBACK)
         .center()
         .on_background_press(|s: &mut Shell| s.start.letters_open = false)
         .child(col().gap(4.).children(rows))
@@ -756,6 +796,15 @@ fn power_icon(action: PowerAction) -> IconName {
     }
 }
 
+/// A menu rises into place as it fades in, and fades out where it is.
+fn menu_motion(menu: El) -> El {
+    menu.transition(Transition::asymmetric(
+        Transition::opacity().combined(Transition::offset(0., motion::RISE)),
+        Transition::opacity(),
+    ))
+    .transition_motion(motion::MENU, motion::FEEDBACK)
+}
+
 fn power_menu(p: &Palette) -> El {
     let entries = PowerAction::ALL
         .into_iter()
@@ -766,7 +815,7 @@ fn power_menu(p: &Palette) -> El {
             .icon(power_icon(action))
         })
         .collect();
-    ui::menu(p, "start/power-menu", entries, 168.)
+    menu_motion(ui::menu(p, "start/power-menu", entries, 168.))
         .anchored("start/power", Side::Bottom, Align::End, 8.)
         .modal_tx(true, |s: &mut Shell, tx: &mut Tx| {
             s.start.power_open = false;
@@ -814,7 +863,7 @@ fn context_menu(s: &Shell, p: &Palette, target: &MenuTarget, x: f32, y: f32) -> 
             });
         }
     }
-    ui::menu(p, "start/context-menu", entries, 200.)
+    menu_motion(ui::menu(p, "start/context-menu", entries, 200.))
         .anchored_rect([x, y, 0., 0.], Side::Bottom, Align::Start, 2.)
         .modal_tx(true, |s: &mut Shell, tx: &mut Tx| {
             s.start.menu = None;
@@ -958,5 +1007,204 @@ mod tests {
         assert_eq!(rt.state.start.tab, Tab::All);
         press(&mut rt, Key::Tab);
         assert_eq!(rt.state.start.tab, Tab::Pinned);
+    }
+
+    // ---- motion ----
+
+    /// The menu in its own window, as `show` leaves it: a change animates only when input in
+    /// the window caused it or its poll asks, and the first frame lands whole.
+    fn shown() -> Runtime<Shell> {
+        let mut s = shell();
+        s.start.open = false;
+        s.start.search.focused = false;
+        let mut rt = Runtime::new(s, view, (600., 660.), Env::new(true, 1.0));
+        rt.core_mut().enable_motion_needs_cause();
+        rt.poll = Some(crate::start::poll);
+        rt.frame(0.0);
+        reopen(&mut rt);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    fn at_rest() -> Runtime<Shell> {
+        let mut rt = shown();
+        frames(&mut rt, 40);
+        rt
+    }
+
+    /// What `show` does to the state, from outside the window.
+    fn reopen(rt: &mut Runtime<Shell>) {
+        rt.state.start.prepare_open(0);
+        rt.state.start.fade.open(true);
+        rt.invalidate();
+    }
+
+    fn frames(rt: &mut Runtime<Shell>, n: usize) {
+        for _ in 0..n {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn close(rt: &mut Runtime<Shell>, animated: bool) {
+        crate::start::close_as(&mut rt.state, crate::start::Close::FocusLost, animated);
+        rt.invalidate();
+    }
+
+    /// Opacity of the drawn element (its fading picture included).
+    fn opacity(rt: &Runtime<Shell>, key: &str) -> Option<f32> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.opacity)
+    }
+
+    fn drawn(rt: &Runtime<Shell>, key: &str, exiting: bool) -> bool {
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some(key) && e.exiting == exiting)
+    }
+
+    fn type_text(rt: &mut Runtime<Shell>, text: &str) {
+        rt.ime(rune::Ime::Commit(text.into()));
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn it_fades_in_from_its_second_frame_and_then_rests() {
+        let mut rt = shown();
+        assert_eq!(opacity(&rt, "start/panel"), Some(POSED_OPACITY));
+        frames(&mut rt, 3);
+        let half = opacity(&rt, "start/panel").unwrap();
+        assert!(half > 0. && half < 1., "{half}");
+        frames(&mut rt, 40);
+        assert_eq!(opacity(&rt, "start/panel"), Some(1.));
+        assert!(!rt.animating());
+        assert_eq!(rt.wake_deadline(), None);
+    }
+
+    #[test]
+    fn typing_reaches_the_search_field_from_the_first_frame() {
+        let mut rt = shown();
+        assert_eq!(opacity(&rt, "start/panel"), Some(POSED_OPACITY));
+        type_text(&mut rt, "g");
+        assert_eq!(rt.state.start.query, "g");
+        frames(&mut rt, 40);
+        assert_eq!(opacity(&rt, "start/panel"), Some(1.));
+    }
+
+    #[test]
+    fn a_close_is_immediate_and_leaves_a_fading_picture() {
+        let mut rt = at_rest();
+        click(&mut rt, "start/tabs/seg-1");
+        frames(&mut rt, 40);
+        let app = rt.find("start/r1").expect("an app");
+        close(&mut rt, true);
+        assert!(!rt.state.start.open);
+        frames(&mut rt, 3);
+        let half = opacity(&rt, "start/panel").unwrap();
+        assert!(half > 0. && half < 1., "{half}");
+        // It shows what it showed, and nothing in it answers.
+        assert!(drawn(&rt, "start/r1", true));
+        rt.pointer_down(app.0, app.1);
+        rt.pointer_up(app.0, app.1);
+        type_text(&mut rt, "x");
+        press(&mut rt, Key::Tab);
+        assert_eq!(rt.state.start.tab, Tab::All);
+        assert_eq!(rt.state.start.query, "");
+        frames(&mut rt, 12);
+        assert_eq!(opacity(&rt, "start/panel"), None);
+        assert!(!rt.animating());
+        assert_eq!(rt.wake_deadline(), None);
+    }
+
+    #[test]
+    fn the_blank_frame_does_not_wait_for_the_fade() {
+        let mut rt = at_rest();
+        close(&mut rt, true);
+        frames(&mut rt, 2);
+        assert!(opacity(&rt, "start/panel").is_some());
+        let generation = rt.state.start.generation;
+        assert!(crate::start::blank(&mut rt.state, generation));
+        rt.invalidate();
+        frames(&mut rt, 1);
+        assert_eq!(opacity(&rt, "start/panel"), None);
+    }
+
+    #[test]
+    fn without_animations_the_next_frame_is_blank() {
+        let mut rt = at_rest();
+        close(&mut rt, false);
+        frames(&mut rt, 1);
+        assert_eq!(opacity(&rt, "start/panel"), None);
+        rt.state.start.prepare_open(0);
+        rt.state.start.fade.open(false);
+        rt.invalidate();
+        frames(&mut rt, 1);
+        assert_eq!(opacity(&rt, "start/panel"), Some(1.));
+    }
+
+    #[test]
+    fn a_reopen_during_the_fade_goes_on_from_the_picture() {
+        let mut rt = at_rest();
+        click(&mut rt, "start/tabs/seg-1");
+        close(&mut rt, true);
+        frames(&mut rt, 3);
+        let left = opacity(&rt, "start/panel").unwrap();
+        let generation = rt.state.start.generation;
+        reopen(&mut rt);
+        frames(&mut rt, 1);
+        let back = opacity(&rt, "start/panel").unwrap();
+        assert!(back >= left && back < 1., "{left} -> {back}");
+        // The timers of the close come late.
+        assert!(!crate::start::blank(&mut rt.state, generation));
+        assert!(!crate::start::is_closed(&rt.state, generation));
+        frames(&mut rt, 40);
+        assert_eq!(opacity(&rt, "start/panel"), Some(1.));
+        assert_eq!(rt.state.start.tab, Tab::Pinned);
+        assert!(rt.find("start/tile-0").is_some());
+        assert!(!drawn(&rt, "start/panel", true));
+        type_text(&mut rt, "g");
+        assert_eq!(rt.state.start.query, "g");
+    }
+
+    #[test]
+    fn another_tab_fades_in_and_the_last_one_is_gone() {
+        let mut rt = at_rest();
+        click(&mut rt, "start/tabs/seg-1");
+        let entering = opacity(&rt, "start/page/all").unwrap();
+        assert!(entering < 1., "{entering}");
+        assert_eq!(opacity(&rt, "start/page/pinned"), None);
+        frames(&mut rt, 40);
+        assert_eq!(opacity(&rt, "start/page/all"), Some(1.));
+        frames(&mut rt, 20);
+        assert!(!rt.animating());
+    }
+
+    #[test]
+    fn only_the_first_letter_of_a_search_brings_its_page_in() {
+        let mut rt = at_rest();
+        type_text(&mut rt, "e");
+        let first = opacity(&rt, "start/page/search").unwrap();
+        assert!(first < 1., "{first}");
+        frames(&mut rt, 40);
+        for text in ["l", "t", "zz"] {
+            type_text(&mut rt, text);
+            assert_eq!(opacity(&rt, "start/page/search"), Some(1.), "{text}");
+            assert!(!rt.elements().iter().any(|e| e.exiting), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_menu_fades_in_and_out() {
+        let mut rt = at_rest();
+        click(&mut rt, "start/power");
+        assert!(opacity(&rt, "start/power-menu").unwrap() < 1.);
+        frames(&mut rt, 40);
+        assert_eq!(opacity(&rt, "start/power-menu"), Some(1.));
+        press(&mut rt, Key::Escape);
+        assert!(drawn(&rt, "start/power-menu", true));
+        frames(&mut rt, 12);
+        assert_eq!(opacity(&rt, "start/power-menu"), None);
     }
 }

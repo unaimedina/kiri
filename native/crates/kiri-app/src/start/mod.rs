@@ -10,10 +10,11 @@
 //!
 //! The window is created hidden shortly after startup ([`PRECREATE_AFTER`]; or on the first
 //! open, if that comes sooner) and then only hidden between opens, so a Win press opens it
-//! at once. A close first draws a blank frame (the view is empty while closed) and hides the
-//! window [`HIDE_AFTER`] later, so a reopen never flashes the last open frame. When it
-//! closes on Escape, a toggle or a click outside, the window that was in front before gets
-//! the focus back ([`restore_foreground`]).
+//! at once. For everything else a close is immediate: when it closes on Escape, a toggle or a
+//! click outside, the window that was in front before gets the focus back right away
+//! ([`restore_foreground`]). Only a picture of the panel lingers: it fades while clicks go
+//! through it, then a blank frame is drawn and the window hides, so a reopen never flashes the
+//! last open frame ([`fade`]).
 //!
 //! One Win press must open it focused. The press is swallowed by Kiri's hook, so the app in
 //! front keeps the right to the foreground; `start_menu::force_foreground` takes it, off the
@@ -33,6 +34,7 @@
 //! and slots are `kiri_logic::reorder`), onto the middle of another tile groups a top-level
 //! app into a folder. Context menus (app actions, pins, the dock, folders) and the power
 //! menu are Kiri menus drawn inside the window.
+pub(crate) mod fade;
 pub mod icons;
 pub mod model;
 mod state;
@@ -59,8 +61,6 @@ pub const KEY: &str = "start";
 
 /// Delay before the hidden window is created at startup (off the startup path).
 const PRECREATE_AFTER: Duration = Duration::from_millis(1500);
-/// How long the blank frame stays up before the window hides.
-const HIDE_AFTER: Duration = Duration::from_millis(40);
 /// When the open's focus handshake is retried if the window did not get the foreground.
 const FOCUS_RETRY_AFTER: Duration = Duration::from_millis(30);
 /// How long after an "inactive" report the menu checks that it really lost the foreground.
@@ -153,6 +153,7 @@ fn create(s: &mut Shell, open: Option<Anchor>) {
         .title("Kiri Start")
         .on_focus(on_focus)
         .on_key(view::on_key)
+        .poll(poll)
         .on_ready(created)
         .on_close(closed)
         .open();
@@ -177,6 +178,7 @@ fn created(s: &mut Shell, tx: &mut Tx) {
 fn closed(s: &mut Shell, _: &mut Tx) {
     s.start.created = false;
     s.start.hwnd = 0;
+    s.start.fade = fade::Fade::default();
     if s.start.open {
         s.start.open = false;
         platform::start_menu::on_hidden(false);
@@ -185,7 +187,7 @@ fn closed(s: &mut Shell, _: &mut Tx) {
 
 /// Opens the menu at the bottom of `anchor`'s monitor (above the dock when it is there),
 /// focused, search field ready.
-pub fn show(s: &mut Shell, tx: &mut Tx, anchor: Anchor) {
+pub fn show(s: &mut Shell, _: &mut Tx, anchor: Anchor) {
     if !s.start.created {
         if s.start.creating {
             // A press while the window is being created opens it when ready.
@@ -196,7 +198,11 @@ pub fn show(s: &mut Shell, tx: &mut Tx, anchor: Anchor) {
         return;
     }
     let hwnd = s.start.hwnd;
-    let previous = previous_foreground(hwnd);
+    let previous = match previous_foreground(hwnd) {
+        // It is still in front, on its way out after a launch.
+        0 if s.start.fade.is_shown() => s.start.previous,
+        previous => previous,
+    };
     // Pins, shortcuts and apps may have changed while the menu was hidden.
     merge_shortcuts(s);
     if !s.start.apps_requested {
@@ -204,8 +210,8 @@ pub fn show(s: &mut Shell, tx: &mut Tx, anchor: Anchor) {
     }
     s.start.apps_requested = true;
     s.start.prepare_open(previous);
-    tx.scroll_to_instant(view::SCROLL_KEY, 0., 0.);
-    tx.animated();
+    s.start.fade.open(fade::animated());
+    s.start.fade.pass_through(KEY, false);
     if let Some(rect) = platform::start_menu::placement(anchor) {
         // Exact: the anchor's monitor may have another DPI than the last one.
         win::place_exact(KEY, rect);
@@ -281,10 +287,25 @@ fn on_focus(s: &mut Shell, focused: bool, _: &mut Tx) {
     );
 }
 
+/// The window's own frames: the fades, and the scroll of a new open.
+fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
+    if !tx.window_visible() {
+        return false;
+    }
+    if std::mem::take(&mut s.start.scroll_top) {
+        tx.scroll_to_instant(view::SCROLL_KEY, 0., 0.);
+    }
+    s.start.fade.poll(now, tx)
+}
+
 /// Closes the menu if it is open: reports it hidden right away (the dock may hide again,
-/// and a Start click right after a blur must not reopen it), draws one blank frame, then
-/// hands the focus back (when `reason` allows) and hides the window.
+/// and a Start click right after a blur must not reopen it), hands the focus back (when
+/// `reason` allows) and leaves a picture of the panel to fade ([`fade`]).
 pub fn close(s: &mut Shell, _: &mut Tx, reason: Close) {
+    close_as(s, reason, fade::animated());
+}
+
+fn close_as(s: &mut Shell, reason: Close, animated: bool) {
     let st = &mut s.start;
     if !st.open {
         return;
@@ -299,26 +320,57 @@ pub fn close(s: &mut Shell, _: &mut Tx, reason: Close) {
     st.drop_target = None;
     st.search.focused = false;
     st.folder_name.focused = false;
+    st.fade.leave(animated);
     platform::start_menu::on_hidden(reason == Close::FocusLost);
     let generation = st.generation;
     let previous = reason
         .restores_focus()
         .then_some(st.previous)
         .filter(|h| *h != 0);
-    crate::app::spawn(
-        "start-hide",
-        || std::thread::sleep(HIDE_AFTER),
-        move |s, (), _| {
-            if s.start.generation != generation || s.start.open {
-                return;
+    // Out of this handler: both send messages to the window.
+    crate::app::update(move |s, _| {
+        if !is_closed(s, generation) {
+            return;
+        }
+        s.start.fade.pass_through(KEY, true);
+        if let Some(previous) = previous {
+            restore_foreground(previous);
+        }
+    });
+    if animated {
+        crate::overlay::after(fade::FADE, move |s, _| {
+            if blank(s, generation) {
+                hide_soon(generation);
             }
-            if let Some(previous) = previous {
-                restore_foreground(previous);
-            }
+        });
+    } else {
+        hide_soon(generation);
+    }
+}
+
+/// Whether the menu is still closed since the open `generation`.
+fn is_closed(s: &Shell, generation: u64) -> bool {
+    s.start.generation == generation && !s.start.open
+}
+
+/// The fade is over: a blank frame. False if the menu was opened again.
+fn blank(s: &mut Shell, generation: u64) -> bool {
+    let closed = is_closed(s, generation);
+    if closed {
+        s.start.fade.blank();
+    }
+    closed
+}
+
+/// Hides the window once its blank frame is up, unless the menu is opened again.
+fn hide_soon(generation: u64) {
+    crate::overlay::after(fade::HIDE_AFTER, move |s, _| {
+        if is_closed(s, generation) {
+            s.start.fade.hidden();
             win::hide(KEY);
             crate::app::trim_when_idle();
-        },
-    );
+        }
+    });
 }
 
 /// The window to give the focus back to on close (not the menu itself).

@@ -15,7 +15,8 @@
 //!
 //! It closes on Escape, a click outside the panel, losing the focus (except while a UAC
 //! prompt is up) and after a command starts. Escape and a click outside give
-//! the focus back to the window that had it.
+//! the focus back at once to the window that had it. What is left on screen for a moment is a
+//! picture that fades and takes no input, as the Start menu's (`start::fade`).
 //!
 //! Development: in a `KIRI_INSTANCE=<x>` instance, setting the named event `KiriRun-<x>`
 //! opens it (the installed Kiri owns Win+R).
@@ -29,6 +30,7 @@ use rune::{TextEdit, Tx};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 use crate::platform::{self, bus::Event, run_dialog::RunError, types::IntRect, windows::Role};
+use crate::start::fade::{self, Fade};
 use crate::state::Shell;
 use crate::t;
 use crate::win::{self, Surface};
@@ -40,13 +42,8 @@ pub const KEY: &str = "run";
 pub(super) const FIELD_KEY: &str = "run/command";
 /// When the open's focus handshake is retried if the window did not get the foreground.
 const FOCUS_RETRY_AFTER: Duration = Duration::from_millis(30);
-/// A closing window draws one blank frame before it hides (a reopen never flashes the last
-/// frame).
-const HIDE_AFTER: Duration = Duration::from_millis(40);
 /// A deactivation is confirmed this much later (see `BlurGuard`).
 const BLUR_CONFIRM_AFTER: Duration = Duration::from_millis(60);
-/// The panel is drawn once at its start pose before it rises in.
-const ENTER_AFTER: Duration = Duration::from_millis(24);
 /// Suggestions shown under the field.
 const MAX_SUGGESTIONS: usize = 4;
 
@@ -73,7 +70,7 @@ enum Phase {
     #[default]
     Hidden,
     Open,
-    /// One blank frame, then the window hides.
+    /// The panel's picture fades, then one blank frame, then the window hides.
     Hiding,
 }
 
@@ -107,8 +104,8 @@ pub struct RunState {
     phase: Phase,
     /// The window is being created (its first open finishes in `on_ready`).
     creating: bool,
-    /// The panel finished its start frame and rises in.
-    entered: bool,
+    /// How the panel comes and goes.
+    fade: Fade,
     command: TextEdit,
     /// The Run history, most recent first (shared with Windows' Run dialog).
     history: Vec<String>,
@@ -154,7 +151,11 @@ pub fn open(s: &mut Shell, tx: &mut Tx) {
         focus(s, tx);
     } else {
         let own = win::hwnd(KEY).map_or(0, |h| h.0 as isize);
-        s.run.previous_foreground = previous_foreground(own);
+        s.run.previous_foreground = match previous_foreground(own) {
+            // It is still in front, on its way out after a command.
+            0 if s.run.fade.is_shown() => s.run.previous_foreground,
+            previous => previous,
+        };
         show(s, tx, platform::run_dialog::placement());
     }
 }
@@ -174,7 +175,9 @@ fn create(s: &mut Shell) {
             s.run.creating = false;
             s.run.open = false;
             s.run.phase = Phase::Hidden;
+            s.run.fade = Fade::default();
         })
+        .poll(|s, now, tx| s.run.fade.poll(now, tx))
         .on_ready(|s, tx| {
             s.run.creating = false;
             show(s, tx, None);
@@ -184,7 +187,8 @@ fn create(s: &mut Shell) {
 
 /// Shows the (hidden or just created) window: reset, place, show, foreground, focus.
 fn show(s: &mut Shell, tx: &mut Tx, rect: Option<IntRect>) {
-    prepare_open(s);
+    prepare_open(&mut s.run, read_history());
+    s.run.fade.pass_through(KEY, false);
     if let Some(rect) = rect {
         win::place_exact(KEY, rect);
     }
@@ -193,23 +197,15 @@ fn show(s: &mut Shell, tx: &mut Tx, rect: Option<IntRect>) {
 
 /// Resets the window for a new open: the last command, selected (typing replaces it, as in
 /// Windows), and nothing under the field.
-fn prepare_open(s: &mut Shell) {
-    let history = read_history();
-    let r = &mut s.run;
+fn prepare_open(r: &mut RunState, history: Vec<String>) {
     reset(r, history);
-    let generation = r.generation;
-    crate::overlay::after(ENTER_AFTER, move |s, _| {
-        if s.run.generation == generation && s.run.phase == Phase::Open {
-            s.run.entered = true;
-        }
-    });
+    r.fade.open(fade::animated());
 }
 
 fn reset(r: &mut RunState, history: Vec<String>) {
     r.generation += 1;
     r.phase = Phase::Open;
     r.open = true;
-    r.entered = false;
     r.blur.reset();
     r.error = None;
     r.running = None;
@@ -294,8 +290,12 @@ fn on_window_focus(s: &mut Shell, active: bool, tx: &mut Tx) {
     });
 }
 
-/// Closes the window (a blank frame, then it hides).
+/// Closes the window: at once for everything but the picture that fades (`start::fade`).
 pub fn close(s: &mut Shell, reason: Close, _: &mut Tx) {
+    close_as(s, reason, fade::animated());
+}
+
+fn close_as(s: &mut Shell, reason: Close, animated: bool) {
     if s.run.phase != Phase::Open {
         return;
     }
@@ -304,21 +304,56 @@ pub fn close(s: &mut Shell, reason: Close, _: &mut Tx) {
     r.open = false;
     r.command.focused = false;
     r.generation += 1;
+    r.fade.leave(animated);
     let generation = r.generation;
     let previous = reason
         .restores_focus()
         .then_some(r.previous_foreground)
         .filter(|h| *h != 0);
-    crate::overlay::after(HIDE_AFTER, move |s, _| {
-        if s.run.generation != generation || s.run.phase != Phase::Hiding {
+    // Out of this handler: both send messages to the window.
+    crate::app::update(move |s, _| {
+        if !is_hiding(s, generation) {
             return;
         }
-        s.run.phase = Phase::Hidden;
+        s.run.fade.pass_through(KEY, true);
         if let Some(previous) = previous {
             crate::start::restore_foreground(previous);
         }
-        win::hide(KEY);
-        crate::app::trim_when_idle();
+    });
+    if animated {
+        crate::overlay::after(fade::FADE, move |s, _| {
+            if blank(s, generation) {
+                hide_soon(generation);
+            }
+        });
+    } else {
+        hide_soon(generation);
+    }
+}
+
+/// Whether the close `generation` is still on its way.
+fn is_hiding(s: &Shell, generation: u64) -> bool {
+    s.run.generation == generation && s.run.phase == Phase::Hiding
+}
+
+/// The fade is over: a blank frame. False if the window was opened again.
+fn blank(s: &mut Shell, generation: u64) -> bool {
+    let hiding = is_hiding(s, generation);
+    if hiding {
+        s.run.fade.blank();
+    }
+    hiding
+}
+
+/// Hides the window once its blank frame is up, unless it is opened again.
+fn hide_soon(generation: u64) {
+    crate::overlay::after(fade::HIDE_AFTER, move |s, _| {
+        if is_hiding(s, generation) {
+            s.run.phase = Phase::Hidden;
+            s.run.fade.hidden();
+            win::hide(KEY);
+            crate::app::trim_when_idle();
+        }
     });
 }
 
@@ -534,7 +569,6 @@ pub fn preview_setup(s: &mut Shell, typed: &str, error: Option<String>) {
     let r = &mut s.run;
     r.phase = Phase::Open;
     r.open = true;
-    r.entered = true;
     r.history = ["notepad", "cmd", "control", "calc"]
         .map(String::from)
         .to_vec();
@@ -709,7 +743,6 @@ mod tests {
         let mut s = Shell::new(crate::state::Settings::default(), None);
         s.run.phase = Phase::Open;
         s.run.open = true;
-        s.run.entered = true;
         s.run.suggestions = suggestions;
         s.run.command.focused = true;
         runtime(s)
@@ -730,7 +763,6 @@ mod tests {
     fn just_opened(history: &[&str]) -> rune::Runtime<Shell> {
         let mut s = Shell::new(crate::state::Settings::default(), None);
         reset(&mut s.run, strings(history));
-        s.run.entered = true;
         s.run.command.focused = true;
         runtime(s)
     }
@@ -944,5 +976,95 @@ mod tests {
         assert_eq!(rt.state.run.phase, Phase::Open);
         tap(&mut rt, 4., 4.);
         assert_eq!(rt.state.run.phase, Phase::Hiding);
+    }
+
+    // ---- motion ----
+
+    /// The Run window as `show` leaves it: a change animates only when input in the window
+    /// caused it or its poll asks, and the first frame lands whole.
+    fn shown() -> rune::Runtime<Shell> {
+        let s = Shell::new(crate::state::Settings::default(), None);
+        let mut rt = runtime(s);
+        rt.core_mut().enable_motion_needs_cause();
+        rt.poll = Some(|s, now, tx| s.run.fade.poll(now, tx));
+        reopen(&mut rt);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    fn reopen(rt: &mut rune::Runtime<Shell>) {
+        prepare_open(&mut rt.state.run, strings(HISTORY));
+        rt.state.run.command.focused = true;
+        rt.invalidate();
+    }
+
+    fn frames(rt: &mut rune::Runtime<Shell>, n: usize) {
+        for _ in 0..n {
+            rt.frame(1. / 60.);
+        }
+    }
+
+    fn panel(rt: &rune::Runtime<Shell>) -> Option<f32> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("run/panel"))
+            .map(|e| e.opacity)
+    }
+
+    #[test]
+    fn it_fades_in_and_out_and_then_rests() {
+        let mut rt = shown();
+        assert_eq!(panel(&rt), Some(fade::POSED_OPACITY));
+        frames(&mut rt, 40);
+        assert_eq!(panel(&rt), Some(1.));
+        assert!(!rt.animating());
+
+        close_as(&mut rt.state, Close::Launch, true);
+        rt.invalidate();
+        assert!(!rt.state.run.open);
+        frames(&mut rt, 3);
+        let half = panel(&rt).unwrap();
+        assert!(half > 0. && half < 1., "{half}");
+        // The picture keeps its text and takes no keys.
+        type_text(&mut rt, "x");
+        press(&mut rt, rune::Key::Down, false);
+        assert_eq!(rt.state.run.command.text, "notepad");
+        frames(&mut rt, 12);
+        assert_eq!(panel(&rt), None);
+        assert!(!rt.animating());
+        assert_eq!(rt.wake_deadline(), None);
+    }
+
+    #[test]
+    fn a_reopen_during_the_fade_drops_the_timers_of_the_close() {
+        let mut rt = shown();
+        frames(&mut rt, 40);
+        type_text(&mut rt, "c");
+        close_as(&mut rt.state, Close::Escape, true);
+        rt.invalidate();
+        frames(&mut rt, 3);
+        let left = panel(&rt).unwrap();
+        let generation = rt.state.run.generation;
+        reopen(&mut rt);
+        frames(&mut rt, 1);
+        let back = panel(&rt).unwrap();
+        assert!(back >= left && back < 1., "{left} -> {back}");
+        assert!(!blank(&mut rt.state, generation));
+        assert!(!is_hiding(&rt.state, generation));
+        frames(&mut rt, 40);
+        assert_eq!(panel(&rt), Some(1.));
+        assert_eq!(rt.state.run.command.text, "notepad");
+        assert_eq!(rect(&rt, "run/suggestions"), None);
+    }
+
+    #[test]
+    fn the_blank_frame_comes_at_once_without_animations() {
+        let mut rt = shown();
+        frames(&mut rt, 40);
+        close_as(&mut rt.state, Close::Escape, false);
+        rt.invalidate();
+        frames(&mut rt, 1);
+        assert_eq!(panel(&rt), None);
     }
 }

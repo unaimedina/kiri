@@ -298,13 +298,13 @@ The dock replaces Windows' taskbar with Kiri's pill: a tab rising
 from the bottom edge of the active monitor, centred, as wide as its content, square where it
 meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
 
-* **Window = the pill.** The `Surface::overlay` window (`Role::Dock`) is exactly the pill:
+* **Window = the pill.** At rest the `Surface::overlay` window (`Role::Dock`) is exactly the pill:
   `kiri_logic::dock_layout::natural_width` wide, `(icon + 28) × kiri-scale` tall
   (`bar_height`, `dock::rect`), centred on the bottom edge. No window region and no
   hook-driven click-through: every pixel of the window is the dock's, every pixel beside or
   above it belongs to the window behind. When the content changes width, `dock::sync_rect`
-  places the window again and reports the rect to `platform::shell::set_dock_bar_rect`
-  (overlap loop, Start menu placement, tray menus), also while the dock is tucked.
+  reports the new rect at once to `platform::shell::set_dock_bar_rect` (overlap loop, Start
+  menu placement, tray menus), also while the dock is tucked, and `glide` moves the pill there.
   `kiri-dock-adaptive` stretches a fixed dock to the monitor less 24 px a side while the window
   in front is maximized (`Event::DockMaximized`).
 * **Cells.** `kiri_logic::dock_layout` lays the pill out (pure, view points before
@@ -315,9 +315,21 @@ meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
   areas and the padding belongs to the end slots, so every pixel of the pill hits a slot.
   Running apps that open or close wait (`dock_layout::Held`) while the pointer is on the pill
   or its popup, or a press, drag, popup or native tray menu is in progress: the pill is
-  centred, so any change moves every cell, and it only re-lays out (and the window only
-  resizes, without animation) once the pointer is away. Pins and unpins apply at once. Apps
+  centred, so any change moves every cell, and it only re-lays out once the pointer is away. Pins and unpins apply at once. Apps
   that do not fit the monitor are cut from the end (running first).
+* **Motion** (`glide.rs`). Only the drawing moves: `tucked`, the layout and `bar_rect` change at
+  once, and hit-testing, tooltips and popups go by them. The pill slides out of the bottom edge
+  (`SETTLE`) and back (`SETTLE_FAST`), and its width and tiles glide from its centre; new tiles
+  fade in beside the one before them, removed ones just go. The window is never resized per frame: it is placed when a move
+  starts, only if it doesn't already cover the pill's old and new place (`glide::stage`), and at
+  the end exactly where it belongs. The drawing is relative to where the window was *placed*
+  (`glide::origin`), so a late resize doesn't move it. Meanwhile presses beside or above the
+  drawn pill do nothing, and don't count as pointing at the dock. `glide::step` runs in the
+  dock's poll, which asks for frames only while something moves; an interrupted move goes on
+  from its place and speed. Frames may stop (see `lifetime.rs`), so a `glide::Deadline` (800 ms)
+  lands whatever still moves. Hiding the window or another monitor, size or DPI lands it at
+  once. The first pins, windows and extras to load, a tucked dock and Windows' "Animation
+  effects" off don't animate.
 * **Look.** Tiles are a flat step above the dock (white 10 % / black 4 %, none with
   `kiri-dock-icon-only`, which draws icons 6 px larger); a hovered or menu-anchored slot gets
   the `FILL_REST` plate and its tile rises 2 px, a pressed one shrinks to 0.97 (springs on
@@ -341,12 +353,17 @@ meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
   the card, its bottom touches the pill's top and it is centred on its slot, 8 px inside the
   monitor (`dock_layout::popup_origin`). Tooltips and previews don't take focus and close
   once the pointer is away from pill and popup; a toast closes after 5 s; menus, the tray and
-  Add App take focus, close when it goes, and Escape hands it back.
+  Add App take focus, close when it goes, and Escape hands it back. Menus, the tray, Add App and
+  toasts fade in rising `motion::RISE`, clipped by the window; tooltips only fade; a popup that
+  replaces another of its kind is there at once. `popup::close` ends the popup at once (state,
+  focus) and only its picture fades, in a window that takes neither clicks nor focus; a new
+  popup takes the window over and a deadline hides it without frames. `close_now` skips the
+  fade (fullscreen, tuck, hide). Previews don't animate: DWM's thumbnails ignore Rune's opacity.
 * **Auto-hide.** `kiri-dock-mode` = `fixed` (AppBar as tall as the pill across the monitor),
   `smart` (tucks while a window overlaps the pill, `Event::DockOverlap`) or `peek` (always
-  tucked when idle). Tucking places the window as a 2 px strip as wide as the pill on the
+  tucked when idle). A tucked dock leaves its window as a 2 px strip as wide as the pill on the
   bottom edge (the rest of the edge stays the windows'); dwelling in the strip for
-  `kiri-dock-edge-delay` reveals the whole pill at once; it tucks again 600 ms after the
+  `kiri-dock-edge-delay` brings the pill out; it tucks again 600 ms after the
   pointer left pill and popup. A fullscreen app (`VisibilityChange`) or `kiri-dock-enabled`
   off hides the window; the open Start menu keeps it up.
 * **Taskbar hand-over.** In production `on_ready` calls `platform::shell::init_dock(mode)` off
@@ -467,6 +484,24 @@ and a click outside give the focus back (`start::restore_foreground`). Start's i
 (`start::icons::IconCache`, a small worker pool) and stay for the session. Start's open state is
 reported with `start_menu::set_visible` so the dock stays up underneath.
 
+A close is immediate for everything but the picture (`start::fade`, used by both). The state
+changes and `on_hidden` is reported at once, the focus goes back in the next turn of the UI
+thread, and the window becomes click-through and non-activating until the next show. The panel
+leaves the view, Rune fades a frozen picture of it that takes no input (`motion::FEEDBACK`), then
+timers draw a blank frame and hide the window 40 ms later; a generation counter drops them after a
+reopen, which goes on from the picture. With "Animation effects" off there is no wait for a fade.
+After a launch the window stays in front until it hides, so that Windows lets the new app come to
+the front.
+
+A shared window animates a commit only when input in that window caused it or its own `Tx` calls
+`animated()`; the `Tx` of `app::update` and of bus events belongs to another window. The first
+frame after a show lands whole too. That is why `Fade::poll`, run by the window itself, starts the
+entrance one frame after the show and asks for the motion of each open and close.
+
+In Start each page (pins, folder, all apps, search) has a key of its own and fades in as it rises
+(`motion::MENU`); the last one goes at once. The search page keeps its key while the query changes,
+so typing animates nothing but its first appearance.
+
 ## `settings_window` and `onboarding`
 
 `settings_window`: a `Surface::panel` (`Role::Settings`) with Mica,
@@ -476,7 +511,8 @@ Opened by `Event::OpenSettings` (tray, second launch, Start entry). Writes go th
 `settings_window::set` → `Settings::set`; a dev instance only updates the running instance.
 Background work (update checks, city search, dialogs) runs through `app::spawn`. The Start-icon
 thumbnails are embedded from `crates/kiri-app/assets/start-icons/*.png`; the feature preview is
-a static mock.
+a static mock. Each tab's page has its own key, so it rises in when the tab changes and a setting
+change leaves it in place; the sidebar's mark is one `matched` element that glides between rows.
 
 `onboarding` (first-run setup): a `Surface::popup` column on the notch's monitor, registered as
 `Role::Overlay` while open so `platform::onboarding::set_active` can make it interactive and
@@ -594,12 +630,13 @@ scene headlessly, e.g. `KIRI_PANELS_PREVIEW=1 kiri.exe --snap music.png --scene 
 * `KIRI_SETTINGS_PREVIEW=1` (`settings_window/harness.rs`): one Settings tab or onboarding step,
   in the language of `KIRI_PREVIEW_LANGUAGE` (English without it).
 * `KIRI_DOCK_PREVIEW=1` (`dock/preview.rs`): the dock's pill with fake apps (`dock`,
-  `dock-hover`, `dock-icon-only`, `dock-extras`, `dock-large`, `dock-adaptive`).
+  `dock-hover`, `dock-icon-only`, `dock-extras`, `dock-large`, `dock-adaptive`; halfway
+  through a move, `dock-rising`, `dock-growing`).
 
 ## Known Rune issues
 
 * Debug builds need the 16 MiB main-thread stack (`build.rs`).
-* The Start panel's open transition scales from 0.98 (`start/view.rs`); besides the look, the
+* The Start panel's closing transition scales to 0.98 (`start/view.rs`); besides the look, the
   scale makes Rune register its shader-backed layer passes, which the drag preview of a pinned
   tile needs (without it, a debug build panics while dragging: "shader-backed layer prepared
   without LAYER_SHADER_EFFECTS_HOOK registered").
