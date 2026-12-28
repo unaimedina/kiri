@@ -13,6 +13,9 @@
 //!   keys that follow in the same press work as always.
 //! * Another key goes down first (Win+E, Win+D, Win+Shift+S, …) → it is a shortcut after
 //!   all: the held-back Win press is injected, then that key, so Explorer sees the combo.
+//!   Their releases are passed on and injected too: a program with a keyboard hook of its own
+//!   may tell injected keys from real ones, and would take the injected ones for still down
+//!   and the next shortcut for a repeat.
 //! * Win+L → the workstation is locked directly (an injected Win+L does not lock).
 //! * Win+1-9 → the dock's Win+Number (when enabled), never forwarded.
 //! * Win+R → Kiri's Run window (when enabled), never forwarded.
@@ -156,6 +159,9 @@ pub struct WinKeyState {
     /// The keys whose press was claimed and that are still down, with the time of their last
     /// event (see [`claim_slot`]). They outlive the Win press.
     claims: [Option<u32>; CLAIM_SLOTS],
+    /// The keys that were pressed by injection and whose release hasn't come, each once: Win
+    /// and the key after it. They outlive the Win press.
+    typed: Vec<u16>,
 }
 
 fn is_win(vk: u16) -> bool {
@@ -193,6 +199,7 @@ impl WinKeyState {
             last_win_event: None,
             last_event: 0,
             claims: [None; CLAIM_SLOTS],
+            typed: Vec::new(),
         }
     }
 
@@ -241,6 +248,7 @@ impl WinKeyState {
         *self = Self {
             last_win_event: self.last_win_event,
             claims: self.claims,
+            typed: std::mem::take(&mut self.typed),
             ..Self::default()
         };
     }
@@ -266,8 +274,31 @@ impl WinKeyState {
             .unwrap_or(u32::MAX)
     }
 
+    /// The release of a key that Kiri typed, to go with the physical one. Too many releases do
+    /// no harm, and the physical one still counts where injected keys are dropped.
+    fn typed_release(&mut self, ev: KeyEvent) -> Option<Action> {
+        if ev.down {
+            return None;
+        }
+        let place = self.typed.iter().position(|vk| *vk == ev.vk)?;
+        self.typed.swap_remove(place);
+        Some(Action::Inject(vec![InjectedKey {
+            vk: ev.vk,
+            // As it was pressed.
+            scan: if is_win(ev.vk) { 0 } else { ev.scan },
+            extended: is_win(ev.vk) || ev.extended,
+            up: true,
+        }]))
+    }
+
     /// Feeds one physical key event; returns what the hook must do.
     pub fn on_key(&mut self, ev: KeyEvent, env: &impl Env) -> Outcome {
+        let mut outcome = self.decide(ev, env);
+        outcome.actions.extend(self.typed_release(ev));
+        outcome
+    }
+
+    fn decide(&mut self, ev: KeyEvent, env: &impl Env) -> Outcome {
         if is_win(ev.vk) {
             let since_last = self.since_last_win(ev.time);
             self.last_win_event = Some(ev.time);
@@ -355,6 +386,11 @@ impl WinKeyState {
             return Outcome::pass();
         }
         let held_back = self.holds_back();
+        if !held_back && self.typed.contains(&ev.vk) {
+            // It repeats, and belongs to Windows, also if a modifier that kept Kiri from taking
+            // it has gone up.
+            return Outcome::pass();
+        }
         let first_key = !std::mem::replace(&mut self.combo_used, true);
         if let Some(index) = win_number_index(ev.vk) {
             if !held_back && !env.win_physically_down() {
@@ -380,6 +416,11 @@ impl WinKeyState {
             }
             // A shortcut after all: hand Explorer the Win press, then this key.
             self.forwarded = true;
+            for vk in [self.held_back, ev.vk] {
+                if !self.typed.contains(&vk) {
+                    self.typed.push(vk);
+                }
+            }
             return Outcome::swallow().with(Action::Inject(vec![
                 InjectedKey {
                     vk: self.held_back,
@@ -464,6 +505,8 @@ mod tests {
         elevated: bool,
         mouse_uses: u32,
         down: RefCell<Vec<u16>>,
+        /// The keys that a program which only looks at injected keys believes are down.
+        typed: RefCell<Vec<u16>>,
     }
 
     impl Default for Pc {
@@ -476,6 +519,7 @@ mod tests {
                 elevated: false,
                 mouse_uses: 0,
                 down: RefCell::default(),
+                typed: RefCell::default(),
             }
         }
     }
@@ -555,7 +599,14 @@ mod tests {
             }
             for action in &outcome.actions {
                 if let Action::Inject(keys) = action {
-                    keys.iter().for_each(|key| self.pc.sees(key.vk, !key.up));
+                    for key in keys {
+                        self.pc.sees(key.vk, !key.up);
+                        let mut typed = self.pc.typed.borrow_mut();
+                        typed.retain(|vk| *vk != key.vk);
+                        if !key.up {
+                            typed.push(key.vk);
+                        }
+                    }
                 }
             }
             outcome
@@ -621,6 +672,17 @@ mod tests {
             key(win, 0, true),
             key(vk, !vk, vk == CTRL),
         ]))
+    }
+
+    /// A key of [`shortcut`] goes up: the real one, and the one that Kiri typed.
+    fn let_go(vk: u16) -> Outcome {
+        let is_win = is_win(vk);
+        Outcome::pass().with(Action::Inject(vec![InjectedKey {
+            vk,
+            scan: if is_win { 0 } else { !vk },
+            extended: is_win || vk == CTRL,
+            up: true,
+        }]))
     }
 
     /// The reasons for leaving Win to Windows.
@@ -762,20 +824,67 @@ mod tests {
         let mut desk = Desk::default();
         desk.press(VK_RWIN);
         assert_eq!(desk.press(V), shortcut(VK_RWIN, V));
-        assert_eq!(desk.release(V), passed());
+        assert_eq!(desk.release(V), let_go(V));
         // From here on, Windows sees everything.
         desk.wait(450);
         assert_eq!(desk.press(VK_RWIN), passed());
         assert_eq!(desk.tap(X), [passed(), passed()]);
-        assert_eq!(desk.release(VK_RWIN), passed());
+        // The first key again is a real one now.
+        assert_eq!(desk.tap(V), [passed(), passed()]);
+        assert_eq!(desk.release(VK_RWIN), let_go(VK_RWIN));
 
         // With another modifier: only the first key brings Win with it.
         desk.press(VK_LWIN);
         assert_eq!(desk.press(CTRL), shortcut(VK_LWIN, CTRL));
         assert_eq!(desk.tap(V), [passed(), passed()]);
-        assert_eq!(desk.release(CTRL), passed());
-        assert_eq!(desk.release(VK_LWIN), passed());
+        assert_eq!(desk.release(CTRL), let_go(CTRL));
+        assert_eq!(desk.release(VK_LWIN), let_go(VK_LWIN));
         assert!(desk.hook.is_idle() && desk.pc.down.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_typed_key_that_goes_up_after_win_is_let_go_too() {
+        let mut desk = Desk::default();
+        desk.press(VK_LWIN);
+        desk.press(V);
+        assert_eq!(desk.release(VK_LWIN), let_go(VK_LWIN));
+        assert_eq!(desk.press(V), passed(), "a repeat");
+        assert_eq!(desk.release(V), let_go(V));
+        // Once is enough.
+        assert_eq!(desk.tap(V), [passed(), passed()]);
+    }
+
+    #[test]
+    fn a_shortcut_that_repeats_stays_one_without_its_modifier() {
+        for (key, _) in taken_keys() {
+            let mut desk = Desk::default();
+            desk.press(CTRL);
+            desk.press(VK_LWIN);
+            assert_eq!(desk.press(key), shortcut(VK_LWIN, key));
+            desk.release(CTRL);
+            assert_eq!(desk.press(key), passed());
+            assert_eq!(desk.release(key), let_go(key));
+        }
+    }
+
+    #[test]
+    fn typed_keys_that_went_up_unseen_do_not_change_the_next_press() {
+        let mut desk = Desk::default();
+        desk.press(VK_LWIN);
+        desk.press(V);
+        desk.release_unseen(V);
+        desk.release_unseen(VK_LWIN);
+        desk.wait(REPEAT_GAP_MS);
+        let mut alone = desk.clone();
+        assert_eq!(alone.press(VK_LWIN), hidden());
+        let released = alone.release(VK_LWIN);
+        assert!(released.swallow && released.actions.contains(&Action::ToggleStart));
+
+        desk.press(VK_LWIN);
+        assert_eq!(desk.press(V), shortcut(VK_LWIN, V));
+        assert_eq!(desk.release(V), let_go(V));
+        assert_eq!(desk.release(VK_LWIN), let_go(VK_LWIN));
+        assert!(desk.pc.typed.borrow().is_empty());
     }
 
     #[test]
@@ -845,11 +954,11 @@ mod tests {
                 });
                 desk.press(VK_LWIN);
                 let expected = if start {
-                    shortcut(VK_LWIN, key)
+                    [shortcut(VK_LWIN, key), let_go(key)]
                 } else {
-                    passed()
+                    [passed(), passed()]
                 };
-                assert_eq!(desk.tap(key), [expected, passed()]);
+                assert_eq!(desk.tap(key), expected);
             }
         }
         // The Run of Windows, when Kiri's couldn't come to the front or has no place.
@@ -868,11 +977,11 @@ mod tests {
                 desk.press(CTRL);
                 desk.press(VK_LWIN);
                 let expected = if start {
-                    shortcut(VK_LWIN, key)
+                    [shortcut(VK_LWIN, key), let_go(key)]
                 } else {
-                    passed()
+                    [passed(), passed()]
                 };
-                assert_eq!(desk.tap(key), [expected, passed()]);
+                assert_eq!(desk.tap(key), expected);
                 // After it.
                 let mut desk = Desk::with(|pc| pc.start = start);
                 desk.press(VK_LWIN);
@@ -984,7 +1093,7 @@ mod tests {
         desk.hook.forget_held_back();
         assert!(!desk.hook.is_idle());
         assert_eq!(desk.press(VK_LWIN), passed());
-        assert_eq!(desk.release(VK_LWIN), passed());
+        assert_eq!(desk.release(VK_LWIN), let_go(VK_LWIN));
     }
 
     #[test]
@@ -1075,7 +1184,15 @@ mod tests {
                     Action::DockWinNumber(_) | Action::OpenRun => {
                         self.fingers.contains(&VK_LWIN) && !self.desk.pc.is_down(CTRL)
                     }
-                    Action::Lock | Action::Inject(_) => self.fingers.contains(&VK_LWIN),
+                    Action::Lock => self.fingers.contains(&VK_LWIN),
+                    Action::Inject(keys) => {
+                        let is_release = keys.iter().all(|key| key.up && key.vk == vk);
+                        if down {
+                            self.fingers.contains(&VK_LWIN)
+                        } else {
+                            is_release && !outcome.swallow
+                        }
+                    }
                 };
                 assert!(is_possible, "{action:?}:{}", self.story());
             }
@@ -1093,6 +1210,7 @@ mod tests {
             fingers.into_iter().for_each(|key| self.play(key, false));
             let Desk { pc, hook, .. } = &self.desk;
             assert!(pc.down.borrow().is_empty(), "Windows:{}", self.story());
+            assert!(pc.typed.borrow().is_empty(), "typed:{}", self.story());
             assert!(hook.is_idle(), "{}", self.story());
             let claims_nothing = hook.claims.iter().all(Option::is_none);
             assert!(claims_nothing, "{}", self.story());
