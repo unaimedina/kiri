@@ -1,4 +1,4 @@
-//! Data left behind by Bloom, the app Kiri was renamed from.
+//! Data left behind by builds from before the rename.
 //!
 //! Every name from before the rename lives in this module, so the rest of the
 //! code only knows Kiri's. Migrations only ever copy: the old folder, the old

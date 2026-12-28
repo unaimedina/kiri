@@ -2,12 +2,6 @@
 
 Kiri is licensed under the MIT License (see `LICENSE`). This page says what comes from others.
 
-## Bloom
-
-Kiri started from [Bloom](https://github.com/little-systems/bloom), by its authors, which is licensed under the GNU General Public License, version 3. Kiri's code, texts and documents have been rewritten since then.
-
-Kiri 1.1.2 and every version before it contain code by Bloom's authors and stay under GPL-3.0. So do the older commits in this repository, whatever the `LICENSE` file says today.
-
 ## Work included in the program
 
 `LICENSES/THIRD-PARTY.txt` has the licences of the Rust crates, the Lucide icons and the fonts in `kiri.exe`. The zip and the installer carry them in their `LICENSE` file.

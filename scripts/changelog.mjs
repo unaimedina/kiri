@@ -2,7 +2,7 @@
  * Builds CHANGELOG.md entries from conventional commits.
  *
  * Commits are read from the last `kiri-v*` tag reachable from HEAD (or, before
- * the first Kiri release, from the last commit of the Bloom era) and grouped
+ * the first Kiri release, from a fixed base commit) and grouped
  * into Features (`feat`), Fixes (`fix`) and Other. Housekeeping types
  * (chore, ci, docs, build, style, test), merges and commits that only touch
  * docs, `.github/`, `website/` or Markdown files are left out, the same filter
@@ -22,7 +22,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const changelogPath = resolve(root, "CHANGELOG.md");
 
 export const TAG_PREFIX = "kiri-v";
-/** Last commit inherited from Bloom; Kiri's history starts after it. */
+/** Where the changelog starts when there is no tag yet. */
 const KIRI_BASE = "2e165f0cbe2d4ed12d384a3ab5f7874a9ee4dcc5";
 
 export const SKIPPED_TYPES = new Set(["chore", "ci", "docs", "build", "style", "test"]);
