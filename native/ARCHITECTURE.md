@@ -309,7 +309,7 @@ meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
   in front is maximized (`Event::DockMaximized`).
 * **Cells.** `kiri_logic::dock_layout` lays the pill out (pure, view points before
   `kiri-scale`; the views zoom by it): Start | Task View | [extras ·] pins [· running] [· extras]
-  | hidden-tray chevron, 44 px tiles (`Metrics`: icon + 10) 12 px apart inside 10/9 px padding,
+  | hidden-tray chevron | Show desktop, 44 px tiles (`Metrics`: icon + 10) 12 px apart inside 10/9 px padding,
   1 px dividers (`DIVIDER_W` 5) before/after the extras and, with `kiri-dock-separator-enabled`,
   between pins and running apps. Gaps and dividers are split between the neighbours' hit
   areas and the padding belongs to the end slots, so every pixel of the pill hits a slot.
@@ -459,7 +459,9 @@ Kiri's Start menu (backend `platform::start_menu`) and Run window (Win+R, backen
 `platform::run_dialog`, logic `kiri_logic::run_dialog`) are focusable, topmost `Surface::popup`s
 with no taskbar entry (`Role::Start`, `Role::Run`), created once and then only hidden between
 opens, placed with `win::place_exact`. The Win key or Win+R is swallowed by Kiri's hook, so an
-open takes the foreground with `start_menu::force_foreground` off the UI thread (retried once).
+open takes the foreground with `start_menu::force_foreground` off the UI thread (retried once). With
+an elevated app in front the hook hears nothing: `hooks::elevated` borrows the foreground for the
+time that Win is held.
 They close on Escape, a click outside, losing the focus and after launching something; Escape
 and a click outside give the focus back (`start::restore_foreground`). Start's icons load lazily
 (`start::icons::IconCache`, a small worker pool) and stay for the session. Start's open state is

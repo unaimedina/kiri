@@ -208,6 +208,7 @@ fn every_zone_acts_on_release() {
     for (k, v) in [
         ("kiri-dock-task-view", "true"),
         ("kiri-dock-show-hidden-icons", "true"),
+        ("kiri-dock-show-desktop", "true"),
         ("kiri-dock-extras-position", "right"),
     ] {
         s.settings.apply(k, Some(v));
@@ -234,6 +235,7 @@ fn every_zone_acts_on_release() {
         delta,
         Item::Extra("drive:C".into()),
         Item::Chevron,
+        Item::ShowDesktop,
     ] {
         let (x, y) = centre(&rt, &item);
         rt.pointer_move(x, y);

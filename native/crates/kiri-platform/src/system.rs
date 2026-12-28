@@ -253,6 +253,8 @@ pub enum SystemAction {
     PowerOptions,
     NetworkConnections,
     TaskView,
+    /// Shows the desktop, or brings the windows back.
+    ShowDesktop,
 }
 
 /// What to launch for each action.
@@ -279,6 +281,7 @@ impl SystemAction {
             Self::NetworkConnections => Launch::Page("ms-settings:network"),
             // Simulating Win+Tab would mix with any key held down.
             Self::TaskView => Launch::Explorer("shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}"),
+            Self::ShowDesktop => Launch::Explorer("shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}"),
         }
     }
 }
@@ -389,6 +392,13 @@ mod tests {
             Ok((
                 "explorer.exe".into(),
                 Some("shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}".into())
+            ))
+        );
+        assert_eq!(
+            command(SystemAction::ShowDesktop),
+            Ok((
+                "explorer.exe".into(),
+                Some("shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}".into())
             ))
         );
         let without_folder = |action: SystemAction| action.launch().command(|| None);

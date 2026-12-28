@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_web_app_may_be_in_any_profile() {
-        let data = std::env::temp_dir().join(format!("kiri-profiles-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("kiri-web-apps-{}", std::process::id()));
         for picture in [
             r"Default\Web Applications\_crx_radio\1.png",
             r"Default\Web Applications\_crx_radio\notes 999.txt",

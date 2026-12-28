@@ -820,6 +820,7 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | `ui.dock.removeExtra` | Take out of the dock |
 | `ui.dock.taskViewOpen` | See all windows |
 | `ui.dock.taskViewHide` | Hide this button |
+| `ui.dock.showDesktop` | Show desktop |
 | `ui.dock.trayMenuValue1` | Tray menu {{value1}} |
 | `ui.dock.trayMenu` | The app's own menu |
 | `ui.dock.installedApps` | Installed Apps |
@@ -868,6 +869,7 @@ The page is made from [`en.json`](../src/i18n/locales/en.json) and may contain t
 | `ui.dockTab.appSeparator` | App separator |
 | `ui.dockTab.dividerDesc` | A line between your pinned apps and the rest |
 | `ui.dockTab.taskViewDesc` | A button next to Start that shows every open window |
+| `ui.dockTab.showDesktopDesc` | A button at the end of the dock that hides your windows; click it again to bring them back |
 | `ui.dockTab.dockExtras` | Dock extras |
 | `ui.dockTab.extrasDesc` | A place in the dock for your files |
 | `ui.dockTab.extrasManage` | Choose what to show |

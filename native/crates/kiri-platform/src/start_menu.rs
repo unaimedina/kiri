@@ -70,6 +70,12 @@ pub fn request_toggle_from_key() {
     request_toggle(Anchor::Primary);
 }
 
+/// The window to give the focus back to, given the one in front: not the one with which Kiri
+/// borrows the front from an elevated app.
+pub fn real_front(front: isize) -> isize {
+    crate::hooks::real_front(front)
+}
+
 /// The Start item of the dock.
 pub fn open_start() {
     if enabled() {
