@@ -115,6 +115,13 @@ pub struct Spec {
     pub show_desktop: bool,
 }
 
+/// What a divider line sets apart from the pinned apps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Divider {
+    Extras,
+    Running,
+}
+
 /// A slot placed on the pill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
@@ -136,8 +143,8 @@ impl Placed {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     pub slots: Vec<Placed>,
-    /// The x of each divider line's left edge.
-    pub dividers: Vec<f32>,
+    /// Each divider line and the x of its left edge.
+    pub dividers: Vec<(Divider, f32)>,
     /// The pill's size.
     pub width: f32,
     pub height: f32,
@@ -182,8 +189,8 @@ impl Layout {
                 p.x += dx;
                 p.hit = (p.hit.0 + dx, p.hit.1 + dx);
             }
-            for d in &mut self.dividers {
-                *d += dx;
+            for (_, x) in &mut self.dividers {
+                *x += dx;
             }
         }
         self
@@ -193,7 +200,7 @@ impl Layout {
 #[derive(Clone, Copy)]
 enum Piece {
     Slot(Slot),
-    Divider,
+    Divider(Divider),
 }
 
 fn pieces(spec: &Spec, pins: usize, running: usize) -> Vec<Piece> {
@@ -203,15 +210,15 @@ fn pieces(spec: &Spec, pins: usize, running: usize) -> Vec<Piece> {
     }
     if spec.extras_left && spec.extras > 0 {
         out.extend((0..spec.extras).map(|i| Piece::Slot(Slot::Extra(i))));
-        out.push(Piece::Divider);
+        out.push(Piece::Divider(Divider::Extras));
     }
     out.extend((0..pins).map(|i| Piece::Slot(Slot::Pin(i))));
     if spec.separator && running > 0 {
-        out.push(Piece::Divider);
+        out.push(Piece::Divider(Divider::Running));
     }
     out.extend((0..running).map(|i| Piece::Slot(Slot::Running(i))));
     if !spec.extras_left && spec.extras > 0 {
-        out.push(Piece::Divider);
+        out.push(Piece::Divider(Divider::Extras));
         out.extend((0..spec.extras).map(|i| Piece::Slot(Slot::Extra(i))));
     }
     if spec.chevron {
@@ -226,7 +233,7 @@ fn pieces(spec: &Spec, pins: usize, running: usize) -> Vec<Piece> {
 fn piece_w(p: Piece, tile: f32) -> f32 {
     match p {
         Piece::Slot(_) => tile,
-        Piece::Divider => DIVIDER_W,
+        Piece::Divider(_) => DIVIDER_W,
     }
 }
 
@@ -272,7 +279,7 @@ pub fn layout(spec: &Spec, max_w: f32, stretch: bool) -> Layout {
     for piece in list {
         let w = piece_w(piece, m.tile);
         match piece {
-            Piece::Divider => out.dividers.push(x + (DIVIDER_W - 1.) / 2.),
+            Piece::Divider(d) => out.dividers.push((d, x + (DIVIDER_W - 1.) / 2.)),
             Piece::Slot(slot) => {
                 if let (Some(right), Some(prev)) = (last_right, out.slots.last_mut()) {
                     let mid = (right + x) / 2.;
@@ -517,7 +524,7 @@ mod tests {
         assert_eq!(p0.x, PAD_X + 44. + GAP);
         // The separator sits in its gap, the running apps after it.
         let p2 = l.find(Slot::Pin(2)).unwrap();
-        assert_eq!(l.dividers, vec![p2.x + 44. + GAP + 2.]);
+        assert_eq!(l.dividers, [(Divider::Running, p2.x + 44. + GAP + 2.)]);
         let r0 = l.find(Slot::Running(0)).unwrap();
         assert_eq!(r0.x, p2.x + 44. + GAP + DIVIDER_W + GAP);
         let chevron = l.find(Slot::Chevron).unwrap();
@@ -587,8 +594,8 @@ mod tests {
         let e0 = left.find(Slot::Extra(0)).unwrap();
         assert_eq!(e0.x, PAD_X + 2. * (44. + GAP));
         let e1 = left.find(Slot::Extra(1)).unwrap();
-        assert_eq!(left.dividers[0], e1.x + 44. + GAP + 2.);
-        assert!(left.find(Slot::Pin(0)).unwrap().x > left.dividers[0]);
+        assert_eq!(left.dividers[0], (Divider::Extras, e1.x + 44. + GAP + 2.));
+        assert!(left.find(Slot::Pin(0)).unwrap().x > left.dividers[0].1);
         let right = layout(
             &Spec {
                 extras: 2,
@@ -661,7 +668,7 @@ mod tests {
         let s = l.clone().shifted(10.);
         assert_eq!(s.hit(10.), Some(Slot::Start));
         assert_eq!(s.hit(5.), None);
-        assert_eq!(s.dividers[0], l.dividers[0] + 10.);
+        assert_eq!(s.dividers[0].1, l.dividers[0].1 + 10.);
     }
 
     #[test]

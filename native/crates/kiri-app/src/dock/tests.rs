@@ -1,7 +1,7 @@
 //! Headless checks of the bar's input: what a press, release, drag, right-click and hover do.
 //! Activations are recorded instead of run (`actions::activate`), and `read_only()` keeps
 //! tests from writing pins or settings.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -10,17 +10,42 @@ use kiri_logic::dock_menu::{self, Action, Row};
 use rune::{Env, PointerButton, Runtime};
 
 use super::popup::{self, Kind, Target};
-use super::{actions, bar, data, item_of, items, Item};
+use super::{actions, bar, data, glide, item_of, items, Item};
 use crate::onboarding::{OnboardingState, TourSurface};
 use crate::platform::bus::Event;
 use crate::platform::monitor::Monitor;
 use crate::platform::types::IntRect;
 use crate::state::{Settings, Shell};
 
+mod motion;
+
 thread_local! {
     static ACTIVATED: RefCell<Vec<(Item, bool)>> = const { RefCell::new(Vec::new()) };
     static CURSOR: RefCell<Option<(i32, i32)>> = const { RefCell::new(None) };
     static CLOSED: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
+    static ANIMATIONS: Cell<bool> = const { Cell::new(false) };
+    static PLACED: RefCell<Vec<IntRect>> = const { RefCell::new(Vec::new()) };
+    static POPUPS_HIDDEN: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Whether things move in tests (`super::animations_enabled`): only where a test asks for it.
+pub(super) fn animations() -> bool {
+    ANIMATIONS.get()
+}
+
+/// Called wherever the dock's window is placed.
+pub(super) fn record_placement(rect: IntRect) {
+    PLACED.with(|p| p.borrow_mut().push(rect));
+}
+
+/// The placements since the last call.
+fn placements() -> Vec<IntRect> {
+    PLACED.with(|p| p.borrow_mut().drain(..).collect())
+}
+
+/// Called when the popup's window is hidden.
+pub(super) fn record_popup_hidden() {
+    POPUPS_HIDDEN.set(POPUPS_HIDDEN.get() + 1);
 }
 
 /// The screen cursor the dock sees in tests (`super::cursor`).
@@ -83,7 +108,7 @@ fn shell() -> Shell {
         is_primary: true,
     };
     s.dock.monitor = Some(m);
-    s.dock.bar_rect = super::rect(&s, &m);
+    super::sync_rect(&mut s);
     s
 }
 
@@ -134,12 +159,14 @@ fn the_window_is_the_pill_centred_on_the_bottom_edge() {
     assert_eq!(r.width, 5 * 44 + 5 + 5 * 12 + 20);
     assert_eq!((r.height, r.bottom()), (H as i32, 1000));
     assert_eq!(r.x, (W as i32 - r.width) / 2);
-    assert_eq!(rt.state.dock.view_w, r.width as f32);
     let l = bar::layout(&rt.state);
     assert_eq!(l.slots.len(), 5);
     assert_eq!(l.dividers.len(), 1);
     assert_eq!((l.width, l.height), (r.width as f32, H));
-    assert!(rt.find("dock/divider-0").is_some());
+    assert!(rt.find("dock/divider/running").is_some());
+    // It fills the window.
+    let (pill, _) = rt.presented("dock/pill").unwrap();
+    assert_eq!(pill, [0., 0., r.width as f32, H]);
     // Fixed mode reserves exactly the pill's height.
     for icon in [24., 34., 56.] {
         assert_eq!(
@@ -221,7 +248,7 @@ fn every_zone_acts_on_release() {
         removable: false,
         image: None,
     }];
-    s.dock.bar_rect = super::rect(&s, &s.dock.monitor.unwrap());
+    super::sync_rect(&mut s);
     activated();
     let size = size(&s);
     let mut rt = Runtime::new(s, super::view, size, Env::new(true, 1.0));
@@ -255,7 +282,7 @@ fn the_edge_pixels_belong_to_the_slots() {
     rt.pointer_up(0., H - 1.);
     frame(&mut rt);
     assert_eq!(activated(), vec![(Item::Start, false)]);
-    let last = rt.state.dock.view_w - 0.5;
+    let last = size(&rt.state).0 - 0.5;
     rt.pointer_move(last, 0.);
     rt.pointer_down(last, 0.);
     rt.pointer_up(last, 0.);
@@ -419,13 +446,14 @@ fn hovering_tracks_the_slot_and_running_apps_wait_until_the_pointer_leaves() {
 // ---- auto-hide ----------------------------------------------------------------------------------
 
 fn runtime_with(settings: &[(&str, &str)]) -> Runtime<Shell> {
+    ANIMATIONS.set(false);
     let mut s = shell();
     for (k, v) in settings {
         s.settings.apply(k, Some(v));
     }
     activated();
     set_cursor(None);
-    s.dock.bar_rect = super::rect(&s, &s.dock.monitor.unwrap());
+    super::sync_rect(&mut s);
     let size = size(&s);
     let mut rt = Runtime::new(s, super::view, size, Env::new(true, 1.0));
     rt.frame(0.0);
@@ -472,7 +500,7 @@ fn peek_tucks_into_the_strip_and_a_rest_there_reveals_the_whole_bar() {
 
     // The pointer arrives in the strip and rests: the dwell starts, then reveals.
     set_cursor(Some(IN_STRIP));
-    let mid = rt.state.dock.view_w / 2.;
+    let mid = size(&rt.state).0 / 2.;
     rt.pointer_move(mid, H - 1.);
     frame(&mut rt);
     assert!(rt.state.dock.dwell_since.is_some());
@@ -514,7 +542,7 @@ fn passing_through_the_strip_does_not_reveal() {
     let mut rt = runtime_with(&[("kiri-dock-mode", "peek")]);
     tuck(&mut rt);
     set_cursor(Some(IN_STRIP));
-    let mid = rt.state.dock.view_w / 2.;
+    let mid = size(&rt.state).0 / 2.;
     rt.pointer_move(mid, H - 1.);
     frame(&mut rt);
     rt.state.dock.dwell_since = long_ago();

@@ -298,13 +298,13 @@ The dock replaces Windows' taskbar with Kiri's pill: a tab rising
 from the bottom edge of the active monitor, centred, as wide as its content, square where it
 meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
 
-* **Window = the pill.** The `Surface::overlay` window (`Role::Dock`) is exactly the pill:
+* **Window = the pill.** At rest the `Surface::overlay` window (`Role::Dock`) is exactly the pill:
   `kiri_logic::dock_layout::natural_width` wide, `(icon + 28) × kiri-scale` tall
   (`bar_height`, `dock::rect`), centred on the bottom edge. No window region and no
   hook-driven click-through: every pixel of the window is the dock's, every pixel beside or
   above it belongs to the window behind. When the content changes width, `dock::sync_rect`
-  places the window again and reports the rect to `platform::shell::set_dock_bar_rect`
-  (overlap loop, Start menu placement, tray menus), also while the dock is tucked.
+  reports the new rect at once to `platform::shell::set_dock_bar_rect` (overlap loop, Start
+  menu placement, tray menus), also while the dock is tucked, and `glide` moves the pill there.
   `kiri-dock-adaptive` stretches a fixed dock to the monitor less 24 px a side while the window
   in front is maximized (`Event::DockMaximized`).
 * **Cells.** `kiri_logic::dock_layout` lays the pill out (pure, view points before
@@ -315,9 +315,21 @@ meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
   areas and the padding belongs to the end slots, so every pixel of the pill hits a slot.
   Running apps that open or close wait (`dock_layout::Held`) while the pointer is on the pill
   or its popup, or a press, drag, popup or native tray menu is in progress: the pill is
-  centred, so any change moves every cell, and it only re-lays out (and the window only
-  resizes, without animation) once the pointer is away. Pins and unpins apply at once. Apps
+  centred, so any change moves every cell, and it only re-lays out once the pointer is away. Pins and unpins apply at once. Apps
   that do not fit the monitor are cut from the end (running first).
+* **Motion** (`glide.rs`). Only the drawing moves: `tucked`, the layout and `bar_rect` change at
+  once, and hit-testing, tooltips and popups go by them. The pill slides out of the bottom edge
+  (`SETTLE`) and back (`SETTLE_FAST`), and its width and tiles glide from its centre; new tiles
+  fade in beside the one before them, removed ones just go. The window is never resized per frame: it is placed when a move
+  starts, only if it doesn't already cover the pill's old and new place (`glide::stage`), and at
+  the end exactly where it belongs. The drawing is relative to where the window was *placed*
+  (`glide::origin`), so a late resize doesn't move it. Meanwhile presses beside or above the
+  drawn pill do nothing, and don't count as pointing at the dock. `glide::step` runs in the
+  dock's poll, which asks for frames only while something moves; an interrupted move goes on
+  from its place and speed. Frames may stop (see `lifetime.rs`), so a `glide::Deadline` (800 ms)
+  lands whatever still moves. Hiding the window or another monitor, size or DPI lands it at
+  once. The first pins, windows and extras to load, a tucked dock and Windows' "Animation
+  effects" off don't animate.
 * **Look.** Tiles are a flat step above the dock (white 10 % / black 4 %, none with
   `kiri-dock-icon-only`, which draws icons 6 px larger); a hovered or menu-anchored slot gets
   the `FILL_REST` plate and its tile rises 2 px, a pressed one shrinks to 0.97 (springs on
@@ -341,12 +353,17 @@ meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
   the card, its bottom touches the pill's top and it is centred on its slot, 8 px inside the
   monitor (`dock_layout::popup_origin`). Tooltips and previews don't take focus and close
   once the pointer is away from pill and popup; a toast closes after 5 s; menus, the tray and
-  Add App take focus, close when it goes, and Escape hands it back.
+  Add App take focus, close when it goes, and Escape hands it back. Menus, the tray, Add App and
+  toasts fade in rising `motion::RISE`, clipped by the window; tooltips only fade; a popup that
+  replaces another of its kind is there at once. `popup::close` ends the popup at once (state,
+  focus) and only its picture fades, in a window that takes neither clicks nor focus; a new
+  popup takes the window over and a deadline hides it without frames. `close_now` skips the
+  fade (fullscreen, tuck, hide). Previews don't animate: DWM's thumbnails ignore Rune's opacity.
 * **Auto-hide.** `kiri-dock-mode` = `fixed` (AppBar as tall as the pill across the monitor),
   `smart` (tucks while a window overlaps the pill, `Event::DockOverlap`) or `peek` (always
-  tucked when idle). Tucking places the window as a 2 px strip as wide as the pill on the
+  tucked when idle). A tucked dock leaves its window as a 2 px strip as wide as the pill on the
   bottom edge (the rest of the edge stays the windows'); dwelling in the strip for
-  `kiri-dock-edge-delay` reveals the whole pill at once; it tucks again 600 ms after the
+  `kiri-dock-edge-delay` brings the pill out; it tucks again 600 ms after the
   pointer left pill and popup. A fullscreen app (`VisibilityChange`) or `kiri-dock-enabled`
   off hides the window; the open Start menu keeps it up.
 * **Taskbar hand-over.** In production `on_ready` calls `platform::shell::init_dock(mode)` off
@@ -594,7 +611,8 @@ scene headlessly, e.g. `KIRI_PANELS_PREVIEW=1 kiri.exe --snap music.png --scene 
 * `KIRI_SETTINGS_PREVIEW=1` (`settings_window/harness.rs`): one Settings tab or onboarding step,
   in the language of `KIRI_PREVIEW_LANGUAGE` (English without it).
 * `KIRI_DOCK_PREVIEW=1` (`dock/preview.rs`): the dock's pill with fake apps (`dock`,
-  `dock-hover`, `dock-icon-only`, `dock-extras`, `dock-large`, `dock-adaptive`).
+  `dock-hover`, `dock-icon-only`, `dock-extras`, `dock-large`, `dock-adaptive`; halfway
+  through a move, `dock-rising`, `dock-growing`).
 
 ## Known Rune issues
 

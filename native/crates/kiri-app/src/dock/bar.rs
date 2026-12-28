@@ -1,15 +1,20 @@
 //! The pill: its view and its input. One element takes every press, move and right-click and
 //! hit-tests them against the pure layout (`kiri_logic::dock_layout`); the slots are drawn
-//! inert on top of it.
+//! inert on top of it. The layout is where things belong; the view draws them where they are on
+//! their way there ([`glide`]).
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use kiri_logic::dock_apps::AppInfo;
-use kiri_logic::dock_layout::{self, Layout, Metrics, Spec, PAD_Y};
-use rune::{el, text, Cx, Drag, El, Icon, Phase, PointerButton, PointerEvent, PointerPress, Tx};
+use kiri_logic::dock_layout::{self, Divider, Layout, Metrics, Spec, PAD_Y};
+use rune::{
+    el, text, Anim, Cx, Drag, El, Icon, Phase, PointerButton, PointerEvent, PointerPress,
+    Transition, Tx,
+};
 
 use super::{
-    actions, app_of, data, item_of, items, popup, Extra, Item, PinDrag, Press, DRAG_SLOP, KEY,
+    actions, app_of, data, glide, item_of, items, popup, Extra, Item, PinDrag, Press, DRAG_SLOP,
+    KEY,
 };
 use crate::anim::motion;
 use crate::platform;
@@ -49,24 +54,52 @@ pub(super) fn spec(s: &Shell) -> Spec {
     }
 }
 
-/// The pill laid out in its window: centred in the window's width, which equals the pill's
-/// except for the moment the window takes to follow a change.
-pub(super) fn layout(s: &Shell) -> Layout {
-    let l = match s.dock.monitor {
+/// The pill laid out where it belongs.
+fn target(s: &Shell) -> Layout {
+    match s.dock.monitor {
         Some(m) => super::layout_on(s, &m),
         None => dock_layout::layout(&spec(s), f32::MAX, false),
-    };
-    let dx = if s.dock.view_w > 0. {
-        ((s.dock.view_w - l.width) / 2.).round()
-    } else {
-        0.
-    };
-    l.shifted(dx)
+    }
 }
 
-/// Where an item is on the pill: its slot box `(x, w)` in view points.
+/// [`target`] in its window, which is larger than the pill while something moves. Input goes by
+/// it.
+pub(super) fn layout(s: &Shell) -> Layout {
+    target(s).shifted(glide::origin(s))
+}
+
+/// The pill's centre in its place.
+pub(super) fn centre(s: &Shell) -> f32 {
+    target(s).width / 2.
+}
+
+/// Every tile and divider from left to right: where it belongs, from the pill's centre, under the
+/// key that it keeps wherever it goes.
+pub(super) fn places(s: &Shell) -> Vec<(String, f32)> {
+    let l = target(s);
+    let centre = l.width / 2.;
+    let slots = l
+        .slots
+        .iter()
+        .filter_map(|p| Some((slot_key(s, &item_of(s, p.slot)?), p.x - centre)));
+    let dividers = l
+        .dividers
+        .iter()
+        .map(|(d, x)| (divider_key(*d).to_owned(), x - centre));
+    let mut places: Vec<_> = slots.chain(dividers).collect();
+    places.sort_by(|a, b| a.1.total_cmp(&b.1));
+    places
+}
+
+/// Whether a point of the window is on the pill: on its place, and not above it while it slides.
+fn on_pill(s: &Shell, x: f32, y: f32) -> bool {
+    let left = glide::origin(s);
+    x >= left && x < left + glide::size(s).0 && y >= s.dock.glide.slide()
+}
+
+/// Where an item belongs on the pill: its slot box `(x, w)` in view points.
 pub(super) fn slot_box(s: &Shell, item: &Item) -> Option<(f32, f32)> {
-    let l = layout(s);
+    let l = target(s);
     l.slots
         .iter()
         .find(|p| item_of(s, p.slot).as_ref() == Some(item))
@@ -94,12 +127,12 @@ fn hit(s: &Shell, x: f32) -> Option<Item> {
     layout(s).hit(x).and_then(|slot| item_of(s, slot))
 }
 
-fn pointer_move(s: &mut Shell, x: f32, tx: &mut Tx) {
+fn pointer_move(s: &mut Shell, x: f32, y: f32, tx: &mut Tx) {
     if s.dock.tucked {
         super::strip_move(s, tx);
         return;
     }
-    s.dock.inside = true;
+    s.dock.inside = on_pill(s, x, y);
     s.dock.outside_since = None;
     if s.dock.press.is_some() || s.dock.drag.is_some() {
         return;
@@ -132,13 +165,17 @@ fn hover_change(s: &mut Shell, inside: bool, tx: &mut Tx) {
 
 fn on_drag(s: &mut Shell, d: &mut Drag, tx: &mut Tx) {
     match d.phase {
-        Phase::Down => press(s, d.x, tx),
+        Phase::Down => press(s, d.x, d.y, tx),
         Phase::Move => drag_move(s, d, tx),
         Phase::Up => release(s, d, tx),
     }
 }
 
-fn press(s: &mut Shell, x: f32, tx: &mut Tx) {
+fn press(s: &mut Shell, x: f32, y: f32, tx: &mut Tx) {
+    if !on_pill(s, x, y) {
+        // Beside or above the pill while it moves: the click was for a window behind.
+        return;
+    }
     let mut foreground = platform::windows_list::foreground_window();
     if popup::is_popup_window(foreground) {
         foreground = s.dock.popup_restore;
@@ -198,6 +235,7 @@ fn drag_move(s: &mut Shell, d: &Drag, tx: &mut Tx) {
                 let k = items::item_key(a);
                 order.iter().position(|o| *o == k).unwrap_or(usize::MAX)
             });
+            super::sync_rect(s);
         }
     }
 }
@@ -212,6 +250,8 @@ fn release(s: &mut Shell, d: &Drag, tx: &mut Tx) {
             actions::commit_pin_order(s, &drag.order);
         }
         data::drag_ended(s);
+        let key = slot_key(s, &Item::Pin(drag.key));
+        glide::drop_at(s, &key, drag.x - tile_size(s) / 2.);
         return;
     }
     let Some(press) = press else {
@@ -243,8 +283,12 @@ fn release(s: &mut Shell, d: &Drag, tx: &mut Tx) {
 }
 
 fn secondary(s: &mut Shell, p: PointerPress, tx: &mut Tx) {
+    if !on_pill(s, p.x, p.y) {
+        return;
+    }
     let item = hit(s, p.x);
-    popup::open_menu_for(s, tx, item, p.x);
+    let x = p.x - glide::origin(s);
+    popup::open_menu_for(s, tx, item, x);
 }
 
 // ---- view ---------------------------------------------------------------------------------------
@@ -254,19 +298,54 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     cx.zoom(s.settings.scale());
     let p = s.palette();
     if s.dock.tucked || s.dock.window_hidden {
-        // The strip: drawn (barely) so the pointer always hits it.
+        // The strip: drawn (barely) so the pointer always hits it. The pill is only a picture on
+        // its way down behind it.
+        let going = !s.dock.window_hidden && s.dock.glide.sliding();
         return el()
             .key("dock/strip")
             .w_full()
             .h_full()
+            .motion(rune::Spring::NONE)
+            .transition(Transition::none())
+            .mount_whole()
             .fill(p.bg.with_alpha(1. / 255.).color())
             .on_pointer_move_local(|s: &mut Shell, _: PointerEvent, tx: &mut Tx| {
                 super::strip_move(s, tx)
-            });
+            })
+            .children(going.then(|| pill(s)));
     }
-    let l = layout(s);
+    el().key("dock/bar")
+        .w_full()
+        .h_full()
+        .motion(rune::Spring::NONE)
+        .transition(Transition::none())
+        .mount_whole()
+        .role("toolbar")
+        .on_pointer_move_local(|s: &mut Shell, e: PointerEvent, tx: &mut Tx| {
+            pointer_move(s, e.x, e.y, tx)
+        })
+        .on_hover_change(|s: &mut Shell, inside: bool, tx: &mut Tx| hover_change(s, inside, tx))
+        .pointer_buttons([PointerButton::Middle])
+        .on_drag(|s: &mut Shell, d: &mut Drag, tx: &mut Tx| on_drag(s, d, tx))
+        .on_secondary_press(|s: &mut Shell, at: PointerPress, tx: &mut Tx| secondary(s, at, tx))
+        .child(pill(s))
+}
+
+/// The pill as it is now, on its way or at its place. It takes no input.
+fn pill(s: &Shell) -> El {
+    let p = s.palette();
+    let l = target(s);
     let m = Metrics::new(s.settings.dock_icon_size());
-    let h = l.height;
+    let (g, origin) = (&s.dock.glide, glide::origin(s));
+    let (full, h) = glide::size(s);
+    let w = if g.moving() { g.width() } else { full };
+    let left = origin + (full - w) / 2.;
+    // Parts are drawn from the pill's left edge, which moves as its width does.
+    let centre = l.width / 2. + origin - left;
+    let place = |key: &str, x: f32| {
+        let (from_centre, alpha) = g.part(key).unwrap_or((x - l.width / 2., 1.));
+        (centre + from_centre, alpha)
+    };
     // The tab of the Kiri mark, rising from the bottom edge, square where it meets
     // it, with the screen radius and the material's hairline on its free sides.
     let shine = if s.settings.edge_shine_enabled() {
@@ -275,28 +354,27 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         0.
     };
     let mut root = el()
-        .key("dock/bar")
-        .w_full()
-        .h_full()
-        .motion(rune::Spring::NONE)
+        .key("dock/pill")
+        .absolute(left, 0.)
+        .size(w, h)
+        .offset(0., g.slide())
+        .offset_motion(Anim::INSTANT)
+        .inert()
         .fill(p.bg.color())
         .border_sides([shine, shine, 0., shine], kiri::hairline(p))
-        .corners(kiri::tab_radii(kiri::Edge::Bottom, kiri::R_SCREEN))
-        .role("toolbar")
-        .on_layout_tx(|s: &mut Shell, r: [f32; 4], _: &mut Tx| s.dock.view_w = r[2])
-        .on_pointer_move_local(|s: &mut Shell, e: PointerEvent, tx: &mut Tx| {
-            pointer_move(s, e.x, tx)
-        })
-        .on_hover_change(|s: &mut Shell, inside: bool, tx: &mut Tx| hover_change(s, inside, tx))
-        .pointer_buttons([PointerButton::Middle])
-        .on_drag(|s: &mut Shell, d: &mut Drag, tx: &mut Tx| on_drag(s, d, tx))
-        .on_secondary_press(|s: &mut Shell, at: PointerPress, tx: &mut Tx| secondary(s, at, tx));
+        .corners(kiri::tab_radii(kiri::Edge::Bottom, kiri::R_SCREEN));
+    if w != full {
+        // A tile whose place the pill doesn't reach yet, or doesn't reach any more.
+        root = root.clip_x();
+    }
 
     // The extras' dividers and the pinned ↔ running separator.
-    for (i, x) in l.dividers.iter().enumerate() {
+    for (d, x) in &l.dividers {
+        let key = divider_key(*d);
+        let (x, alpha) = place(key, *x);
         root = root.child(
-            el().key(format!("dock/divider-{i}"))
-                .absolute(*x, (h - m.divider_h) / 2.)
+            part(key, alpha)
+                .absolute(x, (l.height - m.divider_h) / 2.)
                 .size(1., m.divider_h)
                 .radius(1.)
                 .fill(glass::text_mix(p, 0.24))
@@ -307,8 +385,10 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         let Some(item) = item_of(s, placed.slot) else {
             continue;
         };
-        root = root.child(slot_view(s, &m, &item, placed.x));
-        if let Some(dot) = indicator(s, &item, placed.center(), h) {
+        let key = slot_key(s, &item);
+        let (x, alpha) = place(&key, placed.x);
+        root = root.child(slot_view(s, &m, &item, &key, x, alpha));
+        if let Some(dot) = indicator(s, &item, &key, x + placed.w / 2., l.height, alpha) {
             root = root.child(dot);
         }
     }
@@ -324,7 +404,7 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             root = root.child(
                 tile(s, &m, app_content(s, &m, app))
                     .key("dock/dragged")
-                    .absolute(drag.x - m.tile / 2., PAD_Y + DRAG_LIFT)
+                    .absolute(drag.x - left - m.tile / 2., PAD_Y + DRAG_LIFT)
                     .scale(1.1)
                     .opacity(0.8)
                     .inert(),
@@ -332,6 +412,14 @@ pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         }
     }
     root
+}
+
+/// A part of the pill, which comes in with `alpha` and leaves at once.
+fn part(key: &str, alpha: f32) -> El {
+    el().key(format!("dock/{key}"))
+        .transition(Transition::none())
+        .opacity(alpha)
+        .opacity_motion(Anim::INSTANT)
 }
 
 /// How far a dragged pin rises (more would not fit in the pill's window).
@@ -343,7 +431,7 @@ const PRESS_SCALE: f32 = 0.97;
 
 /// One slot: the hover plate holding the tile, which lifts on
 /// hover and shrinks while pressed.
-fn slot_view(s: &Shell, m: &Metrics, item: &Item, x: f32) -> El {
+fn slot_view(s: &Shell, m: &Metrics, item: &Item, key: &str, x: f32, alpha: f32) -> El {
     let p = s.palette();
     let hovered = s.dock.hovered.as_ref() == Some(item);
     let pressed = s.dock.drag.is_none()
@@ -353,8 +441,7 @@ fn slot_view(s: &Shell, m: &Metrics, item: &Item, x: f32) -> El {
             .is_some_and(|pr| pr.item.as_ref() == Some(item));
     let dragging = matches!((&s.dock.drag, item), (Some(d), Item::Pin(k)) if d.key == *k);
     let active = (hovered || popup::anchored_on(s, item)) && s.dock.drag.is_none();
-    let mut cell = el()
-        .key(format!("dock/slot/{}", slot_key(item)))
+    let mut cell = part(key, alpha)
         .absolute(x, PAD_Y)
         .size(m.tile, m.tile)
         .radius(kiri::R_INSET)
@@ -482,16 +569,31 @@ fn fallback(s: &Shell, m: &Metrics, name: &str) -> El {
         .color(glass::text_mix(s.palette(), 0.7))
 }
 
-fn slot_key(item: &Item) -> String {
-    match item {
+fn tile_size(s: &Shell) -> f32 {
+    Metrics::new(s.settings.dock_icon_size()).tile
+}
+
+fn divider_key(d: Divider) -> &'static str {
+    match d {
+        Divider::Extras => "divider/extras",
+        Divider::Running => "divider/running",
+    }
+}
+
+/// What a slot is, whatever its place. An app that is pinned or unpinned stays the same tile.
+fn slot_key(s: &Shell, item: &Item) -> String {
+    let is_pin = |k: &String| s.dock.items.pinned.iter().any(|a| items::item_key(a) == *k);
+    let name = match item {
         Item::Start => "start".into(),
         Item::TaskView => "task-view".into(),
         Item::Extra(id) => format!("extra:{id}"),
-        Item::Pin(k) => format!("pin:{k}"),
-        Item::Running(k) => format!("run:{k}"),
+        // Another item of an app that has a pin.
+        Item::Running(k) if is_pin(k) => format!("run:{k}"),
+        Item::Pin(k) | Item::Running(k) => format!("app:{k}"),
         Item::Chevron => "chevron".into(),
         Item::ShowDesktop => "show-desktop".into(),
-    }
+    };
+    format!("slot/{name}")
 }
 
 fn launching(s: &Shell, item: &Item) -> Option<Instant> {
@@ -504,7 +606,7 @@ fn launching(s: &Shell, item: &Item) -> Option<Instant> {
 /// The running indicator: a short tab rising from the pill's bottom edge under the app,
 /// wider for more windows (1–3), quieter for background apps; it pulses while an app
 /// launches.
-fn indicator(s: &Shell, item: &Item, center: f32, h: f32) -> Option<El> {
+fn indicator(s: &Shell, item: &Item, key: &str, center: f32, h: f32, alpha: f32) -> Option<El> {
     let p = s.palette();
     let launch = launching(s, item);
     let app = app_of(s, item);
@@ -522,16 +624,13 @@ fn indicator(s: &Shell, item: &Item, center: f32, h: f32) -> Option<El> {
     };
     let w = dock_layout::indicator_width(windows);
     let color = glass::text_mix(p, if background { 0.30 } else { 0.70 });
-    let mut dot = el()
-        .key(format!("dock/indicator/{}", slot_key(item)))
+    let pulse = launch.map_or(1., pulse_alpha);
+    let dot = part(&format!("indicator/{key}"), alpha * pulse)
         .absolute(center - w / 2., h - kiri::TAB_THICKNESS)
         .size(w, kiri::TAB_THICKNESS)
         .corners(kiri::tab_radii(kiri::Edge::Bottom, 1.5))
         .fill(color)
         .inert();
-    if let Some(t) = launch {
-        dot = dot.opacity(pulse_alpha(t));
-    }
     Some(dot)
 }
 

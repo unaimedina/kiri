@@ -5,15 +5,28 @@
 //! The window is always exactly the card: its size comes from the pure layout
 //! (`kiri_logic::dock_layout`) and measured text, its bottom touches the bar's top, and it
 //! is centred on the slot it belongs to, 8 px inside the monitor.
+//!
+//! A card comes in fading and rising out of the bar ([`Fade`]); from one card to the next there is
+//! no entrance. When it closes, everything about it is over at once: `DockState::popup` is empty
+//! and the focus is back. Only its picture stays for a moment, in a window that takes neither
+//! clicks nor focus. Previews neither fade nor rise: their live pictures are drawn by DWM, which
+//! knows nothing of either.
 use std::time::{Duration, Instant};
 
 use kiri_logic::dock_apps::{tray_icon_label, tray_interaction_ids, AppInfo, TrayApp};
 use kiri_logic::dock_items;
 use kiri_logic::dock_layout::{self as geo, PreviewLayout};
 use kiri_logic::dock_menu::{self, Action, MenuCtx, Row};
-use rune::{col, el, row, text, Cx, El, Key, KeyEvent, PointerPress, ScrollSpec, Tx};
+use rune::{
+    col, el, row, text, Anim, Cx, El, Key, KeyEvent, PointerPress, ScrollSpec, Transition, Tx,
+};
 
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{WS_EX_LAYERED, WS_EX_TRANSPARENT};
+
+use super::glide::{Deadline, Ending};
 use super::{actions, app_of, bar, data, lifetime, Extra, Item};
+use crate::anim::{motion, Easing, FrameClock, Tween};
 use crate::platform;
 use crate::platform::types::IntRect;
 use crate::state::theme::ColorExt;
@@ -33,6 +46,8 @@ const ADD_H: f32 = 440.;
 const ADD_ROW_H: f32 = 36.;
 /// Add App lists at most this many rows with icons (the rest show their first letter).
 const ADD_ICONS: usize = 25;
+/// A closed popup's window is gone by then, even if no frame of its fade was drawn.
+const GONE_AFTER: Duration = Duration::from_millis(400);
 
 /// What a menu was opened on.
 #[derive(Clone)]
@@ -72,6 +87,16 @@ impl Kind {
     /// Tooltips and previews close when the pointer goes away.
     pub(super) fn transient(&self) -> bool {
         matches!(self, Kind::Tooltip { .. } | Kind::Preview { .. })
+    }
+
+    /// Whether it comes out of the bar as it fades in. A tooltip only fades.
+    fn rises(&self) -> bool {
+        self.activating() || matches!(self, Kind::Toast { .. })
+    }
+
+    /// Whether the whole card can be drawn at any opacity.
+    fn fades(&self) -> bool {
+        !matches!(self, Kind::Preview { .. })
     }
 
     /// Menus, the tray and Add App take focus.
@@ -120,6 +145,139 @@ impl Popup {
     }
 }
 
+/// How visible the popup is, and what is left of the last one.
+pub(super) struct Fade {
+    alpha: Tween,
+    /// How far below its place the card starts to come in, in points.
+    rise: f32,
+    clock: FrameClock,
+    /// The popup has closed and its window is still there, for its picture to go.
+    leaving: bool,
+    /// The card to draw meanwhile (nothing for a preview: its thumbnails have gone).
+    picture: Option<Popup>,
+    /// A frame without any of it was drawn. The window keeps its last frame while it is hidden,
+    /// and the next popup would begin with it.
+    blank: bool,
+    /// Letting clicks through made the window a layered one.
+    layered: bool,
+    deadline: Deadline,
+}
+
+impl Default for Fade {
+    fn default() -> Self {
+        Self {
+            alpha: Tween::new(1., motion::dur::MENU, Easing::KIRI),
+            rise: 0.,
+            clock: FrameClock::new(),
+            leaving: false,
+            picture: None,
+            blank: false,
+            layered: false,
+            deadline: Deadline::default(),
+        }
+    }
+}
+
+impl Fade {
+    fn go(&mut self, from: f32, to: f32, time: Duration) {
+        self.alpha = Tween::new(from, time, Easing::KIRI);
+        self.alpha.set_target(to);
+        self.clock.idle();
+    }
+
+    /// A popup of `kind` shows. `last` is the one that was open, if any.
+    fn enter(&mut self, kind: &Kind, last: Option<&Kind>) {
+        let picture = self.picture.take();
+        let left = picture.as_ref().map(|p| &p.kind);
+        self.leaving = false;
+        self.rise = 0.;
+        // From one item to the next (also while the last tooltip fades), and from the menu to Add
+        // App: no entrance, only the rest of the one under way.
+        let goes_on = match last {
+            Some(last) => last.transient() == kind.transient(),
+            None => kind.transient() && left.is_some_and(Kind::transient),
+        };
+        if !kind.fades() || !super::animations_enabled() {
+            self.alpha.snap(1.);
+        } else if goes_on {
+            let now = self.alpha.value();
+            self.go(now, 1., motion::dur::FEEDBACK);
+        } else if kind.rises() {
+            self.rise = motion::RISE;
+            self.go(0., 1., motion::dur::MENU);
+        } else {
+            self.go(0., 1., motion::dur::FEEDBACK);
+        }
+    }
+
+    /// The popup closed: `popup` fades out, unless it can't.
+    fn leave(&mut self, popup: Popup) {
+        let alpha = self.alpha.value();
+        self.leaving = true;
+        self.blank = false;
+        self.rise = 0.;
+        if popup.kind.fades() {
+            self.go(alpha, 0., motion::dur::FEEDBACK);
+            self.picture = Some(popup);
+        } else {
+            self.alpha.snap(0.);
+            self.picture = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn state(&self) -> (f32, bool) {
+        (self.alpha.value(), self.leaving)
+    }
+}
+
+const GONE: Ending = Ending {
+    deadline: |s| &mut s.dock.popup_fade.deadline,
+    end: gone,
+};
+
+/// Tests: the timer of a closed popup wakes up at `now`.
+#[cfg(test)]
+pub(super) fn timer(s: &mut Shell, now: Instant) -> bool {
+    GONE.wake(s, now)
+}
+
+/// The closed popup's window goes.
+fn gone(s: &mut Shell) {
+    GONE.clear(s);
+    let fade = &mut s.dock.popup_fade;
+    if !std::mem::take(&mut fade.leaving) {
+        return;
+    }
+    fade.picture = None;
+    fade.clock.idle();
+    #[cfg(test)]
+    super::tests::record_popup_hidden();
+    win::hide(POPUP_KEY);
+}
+
+/// The popup window's poll: one frame of a fade.
+pub(super) fn poll(s: &mut Shell, _: f64, tx: &mut Tx) -> bool {
+    let fade = &mut s.dock.popup_fade;
+    if !fade.alpha.is_settled() {
+        let dt = super::frame_time(&mut fade.clock);
+        if !fade.alpha.step(dt) {
+            fade.clock.idle();
+            if !fade.leaving {
+                return true;
+            }
+        }
+    } else if !fade.leaving {
+        return false;
+    } else if fade.blank {
+        gone(s);
+        return true;
+    }
+    fade.blank = fade.leaving && fade.alpha.is_settled();
+    tx.wake_after(Duration::ZERO);
+    true
+}
+
 /// Creates the (hidden) popup window once the bar exists.
 pub(super) fn open_surface(_: &mut Shell) {
     if win::is_open(POPUP_KEY) {
@@ -127,6 +285,7 @@ pub(super) fn open_surface(_: &mut Shell) {
     }
     Surface::popup(POPUP_KEY, IntRect::new(-32000, -32000, 1, 1), view)
         .title("Kiri dock popup")
+        .poll(poll)
         .on_focus(on_focus)
         .on_key(on_key)
         .open();
@@ -154,15 +313,65 @@ pub(super) fn anchored_on(s: &Shell, item: &Item) -> bool {
         .is_some_and(|p| p.kind.anchor() == Some(item))
 }
 
-/// Closes the popup (if any).
-pub(super) fn close(s: &mut Shell, _: &mut Tx) {
-    if s.dock.popup.take().is_none() {
+/// Closes the popup (if any). Its picture fades out.
+pub(super) fn close(s: &mut Shell, tx: &mut Tx) {
+    let bar_up = !s.dock.tucked && !s.dock.window_hidden;
+    shut(s, tx, bar_up && super::animations_enabled());
+}
+
+/// Closes the popup and takes the picture of the last one too: the bar is going, or isn't where
+/// it was.
+pub(super) fn close_now(s: &mut Shell, tx: &mut Tx) {
+    shut(s, tx, false);
+    gone(s);
+}
+
+fn shut(s: &mut Shell, tx: &mut Tx, fade: bool) {
+    let Some(popup) = s.dock.popup.take() else {
         return;
-    }
+    };
     s.dock.thumbs.clear();
     s.dock.away_since = None;
-    win::hide(POPUP_KEY);
+    let stays = fade && step_aside(s, popup.kind.activating());
+    s.dock.popup_fade.leave(popup);
+    if stays {
+        GONE.set(s, GONE_AFTER);
+        tx.wake_after(Duration::ZERO);
+    } else {
+        gone(s);
+    }
     crate::app::trim_when_idle();
+}
+
+/// Lets clicks through the closed popup's window and gives back the focus that hiding it would
+/// give back. False if the window still has the focus: then it can't stay.
+fn step_aside(s: &mut Shell, activating: bool) -> bool {
+    let Some(h) = win::hwnd(POPUP_KEY) else {
+        return cfg!(test);
+    };
+    platform::windows::update_window_ex_style(h, |style| {
+        s.dock.popup_fade.layered |= style & WS_EX_LAYERED.0 == 0;
+        style
+    });
+    platform::windows::set_click_through(h, true);
+    platform::windows::set_no_activate(h, true);
+    let focused = || is_popup_window(platform::windows_list::foreground_window());
+    if activating && focused() {
+        crate::start::restore_foreground(s.dock.popup_restore);
+    }
+    !focused()
+}
+
+/// The popup's window takes clicks again, and the focus if the popup does. It goes back to the
+/// kind of window it was, for the thumbnails it may hold.
+fn step_back(s: &mut Shell, h: HWND, activating: bool) {
+    // Not with `set_click_through`, which leaves every window layered.
+    let mut unwanted = WS_EX_TRANSPARENT.0;
+    if std::mem::take(&mut s.dock.popup_fade.layered) {
+        unwanted |= WS_EX_LAYERED.0;
+    }
+    platform::windows::update_window_ex_style(h, |style| style & !unwanted);
+    platform::windows::set_no_activate(h, !activating);
 }
 
 /// Closes the popup when its kind matches.
@@ -180,7 +389,7 @@ fn anchor_x(s: &Shell, item: Option<&Item>, view_x: Option<f32>) -> i32 {
         .and_then(|i| bar::slot_box(s, i))
         .map(|(x, w)| x + w / 2.)
         .or(view_x)
-        .unwrap_or(s.dock.view_w / 2.);
+        .unwrap_or(bar.width as f32 / k / 2.);
     bar.x + (x * k).round() as i32
 }
 
@@ -230,6 +439,10 @@ fn show(s: &mut Shell, tx: &mut Tx, kind: Kind, anchor_x: i32) {
         Kind::Preview { windows, .. } => Some(windows.clone()),
         _ => None,
     };
+    let last = s.dock.popup.take();
+    GONE.clear(s);
+    let last = last.as_ref().map(|p| &p.kind);
+    s.dock.popup_fade.enter(&kind, last);
     s.dock.popup = Some(Popup {
         kind,
         opened: Instant::now(),
@@ -240,7 +453,7 @@ fn show(s: &mut Shell, tx: &mut Tx, kind: Kind, anchor_x: i32) {
     win::place(POPUP_KEY, rect);
     let hwnd = win::hwnd(POPUP_KEY);
     if let Some(h) = hwnd {
-        platform::windows::set_no_activate(h, !activating);
+        step_back(s, h, activating);
     }
     if activating {
         let granted = win::focus(POPUP_KEY);
@@ -288,7 +501,7 @@ fn preview_layout(s: &Shell, n: usize, _: f32) -> PreviewLayout {
     let monitor_w = s
         .dock
         .monitor
-        .map_or(s.dock.view_w, |m| m.rect.width as f32 / scale(s));
+        .map_or(0., |m| m.rect.width as f32 / scale(s));
     geo::preview_layout(n, (monitor_w - 16.).max(200.))
 }
 
@@ -701,25 +914,41 @@ fn on_key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 // ---- view ---------------------------------------------------------------------------------------
 
-/// The popup window's view: the open card, at the window's size.
+/// The popup window's view: the open card, at the window's size, or the picture of the last one.
 pub(super) fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     cx.zoom(s.settings.scale());
-    let Some(p) = s.dock.popup.as_ref() else {
+    let fade = &s.dock.popup_fade;
+    let Some(p) = s.dock.popup.as_ref().or(fade.picture.as_ref()) else {
         return el();
     };
+    let alpha = fade.alpha.value();
     let card = match &p.kind {
         Kind::Tooltip { label, .. } => ui::tooltip(s.palette(), label.clone()),
         Kind::Toast { message, .. } => toast_view(s, message),
         Kind::Preview { windows, .. } => preview_view(s, windows, p.size),
-        Kind::Menu { focus, .. } => menu_view(s, *focus),
+        Kind::Menu { focus, .. } => menu_view(s, &p.kind, *focus),
         Kind::Tray => tray_view(s),
         Kind::AddApp => add_view(s, cx),
+    };
+    let card = if s.dock.popup.is_none() {
+        card.inert()
+    } else {
+        card
     };
     el().key(format!("dock-popup/{}", s.dock.popup_gen))
         .size(p.size.0, p.size.1)
         .motion(rune::Spring::NONE)
-        .transition(rune::Transition::none())
-        .child(card.w(p.size.0).h(p.size.1))
+        .transition(Transition::none())
+        .mount_whole()
+        // The window is the card: what is still below its place is behind the bar.
+        .child(
+            card.w(p.size.0)
+                .h(p.size.1)
+                .opacity(alpha)
+                .opacity_motion(Anim::INSTANT)
+                .offset(0., fade.rise * (1. - alpha))
+                .offset_motion(Anim::INSTANT),
+        )
 }
 
 fn toast_view(s: &Shell, message: &str) -> El {
@@ -821,9 +1050,9 @@ fn preview_view(s: &Shell, windows: &[(i64, String)], size: (f32, f32)) -> El {
     card
 }
 
-fn menu_view(s: &Shell, focus: Option<usize>) -> El {
+fn menu_view(s: &Shell, kind: &Kind, focus: Option<usize>) -> El {
     let p = s.palette();
-    let rows = menu_rows(s);
+    let rows = rows_of(s, kind);
     let mut card = glass::panel(col(), p, kiri::R_INSET)
         .role("menu")
         .padding(geo::MENU_PAD);
