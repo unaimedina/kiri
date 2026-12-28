@@ -309,7 +309,7 @@ meets the edge and rounded (`kiri::R_SCREEN`) on its free corners.
   in front is maximized (`Event::DockMaximized`).
 * **Cells.** `kiri_logic::dock_layout` lays the pill out (pure, view points before
   `kiri-scale`; the views zoom by it): Start | Task View | [extras ·] pins [· running] [· extras]
-  | hidden-tray chevron, 44 px tiles (`Metrics`: icon + 10) 12 px apart inside 10/9 px padding,
+  | hidden-tray chevron | Show desktop, 44 px tiles (`Metrics`: icon + 10) 12 px apart inside 10/9 px padding,
   1 px dividers (`DIVIDER_W` 5) before/after the extras and, with `kiri-dock-separator-enabled`,
   between pins and running apps. Gaps and dividers are split between the neighbours' hit
   areas and the padding belongs to the end slots, so every pixel of the pill hits a slot.

@@ -180,6 +180,7 @@ const SCENES: &[(&str, fn(&mut Shell))] = scenes![
     "dock-extras" => &[
         ("kiri-dock-task-view", "true"),
         ("kiri-dock-show-hidden-icons", "true"),
+        ("kiri-dock-show-desktop", "true"),
         ("kiri-dock-extras-position", "right"),
     ], extras,
     "dock-large" => &[("kiri-dock-icon-size", "48")], |_: &mut Shell| {},

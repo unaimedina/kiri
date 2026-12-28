@@ -42,6 +42,8 @@ pub enum Action {
     RemoveFolder,
     OpenTaskView,
     HideTaskView,
+    ShowDesktop,
+    HideShowDesktop,
     /// Back from the Kiri options page.
     Back,
 }
@@ -95,6 +97,7 @@ pub enum Target<'a> {
     Bar,
     Start,
     TaskView,
+    ShowDesktop,
     /// A drive (`kind == "drive"`), folder, custom folder (`"custom"`) or the Recycle Bin.
     Extra {
         kind: &'a str,
@@ -150,6 +153,11 @@ pub fn rows(target: Target, ctx: &MenuCtx) -> Vec<Row> {
         Target::TaskView => join([
             vec![item("ui.dock.taskViewOpen", Action::OpenTaskView)],
             vec![item("ui.dock.taskViewHide", Action::HideTaskView)],
+        ]),
+        Target::ShowDesktop => join([
+            vec![item("ui.dock.showDesktop", Action::ShowDesktop)],
+            // The same words as on Task View's button.
+            vec![item("ui.dock.taskViewHide", Action::HideShowDesktop)],
         ]),
         Target::Extra { kind, removable } => extra_rows(kind, removable),
         Target::App(app) => app_rows(app, ctx),
@@ -501,7 +509,12 @@ mod tests {
             menus.push(rows(Target::App(&app), &ctx));
             menus.push(options_rows(&ctx));
         }
-        for target in [Target::Bar, Target::Start, Target::TaskView] {
+        for target in [
+            Target::Bar,
+            Target::Start,
+            Target::TaskView,
+            Target::ShowDesktop,
+        ] {
             menus.push(rows(target, &MenuCtx::default()));
         }
         for kind in ["drive", "folder", "custom", "recycle-bin"] {

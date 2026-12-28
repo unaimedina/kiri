@@ -232,6 +232,12 @@ pub fn view(s: &Shell) -> Vec<El> {
                 "ui.dockTab.taskViewDesc",
             ),
             (
+                "kiri-dock-show-desktop",
+                IconName::Monitor,
+                "ui.dock.showDesktop",
+                "ui.dockTab.showDesktopDesc",
+            ),
+            (
                 "kiri-run-dialog-enabled",
                 IconName::SquareTerminal,
                 "settings.dock.runDialog",

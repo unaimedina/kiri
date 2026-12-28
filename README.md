@@ -34,7 +34,7 @@ Kiri is a native Rust app built on the [Rune](https://github.com/anomalyco/rune)
 - Win+1 to Win+9 open or switch to the matching pinned app.
 - An Add App popup to search running and installed apps and pin them.
 - Optional extras: drives, known folders, your own folders and the Recycle Bin.
-- Optional hidden-icons button for notification-area apps, and an optional Task View button.
+- Optional hidden-icons button for notification-area apps, and optional Task View and Show desktop buttons.
 
 <br>
 

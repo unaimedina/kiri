@@ -131,6 +131,8 @@ pub fn index_keys(tab: Tab) -> &'static [&'static str] {
             "settings.dock.runDialogDesc",
             "ui.dock.taskView",
             "ui.dockTab.taskViewDesc",
+            "ui.dock.showDesktop",
+            "ui.dockTab.showDesktopDesc",
             "ui.dockTab.appSeparator",
             "ui.dockTab.dividerDesc",
             "ui.dockTab.showBackgroundApps",

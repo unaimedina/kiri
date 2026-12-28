@@ -45,6 +45,7 @@ pub(super) fn spec(s: &Shell) -> Spec {
         running: s.dock.running.shown().len(),
         separator: s.settings.dock_separator_enabled(),
         chevron: s.settings.dock_show_hidden_icons(),
+        show_desktop: s.settings.dock_show_desktop(),
     }
 }
 
@@ -393,6 +394,7 @@ fn slot_view(s: &Shell, m: &Metrics, item: &Item, x: f32) -> El {
             };
             ui::icon(name, m.glyph(), glyph_color(s))
         }
+        Item::ShowDesktop => ui::icon(IconName::Monitor, m.glyph(), glyph_color(s)),
     };
     let (lift, zoom) = if pressed {
         (0., PRESS_SCALE)
@@ -426,7 +428,7 @@ fn tile(s: &Shell, m: &Metrics, content: El) -> El {
     t.child(content)
 }
 
-/// Line glyphs on a tile (Task View, the chevron).
+/// Line glyphs on a tile (Task View, the chevron, Show desktop).
 fn glyph_color(s: &Shell) -> rune::Color {
     let p = s.palette();
     if p.is_light {
@@ -488,6 +490,7 @@ fn slot_key(item: &Item) -> String {
         Item::Pin(k) => format!("pin:{k}"),
         Item::Running(k) => format!("run:{k}"),
         Item::Chevron => "chevron".into(),
+        Item::ShowDesktop => "show-desktop".into(),
     }
 }
 

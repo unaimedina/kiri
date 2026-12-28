@@ -40,6 +40,7 @@ pub(super) enum Target {
     Bar,
     Start,
     TaskView,
+    ShowDesktop,
     Extra(Extra),
     App(AppInfo),
 }
@@ -352,6 +353,7 @@ pub(super) fn tooltip_label(s: &Shell, item: &Item) -> String {
             })
             .unwrap_or_default(),
         Item::Chevron => t!("dock.tray.title"),
+        Item::ShowDesktop => t!("ui.dock.showDesktop"),
     }
 }
 
@@ -389,6 +391,7 @@ pub(super) fn open_menu_for(s: &mut Shell, tx: &mut Tx, item: Option<Item>, view
         None | Some(Item::Chevron) => Target::Bar,
         Some(Item::Start) => Target::Start,
         Some(Item::TaskView) => Target::TaskView,
+        Some(Item::ShowDesktop) => Target::ShowDesktop,
         Some(Item::Extra(id)) => match super::extra_of(s, id) {
             Some(e) => Target::Extra(e),
             None => return,
@@ -530,6 +533,7 @@ fn logic_target(target: &Target) -> dock_menu::Target<'_> {
         Target::Bar => dock_menu::Target::Bar,
         Target::Start => dock_menu::Target::Start,
         Target::TaskView => dock_menu::Target::TaskView,
+        Target::ShowDesktop => dock_menu::Target::ShowDesktop,
         Target::Extra(e) => dock_menu::Target::Extra {
             kind: &e.kind,
             removable: e.removable,

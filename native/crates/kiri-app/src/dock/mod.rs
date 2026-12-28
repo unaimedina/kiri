@@ -96,6 +96,7 @@ pub enum Item {
     /// A running app that is not pinned, by item key.
     Running(String),
     Chevron,
+    ShowDesktop,
 }
 
 /// A press on the bar, until its release.
@@ -456,6 +457,7 @@ fn on_setting(s: &mut Shell, tx: &mut Tx, key: &str) {
         }
         "kiri-dock-adaptive"
         | "kiri-dock-task-view"
+        | "kiri-dock-show-desktop"
         | "kiri-dock-separator-enabled"
         | "kiri-dock-show-hidden-icons" => {
             if key == "kiri-dock-show-hidden-icons" && !s.settings.dock_show_hidden_icons() {
@@ -786,6 +788,7 @@ fn item_of(s: &Shell, slot: Slot) -> Option<Item> {
         Slot::Pin(i) => Item::Pin(bar::pin_keys(s).get(i)?.clone()),
         Slot::Running(i) => Item::Running(s.dock.running.shown().get(i)?.clone()),
         Slot::Chevron => Item::Chevron,
+        Slot::ShowDesktop => Item::ShowDesktop,
     })
 }
 

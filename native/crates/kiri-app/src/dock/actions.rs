@@ -71,6 +71,7 @@ pub(super) fn activate(
             }
         }
         Item::Chevron => popup::open_tray(s, tx),
+        Item::ShowDesktop => show_desktop(),
         Item::Pin(_) | Item::Running(_) => {
             let Some(app) = app_of(s, item) else {
                 return;
@@ -234,6 +235,12 @@ pub(super) fn open_tray_menu(s: &mut Shell, ids: Vec<String>) {
 fn open_task_view() {
     try_bg("dock-task-view", || {
         platform::system::open_system_action(SystemAction::TaskView)
+    });
+}
+
+fn show_desktop() {
+    try_bg("dock-show-desktop", || {
+        platform::system::open_system_action(SystemAction::ShowDesktop)
     });
 }
 
@@ -424,6 +431,12 @@ pub(super) fn run_menu_action(s: &mut Shell, tx: &mut Tx, action: Action, target
         Action::OpenTaskView => open_task_view(),
         Action::HideTaskView => {
             if let Err(e) = set_setting("kiri-dock-task-view", Some("false")) {
+                fail(s, tx, Some(e));
+            }
+        }
+        Action::ShowDesktop => show_desktop(),
+        Action::HideShowDesktop => {
+            if let Err(e) = set_setting("kiri-dock-show-desktop", Some("false")) {
                 fail(s, tx, Some(e));
             }
         }

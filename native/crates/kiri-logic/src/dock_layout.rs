@@ -9,7 +9,7 @@
 //! wider than its content; the space beside the content is the bar itself (its menu).
 //!
 //! ```text
-//! ( [Start] [Task View] [extras] | [pin] [pin] [pin] | [run] [run] | [extras] [^] )
+//! ( [Start] [Task View] [extras] | [pin] [pin] [pin] | [run] [run] | [extras] [^] [Show desktop] )
 //! ```
 //!
 //! [`Held`] keeps the running apps where they are while the pointer is on the dock, so
@@ -57,7 +57,7 @@ impl Metrics {
         self.icon + 6.
     }
 
-    /// Line glyphs drawn in a tile (Task View, the tray chevron; 28px by default).
+    /// Line glyphs drawn in a tile (Task View, the tray chevron, Show desktop; 28px by default).
     pub fn glyph(&self) -> f32 {
         self.icon - 6.
     }
@@ -86,6 +86,8 @@ pub enum Slot {
     Running(usize),
     /// The hidden tray icons.
     Chevron,
+    /// Always the last one, as on the Windows taskbar.
+    ShowDesktop,
 }
 
 impl Slot {
@@ -110,6 +112,7 @@ pub struct Spec {
     /// shown while any app runs unpinned.
     pub separator: bool,
     pub chevron: bool,
+    pub show_desktop: bool,
 }
 
 /// A slot placed on the pill.
@@ -213,6 +216,9 @@ fn pieces(spec: &Spec, pins: usize, running: usize) -> Vec<Piece> {
     }
     if spec.chevron {
         out.push(Piece::Slot(Slot::Chevron));
+    }
+    if spec.show_desktop {
+        out.push(Piece::Slot(Slot::ShowDesktop));
     }
     out
 }
@@ -598,6 +604,27 @@ mod tests {
             right.find(Slot::Chevron).unwrap().x,
             right.find(Slot::Extra(1)).unwrap().x + 44. + GAP
         );
+    }
+
+    #[test]
+    fn show_desktop_is_the_last_slot() {
+        let s = Spec {
+            extras: 2,
+            show_desktop: true,
+            ..spec()
+        };
+        let l = layout(&s, 1920., false);
+        assert_eq!(l.slots.last().unwrap().slot, Slot::ShowDesktop);
+        assert_eq!(l.hit(l.width - 0.5), Some(Slot::ShowDesktop));
+        let without = Spec {
+            show_desktop: false,
+            ..s.clone()
+        };
+        assert_eq!(l.width, natural_width(&without) + 44. + GAP);
+        // It stays when apps are cut.
+        let crowded = layout(&Spec { pins: 40, ..s }, 1000., false);
+        assert!(crowded.hidden_apps > 0);
+        assert!(crowded.find(Slot::ShowDesktop).is_some());
     }
 
     #[test]

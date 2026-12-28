@@ -182,6 +182,7 @@ The other rows of this tab are shown only with the dock on.
 | `kiri-dock-icon-only` | boolean | `false` | Icon-only dock style. |
 | `kiri-dock-separator-enabled` | boolean | `true` | Divider before unpinned apps. |
 | `kiri-dock-task-view` | boolean | `false` | Task View button. Its context menu can remove it. |
+| `kiri-dock-show-desktop` | boolean | `false` | Show desktop button at the end of the dock; a second click brings the windows back. Its context menu can remove it. |
 | `kiri-dock-adaptive` | boolean | `false` | Stretch a fixed dock to full width when a window is maximized. Shown only in `fixed` mode. |
 | `kiri-run-dialog-enabled` | boolean | `true` | Win+R opens Kiri's Run box, unless Windows policy disables Run. |
 | `kiri-dock-win-number-enabled` | boolean | `true` | Win+1 to Win+9 act on dock apps. |
