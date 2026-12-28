@@ -49,6 +49,14 @@ Translations:
 
 Before finishing: `bun run i18n:reference`, `bun run i18n:check`, `bun run i18n:test` and the Rust gates. No check sees keys that are put together while running, so read those yourself. [`TRANSLATING.md`](TRANSLATING.md) is the guide for translators; keep it and the translation issue form in step with how this works.
 
+## Commits and pushes
+
+- Commit your work automatically, without being asked, as soon as a change is finished and its gates pass. One logical change per commit, on the current branch. If a gate fails, or can't run here, say so; don't commit code that fails.
+- Never push until the user gives the order in that conversation. This covers branches, tags, `--push` in the release script and anything else that publishes, such as opening or merging a pull request. An order covers the commits that exist at that moment, not later ones. A push to `main` can publish a release.
+- Stage only the files or hunks you changed, by path; never `git add -A`, `git add .` or `git commit -a`. Changes that were already there belong to the user: leave them uncommitted and mention them.
+- From WSL, stage and commit with Git for Windows (`"/mnt/c/Program Files/Git/cmd/git.exe"`): it has the user's identity and turns the CRLF of the working tree into LF. WSL's own `git` has neither, and shows every file as modified. Check `git diff --cached --stat` before committing, so that no commit rewrites whole files.
+- When you finish, say which commits are waiting to be pushed.
+
 ## Git identity
 
 - Never override the Git author or committer identity. Every commit, amend, rebase, merge and squash uses the repository's configured identity. Do not pass `-c user.name` or `-c user.email`.
