@@ -37,8 +37,12 @@ pub mod widgets;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use rune::{col, el, row, text, Cx, El, Key, KeyEvent, Pixels, ScrollSpec, TextEdit, Titlebar, Tx};
+use rune::{
+    col, el, row, text, Anim, Cx, El, Key, KeyEvent, Pixels, ScrollSpec, TextEdit, Titlebar,
+    Transition, Tx,
+};
 
+use crate::anim::motion;
 use crate::platform::{self, bus::Event, modules::HardwareCaps, windows::Role};
 use crate::state::theme::ColorExt;
 use crate::state::{Palette, Settings, Shell};
@@ -398,7 +402,8 @@ pub(crate) fn select_tab(s: &mut Shell, tab: Tab, tx: &mut Tx) {
     w.preview_feature = 0;
     w.color_open = false;
     w.city_dropdown = false;
-    tx.scroll_to(CONTENT, 0., 0.);
+    // At once: the new page is another one, not this one scrolled.
+    tx.scroll_to_instant(CONTENT, 0., 0.);
     if tab == Tab::Dock && s.settings_win.drives.is_none() {
         tab_dock::load_drives(s);
     }
@@ -520,7 +525,14 @@ pub fn view(s: &Shell, _: &mut Cx<Shell>) -> El {
                         .w_full()
                         .child(
                             col()
-                                .key("settings/page")
+                                // A page of its own per tab: it rises in as the last one goes.
+                                // Changes within it leave it in place.
+                                .key(format!("settings/page/{id}"))
+                                .transition(
+                                    Transition::opacity()
+                                        .combined(Transition::offset(0., motion::RISE)),
+                                )
+                                .transition_motion(motion::MENU, Anim::INSTANT)
                                 .w_full()
                                 .max_w(760.)
                                 .pt(8.)
@@ -653,8 +665,22 @@ fn nav_row(s: &Shell, tab: Tab) -> El {
         .px(8.)
         .radius(kiri::R_CONTROL)
         .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .child(ui::icon(tab.icon(), 16., icon.color()))
+        .cursor(rune::Cursor::Pointer);
+    e = if active {
+        // The mark, behind the label: it glides here from the last page's row.
+        e.child(
+            el().key("settings/nav-mark")
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .radius(kiri::R_CONTROL)
+                .fill(glass::text_mix(p, kiri::FILL_HOVER))
+                .matched("settings/nav-mark")
+                .matched_in_place()
+                .matched_motion(motion::MENU),
+        )
+    } else {
+        e.hover_fill(glass::text_mix(p, kiri::FILL_REST))
+    };
+    e.child(ui::icon(tab.icon(), 16., icon.color()))
         .child(
             text(t!(&tab.label_key()))
                 .font(kiri::BODY)
@@ -662,13 +688,7 @@ fn nav_row(s: &Shell, tab: Tab) -> El {
                 .truncate()
                 .shrink(),
         )
-        .on_press(move |s: &mut Shell, tx: &mut Tx| select_tab(s, tab, tx));
-    e = if active {
-        e.fill(glass::text_mix(p, kiri::FILL_HOVER))
-    } else {
-        e.hover_fill(glass::text_mix(p, kiri::FILL_REST))
-    };
-    e
+        .on_press(move |s: &mut Shell, tx: &mut Tx| select_tab(s, tab, tx))
 }
 
 fn sidebar(s: &Shell) -> El {

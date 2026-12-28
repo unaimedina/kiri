@@ -493,7 +493,8 @@ Opened by `Event::OpenSettings` (tray, second launch, Start entry). Writes go th
 `settings_window::set` → `Settings::set`; a dev instance only updates the running instance.
 Background work (update checks, city search, dialogs) runs through `app::spawn`. The Start-icon
 thumbnails are embedded from `crates/kiri-app/assets/start-icons/*.png`; the feature preview is
-a static mock.
+a static mock. Each tab's page has its own key, so it rises in when the tab changes and a setting
+change leaves it in place; the sidebar's mark is one `matched` element that glides between rows.
 
 `onboarding` (first-run setup): a `Surface::popup` column on the notch's monitor, registered as
 `Role::Overlay` while open so `platform::onboarding::set_active` can make it interactive and

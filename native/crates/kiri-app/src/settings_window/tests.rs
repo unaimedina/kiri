@@ -130,3 +130,75 @@ fn search_filters_the_sidebar() {
     assert!(rt.find("settings/nav/dock").is_some());
     assert!(rt.find("settings/nav/about").is_none());
 }
+
+/// The window as it runs: a change animates only when input in it caused it.
+fn hosted(tab: Tab) -> Runtime<Shell> {
+    let mut s = shell(&[("kiri-dock-mode", "fixed")]);
+    s.settings_win.tab = tab;
+    s.settings_win.drives = Some(Vec::new());
+    let mut rt = Runtime::new(s, super::view, (800., 600.), Env::new(true, 1.0));
+    rt.core_mut().enable_motion_needs_cause();
+    rt.frame(0.0);
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<Shell>) {
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// `(opacity, rect)` of the drawn element.
+fn element(rt: &Runtime<Shell>, key: &str) -> Option<(f32, [f32; 4])> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .map(|e| (e.opacity, e.rect))
+}
+
+#[test]
+fn another_page_fades_in_from_its_top() {
+    let mut rt = hosted(Tab::Dock);
+    let top = element(&rt, "settings/page/dock").unwrap().1[1];
+    rt.pointer_move(500., 300.);
+    rt.wheel(500., 300., -400.);
+    settle(&mut rt);
+    assert!(element(&rt, "settings/page/dock").unwrap().1[1] < top);
+    click(&mut rt, "settings/nav/notch");
+    assert_eq!(element(&rt, "settings/page/dock"), None);
+    let (opacity, rect) = element(&rt, "settings/page/notch").unwrap();
+    assert!(opacity > 0. && opacity < 1., "{opacity}");
+    // At its top, but for the few px it rises.
+    assert!((rect[1] - top).abs() <= crate::anim::motion::RISE + 0.5);
+    settle(&mut rt);
+    let (opacity, rect) = element(&rt, "settings/page/notch").unwrap();
+    assert_eq!((opacity, rect[1]), (1., top));
+    assert!(!rt.animating());
+}
+
+#[test]
+fn a_setting_change_leaves_the_page_in_place() {
+    let mut rt = hosted(Tab::Appearance);
+    let before = element(&rt, "settings/page/appearance").unwrap();
+    let was = rt.state.settings.bool("kiri-corners-enabled");
+    click(&mut rt, "kiri-corners-enabled-toggle");
+    assert_eq!(rt.state.settings.bool("kiri-corners-enabled"), !was);
+    let after = element(&rt, "settings/page/appearance").unwrap();
+    assert_eq!((after.0, after.1[1]), (1., before.1[1]));
+}
+
+#[test]
+fn the_sidebar_mark_glides_to_the_new_page() {
+    let mut rt = hosted(Tab::General);
+    let mark = |rt: &Runtime<Shell>| element(rt, "settings/nav-mark").unwrap().1;
+    let row =
+        |rt: &Runtime<Shell>, tab: &str| element(rt, &format!("settings/nav/{tab}")).unwrap().1;
+    assert_eq!(mark(&rt), row(&rt, "general"));
+    let (from, to) = (row(&rt, "general")[1], row(&rt, "dock")[1]);
+    click(&mut rt, "settings/nav/dock");
+    let at = mark(&rt)[1];
+    assert!(from < at && at < to, "{from} {at} {to}");
+    settle(&mut rt);
+    assert_eq!(mark(&rt), row(&rt, "dock"));
+}
