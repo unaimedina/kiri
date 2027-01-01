@@ -23,7 +23,7 @@ base64 = "0.23"
 rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 # Without its default features, which build in rustls and aws-lc (cmake, NASM): `http.rs` uses
 # the TLS of Windows.
-ureq = { version = "=3.6.0", default-features = false, features = ["native-tls", "gzip"] }
+ureq = { version = "=3.6.1", default-features = false, features = ["native-tls", "gzip"] }
 # Multi-colour SVGs with exact control (device drawings, agent logos) rasterised to pixels.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 windows = { version = "0.62", features = [
